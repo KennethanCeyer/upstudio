@@ -1,7 +1,9 @@
 <p align="center">
-  <img src="./docs/assets/logo_dark.svg#gh-dark-mode-only" width="560" alt="upstudio logo" />
-  <img src="./docs/assets/logo_light.svg#gh-light-mode-only" width="560" alt="upstudio logo" />
+  <img src="./docs/assets/logo_dark.svg#gh-dark-mode-only" width="144" alt="UpStudio logo" />
+  <img src="./docs/assets/logo_light.svg#gh-light-mode-only" width="144" alt="UpStudio logo" />
 </p>
+
+<h1 align="center">UpStudio</h1>
 
 <p align="center">
   The standard native IDE for the <a href="https://github.com/KennethanCeyer/up"><code>up</code></a> programming language — seamless monochrome UI, live <code>up lsp</code>, breakpoints, profiling, zero-copy modules, and a migrated OpenCode agent harness in pure <code>up</code>.
