@@ -1,6 +1,6 @@
 # Native macOS Verification Runbook
 
-Because the sandbox runs Linux `x86_64`, final native AppKit desktop execution and visual inspection on Apple Silicon macOS must be verified on a real macOS host (or macOS GitHub Actions runner).
+Run this checklist on an Apple Silicon (`arm64`) or Intel (`x86_64`) macOS host to verify native AppKit desktop execution, CLI subcommands, and coverage gates.
 
 ## Prerequisites on macOS
 
