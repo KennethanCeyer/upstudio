@@ -9,8 +9,8 @@ export func InstallPage({ theme }) {
         <pre className="code-block"><code>{"curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh"}</code></pre>
         <h2 className="section-title">Windows (PowerShell)</h2>
         <pre className="code-block"><code>{"irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex"}</code></pre>
-        <h2 className="section-title">Build &amp; Verify from Source (macOS / Linux)</h2>
-        <pre className="code-block"><code>{"git clone https://github.com/KennethanCeyer/upkit.git\ngit clone https://github.com/KennethanCeyer/upstudio.git\ncd upstudio\nup lint src/ tests/ agent/src/ agent/tests/\nup test --coverage --min-coverage 95 tests/ agent/tests/\n./scripts/build_single.sh dist/upstudio -O3\n./dist/upstudio ."}</code></pre>
+        <h2 className="section-title">Build from Source (macOS / Linux)</h2>
+        <pre className="code-block"><code>{"git clone https://github.com/KennethanCeyer/upkit.git\ngit clone https://github.com/KennethanCeyer/upstudio.git\ncd upstudio\n./scripts/build_single.sh dist/upstudio -O3\n./dist/upstudio ."}</code></pre>
         <div className="mac-frame">
             <img src={"/assets/mac_debug_" + mode + ".svg"} alt="UpStudio macOS Native Run" />
         </div>
