@@ -36,7 +36,7 @@ jobs:
           up version
           up check src/main.up
           up lint src/ tests/ agent/src/ agent/tests/
-          up test --coverage --min-coverage 95 tests/ agent/tests/
+          up test -j 1 --coverage --min-coverage 95 tests/ agent/tests/
 
       - name: Native Release Build & Smoke Verification
         working-directory: upstudio
