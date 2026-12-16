@@ -2,22 +2,27 @@
 
 import os
 import file
-import path
-import time
 import UpStudioApp from ide.studio_app
+import launchNativeIdeWindow, captureUpStudioE2e from ide.ide_gui
+import buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
 import supportedLanguages from core.syntax
-import inspectImageFile, inspectJsonText, parseCsvTable from core.viewer
 
 func printUsage() -> nil {
-    print("upstudio 0.1.0 - Standard Native IDE for the up programming language")
+    print("upstudio 0.2.0 - Standard Native IDE for the up programming language")
     print("Usage:")
-    print("  upstudio [dir]                          Launch native desktop IDE (macOS AppKit / Linux GTK3 / Win32)")
-    print("  upstudio --no-gui [dir]                 Inspect workspace, modules, LSP, and startup latency")
+    print("  upstudio [dir]                          Launch native desktop IDE (macOS Cocoa/CoreText / Linux GTK3 / Win32)")
+    print("  upstudio --no-gui [dir]                 Inspect workspace, symbol index, modules, LSP, and startup latency")
+    print("  upstudio --capture-e2e <outDir>         Render 12 native Retina desktop screenshots (Dark & Light)")
+    print("  upstudio --native-test                  Verify native IDE scene graph, hit-testing, and keyboard navigation")
     print("  upstudio --open <file>                  Open and inspect a file (code, image, json, csv, text)")
+    print("  upstudio --index [query]                Index workspace symbols and search definitions")
+    print("  upstudio --refs <symbol>                Find project-wide references for a symbol")
+    print("  upstudio --rename <old> <new>           Preview safe project-wide symbol rename plan")
     print("  upstudio --check <file.up>              Run up type/borrow checker with structured diagnostics")
     print("  upstudio --build <file.up> [out] [prof] Build native binary (debug|default|release|size)")
+    print("  upstudio --test [dir]                   Run test suite with LLVM coverage summary")
     print("  upstudio --debug <file.up> [bp]         Run udb debugger batch session with breakpoint")
-    print("  upstudio --profile <file.up>            Run profiler and call-tree trace")
+    print("  upstudio --profile <file.up>            Run profiler and call-tree flamegraph trace")
     print("  upstudio --lsp <file.up>                Probe live up lsp server and list symbols/diagnostics")
     print("  upstudio --agent <prompt> [profile]     Run migrated OpenCode agent harness (Gemini API)")
     print("  upstudio --modules                      List built-in and registered IDE modules")
@@ -36,7 +41,7 @@ func main() {
     if len(args) >= 2 {
         cmd = args[1]
         if cmd == "--version" || cmd == "-v" {
-            print("upstudio 0.1.0")
+            print("upstudio 0.2.0")
             return
         }
         if cmd == "--help" || cmd == "-h" {
@@ -58,7 +63,21 @@ func main() {
             if len(args) >= 3 && file.exists(args[2]) {
                 app = UpStudioApp(args[2], "dark", "gemini-2.5-flash")
             }
-            print("upstudio ready | os=" + app.host.nativePlatform() + " | project=" + app.workspace.manifest.name + " | files=" + str(app.workspace.fileCount()) + " | modules=" + str(app.modules.count()) + " | extensions=" + str(app.extensions.count()) + " | startup=" + str(app.startupUs) + "us")
+            print("upstudio ready | os=" + app.host.nativePlatform() + " | project=" + app.workspace.manifest.name + " | files=" + str(app.workspace.fileCount()) + " | symbols=" + str(len(app.indexer.symbols)) + " | modules=" + str(app.modules.count()) + " | extensions=" + str(app.extensions.count()) + " | startup=" + str(app.startupUs) + "us")
+            return
+        }
+        if cmd == "--capture-e2e" && len(args) >= 3 {
+            rc = captureUpStudioE2e(app, args[2])
+            print("capture-e2e | os=" + app.host.nativePlatform() + " | dir=" + args[2] + " | rc=" + str(rc))
+            if rc != 0 { os.exit(1) }
+            return
+        }
+        if cmd == "--native-test" {
+            sc = buildIdeScene(app, 1440, 900)
+            clicked = handleIdeClick(app, sc, 720, 18)
+            typed = handleIdeKey(app, "Escape", "", false)
+            print("native-test | os=" + app.host.nativePlatform() + " | drawCmds=" + str(len(sc.cmds)) + " | hitBoxes=" + str(len(sc.hits)) + " | clicked=" + str(clicked) + " | key=" + str(typed))
+            if len(sc.cmds) < 50 || !clicked || !typed { os.exit(1) }
             return
         }
         if cmd == "--open" && len(args) >= 3 {
@@ -67,6 +86,31 @@ func main() {
                 os.exit(1)
             }
             print("opened:", args[2], "| viewer:", app.inspectActiveViewer())
+            return
+        }
+        if cmd == "--index" {
+            q = ""
+            if len(args) >= 3 { q = args[2] }
+            syms = app.indexer.searchSymbols(q, 25)
+            print("index | total=" + str(len(app.indexer.symbols)) + " | matched=" + str(len(syms)) + " | elapsed=" + str(app.indexer.indexElapsedUs) + "us")
+            for i in range(len(syms)) {
+                s = syms[i]
+                print("  " + s.kind + " " + s.name + " (" + s.relPath + ":" + str(s.line) + ")")
+            }
+            return
+        }
+        if cmd == "--refs" && len(args) >= 3 {
+            refs = app.indexer.findReferences(app.workspace, args[2], 50)
+            print("refs | symbol=" + args[2] + " | count=" + str(len(refs)))
+            for i in range(len(refs)) {
+                r = refs[i]
+                print("  " + r.relPath + ":" + str(r.line) + ":" + str(r.col) + " " + r.preview)
+            }
+            return
+        }
+        if cmd == "--rename" && len(args) >= 4 {
+            plan = app.indexer.planRename(app.workspace, args[2], args[3])
+            print("rename preview | " + plan.oldName + " -> " + plan.newName + " | edits=" + str(len(plan.edits)) + " | files=" + str(plan.filesAffected))
             return
         }
         if cmd == "--check" && len(args) >= 3 {
@@ -91,6 +135,14 @@ func main() {
             }
             return
         }
+        if cmd == "--test" {
+            tDir = "tests/"
+            if len(args) >= 3 { tDir = args[2] }
+            res = app.builder.runTests(tDir, true)
+            print("test ok=" + str(res.ok) + " passed=" + str(res.passedTests) + " failed=" + str(res.failedTests) + " coverage=" + str(res.coveragePct) + "% elapsed=" + str(res.elapsedMs) + "ms")
+            if !res.ok { os.exit(1) }
+            return
+        }
         if cmd == "--debug" && len(args) >= 3 {
             if len(args) >= 4 {
                 app.debugger.addFuncBreakpoint(args[3], "")
@@ -104,7 +156,7 @@ func main() {
         }
         if cmd == "--profile" && len(args) >= 3 {
             rep = app.profiler.profileFile(args[2])
-            print("profile ok=" + str(rep.ok) + " elapsed=" + str(rep.elapsedMs) + "ms")
+            print("profile ok=" + str(rep.ok) + " flameNodes=" + str(len(rep.flameTree)) + " elapsed=" + str(rep.elapsedMs) + "ms")
             print(rep.rawOutput)
             return
         }
@@ -153,7 +205,7 @@ func main() {
         }
     }
 
-    rc = app.launchNativeDesktop(app.theme.mode)
+    rc = launchNativeIdeWindow(app)
     if rc != 0 {
         print("upstudio native window unavailable (rc=" + str(rc) + "); run with --help for CLI options")
     }

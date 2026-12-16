@@ -1,10 +1,10 @@
-# upstudio/tests/extensions_test.up - Tests for ExtensionManager, ModuleBus, and all 5 built-in sample modules
+# upstudio/tests/extensions_test.up - Tests for ExtensionManager, ModuleBus, and all 6 built-in modules
 
 import os
 import file
 import path
 import ExtensionManager, parseExtensionManifestFile from extensions.manager
-import ModuleBus, formatUpSource from extensions.modules
+import ModuleBus, formatUpSource, isUnsafeTerminalCmd from extensions.modules
 
 func mkExtTmp(tag: str) -> str {
     d = "/tmp/upstudio_ext_test_" + tag + "_" + str(os.pid())
@@ -43,15 +43,15 @@ test "extension manager scaffold install enable hooks and uninstall" {
     file.remove(badJson)
 }
 
-test "module bus and all 5 built-in sample modules" {
+test "module bus and all 6 built-in modules" {
     bus = ModuleBus()
-    assertEq(bus.count(), 5)
-    assertEq(len(bus.listIds()), 5)
+    assertEq(bus.count(), 6)
+    assertEq(len(bus.listIds()), 6)
 
     # 1. builtin.up-fmt
-    fmt = bus.invoke("builtin.up-fmt", "format", "func main() {   \n\n\n    print(1)  \n}", "")
+    fmt = bus.invoke("builtin.up-fmt", "format", "func main() {   \n\n\nprint(1)  \n}", "")
     assertTrue(fmt.ok)
-    assertFalse(fmt.output.contains("   \n"))
+    assertTrue(fmt.output.contains("    print(1)"))
     assertTrue(formatUpSource("a\n\n\nb").contains("a\n\nb"))
 
     # 2. builtin.git-lens
@@ -59,6 +59,8 @@ test "module bus and all 5 built-in sample modules" {
     assertTrue(br.ok)
     st = bus.invoke("builtin.git-lens", "status", ".", "")
     assertTrue(st.ok)
+    lg = bus.invoke("builtin.git-lens", "log", ".", "")
+    assertTrue(lg.ok)
 
     # 3. builtin.csv-inspector
     csv = "lang,ms\nup,2.3\nrust,2.5\n"
@@ -83,6 +85,19 @@ test "module bus and all 5 built-in sample modules" {
     jQ = bus.invoke("builtin.json-schema", "query", "{\"a\":{\"b\":9}}", "a.b")
     assertTrue(jQ.ok)
     assertEq(jQ.output, "9")
+
+    # 6. builtin.upterm-pane with destructive guardrails
+    assertTrue(isUnsafeTerminalCmd("rm -rf /"))
+    assertTrue(isUnsafeTerminalCmd("git push --force origin main"))
+    assertFalse(isUnsafeTerminalCmd("echo hello"))
+    tOk = bus.invoke("builtin.upterm-pane", "exec", "echo upstudio_pane_ok", "")
+    assertTrue(tOk.ok)
+    assertTrue(tOk.output.contains("upstudio_pane_ok"))
+    tBlk = bus.invoke("builtin.upterm-pane", "exec", "rm -rf /", "")
+    assertFalse(tBlk.ok)
+    assertTrue(tBlk.error.contains("guardrail"))
+    tEmpty = bus.invoke("builtin.upterm-pane", "exec", "   ", "")
+    assertFalse(tEmpty.ok)
 
     # Error & disable paths
     assertFalse(bus.invoke("missing.mod", "run", "", "").ok)

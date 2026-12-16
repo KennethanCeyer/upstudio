@@ -4,9 +4,9 @@ import os
 import file
 import path
 import LspClient, lspFrameMessage, lspUnframeResponses, extractUpSymbols, indexOfFrom from toolchain.lsp_client
-import DebugController from toolchain.debugger
-import ProfilerController, compareProfileLatency from toolchain.profiler
-import BuildController, parseDiagnostics, optFlagForProfile from toolchain.builder
+import DebugController, RunConfiguration from toolchain.debugger
+import ProfilerController, compareProfileLatency, parseFlameTree from toolchain.profiler
+import BuildController, parseDiagnostics, parseCoveragePercent, optFlagForProfile from toolchain.builder
 
 func mkTcTmp(tag: str) -> str {
     d = "/tmp/upstudio_tc_test_" + tag + "_" + str(os.pid())
@@ -45,8 +45,20 @@ test "lsp client framing live up lsp probe diagnostics and completions" {
 
     comps = client.completePrefix(src, "he")
     assertGe(len(comps), 1)
+    dotComps = client.completePrefix(src, "s.")
+    assertGe(len(dotComps), 5)
     allComps = client.completePrefix(src, "")
     assertGe(len(allComps), 10)
+    assertTrue(client.buildDidChangeReq("file://" + fp, 2, src).contains("didChange"))
+    assertTrue(client.buildDefinitionReq("file://" + fp, 1, 2).contains("definition"))
+    assertTrue(client.buildCompletionReq("file://" + fp, 1, 2).contains("completion"))
+    assertTrue(client.buildReferencesReq("file://" + fp, 1, 2).contains("references"))
+    assertTrue(client.buildRenameReq("file://" + fp, 1, 2, "helper2").contains("rename"))
+    assertTrue(client.buildDocumentSymbolReq("file://" + fp).contains("documentSymbol"))
+    fixes = client.quickFixesForLine("func f() {  ", 1)
+    assertGe(len(fixes), 2)
+    fixes2 = client.quickFixesForLine("    print(1)", 2)
+    assertGe(len(fixes2), 1)
     file.remove(fp)
 }
 
@@ -76,6 +88,18 @@ test "debugger breakpoints watches and live udb native batch session" {
     assertGe(len(res.frames), 1)
     assertTrue(res.output.contains("7"))
     assertEq(dbg.state, "stopped")
+
+    assertTrue(dbg.toggleLineBreakpoint(fp, 5))
+    assertTrue(dbg.hasBreakpointAt(fp, 5))
+    assertFalse(dbg.toggleLineBreakpoint(fp, 5))
+    lp = dbg.addLogpoint(fp, 6, "r={r}")
+    assertEq(lp.logMessage, "r={r}")
+    assertTrue(dbg.saveLaunchConfig(dir, RunConfiguration("Main", fp, "debug", dir)))
+    assertEq(dbg.loadLaunchConfigs(dir), 1)
+    assertEq(dbg.stepOver(), "next")
+    assertEq(dbg.stepInto(), "step")
+    assertEq(dbg.stepOut(), "finish")
+    assertEq(dbg.continueRun(), "continue")
     file.remove(fp)
 }
 
@@ -104,6 +128,8 @@ test "profiler latency comparison live profile and calltree trace" {
     tRep = prof.traceCallTree(fp)
     assertTrue(tRep.ok)
     assertEq(prof.snapshotCount(), 2)
+    assertGe(len(parseFlameTree("main() 5ms\n  work() 3ms\n", 5)), 2)
+    assertFalse(prof.compareAgainstBaseline(prof.baselineMs, 20.0).regressed)
     file.remove(fp)
 }
 
@@ -133,6 +159,9 @@ test "builder check build test lint and diagnostics" {
 
     tst = b.runTests(tFp, false)
     assertTrue(tst.ok)
+    assertEq(len(b.discoverTests(tFp)), 1)
+    assertTrue(parseCoveragePercent("Total: 97.5% (195/200)") > 97.0)
+    assertEq(parseCoveragePercent("no cov"), 0.0)
 
     lnt = b.lintPaths(fp)
     assertTrue(lnt.ok)

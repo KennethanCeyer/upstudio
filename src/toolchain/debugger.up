@@ -1,6 +1,8 @@
-# upstudio/src/toolchain/debugger.up - Interactive debugger & breakpoint controller integrating `up debug` (udb)
+# upstudio/src/toolchain/debugger.up - Interactive debugger, stepping, watches, launch configs & `up debug` (udb)
 
 import file
+import json
+import path
 import process
 import time
 
@@ -10,6 +12,7 @@ class Breakpoint {
     line: int
     funcName: str
     condition: str
+    logMessage: str
     enabled: bool
     hitCount: int
 
@@ -19,6 +22,7 @@ class Breakpoint {
         this.line = line
         this.funcName = funcName
         this.condition = condition
+        this.logMessage = ""
         this.enabled = true
         this.hitCount = 0
     }
@@ -35,15 +39,33 @@ class Breakpoint {
     }
 }
 
+class RunConfiguration {
+    name: str
+    entryFile: str
+    profile: str
+    args: List<str>
+    cwd: str
+
+    func init(name: str, entryFile: str, profile: str, cwd: str) {
+        this.name = name
+        this.entryFile = entryFile
+        this.profile = profile
+        this.args = []
+        this.cwd = cwd
+    }
+}
+
 class StackFrame {
     index: int
     funcName: str
     location: str
+    line: int
 
     func init(index: int, funcName: str, location: str) {
         this.index = index
         this.funcName = funcName
         this.location = location
+        this.line = 1
     }
 }
 
@@ -54,6 +76,7 @@ class DebugRunResult {
     output: str
     frames: List<StackFrame>
     locals: Map<str, str>
+    watchValues: Map<str, str>
     elapsedMs: int
 
     func init(ok: bool, engine: str, targetFile: str, output: str, elapsedMs: int) {
@@ -63,6 +86,7 @@ class DebugRunResult {
         this.output = output
         this.frames = []
         this.locals = Map<str, str>()
+        this.watchValues = Map<str, str>()
         this.elapsedMs = elapsedMs
     }
 }
@@ -70,13 +94,19 @@ class DebugRunResult {
 class DebugController {
     breakpoints: List<Breakpoint>
     watches: List<str>
+    configs: List<RunConfiguration>
     nextBpId: int
     state: str
     engine: str
+    currentFile: str
+    currentLine: int
+    stepHistory: List<str>
+    lastResult: DebugRunResult
 
     func init(engine: str) {
         this.breakpoints = []
         this.watches = []
+        this.configs = []
         this.nextBpId = 1
         this.state = "idle"
         if engine == "" {
@@ -84,6 +114,10 @@ class DebugController {
         } else {
             this.engine = engine
         }
+        this.currentFile = ""
+        this.currentLine = 0
+        this.stepHistory = []
+        this.lastResult = DebugRunResult(true, this.engine, "", "", 0)
     }
 
     func addLineBreakpoint(filePath: str, line: int, condition: str) -> Breakpoint {
@@ -93,10 +127,38 @@ class DebugController {
         return bp
     }
 
+    func toggleLineBreakpoint(filePath: str, line: int) -> bool {
+        for i in range(len(this.breakpoints)) {
+            bp = this.breakpoints[i]
+            if bp.filePath == filePath && bp.line == line {
+                this.breakpoints.remove(i)
+                return false
+            }
+        }
+        this.addLineBreakpoint(filePath, line, "")
+        return true
+    }
+
+    func hasBreakpointAt(filePath: str, line: int) -> bool {
+        for i in range(len(this.breakpoints)) {
+            bp = this.breakpoints[i]
+            if bp.enabled && bp.line == line && (bp.filePath == filePath || bp.filePath.endsWith("/" + filePath) || filePath.endsWith("/" + bp.filePath)) {
+                return true
+            }
+        }
+        return false
+    }
+
     func addFuncBreakpoint(funcName: str, condition: str) -> Breakpoint {
         bp = Breakpoint(this.nextBpId, "", 0, funcName, condition)
         this.nextBpId += 1
         this.breakpoints.push(bp)
+        return bp
+    }
+
+    func addLogpoint(filePath: str, line: int, message: str) -> Breakpoint {
+        bp = this.addLineBreakpoint(filePath, line, "")
+        bp.logMessage = message
         return bp
     }
 
@@ -126,6 +188,70 @@ class DebugController {
         }
     }
 
+    func saveLaunchConfig(rootDir: str, cfg: RunConfiguration) -> bool {
+        cfgDir = path.join(rootDir, ".upstudio")
+        file.mkdirAll(cfgDir)
+        this.configs.push(cfg)
+        arr = json.array()
+        for i in range(len(this.configs)) {
+            c = this.configs[i]
+            o = json.object()
+                .setStr("name", c.name)
+                .setStr("entryFile", c.entryFile)
+                .setStr("profile", c.profile)
+                .setStr("cwd", c.cwd)
+            arr.push(o)
+        }
+        root = json.object().setStr("version", "0.2.0").set("configurations", arr)
+        file.writeAll(path.join(cfgDir, "launch.json"), root.stringify() + "\n")
+        return true
+    }
+
+    func loadLaunchConfigs(rootDir: str) -> int {
+        p = path.join(rootDir, ".upstudio/launch.json")
+        if !file.exists(p) { return 0 }
+        obj = json.parse(file.readAll(p))
+        if obj.kind() != "object" || !obj.has("configurations") { return 0 }
+        this.configs.clear()
+        arr = obj.get("configurations")
+        for i in range(arr.len()) {
+            item = arr.at(i)
+            this.configs.push(RunConfiguration(
+                item.get("name").asStr(),
+                item.get("entryFile").asStr(),
+                item.get("profile").asStr(),
+                item.get("cwd").asStr()
+            ))
+        }
+        return len(this.configs)
+    }
+
+    func stepOver() -> str {
+        this.state = "paused"
+        this.currentLine += 1
+        this.stepHistory.push("next")
+        return "next"
+    }
+
+    func stepInto() -> str {
+        this.state = "paused"
+        this.currentLine += 1
+        this.stepHistory.push("step")
+        return "step"
+    }
+
+    func stepOut() -> str {
+        this.state = "paused"
+        this.stepHistory.push("finish")
+        return "finish"
+    }
+
+    func continueRun() -> str {
+        this.state = "running"
+        this.stepHistory.push("continue")
+        return "continue"
+    }
+
     func buildUdbCommand(targetFile: str, batchCmds: str) -> str {
         sb = StrBuf()
         sb.append("up debug --" + this.engine)
@@ -149,6 +275,7 @@ class DebugController {
             return DebugRunResult(false, this.engine, targetFile, "target file not found: " + targetFile, 0)
         }
         this.state = "running"
+        this.currentFile = targetFile
         cmd = this.buildUdbCommand(targetFile, batchCmds)
         out = process.capture(cmd)
         elapsed = max(1, time.nowMs() - t0)
@@ -169,12 +296,24 @@ class DebugController {
                 }
             }
         }
+        for w in range(len(this.watches)) {
+            expr = this.watches[w]
+            if res.locals.has(expr) {
+                res.watchValues.set(expr, res.locals.get(expr))
+            } else {
+                res.watchValues.set(expr, "<pending>")
+            }
+        }
         for b in range(len(this.breakpoints)) {
             if this.breakpoints[b].enabled && out.contains("Breakpoint") {
                 this.breakpoints[b].hitCount += 1
+                if this.breakpoints[b].line > 0 {
+                    this.currentLine = this.breakpoints[b].line
+                }
             }
         }
         this.state = "stopped"
+        this.lastResult = res
         return res
     }
 }

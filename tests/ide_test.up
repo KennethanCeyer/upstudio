@@ -7,6 +7,7 @@ import studioDarkTheme, studioLightTheme, themeByMode, upLogoSvgPath from ide.th
 import IdeLayout from ide.layout
 import iconClassForViewer, renderIdeDocument, auditDesignCompliance from ide.renderer
 import UpStudioApp from ide.studio_app
+import buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
 import LlmResponse, ToolCall, usageZero from upstudio_agent.types
 
 func mkIdeTmp(tag: str) -> str {
@@ -95,4 +96,74 @@ test "renderer icons design audit negative checks and studio app end to end" {
     agentRes = app.agent.runPrompt("", "build", "Summarize workspace")
     assertTrue(agentRes.ok)
     assertEq(agentRes.finalText, "Checked project.")
+
+    # Actions, save, virtual buffer & native IDE scene rendering + hit-testing + keyboard
+    assertTrue(app.openFile("src/main.up"))
+    assertTrue(app.saveActiveBuffer())
+    assertTrue(app.runAction("split.vertical").contains("vertical"))
+    assertTrue(app.runAction("split.vertical").contains("single"))
+    assertTrue(app.runAction("palette.toggle").contains("true"))
+    assertTrue(app.runAction("dock.left").contains("false"))
+    assertTrue(app.runAction("dock.left").contains("true"))
+    assertTrue(app.runAction("dock.bottom").contains("false"))
+    assertTrue(app.runAction("dock.bottom").contains("true"))
+    assertTrue(app.runAction("dock.right").contains("false"))
+    assertTrue(app.runAction("dock.right").contains("true"))
+    assertTrue(app.runAction("debug.toggleBp").contains("true"))
+    assertTrue(app.runAction("build.check").contains("ok="))
+    assertTrue(app.runAction("build.run").contains("Build"))
+    assertTrue(app.runAction("debug.start").contains("paused"))
+    assertTrue(app.runAction("profile.run").contains("Profiler"))
+    assertTrue(app.runAction("format.active").contains("Formatted"))
+    assertTrue(app.runAction("unknown.act").contains("noop"))
+
+    # Render all panels/viewers in both dark & light themes
+    panels = ["project", "outline", "search", "git", "modules"]
+    bottoms = ["problems", "debug", "profile", "terminal"]
+    for i in range(len(panels)) {
+        app.layout.setDockPanel("left", panels[i])
+        app.layout.setDockPanel("bottom", bottoms[i % len(bottoms)])
+        sc = buildIdeScene(app, 1440, 900)
+        assertGt(len(sc.cmds), 80)
+        assertGt(len(sc.hits), 15)
+    }
+    app.layout.paletteOpen = true
+    scPal = buildIdeScene(app, 1440, 900)
+    assertTrue(handleIdeClick(app, scPal, 720, 18))
+    # Exercise all hit-box types directly (leftPanel, bottomPanel, selectTab, toggleBp, editorLine, agentProfile, paletteRun, closeTab)
+    app.layout.paletteOpen = false
+    scFull = buildIdeScene(app, 1440, 900)
+    for hi in range(len(scFull.hits)) {
+        hb = scFull.hits[hi]
+        if hb.id == "leftPanel" || hb.id == "bottomPanel" || hb.id == "selectTab" || hb.id == "toggleBp" || hb.id == "editorLine" || hb.id == "agentProfile" {
+            assertTrue(handleIdeClick(app, scFull, hb.x + 2, hb.y + 2))
+        }
+    }
+    assertTrue(handleIdeKey(app, "k", "k", true))
+    assertTrue(handleIdeKey(app, "Escape", "", false))
+    assertTrue(handleIdeKey(app, "Down", "", false))
+    assertTrue(handleIdeKey(app, "Up", "", false))
+    assertTrue(handleIdeKey(app, "Right", "", false))
+    assertTrue(handleIdeKey(app, "Left", "", false))
+    assertTrue(handleIdeKey(app, "a", "a", false))
+    assertTrue(handleIdeKey(app, "BackSpace", "", false))
+    assertTrue(handleIdeKey(app, "Tab", "", false))
+    assertTrue(handleIdeKey(app, "Return", "", false))
+    assertTrue(handleIdeKey(app, "z", "z", true))
+    assertTrue(handleIdeKey(app, "s", "s", true))
+    assertTrue(handleIdeKey(app, "t", "t", true))
+    assertTrue(handleIdeKey(app, "b", "b", true))
+    assertTrue(handleIdeKey(app, "j", "j", true))
+    assertTrue(handleIdeKey(app, "i", "i", true))
+
+    # Specialized viewers in IdeScene (CSV, JSON, Image, Split)
+    app.openVirtualBuffer("v.csv", "v.csv", "a,b\n1,2\n3,4\n")
+    assertGt(len(buildIdeScene(app, 1440, 900).cmds), 40)
+    app.layout.splitMode = "vertical"
+    assertGt(len(buildIdeScene(app, 1440, 900).cmds), 60)
+    app.layout.splitMode = "single"
+    app.openVirtualBuffer("v.json", "v.json", "{\"k\":1}")
+    assertGt(len(buildIdeScene(app, 1440, 900).cmds), 40)
+    app.openVirtualBuffer("v.svg", "v.svg", "<svg viewBox=\"0 0 160 112\"></svg>")
+    assertGt(len(buildIdeScene(app, 1440, 900).cmds), 40)
 }

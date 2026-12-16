@@ -1,4 +1,4 @@
-# upstudio/src/extensions/modules.up - Zero-copy Module Integration Bus + 5 Built-In Sample Modules
+# upstudio/src/extensions/modules.up - Zero-copy Module Integration Bus + 6 Built-In Modules
 
 import time
 import process
@@ -48,16 +48,36 @@ func formatUpSource(source: str) -> str {
     lines = source.split("\n")
     sb = StrBuf()
     prevBlank = false
+    indent = 0
     for i in range(len(lines)) {
-        trimmedEnd = lines[i].trimEnd()
-        isBlank = trimmedEnd.trim() == ""
-        if isBlank && prevBlank {
+        tr = lines[i].trim()
+        if tr == "" {
+            if !prevBlank {
+                sb.append("\n")
+            }
+            prevBlank = true
             continue
         }
-        sb.append(trimmedEnd + "\n")
-        prevBlank = isBlank
+        prevBlank = false
+        if tr.startsWith("}") && indent > 0 {
+            indent -= 1
+        }
+        pad = ""
+        for _ in range(indent) { pad = pad + "    " }
+        sb.append(pad + tr + "\n")
+        if tr.endsWith("{") && !tr.startsWith("#") {
+            indent += 1
+        }
     }
     return sb.str().trimEnd() + "\n"
+}
+
+func isUnsafeTerminalCmd(cmd: str) -> bool {
+    low = cmd.toLower()
+    if low.contains("rm -rf /") || low.contains("mkfs.") || low.contains(":(){") { return true }
+    if low.contains("git push -f") || low.contains("git push --force") { return true }
+    if low.contains("dd if=/dev/") { return true }
+    return false
 }
 
 class ModuleBus {
@@ -80,28 +100,33 @@ class ModuleBus {
     }
 
     func registerBuiltins() -> nil {
-        m1 = ModuleDescriptor("builtin.up-fmt", "Up Formatter", "0.1.0", "formatter", "Formats up source indentation, imports, and trailing spaces", true)
+        m1 = ModuleDescriptor("builtin.up-fmt", "Up Formatter", "0.2.0", "formatter", "Formats up source brace indentation, imports, and trailing spaces", true)
         m1.commands.push("format")
         this.register(m1)
 
-        m2 = ModuleDescriptor("builtin.git-lens", "Git Lens", "0.1.0", "vcs", "Displays Git branch, dirty status, and recent commit summary", true)
+        m2 = ModuleDescriptor("builtin.git-lens", "Git Lens", "0.2.0", "vcs", "Displays Git branch, dirty status, and recent commit log", true)
         m2.commands.push("status")
         m2.commands.push("branch")
+        m2.commands.push("log")
         this.register(m2)
 
-        m3 = ModuleDescriptor("builtin.csv-inspector", "CSV Inspector", "0.1.0", "viewer", "Computes CSV column types, numeric averages, and row filters", true)
+        m3 = ModuleDescriptor("builtin.csv-inspector", "CSV Inspector", "0.2.0", "viewer", "Computes CSV column types, numeric averages, and row filters", true)
         m3.commands.push("summary")
         m3.commands.push("filter")
         this.register(m3)
 
-        m4 = ModuleDescriptor("builtin.up-perf-hud", "Performance HUD", "0.1.0", "telemetry", "Tracks IDE latency, invocations, and native binary budget", true)
+        m4 = ModuleDescriptor("builtin.up-perf-hud", "Performance HUD", "0.2.0", "telemetry", "Tracks IDE latency, invocations, and native binary budget", true)
         m4.commands.push("snapshot")
         this.register(m4)
 
-        m5 = ModuleDescriptor("builtin.json-schema", "JSON Inspector", "0.1.0", "viewer", "Validates, pretty-prints, and queries JSON payloads by path", true)
+        m5 = ModuleDescriptor("builtin.json-schema", "JSON Inspector", "0.2.0", "viewer", "Validates, pretty-prints, and queries JSON payloads by path", true)
         m5.commands.push("format")
         m5.commands.push("query")
         this.register(m5)
+
+        m6 = ModuleDescriptor("builtin.upterm-pane", "UpTerm Embedded Pane", "0.2.0", "terminal", "Integrated shell execution module with upterm destructive-command guardrails", true)
+        m6.commands.push("exec")
+        this.register(m6)
     }
 
     func count() -> int {
@@ -147,6 +172,11 @@ class ModuleBus {
                 if st == "" { st = "clean" }
                 return ModuleResponse(true, moduleId, command, st, "", max(1, time.nowUs() - t0))
             }
+            if command == "log" {
+                lg = process.capture("git -C '" + dir + "' log -n 5 --oneline 2>/dev/null").trim()
+                if lg == "" { lg = "no commits" }
+                return ModuleResponse(true, moduleId, command, lg, "", max(1, time.nowUs() - t0))
+            }
         }
 
         if moduleId == "builtin.csv-inspector" {
@@ -182,6 +212,17 @@ class ModuleBus {
                 val = queryJsonPath(payload, arg)
                 return ModuleResponse(true, moduleId, command, val, "", max(1, time.nowUs() - t0))
             }
+        }
+
+        if moduleId == "builtin.upterm-pane" && command == "exec" {
+            if payload.trim() == "" {
+                return ModuleResponse(false, moduleId, command, "", "empty command", max(1, time.nowUs() - t0))
+            }
+            if isUnsafeTerminalCmd(payload) {
+                return ModuleResponse(false, moduleId, command, "", "blocked by upterm safety guardrail: " + payload, max(1, time.nowUs() - t0))
+            }
+            out = process.capture(payload + " 2>&1").trimEnd()
+            return ModuleResponse(true, moduleId, command, out, "", max(1, time.nowUs() - t0))
         }
 
         return ModuleResponse(false, moduleId, command, "", "unsupported command: " + command, max(1, time.nowUs() - t0))

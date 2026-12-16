@@ -1,4 +1,4 @@
-# upstudio/src/toolchain/builder.up - Build, check, test, coverage, and lint runner for `up` projects
+# upstudio/src/toolchain/builder.up - Build, check, test explorer, coverage parser & lint runner for `up` projects
 
 import file
 import path
@@ -19,6 +19,20 @@ class BuildDiagnostic {
     }
 }
 
+class TestCaseInfo {
+    name: str
+    filePath: str
+    line: int
+    status: str
+
+    func init(name: str, filePath: str, line: int, status: str) {
+        this.name = name
+        this.filePath = filePath
+        this.line = line
+        this.status = status
+    }
+}
+
 class BuildResult {
     ok: bool
     command: str
@@ -26,6 +40,9 @@ class BuildResult {
     outputPath: str
     stdout: str
     diagnostics: List<BuildDiagnostic>
+    coveragePct: float
+    passedTests: int
+    failedTests: int
     elapsedMs: int
 
     func init(ok: bool, command: str, profile: str, outputPath: str, stdout: str, elapsedMs: int) {
@@ -35,6 +52,9 @@ class BuildResult {
         this.outputPath = outputPath
         this.stdout = stdout
         this.diagnostics = []
+        this.coveragePct = 0.0
+        this.passedTests = 0
+        this.failedTests = 0
         this.elapsedMs = elapsedMs
     }
 }
@@ -54,6 +74,25 @@ func parseDiagnostics(output: str) -> List<BuildDiagnostic> {
     return diags
 }
 
+func parseCoveragePercent(output: str) -> float {
+    lines = output.split("\n")
+    for i in range(len(lines)) {
+        ln = lines[i]
+        if ln.contains("Total:") && ln.contains("%") {
+            pctPos = ln.indexOf("%")
+            s = pctPos - 1
+            while s >= 0 && ((ln.byteAt(s) >= 48 && ln.byteAt(s) <= 57) || ln.byteAt(s) == 46) {
+                s -= 1
+            }
+            numStr = ln.readN(s + 1, pctPos - s - 1).toStr().trim()
+            if numStr != "" {
+                return numStr.toFloat()
+            }
+        }
+    }
+    return 0.0
+}
+
 func optFlagForProfile(profile: str) -> str {
     if profile == "debug" { return "-O0 -g" }
     if profile == "release" { return "-O3" }
@@ -68,6 +107,27 @@ class BuildController {
     func init(workspaceDir: str) {
         this.workspaceDir = workspaceDir
         this.lastResult = BuildResult(true, "", "default", "", "", 0)
+    }
+
+    func discoverTests(testFile: str) -> List<TestCaseInfo> {
+        tests: List<TestCaseInfo> = []
+        full = testFile
+        if !testFile.startsWith("/") {
+            full = path.join(this.workspaceDir, testFile)
+        }
+        if !file.exists(full) { return tests }
+        lines = file.readAll(full).split("\n")
+        for i in range(len(lines)) {
+            tr = lines[i].trim()
+            if tr.startsWith("test \"") {
+                q2 = tr.readN(6, len(tr) - 6).toStr().indexOf("\"")
+                if q2 > 0 {
+                    nm = tr.readN(6, q2).toStr()
+                    tests.push(TestCaseInfo(nm, testFile, i + 1, "ready"))
+                }
+            }
+        }
+        return tests
     }
 
     func checkFile(filePath: str) -> BuildResult {
@@ -111,6 +171,13 @@ class BuildController {
         ok = out.contains("0 failed")
         res = BuildResult(ok, cmd, "test", "", out, elapsed)
         res.diagnostics = parseDiagnostics(out)
+        res.coveragePct = parseCoveragePercent(out)
+        lines = out.split("\n")
+        for i in range(len(lines)) {
+            tr = lines[i].trim()
+            if tr.startsWith("PASS ") || tr.startsWith("ok ") { res.passedTests += 1 }
+            else if tr.startsWith("FAIL ") { res.failedTests += 1 }
+        }
         this.lastResult = res
         return res
     }

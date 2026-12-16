@@ -1,20 +1,33 @@
 $ErrorActionPreference = "Stop"
+
 $Repo = if ($env:UPSTUDIO_REPO) { $env:UPSTUDIO_REPO } else { "KennethanCeyer/upstudio" }
-$Ref = if ($env:UPSTUDIO_REF) { $env:UPSTUDIO_REF } else { "main" }
-$InstallDir = if ($env:UPSTUDIO_INSTALL_DIR) { $env:UPSTUDIO_INSTALL_DIR } else { Join-Path $env:USERPROFILE ".local\bin" }
+$InstallDir = if ($env:UPSTUDIO_DIR) { $env:UPSTUDIO_DIR } else { "$env:LOCALAPPDATA\UpStudio" }
+$BinDir = Join-Path $InstallDir "bin"
+New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 
-New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-$TmpDir = Join-Path ([System.IO.Path]::GetTempPath()) ("upstudio-install-" + [System.Guid]::NewGuid().ToString("N"))
-New-Item -ItemType Directory -Force -Path $TmpDir | Out-Null
+$ZipUrl = "https://github.com/$Repo/releases/latest/download/upstudio-windows-x86_64.zip"
+$TmpZip = Join-Path $env:TEMP "upstudio-windows-x86_64.zip"
 
+Write-Host "[upstudio] Downloading Windows package..."
 try {
-    git clone --depth 1 https://github.com/KennethanCeyer/upkit.git (Join-Path $TmpDir "upkit")
-    git clone --depth 1 --branch $Ref "https://github.com/$Repo.git" (Join-Path $TmpDir "upstudio")
-    Push-Location (Join-Path $TmpDir "upstudio")
-    $OutExe = Join-Path $InstallDir "upstudio.exe"
-    up build -O3 -o $OutExe src/main.up
-    Pop-Location
-    Write-Host "[upstudio] installed -> $OutExe"
-} finally {
-    Remove-Item -Recurse -Force $TmpDir -ErrorAction SilentlyContinue
+    Invoke-WebRequest -Uri $ZipUrl -OutFile $TmpZip -UseBasicParsing
+    Expand-Archive -Path $TmpZip -DestinationPath $InstallDir -Force
+    Remove-Item $TmpZip -Force -ErrorAction SilentlyContinue
+} catch {
+    if ((Get-Command up -ErrorAction SilentlyContinue) -and (Test-Path ".\src\main.up")) {
+        Write-Host "[upstudio] Building native Windows binary from source..."
+        up build -O2 -o (Join-Path $BinDir "upstudio.exe") src\main.up
+    } else {
+        Write-Error "Failed to download from $ZipUrl. Download UpStudio-windows-x86_64.msi from https://github.com/$Repo/releases"
+        exit 1
+    }
 }
+
+$UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if ($UserPath -notlike "*$BinDir*") {
+    [Environment]::SetEnvironmentVariable("Path", "$UserPath;$BinDir", "User")
+    Write-Host "[upstudio] Added $BinDir to User PATH"
+}
+
+& (Join-Path $BinDir "upstudio.exe") --version
+Write-Host "[upstudio] Installed to $InstallDir"

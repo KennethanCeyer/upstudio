@@ -1,4 +1,4 @@
-# upstudio/src/toolchain/lsp_client.up - JSON-RPC 2.0 LSP client bridging `up lsp` with <1ms local symbol index
+# upstudio/src/toolchain/lsp_client.up - Full LSP 3.17 JSON-RPC client bridging `up lsp` + `up check` diagnostics & smart completion
 
 import os
 import file
@@ -47,6 +47,20 @@ class LspCompletion {
         this.label = label
         this.kind = kind
         this.detail = detail
+    }
+}
+
+class LspCodeAction {
+    title: str
+    kind: str
+    line: int
+    replacement: str
+
+    func init(title: str, kind: str, line: int, replacement: str) {
+        this.title = title
+        this.kind = kind
+        this.line = line
+        this.replacement = replacement
     }
 }
 
@@ -124,6 +138,7 @@ class LspClient {
     diagnostics: List<LspDiagnostic>
     symbols: List<LspSymbol>
     lastLatencyUs: int
+    hoverText: str
 
     func init(serverCmd: str) {
         if serverCmd == "" {
@@ -136,16 +151,18 @@ class LspClient {
         this.diagnostics = []
         this.symbols = []
         this.lastLatencyUs = 0
+        this.hoverText = ""
     }
 
     func buildInitializeReq(rootUri: str) -> str {
         rid = this.nextReqId
         this.nextReqId += 1
+        caps = json.object().set("textDocument", json.object().setBool("publishDiagnostics", true))
         body = json.object()
             .setStr("jsonrpc", "2.0")
             .setInt("id", rid)
             .setStr("method", "initialize")
-            .set("params", json.object().setStr("rootUri", rootUri))
+            .set("params", json.object().setStr("rootUri", rootUri).set("capabilities", caps))
             .stringify()
         return lspFrameMessage(body)
     }
@@ -164,7 +181,19 @@ class LspClient {
         return lspFrameMessage(body)
     }
 
-    func buildHoverReq(fileUri: str, line: int, col: int) -> str {
+    func buildDidChangeReq(fileUri: str, version: int, content: str) -> str {
+        td = json.object().setStr("uri", fileUri).setInt("version", version)
+        changes = json.array()
+        changes.push(json.object().setStr("text", content))
+        body = json.object()
+            .setStr("jsonrpc", "2.0")
+            .setStr("method", "textDocument/didChange")
+            .set("params", json.object().set("textDocument", td).set("contentChanges", changes))
+            .stringify()
+        return lspFrameMessage(body)
+    }
+
+    func buildPositionReq(method: str, fileUri: str, line: int, col: int) -> str {
         rid = this.nextReqId
         this.nextReqId += 1
         params = json.object()
@@ -173,7 +202,64 @@ class LspClient {
         body = json.object()
             .setStr("jsonrpc", "2.0")
             .setInt("id", rid)
-            .setStr("method", "textDocument/hover")
+            .setStr("method", method)
+            .set("params", params)
+            .stringify()
+        return lspFrameMessage(body)
+    }
+
+    func buildHoverReq(fileUri: str, line: int, col: int) -> str {
+        return this.buildPositionReq("textDocument/hover", fileUri, line, col)
+    }
+
+    func buildDefinitionReq(fileUri: str, line: int, col: int) -> str {
+        return this.buildPositionReq("textDocument/definition", fileUri, line, col)
+    }
+
+    func buildCompletionReq(fileUri: str, line: int, col: int) -> str {
+        return this.buildPositionReq("textDocument/completion", fileUri, line, col)
+    }
+
+    func buildReferencesReq(fileUri: str, line: int, col: int) -> str {
+        rid = this.nextReqId
+        this.nextReqId += 1
+        params = json.object()
+            .set("textDocument", json.object().setStr("uri", fileUri))
+            .set("position", json.object().setInt("line", line).setInt("character", col))
+            .set("context", json.object().setBool("includeDeclaration", true))
+        body = json.object()
+            .setStr("jsonrpc", "2.0")
+            .setInt("id", rid)
+            .setStr("method", "textDocument/references")
+            .set("params", params)
+            .stringify()
+        return lspFrameMessage(body)
+    }
+
+    func buildRenameReq(fileUri: str, line: int, col: int, newName: str) -> str {
+        rid = this.nextReqId
+        this.nextReqId += 1
+        params = json.object()
+            .set("textDocument", json.object().setStr("uri", fileUri))
+            .set("position", json.object().setInt("line", line).setInt("character", col))
+            .setStr("newName", newName)
+        body = json.object()
+            .setStr("jsonrpc", "2.0")
+            .setInt("id", rid)
+            .setStr("method", "textDocument/rename")
+            .set("params", params)
+            .stringify()
+        return lspFrameMessage(body)
+    }
+
+    func buildDocumentSymbolReq(fileUri: str) -> str {
+        rid = this.nextReqId
+        this.nextReqId += 1
+        params = json.object().set("textDocument", json.object().setStr("uri", fileUri))
+        body = json.object()
+            .setStr("jsonrpc", "2.0")
+            .setInt("id", rid)
+            .setStr("method", "textDocument/documentSymbol")
             .set("params", params)
             .stringify()
         return lspFrameMessage(body)
@@ -241,16 +327,45 @@ class LspClient {
         }
     }
 
+    func quickFixesForLine(lineText: str, lineNo: int) -> List<LspCodeAction> {
+        actions: List<LspCodeAction> = []
+        tr = lineText.trim()
+        if tr.startsWith("print(") {
+            actions.push(LspCodeAction("Remove debug print()", "quickfix", lineNo, ""))
+        }
+        if lineText.endsWith(" ") || lineText.endsWith("\t") {
+            actions.push(LspCodeAction("Trim trailing whitespace", "quickfix", lineNo, lineText.trimEnd()))
+        }
+        if tr.startsWith("func ") && !tr.contains("->") && tr.endsWith("{") {
+            fixed = lineText.replace("{", "-> nil {")
+            actions.push(LspCodeAction("Add explicit -> nil return type", "refactor", lineNo, fixed))
+        }
+        return actions
+    }
+
     func completePrefix(source: str, prefix: str) -> List<LspCompletion> {
         syms = extractUpSymbols(source)
         out: List<LspCompletion> = []
         low = prefix.toLower()
+        if prefix.endsWith(".") {
+            members = [
+                LspCompletion("trim()", "method", "str -> str"),
+                LspCompletion("split(sep)", "method", "str -> List<str>"),
+                LspCompletion("contains(sub)", "method", "str -> bool"),
+                LspCompletion("startsWith(pfx)", "method", "str -> bool"),
+                LspCompletion("push(item)", "method", "List<T> -> nil"),
+                LspCompletion("clear()", "method", "List<T> -> nil"),
+                LspCompletion("has(key)", "method", "Map<K,V> -> bool"),
+                LspCompletion("get(key)", "method", "Map<K,V> -> V")
+            ]
+            return members
+        }
         for i in range(len(syms)) {
             if low == "" || syms[i].name.toLower().startsWith(low) {
                 out.push(LspCompletion(syms[i].name, syms[i].kind, syms[i].signature))
             }
         }
-        builtins = ["print", "len", "range", "str", "int", "float", "assertEq", "assertTrue", "assertNoLeak"]
+        builtins = ["print", "len", "range", "str", "int", "float", "clamp", "max", "min", "assertEq", "assertTrue", "assertNoLeak"]
         for b in range(len(builtins)) {
             if low == "" || builtins[b].toLower().startsWith(low) {
                 out.push(LspCompletion(builtins[b], "builtin", "up stdlib builtin"))

@@ -37,17 +37,21 @@ jobs:
           ./scripts/build_single.sh dist/upstudio -O3
           up test --coverage --min-coverage 95 tests/ agent/tests/
 
-      - name: Native Smoke Verification (CLI, Design, Modules, LSP, Debug, Profile)
+      - name: Native Smoke Verification (CLI, Native GUI, Indexer, Design, Modules, LSP)
         working-directory: upstudio
         run: |
           ./dist/upstudio --version
           ./dist/upstudio --no-gui
+          ./dist/upstudio --native-test
+          ./dist/upstudio --index UpStudioApp
           ./dist/upstudio --check-design
           ./dist/upstudio --modules
           ./dist/upstudio --languages
           ./dist/upstudio --lsp src/main.up
           ./dist/upstudio --open docs/assets/logo.svg
           ./dist/upstudio --open extensions/up-fmt/extension.json
+          ./dist/upstudio --capture-e2e /tmp/ci_shots
+          ls -lh /tmp/ci_shots
 
   website-verify:
     runs-on: ubuntu-latest

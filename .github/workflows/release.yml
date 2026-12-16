@@ -5,38 +5,427 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to package and publish (e.g. v0.2.0)"
+        required: true
+        default: "v0.2.0"
+
+permissions:
+  contents: write
+  id-token: write
 
 jobs:
-  release-binaries:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            target: macos-arm64
-            ext: ""
-          - os: ubuntu-latest
-            target: linux-x86_64
-            ext: ""
-    runs-on: ${{ matrix.os }}
+  build-binaries:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout upstudio
+        uses: actions/checkout@v4
         with:
           path: upstudio
-      - uses: actions/checkout@v4
+
+      - name: Checkout upkit
+        uses: actions/checkout@v4
         with:
           repository: KennethanCeyer/upkit
           path: upkit
-      - name: Install up
+
+      - name: Resolve tag and semver
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VER="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Install Zig 0.13.0
+        run: |
+          mkdir -p "$HOME/.local/opt" "$HOME/.local/bin"
+          curl -fsSL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz \
+            | tar -xJ -C "$HOME/.local/opt"
+          ln -sf "$HOME/.local/opt/zig-linux-x86_64-0.13.0/zig" "$HOME/.local/bin/zig"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install up compiler
         run: |
           curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/main/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - name: Build optimized artifact
+          "$HOME/.local/bin/up" version
+
+      - name: Cross-compile all platform binaries & build Linux packages
         working-directory: upstudio
         run: |
-          ./scripts/build_single.sh "dist/upstudio-${{ matrix.target }}${{ matrix.ext }}" -O3
-          tar -czf "dist/upstudio-${{ matrix.target }}.tar.gz" -C dist "upstudio-${{ matrix.target }}${{ matrix.ext }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          VER="${{ steps.meta.outputs.version }}"
+
+          up check src/main.up
+          up lint src/ tests/ agent/src/ agent/tests/
+          up test --coverage --min-coverage 95 tests/ agent/tests/
+
+          up build -O2 -o /tmp/upstudio-linux-x86_64 src/main.up
+          /tmp/upstudio-linux-x86_64 --version
+          /tmp/upstudio-linux-x86_64 --no-gui
+          /tmp/upstudio-linux-x86_64 --native-test
+
+          up build -O2 --target aarch64-linux-gnu -o /tmp/upstudio-linux-aarch64 src/main.up
+          up build -O2 --target aarch64-macos -o /tmp/upstudio-darwin-arm64 src/main.up
+          up build -O2 --target x86_64-macos -o /tmp/upstudio-darwin-x86_64 src/main.up
+          up build -O2 --target x86_64-windows-gnu -o /tmp/upstudio-windows-x86_64.exe src/main.up
+          up build -O2 --target x86_64-windows-gnu -o /tmp/embed_win_icon.exe scripts/embed_win_icon.up
+
+          mkdir -p dist/release \
+            dist/staging/darwin-arm64/bin \
+            dist/staging/darwin-x86_64/bin \
+            dist/staging/windows-x86_64/bin \
+            dist/staging/windows-x86_64/tools
+
+          # 1. Linux x86_64 (.tar.gz + .deb)
+          mkdir -p dist/pkg-linux-x86_64/bin
+          cp /tmp/upstudio-linux-x86_64 dist/pkg-linux-x86_64/bin/upstudio
+          chmod 755 dist/pkg-linux-x86_64/bin/upstudio
+          cp -R extensions dist/pkg-linux-x86_64/
+          cp docs/assets/upstudio.png dist/pkg-linux-x86_64/upstudio.png
+          cat > dist/pkg-linux-x86_64/upstudio.desktop <<'DESK'
+          [Desktop Entry]
+          Type=Application
+          Name=UpStudio
+          Comment=Standard Native IDE for the up programming language
+          Exec=upstudio %F
+          Icon=upstudio
+          Terminal=false
+          Categories=Development;IDE;
+          StartupWMClass=upstudio
+          DESK
+          tar -czf "dist/release/upstudio-${TAG}-linux-x86_64.tar.gz" -C dist/pkg-linux-x86_64 bin extensions upstudio.png upstudio.desktop
+          cp "dist/release/upstudio-${TAG}-linux-x86_64.tar.gz" "dist/release/upstudio-linux-x86_64.tar.gz"
+
+          mkdir -p dist/deb-amd64/DEBIAN \
+            dist/deb-amd64/usr/local/bin \
+            dist/deb-amd64/usr/local/share/upstudio \
+            dist/deb-amd64/usr/share/icons/hicolor/256x256/apps \
+            dist/deb-amd64/usr/share/applications
+          cp /tmp/upstudio-linux-x86_64 dist/deb-amd64/usr/local/bin/upstudio
+          chmod 755 dist/deb-amd64/usr/local/bin/upstudio
+          cp -R extensions dist/deb-amd64/usr/local/share/upstudio/
+          cp docs/assets/upstudio.png dist/deb-amd64/usr/share/icons/hicolor/256x256/apps/upstudio.png
+          cp dist/pkg-linux-x86_64/upstudio.desktop dist/deb-amd64/usr/share/applications/upstudio.desktop
+          cat > dist/deb-amd64/DEBIAN/control <<EOF
+          Package: upstudio
+          Version: ${VER}
+          Section: devel
+          Priority: optional
+          Architecture: amd64
+          Depends: libgtk-3-0, libcairo2, libpango-1.0-0, libpangocairo-1.0-0
+          Maintainer: KennethanCeyer <kenneth@pigno.se>
+          Homepage: https://upstudio.uplang.dev
+          Description: Standard Native IDE for the up programming language
+           JetBrains-class monochrome native IDE with up lsp, udb debugger, profiler flamegraph, 6 built-in modules, and migrated OpenCode agent harness.
+          EOF
+          dpkg-deb --build --root-owner-group dist/deb-amd64 "dist/release/upstudio-${TAG}-linux-x86_64.deb"
+          cp "dist/release/upstudio-${TAG}-linux-x86_64.deb" "dist/release/upstudio-linux-x86_64.deb"
+
+          # 2. Linux aarch64 (.tar.gz + .deb)
+          mkdir -p dist/pkg-linux-aarch64/bin
+          cp /tmp/upstudio-linux-aarch64 dist/pkg-linux-aarch64/bin/upstudio
+          chmod 755 dist/pkg-linux-aarch64/bin/upstudio
+          cp -R extensions dist/pkg-linux-aarch64/
+          cp docs/assets/upstudio.png dist/pkg-linux-aarch64/upstudio.png
+          cp dist/pkg-linux-x86_64/upstudio.desktop dist/pkg-linux-aarch64/upstudio.desktop
+          tar -czf "dist/release/upstudio-${TAG}-linux-aarch64.tar.gz" -C dist/pkg-linux-aarch64 bin extensions upstudio.png upstudio.desktop
+          cp "dist/release/upstudio-${TAG}-linux-aarch64.tar.gz" "dist/release/upstudio-linux-aarch64.tar.gz"
+
+          mkdir -p dist/deb-arm64/DEBIAN \
+            dist/deb-arm64/usr/local/bin \
+            dist/deb-arm64/usr/local/share/upstudio \
+            dist/deb-arm64/usr/share/icons/hicolor/256x256/apps \
+            dist/deb-arm64/usr/share/applications
+          cp /tmp/upstudio-linux-aarch64 dist/deb-arm64/usr/local/bin/upstudio
+          chmod 755 dist/deb-arm64/usr/local/bin/upstudio
+          cp -R extensions dist/deb-arm64/usr/local/share/upstudio/
+          cp docs/assets/upstudio.png dist/deb-arm64/usr/share/icons/hicolor/256x256/apps/upstudio.png
+          cp dist/pkg-linux-x86_64/upstudio.desktop dist/deb-arm64/usr/share/applications/upstudio.desktop
+          cat > dist/deb-arm64/DEBIAN/control <<EOF
+          Package: upstudio
+          Version: ${VER}
+          Section: devel
+          Priority: optional
+          Architecture: arm64
+          Depends: libgtk-3-0, libcairo2, libpango-1.0-0, libpangocairo-1.0-0
+          Maintainer: KennethanCeyer <kenneth@pigno.se>
+          Homepage: https://upstudio.uplang.dev
+          Description: Standard Native IDE for the up programming language
+           JetBrains-class monochrome native IDE with up lsp, udb debugger, profiler flamegraph, 6 built-in modules, and migrated OpenCode agent harness.
+          EOF
+          dpkg-deb --build --root-owner-group dist/deb-arm64 "dist/release/upstudio-${TAG}-linux-aarch64.deb"
+          cp "dist/release/upstudio-${TAG}-linux-aarch64.deb" "dist/release/upstudio-linux-aarch64.deb"
+
+          # 3. macOS arm64 & x86_64 (.tar.gz + staging for .dmg)
+          cp /tmp/upstudio-darwin-arm64 dist/staging/darwin-arm64/bin/upstudio
+          chmod 755 dist/staging/darwin-arm64/bin/upstudio
+          cp -R extensions dist/staging/darwin-arm64/
+          tar -czf "dist/release/upstudio-${TAG}-darwin-arm64.tar.gz" -C dist/staging/darwin-arm64 bin extensions
+          cp "dist/release/upstudio-${TAG}-darwin-arm64.tar.gz" "dist/release/upstudio-darwin-arm64.tar.gz"
+
+          cp /tmp/upstudio-darwin-x86_64 dist/staging/darwin-x86_64/bin/upstudio
+          chmod 755 dist/staging/darwin-x86_64/bin/upstudio
+          cp -R extensions dist/staging/darwin-x86_64/
+          tar -czf "dist/release/upstudio-${TAG}-darwin-x86_64.tar.gz" -C dist/staging/darwin-x86_64 bin extensions
+          cp "dist/release/upstudio-${TAG}-darwin-x86_64.tar.gz" "dist/release/upstudio-darwin-x86_64.tar.gz"
+
+          # 4. Windows x86_64 staging
+          cp /tmp/upstudio-windows-x86_64.exe dist/staging/windows-x86_64/bin/upstudio.exe
+          cp /tmp/embed_win_icon.exe dist/staging/windows-x86_64/tools/embed_win_icon.exe
+          cp -R extensions dist/staging/windows-x86_64/
+          cp packaging/windows/upstudio.ico dist/staging/windows-x86_64/upstudio.ico
+
+          ls -lh dist/release/
+
       - uses: actions/upload-artifact@v4
         with:
-          name: upstudio-${{ matrix.target }}
-          path: upstudio/dist/upstudio-${{ matrix.target }}.tar.gz
+          name: release-base
+          path: upstudio/dist/release/*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staging-macos
+          path: |
+            upstudio/dist/staging/darwin-arm64
+            upstudio/dist/staging/darwin-x86_64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staging-windows
+          path: upstudio/dist/staging/windows-x86_64
+
+  package-macos-dmg:
+    needs: build-binaries
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: staging-macos
+          path: staging
+
+      - name: Build UpStudio.app + .dmg installers, install from .dmg, and capture real macOS Apple Silicon Retina 2x screenshots
+        run: |
+          TAG="${{ needs.build-binaries.outputs.tag }}"
+          VER="${{ needs.build-binaries.outputs.version }}"
+          chmod +x staging/darwin-arm64/bin/upstudio staging/darwin-x86_64/bin/upstudio
+
+          mkdir -p out macos-shots upstudio.iconset
+          for SZ in 16 32 128 256 512; do
+            sips -z "$SZ" "$SZ" docs/assets/upstudio.png --out "upstudio.iconset/icon_${SZ}x${SZ}.png" >/dev/null
+            SZ2=$((SZ * 2))
+            if [ "$SZ2" -le 1024 ]; then
+              sips -z "$SZ2" "$SZ2" docs/assets/upstudio.png --out "upstudio.iconset/icon_${SZ}x${SZ}@2x.png" >/dev/null
+            fi
+          done
+          iconutil -c icns upstudio.iconset -o upstudio.icns
+
+          for ARCH in arm64 x86_64; do
+            STAGE="dmg-${ARCH}"
+            APP="${STAGE}/UpStudio.app"
+            mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources" "${STAGE}/bin"
+
+            cp "staging/darwin-${ARCH}/bin/upstudio" "${APP}/Contents/MacOS/upstudio"
+            chmod 755 "${APP}/Contents/MacOS/upstudio"
+            cp -R "staging/darwin-${ARCH}/extensions" "${APP}/Contents/Resources/extensions"
+            cp upstudio.icns "${APP}/Contents/Resources/upstudio.icns"
+
+            cat > "${APP}/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>UpStudio</string>
+            <key>CFBundleDisplayName</key>
+            <string>UpStudio</string>
+            <key>CFBundleIdentifier</key>
+            <string>dev.uplang.upstudio</string>
+            <key>CFBundleVersion</key>
+            <string>${VER}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VER}</string>
+            <key>CFBundleExecutable</key>
+            <string>upstudio</string>
+            <key>CFBundleIconFile</key>
+            <string>upstudio</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+            <key>LSMinimumSystemVersion</key>
+            <string>13.0</string>
+          </dict>
+          </plist>
+          EOF
+
+            codesign --force --deep --sign - "${APP}" || true
+            ln -s /Applications "${STAGE}/Applications"
+
+            cp "staging/darwin-${ARCH}/bin/upstudio" "${STAGE}/bin/upstudio"
+            chmod 755 "${STAGE}/bin/upstudio"
+            cp -R "staging/darwin-${ARCH}/extensions" "${STAGE}/extensions"
+
+            cat > "${STAGE}/Install UpStudio CLI.command" <<'INSTALL_EOF'
+          #!/bin/bash
+          set -euo pipefail
+          SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
+          TARGET_BIN="$HOME/.local/bin"
+          TARGET_SHARE="$HOME/.local/share/upstudio"
+          mkdir -p "$TARGET_BIN" "$TARGET_SHARE"
+          cp -f "$SRC_DIR/bin/upstudio" "$TARGET_BIN/upstudio"
+          chmod 755 "$TARGET_BIN/upstudio"
+          rm -rf "$TARGET_SHARE/extensions"
+          cp -R "$SRC_DIR/extensions" "$TARGET_SHARE/extensions"
+          echo "Installed upstudio CLI to $TARGET_BIN/upstudio"
+          "$TARGET_BIN/upstudio" --version || true
+          INSTALL_EOF
+            chmod 755 "${STAGE}/Install UpStudio CLI.command"
+
+            DMG_PATH="out/UpStudio-${TAG}-darwin-${ARCH}.dmg"
+            hdiutil create \
+              -volname "UpStudio ${TAG} (${ARCH})" \
+              -srcfolder "${STAGE}" \
+              -ov \
+              -format UDZO \
+              "$DMG_PATH"
+            cp "$DMG_PATH" "out/UpStudio-darwin-${ARCH}.dmg"
+          done
+
+          # Mount the newly built Apple Silicon DMG, install UpStudio.app into /Applications, and capture REAL macOS Retina 2x screenshots!
+          mkdir -p /tmp/upstudio_mnt
+          hdiutil attach "out/UpStudio-${TAG}-darwin-arm64.dmg" -nobrowse -quiet -mountpoint /tmp/upstudio_mnt
+          cp -R /tmp/upstudio_mnt/UpStudio.app /Applications/UpStudio.app
+          hdiutil detach /tmp/upstudio_mnt -quiet || true
+
+          INSTALLED_BIN="/Applications/UpStudio.app/Contents/MacOS/upstudio"
+          "$INSTALLED_BIN" --version
+          "$INSTALLED_BIN" --no-gui
+          "$INSTALLED_BIN" --native-test
+          "$INSTALLED_BIN" --capture-e2e macos-shots
+          ls -lh out/ macos-shots/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos-dmg
+          path: out/*.dmg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-retina-captures
+          path: macos-shots/*.png
+
+  package-windows-msi:
+    needs: build-binaries
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: staging-windows
+          path: staging
+
+      - name: Embed icon/manifest & package Windows .zip + WiX v4 .msi installer
+        shell: pwsh
+        run: |
+          $Tag = "${{ needs.build-binaries.outputs.tag }}"
+          $Ver = "${{ needs.build-binaries.outputs.version }}"
+          New-Item -ItemType Directory -Path out -Force | Out-Null
+
+          $Exe = (Resolve-Path "staging\bin\upstudio.exe").Path
+          $Ico = (Resolve-Path "packaging\windows\upstudio.ico").Path
+          $Man = (Resolve-Path "packaging\windows\upstudio.manifest").Path
+          & ".\staging\tools\embed_win_icon.exe" $Exe $Ico $Man
+          & $Exe --version
+          & $Exe --no-gui
+          & $Exe --native-test
+
+          $ZipStage = "zip-stage"
+          New-Item -ItemType Directory -Path "$ZipStage\bin" -Force | Out-Null
+          Copy-Item "staging\bin\upstudio.exe" "$ZipStage\bin\upstudio.exe" -Force
+          Copy-Item "staging\extensions" "$ZipStage\extensions" -Recurse -Force
+          Copy-Item "packaging\windows\upstudio.ico" "$ZipStage\upstudio.ico" -Force
+          Compress-Archive -Path "$ZipStage\*" -DestinationPath "out\upstudio-$Tag-windows-x86_64.zip" -Force
+          Copy-Item "out\upstudio-$Tag-windows-x86_64.zip" "out\upstudio-windows-x86_64.zip" -Force
+
+          dotnet tool install --global wix --version 4.0.5
+          $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
+          wix extension add -g WixToolset.UI.wixext/4.0.5
+
+          @"
+          <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+            <Package Name="UpStudio" Manufacturer="KennethanCeyer" Version="$Ver" UpgradeCode="B74A51D2-9C4E-42B7-9F1B-6A38E2C81901" Scope="perUser">
+              <MajorUpgrade DowngradeErrorMessage="A newer version of UpStudio is already installed." />
+              <MediaTemplate EmbedCab="yes" />
+              <Icon Id="UpStudioIcon" SourceFile="packaging\windows\upstudio.ico" />
+              <Property Id="ARPPRODUCTICON" Value="UpStudioIcon" />
+              <ui:WixUI Id="WixUI_Minimal" />
+              <StandardDirectory Id="LocalAppDataFolder">
+                <Directory Id="INSTALLFOLDER" Name="UpStudio">
+                  <Directory Id="BINDIR" Name="bin" />
+                </Directory>
+              </StandardDirectory>
+              <Feature Id="MainFeature" Title="UpStudio IDE" Level="1">
+                <Component Id="UpStudioExe" Directory="BINDIR" Guid="C81B62E3-1D5F-43C8-8E2C-7B49F3D92A02">
+                  <File Id="upstudio_exe" Source="staging\bin\upstudio.exe" KeyPath="yes" />
+                  <Environment Id="PATH" Name="PATH" Value="[BINDIR]" Permanent="no" Part="last" Action="set" System="no" />
+                </Component>
+              </Feature>
+            </Package>
+          </Wix>
+          "@ | Set-Content -Encoding UTF8 upstudio.wxs
+
+          wix build -ext WixToolset.UI.wixext -arch x64 -o "out\UpStudio-$Tag-windows-x86_64.msi" upstudio.wxs
+          Copy-Item "out\UpStudio-$Tag-windows-x86_64.msi" "out\UpStudio-windows-x86_64.msi" -Force
+          Get-ChildItem out\
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: out/*
+
+  publish-release:
+    needs: [build-binaries, package-macos-dmg, package-windows-msi]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-base
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-macos-dmg
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: release-assets
+
+      - name: Generate SHA256SUMS and publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ needs.build-binaries.outputs.tag }}"
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          ls -lh
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" * --clobber --repo "${{ github.repository }}"
+          else
+            gh release create "$TAG" * \
+              --repo "${{ github.repository }}" \
+              --title "UpStudio ${TAG}" \
+              --notes "Native LLVM IDE for the up programming language — macOS Apple Silicon/Intel .dmg (UpStudio.app), Linux .deb/.tar.gz, and Windows .msi/.zip installers."
+          fi

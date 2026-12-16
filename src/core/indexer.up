@@ -1,0 +1,392 @@
+# upstudio/src/core/indexer.up - Project-wide symbol index, go-to-definition, find usages, safe rename, find-in-files & git diff hunks
+
+import file
+import path
+import process
+import time
+import Workspace from core.workspace
+import isWordByte from core.buffer
+
+class IndexedSymbol {
+    name: str
+    kind: str
+    container: str
+    relPath: str
+    line: int
+    signature: str
+
+    func init(name: str, kind: str, container: str, relPath: str, line: int, signature: str) {
+        this.name = name
+        this.kind = kind
+        this.container = container
+        this.relPath = relPath
+        this.line = line
+        this.signature = signature
+    }
+}
+
+class SymbolReference {
+    relPath: str
+    line: int
+    col: int
+    preview: str
+    isDefinition: bool
+
+    func init(relPath: str, line: int, col: int, preview: str, isDefinition: bool) {
+        this.relPath = relPath
+        this.line = line
+        this.col = col
+        this.preview = preview
+        this.isDefinition = isDefinition
+    }
+}
+
+class RenameEdit {
+    relPath: str
+    line: int
+    oldLine: str
+    newLine: str
+
+    func init(relPath: str, line: int, oldLine: str, newLine: str) {
+        this.relPath = relPath
+        this.line = line
+        this.oldLine = oldLine
+        this.newLine = newLine
+    }
+}
+
+class RenamePlan {
+    oldName: str
+    newName: str
+    edits: List<RenameEdit>
+    filesAffected: int
+
+    func init(oldName: str, newName: str) {
+        this.oldName = oldName
+        this.newName = newName
+        this.edits = []
+        this.filesAffected = 0
+    }
+}
+
+class GitFileStatus {
+    relPath: str
+    code: str
+
+    func init(relPath: str, code: str) {
+        this.relPath = relPath
+        this.code = code
+    }
+}
+
+class GutterDiffMark {
+    line: int
+    kind: str
+
+    func init(line: int, kind: str) {
+        this.line = line
+        this.kind = kind
+    }
+}
+
+func isWholeWordAt(hay: str, pos: int, needleLen: int) -> bool {
+    if pos < 0 || pos + needleLen > len(hay) { return false }
+    if pos > 0 && isWordByte(hay.byteAt(pos - 1)) { return false }
+    after = pos + needleLen
+    if after < len(hay) && isWordByte(hay.byteAt(after)) { return false }
+    return true
+}
+
+func replaceWholeWord(line: str, oldName: str, newName: str) -> str {
+    if oldName == "" || !line.contains(oldName) { return line }
+    sb = StrBuf()
+    n = len(line)
+    on = len(oldName)
+    i = 0
+    while i < n {
+        if i + on <= n && line.readN(i, on).toStr() == oldName && isWholeWordAt(line, i, on) {
+            sb.append(newName)
+            i += on
+        } else {
+            sb.append(line.readN(i, 1).toStr())
+            i += 1
+        }
+    }
+    return sb.str()
+}
+
+func parseUnifiedDiffHunks(diffText: str) -> List<GutterDiffMark> {
+    marks: List<GutterDiffMark> = []
+    if diffText == "" { return marks }
+    lines = diffText.split("\n")
+    curLine = 0
+    for i in range(len(lines)) {
+        ln = lines[i]
+        if ln.startsWith("@@ ") {
+            plusPos = ln.indexOf("+")
+            if plusPos >= 0 {
+                rest = ln.readN(plusPos + 1, len(ln) - plusPos - 1).toStr()
+                numEnd = 0
+                while numEnd < len(rest) && rest.byteAt(numEnd) >= 48 && rest.byteAt(numEnd) <= 57 {
+                    numEnd += 1
+                }
+                if numEnd > 0 {
+                    curLine = rest.readN(0, numEnd).toStr().toInt()
+                }
+            }
+            continue
+        }
+        if curLine <= 0 { continue }
+        if ln.startsWith("+") && !ln.startsWith("+++") {
+            marks.push(GutterDiffMark(curLine, "added"))
+            curLine += 1
+        } else if ln.startsWith("-") && !ln.startsWith("---") {
+            marks.push(GutterDiffMark(curLine, "deleted"))
+        } else if !ln.startsWith("\\") {
+            curLine += 1
+        }
+    }
+    return marks
+}
+
+class ProjectIndexer {
+    symbols: List<IndexedSymbol>
+    gitChanges: List<GitFileStatus>
+    indexElapsedUs: int
+
+    func init() {
+        this.symbols = []
+        this.gitChanges = []
+        this.indexElapsedUs = 0
+    }
+
+    func indexSourceFile(relPath: str, content: str) -> int {
+        lines = content.split("\n")
+        curClass = ""
+        added = 0
+        for i in range(len(lines)) {
+            raw = lines[i]
+            tr = raw.trim()
+            if tr == "" || tr.startsWith("#") || tr.startsWith("//") { continue }
+            if tr.startsWith("class ") || tr.startsWith("struct ") {
+                kwLen = 6
+                if tr.startsWith("struct ") { kwLen = 7 }
+                rest = tr.readN(kwLen, len(tr) - kwLen).toStr()
+                end = 0
+                while end < len(rest) && isWordByte(rest.byteAt(end)) { end += 1 }
+                if end > 0 {
+                    nm = rest.readN(0, end).toStr()
+                    curClass = nm
+                    this.symbols.push(IndexedSymbol(nm, "class", "", relPath, i + 1, tr))
+                    added += 1
+                }
+            } else if tr.startsWith("enum ") {
+                rest = tr.readN(5, len(tr) - 5).toStr()
+                end = 0
+                while end < len(rest) && isWordByte(rest.byteAt(end)) { end += 1 }
+                if end > 0 {
+                    nm = rest.readN(0, end).toStr()
+                    this.symbols.push(IndexedSymbol(nm, "enum", "", relPath, i + 1, tr))
+                    added += 1
+                }
+            } else if tr.startsWith("func ") || tr.startsWith("export func ") {
+                pos = tr.indexOf("func ") + 5
+                rest = tr.readN(pos, len(tr) - pos).toStr()
+                end = 0
+                while end < len(rest) && isWordByte(rest.byteAt(end)) { end += 1 }
+                if end > 0 {
+                    nm = rest.readN(0, end).toStr()
+                    indented = raw.startsWith("    ") || raw.startsWith("\t")
+                    owner = ""
+                    kind = "function"
+                    if indented && curClass != "" {
+                        owner = curClass
+                        kind = "method"
+                    } else {
+                        curClass = ""
+                    }
+                    this.symbols.push(IndexedSymbol(nm, kind, owner, relPath, i + 1, tr))
+                    added += 1
+                }
+            }
+        }
+        return added
+    }
+
+    func rebuildIndex(ws: Workspace) -> int {
+        t0 = time.nowUs()
+        this.symbols.clear()
+        for i in range(len(ws.files)) {
+            fe = ws.files[i]
+            if fe.langId != "up" && fe.langId != "upx" && fe.langId != "typescript" && fe.langId != "rust" && fe.langId != "go" && fe.langId != "python" {
+                continue
+            }
+            if !file.exists(fe.fullPath) { continue }
+            this.indexSourceFile(fe.relPath, file.readAll(fe.fullPath))
+        }
+        this.refreshGitStatus(ws.rootDir)
+        this.indexElapsedUs = max(1, time.nowUs() - t0)
+        return len(this.symbols)
+    }
+
+    func refreshGitStatus(rootDir: str) -> int {
+        this.gitChanges.clear()
+        if !file.exists(rootDir) { return 0 }
+        out = process.capture("git -C '" + rootDir + "' status --porcelain 2>/dev/null")
+        lines = out.split("\n")
+        for i in range(len(lines)) {
+            ln = lines[i]
+            if len(ln) < 4 { continue }
+            code = ln.readN(0, 2).toStr().trim()
+            rp = ln.readN(3, len(ln) - 3).toStr().trim()
+            if rp != "" {
+                this.gitChanges.push(GitFileStatus(rp, code))
+            }
+        }
+        return len(this.gitChanges)
+    }
+
+    func gitDiffMarksForFile(rootDir: str, relPath: str) -> List<GutterDiffMark> {
+        if !file.exists(rootDir) || relPath == "" { return [] }
+        diff = process.capture("git -C '" + rootDir + "' diff -U0 -- '" + relPath + "' 2>/dev/null")
+        return parseUnifiedDiffHunks(diff)
+    }
+
+    func findDefinition(symbolName: str) -> List<IndexedSymbol> {
+        out: List<IndexedSymbol> = []
+        if symbolName == "" { return out }
+        for i in range(len(this.symbols)) {
+            if this.symbols[i].name == symbolName {
+                out.push(this.symbols[i])
+            }
+        }
+        return out
+    }
+
+    func searchSymbols(query: str, limit: int) -> List<IndexedSymbol> {
+        out: List<IndexedSymbol> = []
+        q = query.toLower()
+        cap = limit
+        if cap <= 0 { cap = 50 }
+        for i in range(len(this.symbols)) {
+            s = this.symbols[i]
+            if q == "" || s.name.toLower().contains(q) || s.container.toLower().contains(q) {
+                out.push(s)
+                if len(out) >= cap { break }
+            }
+        }
+        return out
+    }
+
+    func fileOutline(relPath: str) -> List<IndexedSymbol> {
+        out: List<IndexedSymbol> = []
+        for i in range(len(this.symbols)) {
+            if this.symbols[i].relPath == relPath {
+                out.push(this.symbols[i])
+            }
+        }
+        return out
+    }
+
+    func findReferences(ws: Workspace, symbolName: str, limit: int) -> List<SymbolReference> {
+        refs: List<SymbolReference> = []
+        if symbolName == "" { return refs }
+        cap = limit
+        if cap <= 0 { cap = 200 }
+        sn = len(symbolName)
+        for fi in range(len(ws.files)) {
+            fe = ws.files[fi]
+            if fe.viewerKind != "code" || !file.exists(fe.fullPath) { continue }
+            lines = file.readAll(fe.fullPath).split("\n")
+            for li in range(len(lines)) {
+                ln = lines[li]
+                if !ln.contains(symbolName) { continue }
+                pos = ln.indexOf(symbolName)
+                if pos >= 0 && isWholeWordAt(ln, pos, sn) {
+                    tr = ln.trim()
+                    isDef = tr.startsWith("func " + symbolName) || tr.startsWith("class " + symbolName) || tr.startsWith("enum " + symbolName)
+                    refs.push(SymbolReference(fe.relPath, li + 1, pos + 1, tr, isDef))
+                    if len(refs) >= cap { return refs }
+                }
+            }
+        }
+        return refs
+    }
+
+    func findInFiles(ws: Workspace, query: str, caseSensitive: bool, limit: int) -> List<SymbolReference> {
+        hits: List<SymbolReference> = []
+        if query == "" { return hits }
+        needle = query
+        if !caseSensitive { needle = query.toLower() }
+        cap = limit
+        if cap <= 0 { cap = 150 }
+        for fi in range(len(ws.files)) {
+            fe = ws.files[fi]
+            if fe.viewerKind == "image" || !file.exists(fe.fullPath) { continue }
+            lines = file.readAll(fe.fullPath).split("\n")
+            for li in range(len(lines)) {
+                ln = lines[li]
+                probe = ln
+                if !caseSensitive { probe = ln.toLower() }
+                pos = probe.indexOf(needle)
+                if pos >= 0 {
+                    hits.push(SymbolReference(fe.relPath, li + 1, pos + 1, ln.trim(), false))
+                    if len(hits) >= cap { return hits }
+                }
+            }
+        }
+        return hits
+    }
+
+    func planRename(ws: Workspace, oldName: str, newName: str) -> RenamePlan {
+        plan = RenamePlan(oldName, newName)
+        if oldName == "" || newName == "" || oldName == newName { return plan }
+        seen = Map<str, bool>()
+        for fi in range(len(ws.files)) {
+            fe = ws.files[fi]
+            if fe.langId != "up" && fe.langId != "upx" { continue }
+            if !file.exists(fe.fullPath) { continue }
+            lines = file.readAll(fe.fullPath).split("\n")
+            for li in range(len(lines)) {
+                ln = lines[li]
+                if !ln.contains(oldName) { continue }
+                updated = replaceWholeWord(ln, oldName, newName)
+                if updated != ln {
+                    plan.edits.push(RenameEdit(fe.relPath, li + 1, ln, updated))
+                    if !seen.has(fe.relPath) {
+                        seen.set(fe.relPath, true)
+                        plan.filesAffected += 1
+                    }
+                }
+            }
+        }
+        return plan
+    }
+
+    func applyRename(ws: Workspace, plan: RenamePlan) -> int {
+        if len(plan.edits) == 0 { return 0 }
+        byFile = Map<str, bool>()
+        applied = 0
+        for i in range(len(plan.edits)) {
+            rp = plan.edits[i].relPath
+            if byFile.has(rp) { continue }
+            byFile.set(rp, true)
+            full = path.join(ws.rootDir, rp)
+            if !file.exists(full) { continue }
+            lines = file.readAll(full).split("\n")
+            changed = false
+            for j in range(len(plan.edits)) {
+                ed = plan.edits[j]
+                if ed.relPath == rp && ed.line >= 1 && ed.line <= len(lines) {
+                    lines[ed.line - 1] = ed.newLine
+                    changed = true
+                    applied += 1
+                }
+            }
+            if changed {
+                file.writeAll(full, lines.join("\n"))
+            }
+        }
+        return applied
+    }
+}

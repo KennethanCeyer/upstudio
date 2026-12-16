@@ -5,6 +5,7 @@ import file
 import path
 import bytes
 import TextBuffer from core.buffer
+import ProjectIndexer, parseUnifiedDiffHunks, replaceWholeWord from core.indexer
 import detectLanguageId, languageSpecFor, supportedLanguages, tokenizeLine, renderHighlightedHtmlLine from core.syntax
 import detectViewerKind, inspectImageFile, inspectJsonText, queryJsonPath, parseCsvTable from core.viewer
 import Workspace, fuzzyMatchScore, parseUpkgManifest from core.workspace
@@ -242,4 +243,117 @@ test "workspace manifest fuzzy match and indexing" {
     assertFalse(noMf.hasUpkg)
     emptyWs = Workspace("/tmp/upstudio_nonexistent_dir_xyz")
     assertEq(emptyWs.fileCount(), 0)
+}
+
+test "buffer character editing selection bracket match comment toggle and save" {
+    dir = mkCoreTmp("buf2")
+    fp = path.join(dir, "edit.up")
+    buf = TextBuffer(fp, "func demo(x: int) {\n    return x\n}")
+    buf.setCursor(1, 7)
+    assertEq(buf.wordAtCursor(), "demo")
+    buf.setCursor(1, 1)
+    buf.moveCursor(0, 4, true)
+    assertTrue(buf.hasSelection())
+    assertEq(buf.selectedText(), "func")
+    buf.setSelection(1, 1, 2, 12)
+    assertTrue(buf.selectedText().contains("return"))
+    buf.setSelection(2, 12, 1, 1)
+    assertTrue(buf.selectedText().contains("func"))
+    buf.clearSelection()
+    assertFalse(buf.hasSelection())
+
+    buf.setCursor(2, 1)
+    buf.moveCursor(0, -1, false)
+    assertEq(buf.cursorLine, 1)
+    buf.moveCursor(0, 1, false)
+    assertEq(buf.cursorLine, 2)
+
+    # Bracket match forward & backward for {}, (), []
+    m1 = buf.matchBracketAt(1, 19)
+    assertTrue(m1.found)
+    assertEq(m1.closeLine, 3)
+    m2 = buf.matchBracketAt(3, 1)
+    assertTrue(m2.found)
+    assertEq(m2.openLine, 1)
+    m3 = buf.matchBracketAt(1, 10)
+    assertTrue(m3.found)
+    m4 = buf.matchBracketAt(1, 17)
+    assertTrue(m4.found)
+    assertFalse(buf.matchBracketAt(1, 1).found)
+    arrBuf = TextBuffer("untitled.up", "a = [1, 2]\n")
+    assertTrue(arrBuf.matchBracketAt(1, 5).found)
+    assertTrue(arrBuf.matchBracketAt(1, 10).found)
+    assertFalse(arrBuf.saveToDisk())
+
+    # Character insert, newline auto-indent, backspace, deleteForward
+    buf.setCursor(1, 20)
+    assertTrue(buf.insertNewlineWithIndent())
+    assertTrue(buf.insertText("y = x + 1"))
+    assertTrue(buf.insertText("\nz = y"))
+    assertTrue(buf.backspace())
+    buf.setCursor(2, 1)
+    assertTrue(buf.backspace())
+    assertTrue(buf.deleteForward())
+    buf.setCursor(1, len(buf.lineAt(1)) + 1)
+    assertTrue(buf.deleteForward())
+
+    # Duplicate, move up/down, comment toggle, indent/outdent, save
+    assertTrue(buf.duplicateLine(1))
+    assertTrue(buf.moveLineDown(1))
+    assertTrue(buf.moveLineUp(2))
+    assertTrue(buf.toggleLineComment(1, "#"))
+    assertTrue(buf.lineAt(1).trim().startsWith("# "))
+    assertTrue(buf.toggleLineComment(1, "#"))
+    assertTrue(buf.indentLine(1, 4))
+    assertTrue(buf.outdentLine(1, 4))
+    assertTrue(buf.saveToDisk())
+    assertTrue(file.exists(fp))
+    assertFalse(buf.dirty)
+    file.remove(fp)
+}
+
+test "project indexer definitions references find in files safe rename and diff hunks" {
+    dir = mkCoreTmp("idx")
+    file.mkdirAll(path.join(dir, "src"))
+    f1 = path.join(dir, "src/lib.up")
+    f2 = path.join(dir, "src/main.up")
+    file.writeAll(f1, "class Calc {\n    func compute(v: int) -> int {\n        return v + 1\n    }\n}\nenum Mode {\n    Fast\n}\n")
+    file.writeAll(f2, "func main() {\n    c = Calc()\n    print(c.compute(41))\n}\n")
+
+    ws = Workspace(dir)
+    idx = ProjectIndexer()
+    cnt = idx.rebuildIndex(ws)
+    assertGe(cnt, 4)
+
+    defs = idx.findDefinition("compute")
+    assertEq(len(defs), 1)
+    assertEq(defs[0].kind, "method")
+    assertEq(defs[0].container, "Calc")
+
+    assertGe(len(idx.searchSymbols("Cal", 10)), 1)
+    assertGe(len(idx.fileOutline("src/lib.up")), 3)
+
+    refs = idx.findReferences(ws, "compute", 20)
+    assertGe(len(refs), 2)
+
+    hits = idx.findInFiles(ws, "compute", false, 20)
+    assertGe(len(hits), 2)
+
+    assertEq(replaceWholeWord("compute(compute2)", "compute", "evalVal"), "evalVal(compute2)")
+    plan = idx.planRename(ws, "compute", "evalVal")
+    assertEq(plan.filesAffected, 2)
+    assertGe(len(plan.edits), 2)
+    applied = idx.applyRename(ws, plan)
+    assertGe(applied, 2)
+    assertTrue(file.readAll(f2).contains("evalVal(41)"))
+
+    diffSample = "@@ -1,2 +3,2 @@\n+added line\n-removed line\n context\n"
+    marks = parseUnifiedDiffHunks(diffSample)
+    assertGe(len(marks), 2)
+    assertEq(marks[0].kind, "added")
+    assertEq(marks[1].kind, "deleted")
+    assertEq(len(idx.gitDiffMarksForFile(dir, "src/main.up")), 0)
+
+    file.remove(f1)
+    file.remove(f2)
 }
