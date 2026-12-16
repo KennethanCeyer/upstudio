@@ -1,34 +1,48 @@
 import { useState } from 'react'
 
 export func MacShowcase({ theme }) {
-    const [tab, setTab] = useState("ide")
+    const [tab, setTab] = useState("editor")
     const mode = theme === "light" ? "light" : "dark"
     const tabs = [
-        { id: "ide", label: "Editor & LSP", icon: "ri-code-s-slash-line", file: "mac_ide_" + mode + ".svg" },
-        { id: "debug", label: "Debugger (udb)", icon: "ri-bug-line", file: "mac_debug_" + mode + ".svg" },
-        { id: "profile", label: "Profiler & Flame", icon: "ri-pulse-line", file: "mac_profile_" + mode + ".svg" },
-        { id: "viewers", label: "Image / JSON / CSV", icon: "ri-table-line", file: "mac_viewers_" + mode + ".svg" }
+        { id: "editor", label: "Editor & LSP", icon: "ri-code-s-slash-line", file: "ide_editor_" + mode + ".webp", caption: "Native monochrome IDE shell with Project Explorer, 21-language syntax highlighting, breakpoint gutter, and OpenCode Agent dock." },
+        { id: "debug", label: "Debugger (udb)", icon: "ri-bug-line", file: "ide_debug_" + mode + ".webp", caption: "Active udb debugger paused at breakpoint line 19 with Call Stack frames, Local Variables, Watches, and Structure Outline." },
+        { id: "profile", label: "Profiler Flamegraph", icon: "ri-pulse-line", file: "ide_profile_" + mode + ".webp", caption: "Hierarchical CPU flamegraph from up profile & up trace calltree alongside p95 latency, Peak RSS, and ModuleBus telemetry." },
+        { id: "viewers", label: "CSV / JSON / Image", icon: "ri-table-line", file: "ide_viewers_" + mode + ".webp", caption: "Vertical split workspace rendering native RFC 4180 CSV Data Grid with numeric stats beside structured JSON Inspector." },
+        { id: "agent", label: "OpenCode Agent", icon: "ri-sparkling-line", file: "ide_agent_" + mode + ".webp", caption: "Migrated OpenCode agent harness running multi-step tool calls on Gemini 2.5 Flash with SHA-256 snapshots and guardrails." },
+        { id: "palette", label: "Command Palette", icon: "ri-search-line", file: "ide_palette_" + mode + ".webp", caption: "Instant Search Everywhere (Cmd+K) modal matching workspace files, indexed symbols, IDE commands, and built-in modules." },
+        { id: "workflow", label: "Live Workflow", icon: "ri-play-circle-line", file: "workflow_" + mode + ".webp", caption: "Animated native desktop capture cycling through Editor, Debugger, Profiler, Split Viewers, Agent Harness, and Command Palette." }
     ]
-    let activeFile = tabs[0].file
+    let active = tabs[0]
     for (let i = 0; i < tabs.length; i = i + 1) {
-        if tabs[i].id === tab { activeFile = tabs[i].file }
+        if tabs[i].id === tab { active = tabs[i] }
     }
-    return <section className="showcase" aria-label="macOS IDE Showcase">
-        <div className="showcase-tabs">
+    return <section className="showcase" aria-label="UpStudio Native Desktop Captures">
+        <div className="showcase-tabs" role="tablist">
             {tabs.map((item) => (
                 <button
                     key={item.id}
                     type="button"
+                    role="tab"
+                    aria-selected={tab === item.id}
                     className={tab === item.id ? "tab-pill active" : "tab-pill"}
                     onClick={() => { setTab(item.id) }}
                 >
-                    <i className={item.icon} />
+                    <i className={item.icon} aria-hidden="true" />
                     <span>{item.label}</span>
                 </button>
             ))}
         </div>
-        <div className="mac-frame">
-            <img src={"/assets/" + activeFile} alt={"UpStudio macOS " + tab + " preview"} />
-        </div>
+        <figure className="mac-frame">
+            <img
+                src={"/images/" + active.file}
+                alt={"UpStudio native desktop capture - " + active.label}
+                loading="eager"
+                decoding="async"
+            />
+            <figcaption className="frame-caption">
+                <span>{active.caption}</span>
+                <span className="tnum">Native 2x HiDPI capture · {mode}</span>
+            </figcaption>
+        </figure>
     </section>
 }

@@ -571,7 +571,6 @@ func setupCaptureScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
 func captureUpStudioE2e(app: UpStudioApp, outDir: str) -> int {
     if outDir != "" && !file.exists(outDir) { file.mkdirAll(outDir) }
     scale = 2.0
-    if platformCurrentOs() != "macos" { scale = 1.0 }
     scenarios = ["editor", "debug", "profile", "viewers", "agent", "palette"]
     modes = ["dark", "light"]
     saved = 0

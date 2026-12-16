@@ -1,18 +1,49 @@
+import { INSTALLER_PACKAGES, RELEASE_TAG } from '../data/content.upx'
+
 export func InstallPage({ theme }) {
     const mode = theme === "light" ? "light" : "dark"
     return <div className="page-wrap">
         <section className="hero">
-            <h1>Install UpStudio.</h1>
-            <p>Native builds for macOS (Apple Silicon arm64), Linux (x86_64 / aarch64), and Windows.</p>
+            <p className="eyebrow tnum">UpStudio {RELEASE_TAG} · Direct Installers</p>
+            <h1>Download &amp; Install UpStudio.</h1>
+            <p>Native desktop distributables for macOS (Apple Silicon arm64 &amp; Intel x86_64), Linux (.deb &amp; .tar.gz for x86_64 &amp; ARM64), and Windows (.zip / .msi).</p>
         </section>
-        <h2 className="section-title">macOS / Linux One-Line Install</h2>
+
+        <h2 className="section-title">Direct Release Packages ({RELEASE_TAG})</h2>
+        <table className="data-table">
+            <thead>
+                <tr><th>Platform</th><th>Package Format</th><th className="num">Size</th><th>Download</th></tr>
+            </thead>
+            <tbody>
+                {INSTALLER_PACKAGES.map((pkg) => (
+                    <tr key={pkg.id}>
+                        <td><i className={pkg.icon} aria-hidden="true" /> {pkg.label}</td>
+                        <td className="tnum">{pkg.format}</td>
+                        <td className="num">{pkg.size}</td>
+                        <td><a href={pkg.url} className="inline-link tnum">{pkg.file}</a></td>
+                    </tr>
+                ))}
+            </tbody>
+        </table>
+
+        <h2 className="section-title">macOS / Linux One-Line Installer</h2>
         <pre className="code-block"><code>{"curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh"}</code></pre>
+
+        <h2 className="section-title">macOS Local .dmg Bundle &amp; Retina Capture</h2>
+        <pre className="code-block"><code>{"git clone https://github.com/KennethanCeyer/upkit.git\ngit clone https://github.com/KennethanCeyer/upstudio.git\ncd upstudio\n./scripts/package_macos_and_capture.sh v0.2.0\n/Applications/UpStudio.app/Contents/MacOS/upstudio ."}</code></pre>
+
+        <h2 className="section-title">Debian / Ubuntu (.deb)</h2>
+        <pre className="code-block"><code>{"curl -fLO https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.deb\nsudo dpkg -i upstudio-v0.2.0-linux-x86_64.deb\nupstudio ."}</code></pre>
+
         <h2 className="section-title">Windows (PowerShell)</h2>
         <pre className="code-block"><code>{"irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex"}</code></pre>
-        <h2 className="section-title">Build from Source (macOS / Linux)</h2>
-        <pre className="code-block"><code>{"git clone https://github.com/KennethanCeyer/upkit.git\ngit clone https://github.com/KennethanCeyer/upstudio.git\ncd upstudio\n./scripts/build_single.sh dist/upstudio -O3\n./dist/upstudio ."}</code></pre>
-        <div className="mac-frame">
-            <img src={"/assets/mac_debug_" + mode + ".svg"} alt="UpStudio macOS Native Run" />
-        </div>
+
+        <figure className="mac-frame">
+            <img src={"/images/ide_debug_" + mode + ".webp"} alt="UpStudio Native Debugger Capture" />
+            <figcaption className="frame-caption">
+                <span>Native desktop UpStudio running udb debugger with breakpoints and call stack.</span>
+                <span className="tnum">UpStudio {RELEASE_TAG}</span>
+            </figcaption>
+        </figure>
     </div>
 }

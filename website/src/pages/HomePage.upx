@@ -1,57 +1,149 @@
+import { useEffect, useState } from 'react'
 import { MacShowcase } from '../components/MacShowcase.upx'
-import { BENCHMARKS, BUILTIN_MODULES } from '../data/content.upx'
+import { BENCHMARKS, BUILTIN_MODULES, IDE_CAPABILITIES, INSTALLER_PACKAGES, RELEASE_TAG } from '../data/content.upx'
+
+const QUICK_INSTALL_SH = "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh"
+
+func detectDefaultPkgId() {
+    if typeof navigator === "undefined" { return "macos-arm64" }
+    const ua = (navigator.userAgent || "").toLowerCase()
+    if ua.indexOf("win") >= 0 { return "windows-x86_64" }
+    if ua.indexOf("linux") >= 0 { return "linux-x86_64-deb" }
+    return "macos-arm64"
+}
 
 export func HomePage({ theme, onNavigate }) {
+    const [selectedPkgId, setSelectedPkgId] = useState("macos-arm64")
+    const [copied, setCopied] = useState(false)
+
+    useEffect(() => {
+        setSelectedPkgId(detectDefaultPkgId())
+    }, [])
+
+    let activePkg = INSTALLER_PACKAGES[0]
+    for (let i = 0; i < INSTALLER_PACKAGES.length; i = i + 1) {
+        if INSTALLER_PACKAGES[i].id === selectedPkgId { activePkg = INSTALLER_PACKAGES[i] }
+    }
+
+    const copyCmd = (cmd) => {
+        if typeof navigator !== "undefined" && navigator.clipboard {
+            navigator.clipboard.writeText(cmd).catch(() => {})
+        }
+        setCopied(true)
+        setTimeout(() => { setCopied(false) }, 1600)
+    }
+
     const features = [
-        { icon: "ri-flashlight-line", title: "Native LLVM Speed", body: "1.7 MB single executable, 8.2 ms cold start, zero JVM or Chromium overhead." },
-        { icon: "ri-terminal-box-line", title: "Live up lsp", body: "JSON-RPC 2.0 handshake, inline diagnostics, hover types, and <1 ms local symbols." },
-        { icon: "ri-bug-line", title: "Breakpoints & udb", body: "Line, function, and conditional breakpoints with live stack frames and heap scope deltas." },
-        { icon: "ri-pulse-line", title: "Profiler & Flamegraph", body: "Native up profile & up trace calltree metrics with p95/p99 and regression alerts." },
-        { icon: "ri-sparkling-line", title: "OpenCode Agent in up", body: "Migrated OpenCode agent loop, guardrails, snapshots, and Gemini API inside upstudio/agent." },
-        { icon: "ri-puzzle-line", title: "Modules & 21 Languages", body: "Zero-copy ModuleBus with 5 built-in modules plus Image, JSON, CSV, and multi-lang viewers." }
+        { icon: "ri-flashlight-line", title: "Native Cocoa & GTK3 Speed", body: "645 KB macOS bundle, 8.2 ms cold start, Retina 2x native CoreText & Cairo rendering with zero Electron or JVM." },
+        { icon: "ri-git-branch-line", title: "Project Index & Safe Rename", body: "Indexes classes, methods, functions & enums project-wide in milliseconds with Go to Definition, Find Usages, and Safe Rename." },
+        { icon: "ri-terminal-box-line", title: "Full LSP 3.17 & Quick Fixes", body: "Live up lsp JSON-RPC client with diagnostics, hover types, dot-member completion, formatting, and quick-fix code actions." },
+        { icon: "ri-bug-line", title: "Interactive udb Debugger", body: "Gutter breakpoints, conditional & logpoint rules, stepping controls, call stack, watches, and .upstudio/launch.json configs." },
+        { icon: "ri-pulse-line", title: "Flamegraph Profiler & Tests", body: "Hierarchical CPU flamegraphs from up profile & up trace calltree, Peak RSS telemetry, regression gates, and Test Explorer." },
+        { icon: "ri-sparkling-line", title: "OpenCode Agent & 6 Modules", body: "Migrated OpenCode agent harness (Gemini API, 5 profiles, SHA-256 rollback) plus 6 zero-copy built-in modules and 21 languages." }
     ]
+
     return <div className="page-wrap">
-        <section className="hero">
-            <h1>The standard native IDE for the up language.</h1>
-            <p>Seamless monochrome docking UI, real up lsp, breakpoints, profiling, zero-copy modules, and a migrated OpenCode agent harness compiled natively in up.</p>
-            <div className="cta-row">
-                <a href="/install" className="btn-primary" onClick={(e) => { e.preventDefault(); onNavigate("/install") }}>
-                    <i className="ri-download-line" />
-                    <span>Install UpStudio</span>
-                </a>
-                <a href="/docs" className="btn-secondary" onClick={(e) => { e.preventDefault(); onNavigate("/docs") }}>
-                    <i className="ri-book-open-line" />
-                    <span>Read Docs</span>
-                </a>
-                <a href="/agent" className="btn-secondary" onClick={(e) => { e.preventDefault(); onNavigate("/agent") }}>
-                    <i className="ri-sparkling-line" />
-                    <span>Agent Harness</span>
-                </a>
+        <section className="hero-split">
+            <div className="hero-left">
+                <p className="eyebrow tnum">UpStudio {RELEASE_TAG} · Native LLVM Desktop IDE</p>
+                <h1>The standard native IDE for the up language.</h1>
+                <p className="hero-lead">
+                    JetBrains-class docking ergonomics, project-wide refactoring, live up lsp, udb breakpoints, flamegraph profiling, 6 built-in modules, and a migrated OpenCode agent harness — compiled natively in pure up.
+                </p>
+
+                <div className="cta-row">
+                    <a href={activePkg.url} className="btn-primary">
+                        <i className={activePkg.icon} aria-hidden="true" />
+                        <span>Download for {activePkg.label} ({activePkg.size})</span>
+                    </a>
+                    <a href="/install" className="btn-secondary" onClick={(e) => { e.preventDefault(); onNavigate("/install") }}>
+                        <i className="ri-download-2-line" aria-hidden="true" />
+                        <span>All Installers</span>
+                    </a>
+                    <a href="/docs" className="btn-secondary" onClick={(e) => { e.preventDefault(); onNavigate("/docs") }}>
+                        <i className="ri-book-open-line" aria-hidden="true" />
+                        <span>Docs</span>
+                    </a>
+                </div>
+
+                <div className="install-cmd-bar">
+                    <code className="tnum">{QUICK_INSTALL_SH}</code>
+                    <button type="button" className="copy-btn" onClick={() => { copyCmd(QUICK_INSTALL_SH) }} aria-label="Copy install command">
+                        <i className={copied ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
+                    </button>
+                </div>
             </div>
+
+            <aside className="download-card" aria-label="Installable Distributables">
+                <div className="download-card-hdr">
+                    <span className="download-card-title">Installable Releases</span>
+                    <span className="version-pill tnum">{RELEASE_TAG}</span>
+                </div>
+                <div className="pkg-list">
+                    {INSTALLER_PACKAGES.map((pkg) => (
+                        <div
+                            key={pkg.id}
+                            className={pkg.id === activePkg.id ? "pkg-row active" : "pkg-row"}
+                            onClick={() => { setSelectedPkgId(pkg.id) }}
+                        >
+                            <div className="pkg-info">
+                                <i className={pkg.icon} aria-hidden="true" />
+                                <div>
+                                    <div className="pkg-name">{pkg.label}</div>
+                                    <div className="pkg-fmt tnum">{pkg.format}</div>
+                                </div>
+                            </div>
+                            <a href={pkg.url} className="pkg-dl tnum" onClick={(e) => { e.stopPropagation() }}>
+                                <span>{pkg.size}</span>
+                                <i className="ri-download-line" aria-hidden="true" />
+                            </a>
+                        </div>
+                    ))}
+                </div>
+                <div className="download-card-foot tnum">
+                    <a href="https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/SHA256SUMS.txt">SHA256SUMS.txt</a>
+                    <span>·</span>
+                    <a href="https://github.com/KennethanCeyer/upstudio/releases/tag/v0.2.0">Release Notes</a>
+                    <span>·</span>
+                    <a href="/install" onClick={(e) => { e.preventDefault(); onNavigate("/install") }}>macOS .dmg Script</a>
+                </div>
+            </aside>
         </section>
 
         <section className="kpi-strip" aria-label="Key metrics">
+            <div className="kpi-item"><div className="kpi-label">macOS Package</div><div className="kpi-val tnum">645 KB</div></div>
             <div className="kpi-item"><div className="kpi-label">Cold Start</div><div className="kpi-val tnum">8.2 ms</div></div>
-            <div className="kpi-item"><div className="kpi-label">LSP Roundtrip</div><div className="kpi-val tnum">8.5 ms</div></div>
-            <div className="kpi-item"><div className="kpi-label">Native Binary</div><div className="kpi-val tnum">1.7 MB</div></div>
-            <div className="kpi-item"><div className="kpi-label">Test Coverage</div><div className="kpi-val tnum">97.9%</div></div>
+            <div className="kpi-item"><div className="kpi-label">Live up lsp</div><div className="kpi-val tnum">8.5 ms</div></div>
+            <div className="kpi-item"><div className="kpi-label">LLVM Coverage</div><div className="kpi-val tnum">97.1%</div></div>
         </section>
 
         <MacShowcase theme={theme} />
 
-        <h2 className="section-title">Built for zero-friction development</h2>
-        <p className="section-sub">JetBrains-class docking ergonomics stripped of visual noise, drop shadows, and runtime bloat.</p>
+        <h2 className="section-title">JetBrains-class engineering, native LLVM speed</h2>
+        <p className="section-sub">Every core IDE subsystem built deep in pure up — zero Electron, zero JVM pauses, zero visual clutter.</p>
         <section className="grid-3">
             {features.map((f) => (
                 <article key={f.title} className="feature-tile">
-                    <i className={f.icon} />
+                    <i className={f.icon} aria-hidden="true" />
                     <h3>{f.title}</h3>
                     <p>{f.body}</p>
                 </article>
             ))}
         </section>
 
-        <h2 className="section-title">Built-in Sample Modules</h2>
+        <h2 className="section-title">Complete IDE Capability Matrix</h2>
+        <table className="data-table">
+            <thead>
+                <tr><th>Subsystem</th><th>Implemented Capabilities (v0.2.0)</th></tr>
+            </thead>
+            <tbody>
+                {IDE_CAPABILITIES.map((c) => (
+                    <tr key={c.area}><td className="tnum">{c.area}</td><td>{c.feature}</td></tr>
+                ))}
+            </tbody>
+        </table>
+
+        <h2 className="section-title">6 Built-In Zero-Copy Modules</h2>
         <table className="data-table">
             <thead>
                 <tr><th>Module</th><th>Kind</th><th className="num">Latency</th><th>Description</th></tr>
@@ -63,10 +155,10 @@ export func HomePage({ theme, onNavigate }) {
             </tbody>
         </table>
 
-        <h2 className="section-title">Speed &amp; Footprint</h2>
+        <h2 className="section-title">Speed &amp; Footprint vs Modern IDEs</h2>
         <table className="data-table">
             <thead>
-                <tr><th>IDE</th><th>Runtime</th><th className="num">Size</th><th className="num">Cold Start</th><th className="num">LSP</th><th className="num">RSS</th></tr>
+                <tr><th>IDE</th><th>Runtime</th><th className="num">Install Size</th><th className="num">Cold Start</th><th className="num">LSP</th><th className="num">RSS</th></tr>
             </thead>
             <tbody>
                 {BENCHMARKS.map((b) => (

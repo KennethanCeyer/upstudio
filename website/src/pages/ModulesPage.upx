@@ -7,10 +7,10 @@ export func ModulesPage({ theme }) {
             <h1>Zero-copy ModuleBus &amp; Extensions.</h1>
             <p>Integrate formatters, VCS lenses, viewers, and telemetry directly over in-process typed ports, or install sandboxed extension directories.</p>
         </section>
-        <div className="mac-frame" style={{ marginBottom: "36px" }}>
-            <img src={"/assets/mac_viewers_" + mode + ".svg"} alt="UpStudio Modules and Multi-Format Viewers" />
-        </div>
-        <h2 className="section-title">5 Built-In Sample Modules</h2>
+        <figure className="mac-frame" style={{ marginBottom: "36px" }}>
+            <img src={"/images/ide_viewers_" + mode + ".webp"} alt="UpStudio Modules and Multi-Format Viewers Capture" />
+        </figure>
+        <h2 className="section-title">6 Built-In Modules</h2>
         <table className="data-table">
             <thead>
                 <tr><th>Module ID</th><th>Kind</th><th className="num">Latency</th><th>Description</th></tr>

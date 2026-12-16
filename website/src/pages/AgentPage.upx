@@ -7,9 +7,9 @@ export func AgentPage({ theme }) {
             <h1>OpenCode Agent Harness in pure up.</h1>
             <p>Migrated into upstudio/agent and optimized for up's deterministic scope memory model — featuring multi-step tool dispatch, permission guardrails, atomic SHA-256 snapshots, and native Gemini API support.</p>
         </section>
-        <div className="mac-frame" style={{ marginBottom: "36px" }}>
-            <img src={"/assets/mac_ide_" + mode + ".svg"} alt="UpStudio Agent Harness Dock" />
-        </div>
+        <figure className="mac-frame" style={{ marginBottom: "36px" }}>
+            <img src={"/images/ide_agent_" + mode + ".webp"} alt="UpStudio Agent Harness Native Capture" />
+        </figure>
         <h2 className="section-title">Agent Profiles</h2>
         <table className="data-table">
             <thead>

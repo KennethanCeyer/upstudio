@@ -123,17 +123,198 @@ a {
   margin-bottom: 56px;
 }
 
-.hero h1 {
-  font-size: clamp(32px, 5vw, 52px);
-  line-height: 1.08;
-  letter-spacing: -0.03em;
-  max-width: 820px;
+.eyebrow {
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
 }
 
+.hero-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(300px, 0.95fr);
+  gap: 32px;
+  align-items: start;
+  margin-bottom: 40px;
+}
+
+.hero-left {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.hero-left h1,
+.hero h1 {
+  font-size: clamp(32px, 4.6vw, 50px);
+  line-height: 1.08;
+  letter-spacing: -0.03em;
+  max-width: 720px;
+}
+
+.hero-lead,
 .hero p {
-  font-size: 17px;
+  font-size: 16px;
   color: var(--text-secondary);
-  max-width: 680px;
+  max-width: 620px;
+}
+
+.install-cmd-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-x: auto;
+}
+
+.install-cmd-bar code {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.copy-btn {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.copy-btn:hover {
+  background: var(--bg-elevated);
+}
+
+.download-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.download-card-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.download-card-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.version-pill {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.pkg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pkg-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+
+.pkg-row:hover {
+  background: var(--bg-elevated);
+}
+
+.pkg-row.active {
+  background: var(--bg-elevated);
+  border-color: var(--text-muted);
+}
+
+.pkg-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pkg-info i {
+  font-size: 18px;
+  color: var(--text-primary);
+}
+
+.pkg-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pkg-fmt {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.pkg-dl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-primary);
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+}
+
+.pkg-dl:hover {
+  background: var(--bg-active);
+}
+
+.download-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.download-card-foot a:hover,
+.inline-link:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+.frame-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .cta-row {
@@ -391,9 +572,14 @@ a {
   color: var(--text-primary);
 }
 
+@media (max-width: 960px) {
+  .hero-split { grid-template-columns: 1fr; }
+}
+
 @media (max-width: 860px) {
   .kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid-3 { grid-template-columns: 1fr; }
   .docs-layout { grid-template-columns: 1fr; }
   .nav-links { gap: 12px; font-size: 13px; }
+  .frame-caption { flex-direction: column; align-items: flex-start; }
 }

@@ -24,11 +24,20 @@ const requiredRoutes = [
   "favicon-32x32.png",
   "apple-touch-icon.png",
   "og-image.png",
-  "assets/mac_ide_dark.svg",
-  "assets/mac_ide_light.svg",
-  "assets/mac_debug_dark.svg",
-  "assets/mac_profile_dark.svg",
-  "assets/mac_viewers_dark.svg",
+  "images/ide_editor_dark.webp",
+  "images/ide_editor_light.webp",
+  "images/ide_debug_dark.webp",
+  "images/ide_debug_light.webp",
+  "images/ide_profile_dark.webp",
+  "images/ide_profile_light.webp",
+  "images/ide_viewers_dark.webp",
+  "images/ide_viewers_light.webp",
+  "images/ide_agent_dark.webp",
+  "images/ide_agent_light.webp",
+  "images/ide_palette_dark.webp",
+  "images/ide_palette_light.webp",
+  "images/workflow_dark.webp",
+  "images/workflow_light.webp",
 ];
 
 let errors = 0;
@@ -43,6 +52,14 @@ for (const rel of requiredRoutes) {
 const homeHtml = fs.readFileSync(path.join(distDir, "index.html"), "utf8");
 if (!homeHtml.includes(UP_EMBLEM_PREFIX)) {
   console.error("[verify] canonical up emblem missing from rendered home HTML");
+  errors += 1;
+}
+if (!homeHtml.includes("UpStudio-v0.2.0-darwin-arm64.tar.gz") || !homeHtml.includes("upstudio-v0.2.0-linux-x86_64.deb")) {
+  console.error("[verify] direct v0.2.0 installer links missing from hero");
+  errors += 1;
+}
+if (!homeHtml.includes("/images/ide_editor_dark.webp")) {
+  console.error("[verify] real native WebP capture missing from hero");
   errors += 1;
 }
 if (homeHtml.includes("box-shadow") || homeHtml.includes("drop-shadow") || homeHtml.includes("text-shadow")) {
@@ -60,4 +77,4 @@ if (css.includes("box-shadow") || css.includes("drop-shadow") || css.includes("t
 if (errors > 0) {
   process.exit(1);
 }
-console.log(`[verify] PASS: ${requiredRoutes.length} routes & assets verified, exact up logo present, 0 shadows, 0 errors.`);
+console.log(`[verify] PASS: ${requiredRoutes.length} routes & native WebP captures verified, hero installers present, exact up logo present, 0 shadows, 0 errors.`);

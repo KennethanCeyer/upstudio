@@ -7,9 +7,9 @@ export func BenchmarksPage({ theme }) {
             <h1>Faster than JVM &amp; Electron IDEs.</h1>
             <p>Compiled ahead-of-time via LLVM -O3 with scope-owned memory and zero browser engine, delivering single-digit millisecond startup and LSP response times.</p>
         </section>
-        <div className="mac-frame" style={{ marginBottom: "36px" }}>
-            <img src={"/assets/mac_profile_" + mode + ".svg"} alt="UpStudio Profiler and Benchmarks" />
-        </div>
+        <figure className="mac-frame" style={{ marginBottom: "36px" }}>
+            <img src={"/images/ide_profile_" + mode + ".webp"} alt="UpStudio Profiler Flamegraph Native Capture" />
+        </figure>
         <table className="data-table">
             <thead>
                 <tr><th>IDE</th><th>Runtime</th><th className="num">Install Size</th><th className="num">Cold Start</th><th className="num">LSP Roundtrip</th><th className="num">RSS</th></tr>

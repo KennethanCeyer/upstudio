@@ -24,9 +24,9 @@ export func DocsPage({ slug, theme, onNavigate }) {
             <article className="docs-body">
                 <h1>{active.title}</h1>
                 <p>{active.description}</p>
-                <div className="mac-frame" style={{ marginBottom: "24px" }}>
-                    <img src={"/assets/" + active.imageBase + "_" + mode + ".svg"} alt={active.title + " macOS preview"} />
-                </div>
+                <figure className="mac-frame" style={{ marginBottom: "24px" }}>
+                    <img src={"/images/" + active.imageBase + "_" + mode + ".webp"} alt={active.title + " native IDE capture"} />
+                </figure>
                 <pre className="code-block"><code>{active.code}</code></pre>
                 {active.sections.map((s) => (
                     <div key={s.heading}>
