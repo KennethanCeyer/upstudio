@@ -1,4 +1,4 @@
-# upstudio/src/ide/ide_scene.up - Unified JetBrains-grade native IDE scene builder, hit-testing & event handler
+# upstudio/src/ide/ide_scene.up - Unified JetBrains-grade native IDE scene builder (flat monochrome floating rounded-panel design system)
 
 import path
 import UpStudioApp from ide.studio_app
@@ -54,6 +54,7 @@ class HitBox {
 }
 
 class IdePalette {
+    bgChrome: int
     bgCanvas: int
     bgSubtle: int
     bgElevated: int
@@ -80,53 +81,55 @@ class IdePalette {
 
     func init(dark: bool) {
         if dark {
-            this.bgCanvas = 0x09090B
-            this.bgSubtle = 0x111114
-            this.bgElevated = 0x18181C
-            this.bgActive = 0x242429
-            this.border = 0x242429
-            this.borderFocus = 0x46464F
-            this.textPrimary = 0xF4F4F5
+            this.bgChrome = 0x000000
+            this.bgCanvas = 0x0B0B0D
+            this.bgSubtle = 0x111113
+            this.bgElevated = 0x1A1A1D
+            this.bgActive = 0x26262A
+            this.border = 0x262626
+            this.borderFocus = 0x3F3F46
+            this.textPrimary = 0xFFFFFF
             this.textSecondary = 0xA1A1AA
-            this.textMuted = 0x666670
-            this.tokKeyword = 0xFFFFFF
-            this.tokType = 0xD4D4D8
-            this.tokString = 0x9AD1A8
-            this.tokNumber = 0xE2C08D
-            this.tokComment = 0x62626C
-            this.tokFn = 0xB4D3FA
-            this.tokOp = 0x8E8E98
-            this.bpRed = 0xE05252
-            this.diffAdd = 0x4EA870
-            this.diffDel = 0xD65A5A
-            this.debugLineBg = 0x1E1A18
-            this.flame0 = 0x32323A
-            this.flame1 = 0x292930
-            this.flame2 = 0x212127
+            this.textMuted = 0x71717A
+            this.tokKeyword = 0xD2A8FF
+            this.tokType = 0x56D4DD
+            this.tokString = 0x7EE787
+            this.tokNumber = 0xFFA657
+            this.tokComment = 0x768390
+            this.tokFn = 0x79C0FF
+            this.tokOp = 0xA1A1AA
+            this.bpRed = 0xE5534B
+            this.diffAdd = 0x57AB5A
+            this.diffDel = 0xE5534B
+            this.debugLineBg = 0x1E1718
+            this.flame0 = 0x27272A
+            this.flame1 = 0x1F1F23
+            this.flame2 = 0x18181B
         } else {
+            this.bgChrome = 0xF4F4F5
             this.bgCanvas = 0xFFFFFF
-            this.bgSubtle = 0xF8F8FA
-            this.bgElevated = 0xF1F1F4
-            this.bgActive = 0xE4E4E9
-            this.border = 0xE4E4E8
+            this.bgSubtle = 0xFAFAFA
+            this.bgElevated = 0xF4F4F5
+            this.bgActive = 0xE4E4E7
+            this.border = 0xE4E4E7
             this.borderFocus = 0xA1A1AA
             this.textPrimary = 0x101216
             this.textSecondary = 0x52525B
-            this.textMuted = 0x8C8C96
-            this.tokKeyword = 0x09090B
-            this.tokType = 0x27272A
-            this.tokString = 0x1F6E43
-            this.tokNumber = 0x9A5B13
-            this.tokComment = 0x90909B
-            this.tokFn = 0x1D4ED8
-            this.tokOp = 0x6B6B76
+            this.textMuted = 0x71717A
+            this.tokKeyword = 0x8250DF
+            this.tokType = 0x0E7490
+            this.tokString = 0x15803D
+            this.tokNumber = 0xC2410C
+            this.tokComment = 0x6E7781
+            this.tokFn = 0x0550AE
+            this.tokOp = 0x52525B
             this.bpRed = 0xDC2626
             this.diffAdd = 0x16A34A
             this.diffDel = 0xDC2626
             this.debugLineBg = 0xFEF2F2
-            this.flame0 = 0xDCDCE2
-            this.flame1 = 0xE6E6EC
-            this.flame2 = 0xEFEFF4
+            this.flame0 = 0xE4E4E7
+            this.flame1 = 0xECECF0
+            this.flame2 = 0xF4F4F6
         }
     }
 
@@ -165,9 +168,14 @@ class IdeScene {
         this.cmds.push(DrawCmd("roundRect", x, y, w, h, rad, col, alpha, "", ""))
     }
 
-    func strokeRect(x: float, y: float, w: float, h: float, col: int, alpha: float) -> nil {
-        if w <= 0.0 || h <= 0.0 { return }
-        this.cmds.push(DrawCmd("strokeRect", x, y, w, h, 0.0, col, alpha, "", ""))
+    func strokeRoundRect(x: float, y: float, w: float, h: float, rad: float, col: int, alpha: float) -> nil {
+        if w <= 1.0 || h <= 1.0 { return }
+        this.cmds.push(DrawCmd("strokeRoundRect", x, y, w, h, rad, col, alpha, "", ""))
+    }
+
+    func panel(x: float, y: float, w: float, h: float, rad: float, fillCol: int, borderCol: int) -> nil {
+        this.roundRect(x, y, w, h, rad, fillCol, 1.0)
+        this.strokeRoundRect(x, y, w, h, rad, borderCol, 1.0)
     }
 
     func line(x0: float, y0: float, x1: float, y1: float, col: int, thick: float) -> nil {
@@ -216,92 +224,93 @@ func padLineNum(n: int) -> str {
 }
 
 func paintToolbar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int) -> nil {
-    sc.fillRect(0.0, 0.0, float(w), 40.0, pal.bgSubtle, 1.0)
-    sc.line(0.0, 40.0, float(w), 40.0, pal.border, 1.0)
+    # Clean seamless chrome header (no heavy full-width box dividers)
+    sc.fillRect(0.0, 0.0, float(w), 42.0, pal.bgChrome, 1.0)
 
-    # macOS traffic-light dots (decorative safe zone / native inset)
-    sc.circle(20.0, 20.0, 5.5, 0xFF5F56, 0.92)
-    sc.circle(38.0, 20.0, 5.5, 0xFFBD2E, 0.92)
-    sc.circle(56.0, 20.0, 5.5, 0x27C93F, 0.92)
+    # macOS traffic-light safe zone
+    sc.circle(20.0, 21.0, 5.5, 0xFF5F56, 0.92)
+    sc.circle(38.0, 21.0, 5.5, 0xFFBD2E, 0.92)
+    sc.circle(56.0, 21.0, 5.5, 0x27C93F, 0.92)
 
     # Exact `up` wing logo + brand title
-    sc.upLogo(78.0, 12.0, 24.0, 16.0, pal.textPrimary)
-    sc.text("UpStudio", 109.0, 13.0, pal.textPrimary, "uiBold")
+    sc.upLogo(78.0, 13.0, 24.0, 16.0, pal.textPrimary)
+    sc.text("UpStudio", 109.0, 14.0, pal.textPrimary, "uiBold")
 
-    # Project + Git branch pills
+    # Project + Git branch gently rounded pills
     projName = app.workspace.manifest.name
     if projName == "" { projName = "upstudio" }
-    sc.roundRect(184.0, 9.0, 108.0, 22.0, 5.0, pal.bgElevated, 1.0)
-    sc.text(truncateText(projName, 12), 194.0, 13.0, pal.textPrimary, "uiSm")
+    sc.panel(184.0, 9.0, 108.0, 24.0, 7.0, pal.bgSubtle, pal.border)
+    sc.text(truncateText(projName, 12), 194.0, 14.0, pal.textPrimary, "uiSm")
 
     br = app.workspace.gitBranch
     if br == "" { br = "main" }
-    sc.roundRect(300.0, 9.0, 74.0, 22.0, 5.0, pal.bgElevated, 1.0)
-    sc.text("git:" + truncateText(br, 7), 309.0, 13.0, pal.textSecondary, "monoSm")
+    sc.panel(298.0, 9.0, 76.0, 24.0, 7.0, pal.bgSubtle, pal.border)
+    sc.text("git:" + truncateText(br, 7), 308.0, 14.0, pal.textSecondary, "monoSm")
 
-    # Center Search Everywhere (Cmd+K) bar
-    searchW = clamp(w / 4, 210, 340)
+    # Center Search Everywhere (Cmd+K) rounded pill
+    searchW = clamp(w / 4, 216, 344)
     searchX = (w - searchW) / 2
-    sc.roundRect(float(searchX), 8.0, float(searchW), 24.0, 6.0, pal.bgCanvas, 1.0)
-    sc.strokeRect(float(searchX), 8.0, float(searchW), 24.0, pal.border, 1.0)
-    sc.text("Search files, symbols, actions…", float(searchX + 12), 13.0, pal.textMuted, "uiSm")
-    sc.text("Cmd+K", float(searchX + searchW - 48), 13.0, pal.textMuted, "monoSm")
-    sc.addHit("action", "palette.toggle", searchX, 8, searchW, 24)
+    sc.panel(float(searchX), 8.0, float(searchW), 26.0, 8.0, pal.bgCanvas, pal.border)
+    sc.text("Search files, symbols, actions…", float(searchX + 12), 14.0, pal.textMuted, "uiSm")
+    sc.roundRect(float(searchX + searchW - 52), 12.0, 44.0, 18.0, 5.0, pal.bgElevated, 1.0)
+    sc.text("Cmd+K", float(searchX + searchW - 46), 14.0, pal.textSecondary, "monoSm")
+    sc.addHit("action", "palette.toggle", searchX, 8, searchW, 26)
 
-    # Right toolchain actions: Run, Debug, Profile, Check, Split, Theme
-    rx = w - 348
+    # Right toolchain actions: rounded monochrome pills
+    rx = w - 352
     acts = ["Check", "Run", "Debug", "Profile", "Split", "Theme"]
     ids = ["build.check", "build.run", "debug.start", "profile.run", "split.vertical", "theme.toggle"]
     for i in range(len(acts)) {
-        bx = rx + i * 56
-        bg = pal.bgElevated
+        bx = rx + i * 57
+        bg = pal.bgSubtle
+        bdr = pal.border
         if (ids[i] == "debug.start" && app.layout.bottomDockPanel == "debug" && app.debugger.state == "paused") {
             bg = pal.bgActive
+            bdr = pal.borderFocus
         }
-        sc.roundRect(float(bx), 9.0, 50.0, 22.0, 5.0, bg, 1.0)
-        sc.text(acts[i], float(bx + 8), 13.0, pal.textPrimary, "uiSm")
-        sc.addHit("action", ids[i], bx, 9, 50, 22)
+        sc.panel(float(bx), 9.0, 51.0, 24.0, 7.0, bg, bdr)
+        sc.text(acts[i], float(bx + 8), 14.0, pal.textPrimary, "uiSm")
+        sc.addHit("action", ids[i], bx, 9, 51, 24)
     }
 }
 
 func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY: int, bodyH: int) -> int {
-    # Left Activity Rail (44px)
-    sc.fillRect(0.0, float(topY), 44.0, float(bodyH), pal.bgSubtle, 1.0)
-    sc.line(44.0, float(topY), 44.0, float(topY + bodyH), pal.border, 1.0)
+    # Floating rounded Left Activity Rail (42px)
+    railX = 8
+    railW = 42
+    sc.panel(float(railX), float(topY), float(railW), float(bodyH), 10.0, pal.bgSubtle, pal.border)
 
     railPanels = ["project", "outline", "search", "git", "modules"]
     railLabels = ["FL", "SY", "FD", "GT", "MD"]
     for i in range(len(railPanels)) {
-        ry = topY + 10 + i * 42
+        ry = topY + 10 + i * 40
         active = app.layout.leftDockOpen && app.layout.leftDockPanel == railPanels[i]
         if active {
-            sc.fillRect(0.0, float(ry + 4), 2.5, 24.0, pal.textPrimary, 1.0)
-            sc.roundRect(7.0, float(ry), 30.0, 32.0, 6.0, pal.bgActive, 1.0)
+            sc.roundRect(float(railX + 6), float(ry), 30.0, 30.0, 7.0, pal.bgActive, 1.0)
         }
         col = pal.textMuted
         if active { col = pal.textPrimary }
-        sc.text(railLabels[i], 14.0, float(ry + 10), col, "monoSm")
-        sc.addHit("leftPanel", railPanels[i], 4, ry, 36, 32)
+        sc.text(railLabels[i], float(railX + 13), float(ry + 9), col, "monoSm")
+        sc.addHit("leftPanel", railPanels[i], railX + 4, ry, 34, 30)
     }
 
-    if !app.layout.leftDockOpen { return 44 }
+    if !app.layout.leftDockOpen { return railX + railW + 6 }
 
-    dockW = 244
-    dockX = 44
-    sc.fillRect(float(dockX), float(topY), float(dockW), float(bodyH), pal.bgSubtle, 1.0)
-    sc.line(float(dockX + dockW), float(topY), float(dockX + dockW), float(topY + bodyH), pal.border, 1.0)
+    dockW = 242
+    dockX = railX + railW + 6
+    sc.panel(float(dockX), float(topY), float(dockW), float(bodyH), 10.0, pal.bgSubtle, pal.border)
 
-    # Dock Header
+    # Clean Dock Header (spacing over heavy lines)
     hdr = "PROJECT"
     if app.layout.leftDockPanel == "outline" { hdr = "STRUCTURE" }
     else if app.layout.leftDockPanel == "search" { hdr = "FIND IN FILES" }
     else if app.layout.leftDockPanel == "git" { hdr = "VERSION CONTROL" }
     else if app.layout.leftDockPanel == "modules" { hdr = "MODULES & EXTENSIONS" }
-    sc.text(hdr, float(dockX + 12), float(topY + 10), pal.textSecondary, "uiSm")
-    sc.line(float(dockX), float(topY + 32), float(dockX + dockW), float(topY + 32), pal.border, 1.0)
+    sc.text(hdr, float(dockX + 14), float(topY + 11), pal.textMuted, "monoSm")
+    sc.line(float(dockX + 12), float(topY + 32), float(dockX + dockW - 12), float(topY + 32), pal.border, 1.0)
 
     y = topY + 40
-    maxRows = max(1, (bodyH - 46) / 24)
+    maxRows = max(1, (bodyH - 48) / 24)
     activeRp = app.activeRelPath()
 
     if app.layout.leftDockPanel == "project" {
@@ -310,7 +319,7 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
             fe = app.workspace.files[i]
             isSel = fe.relPath == activeRp
             if isSel {
-                sc.roundRect(float(dockX + 6), float(y - 2), float(dockW - 12), 22.0, 4.0, pal.bgActive, 1.0)
+                sc.roundRect(float(dockX + 8), float(y - 2), float(dockW - 16), 22.0, 6.0, pal.bgActive, 1.0)
             }
             badge = "UP"
             if fe.viewerKind == "json" { badge = "JS" }
@@ -318,11 +327,11 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
             else if fe.viewerKind == "image" { badge = "IM" }
             else if fe.langId == "markdown" { badge = "MD" }
             else if fe.langId != "up" { badge = "TX" }
-            sc.text(badge, float(dockX + 12), float(y + 3), pal.textMuted, "monoSm")
+            sc.text(badge, float(dockX + 14), float(y + 3), pal.textMuted, "monoSm")
             col = pal.textSecondary
             if isSel { col = pal.textPrimary }
-            sc.text(truncateText(fe.relPath, 24), float(dockX + 36), float(y + 3), col, "uiSm")
-            sc.addHit("openFile", fe.relPath, dockX + 4, y - 2, dockW - 8, 22)
+            sc.text(truncateText(fe.relPath, 23), float(dockX + 38), float(y + 3), col, "uiSm")
+            sc.addHit("openFile", fe.relPath, dockX + 6, y - 2, dockW - 12, 22)
             y += 24
         }
     } else if app.layout.leftDockPanel == "outline" {
@@ -336,10 +345,10 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
             if s.kind == "class" { tag = "cl" }
             else if s.kind == "method" { tag = "mt" }
             else if s.kind == "enum" { tag = "en" }
-            sc.text(tag, float(dockX + 12), float(y + 3), pal.tokFn, "monoSm")
-            sc.text(truncateText(s.name, 19), float(dockX + 34), float(y + 3), pal.textPrimary, "uiSm")
-            sc.text(":" + str(s.line), float(dockX + dockW - 36), float(y + 3), pal.textMuted, "monoSm")
-            sc.addHit("jumpLine", str(s.line), dockX + 4, y - 2, dockW - 8, 22)
+            sc.text(tag, float(dockX + 14), float(y + 3), pal.tokFn, "monoSm")
+            sc.text(truncateText(s.name, 18), float(dockX + 36), float(y + 3), pal.textPrimary, "uiSm")
+            sc.text(":" + str(s.line), float(dockX + dockW - 38), float(y + 3), pal.textMuted, "monoSm")
+            sc.addHit("jumpLine", str(s.line), dockX + 6, y - 2, dockW - 12, 22)
             y += 24
         }
     } else if app.layout.leftDockPanel == "modules" {
@@ -347,23 +356,23 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
         for i in range(min(len(ids), maxRows)) {
             mid = ids[i]
             md = app.modules.modules.get(mid)
-            sc.roundRect(float(dockX + 8), float(y), float(dockW - 16), 34.0, 5.0, pal.bgElevated, 1.0)
-            sc.text(truncateText(md.name, 18), float(dockX + 16), float(y + 5), pal.textPrimary, "uiSm")
-            sc.text(md.kind + " · " + md.version, float(dockX + 16), float(y + 19), pal.textMuted, "monoSm")
-            sc.circle(float(dockX + dockW - 20), float(y + 17), 3.5, pal.diffAdd, 1.0)
-            y += 40
-            if y + 36 > topY + bodyH { break }
+            sc.roundRect(float(dockX + 10), float(y), float(dockW - 20), 36.0, 8.0, pal.bgElevated, 1.0)
+            sc.text(truncateText(md.name, 18), float(dockX + 18), float(y + 6), pal.textPrimary, "uiSm")
+            sc.text(md.kind + "  " + md.version, float(dockX + 18), float(y + 20), pal.textMuted, "monoSm")
+            sc.circle(float(dockX + dockW - 22), float(y + 18), 3.5, pal.diffAdd, 1.0)
+            y += 42
+            if y + 38 > topY + bodyH { break }
         }
     } else if app.layout.leftDockPanel == "git" {
-        sc.text("Branch: " + app.workspace.gitBranch, float(dockX + 12), float(y + 2), pal.textPrimary, "monoSm")
+        sc.text("Branch: " + app.workspace.gitBranch, float(dockX + 14), float(y + 2), pal.textPrimary, "monoSm")
         y += 24
         if len(app.indexer.gitChanges) == 0 {
-            sc.text("Working tree clean", float(dockX + 12), float(y + 4), pal.diffAdd, "uiSm")
+            sc.text("Working tree clean", float(dockX + 14), float(y + 4), pal.diffAdd, "uiSm")
         } else {
             for i in range(min(len(app.indexer.gitChanges), maxRows - 1)) {
                 gc = app.indexer.gitChanges[i]
-                sc.text(gc.code, float(dockX + 12), float(y + 3), pal.tokNumber, "monoSm")
-                sc.text(truncateText(gc.relPath, 22), float(dockX + 36), float(y + 3), pal.textSecondary, "uiSm")
+                sc.text(gc.code, float(dockX + 14), float(y + 3), pal.tokNumber, "monoSm")
+                sc.text(truncateText(gc.relPath, 21), float(dockX + 38), float(y + 3), pal.textSecondary, "uiSm")
                 y += 22
             }
         }
@@ -371,26 +380,25 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
         hits = app.indexer.findInFiles(app.workspace, "UpStudioApp", false, maxRows)
         for i in range(min(len(hits), maxRows)) {
             h = hits[i]
-            sc.text(truncateText(path.base(h.relPath) + ":" + str(h.line), 26), float(dockX + 12), float(y + 3), pal.textPrimary, "monoSm")
-            sc.addHit("openFile", h.relPath, dockX + 4, y - 2, dockW - 8, 22)
+            sc.text(truncateText(path.base(h.relPath) + ":" + str(h.line), 25), float(dockX + 14), float(y + 3), pal.textPrimary, "monoSm")
+            sc.addHit("openFile", h.relPath, dockX + 6, y - 2, dockW - 12, 22)
             y += 22
         }
     }
-    return 44 + dockW
+    return dockX + dockW + 6
 }
 
 func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, topY: int, bodyH: int) -> int {
-    if !app.layout.rightDockOpen { return 0 }
-    dockW = 332
-    x = w - dockW
-    sc.fillRect(float(x), float(topY), float(dockW), float(bodyH), pal.bgSubtle, 1.0)
-    sc.line(float(x), float(topY), float(x), float(topY + bodyH), pal.border, 1.0)
+    if !app.layout.rightDockOpen { return 8 }
+    dockW = 330
+    x = w - dockW - 8
+    sc.panel(float(x), float(topY), float(dockW), float(bodyH), 10.0, pal.bgSubtle, pal.border)
 
     # Header
-    sc.text("AGENT HARNESS", float(x + 14), float(topY + 10), pal.textPrimary, "uiBold")
-    sc.roundRect(float(x + dockW - 118), float(topY + 7), 104.0, 20.0, 4.0, pal.bgElevated, 1.0)
-    sc.text(truncateText(app.agent.provider.model, 14), float(x + dockW - 110), float(topY + 10), pal.textSecondary, "monoSm")
-    sc.line(float(x), float(topY + 34), float(x + dockW), float(topY + 34), pal.border, 1.0)
+    sc.text("AGENT HARNESS", float(x + 14), float(topY + 11), pal.textPrimary, "uiBold")
+    sc.roundRect(float(x + dockW - 118), float(topY + 8), 106.0, 20.0, 6.0, pal.bgElevated, 1.0)
+    sc.text(truncateText(app.agent.provider.model, 14), float(x + dockW - 110), float(topY + 11), pal.textSecondary, "monoSm")
+    sc.line(float(x + 12), float(topY + 34), float(x + dockW - 12), float(topY + 34), pal.border, 1.0)
 
     # Profile selector pills (build / plan / explore / debug / review)
     profs = ["build", "plan", "explore", "debug", "review"]
@@ -403,13 +411,13 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
             bg = pal.bgActive
             fg = pal.textPrimary
         }
-        sc.roundRect(float(px), float(topY + 42), float(pw), 22.0, 4.0, bg, 1.0)
+        sc.roundRect(float(px), float(topY + 42), float(pw), 22.0, 6.0, bg, 1.0)
         sc.text(profs[i], float(px + 9), float(topY + 46), fg, "monoSm")
         sc.addHit("agentProfile", profs[i], px, topY + 42, pw, 22)
         px += pw + 4
     }
 
-    # Transcript cards
+    # Rounded Transcript cards (tonal surface + strokeRoundRect, ZERO square corners)
     y = topY + 74
     maxY = topY + bodyH - 72
     for i in range(len(app.agentTranscript)) {
@@ -420,58 +428,53 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
         if y + cardH > maxY { break }
         bg = pal.bgElevated
         if item.role == "user" { bg = pal.bgCanvas }
-        sc.roundRect(float(x + 12), float(y), float(dockW - 24), float(cardH), 6.0, bg, 1.0)
-        sc.strokeRect(float(x + 12), float(y), float(dockW - 24), float(cardH), pal.border, 1.0)
+        sc.panel(float(x + 12), float(y), float(dockW - 24), float(cardH), 8.0, bg, pal.border)
         tCol = pal.textPrimary
         if item.role == "tool" { tCol = pal.tokFn }
         else if item.role == "assistant" { tCol = pal.diffAdd }
         sc.text(truncateText(item.title, 34), float(x + 22), float(y + 8), tCol, "monoSm")
-        sc.text(truncateText(item.body, 38), float(x + 22), float(y + 24), pal.textSecondary, "uiSm")
-        if len(item.body) > 38 && cardH >= 54 {
-            rest = item.body.readN(38, len(item.body) - 38).toStr()
-            sc.text(truncateText(rest, 38), float(x + 22), float(y + 40), pal.textSecondary, "uiSm")
+        sc.text(truncateText(item.body, 37), float(x + 22), float(y + 24), pal.textSecondary, "uiSm")
+        if len(item.body) > 37 && cardH >= 54 {
+            rest = item.body.readN(37, len(item.body) - 37).toStr()
+            sc.text(truncateText(rest, 37), float(x + 22), float(y + 40), pal.textSecondary, "uiSm")
         }
         y += cardH + 8
     }
 
-    # Bottom Agent Prompt Input box
+    # Bottom Agent Prompt Input box (rounded 8px)
     inY = topY + bodyH - 60
-    sc.line(float(x), float(inY - 8), float(x + dockW), float(inY - 8), pal.border, 1.0)
-    sc.roundRect(float(x + 12), float(inY), float(dockW - 24), 48.0, 6.0, pal.bgCanvas, 1.0)
-    sc.strokeRect(float(x + 12), float(inY), float(dockW - 24), 48.0, pal.borderFocus, 1.0)
+    sc.panel(float(x + 12), float(inY), float(dockW - 24), 48.0, 8.0, pal.bgCanvas, pal.borderFocus)
     promptTxt = app.agentPromptInput
     if promptTxt == "" { promptTxt = "Ask OpenCode agent (@file, refactor, debug)…" }
-    sc.text(truncateText(promptTxt, 36), float(x + 20), float(inY + 10), pal.textMuted, "uiSm")
-    sc.text("Guardrails: ON · Snapshots: SHA-256", float(x + 20), float(inY + 29), pal.textMuted, "monoSm")
-    return dockW
+    sc.text(truncateText(promptTxt, 35), float(x + 20), float(inY + 10), pal.textMuted, "uiSm")
+    sc.text("Guardrails: ON  Snapshots: SHA-256", float(x + 20), float(inY + 29), pal.textMuted, "monoSm")
+    return dockW + 14
 }
 
 func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
-    sc.fillRect(float(x), float(y), float(w), float(h), pal.bgSubtle, 1.0)
-    sc.line(float(x), float(y), float(x + w), float(y), pal.border, 1.0)
+    sc.panel(float(x), float(y), float(w), float(h), 10.0, pal.bgSubtle, pal.border)
 
     tabs = ["problems", "debug", "profile", "terminal"]
     labels = ["Problems (0)", "Debugger (udb)", "Profiler", "Build & Terminal"]
-    tx = x + 12
+    tx = x + 10
     for i in range(len(tabs)) {
         active = app.layout.bottomDockPanel == tabs[i]
-        tw = len(labels[i]) * 7 + 20
+        tw = len(labels[i]) * 7 + 22
         if active {
-            sc.fillRect(float(tx), float(y + 30), float(tw), 2.0, pal.textPrimary, 1.0)
+            sc.roundRect(float(tx), float(y + 6), float(tw), 22.0, 6.0, pal.bgActive, 1.0)
         }
         col = pal.textMuted
         if active { col = pal.textPrimary }
-        sc.text(labels[i], float(tx + 8), float(y + 9), col, "uiSm")
-        sc.addHit("bottomPanel", tabs[i], tx, y, tw, 32)
+        sc.text(labels[i], float(tx + 9), float(y + 10), col, "uiSm")
+        sc.addHit("bottomPanel", tabs[i], tx, y + 4, tw, 26)
         tx += tw + 6
     }
-    sc.line(float(x), float(y + 32), float(x + w), float(y + 32), pal.border, 1.0)
+    sc.line(float(x + 12), float(y + 34), float(x + w - 12), float(y + 34), pal.border, 1.0)
 
-    cy = y + 42
+    cy = y + 44
     if app.layout.bottomDockPanel == "debug" {
         colW = max(160, (w - 32) / 3)
-        # Col 1: Breakpoints
-        sc.text("BREAKPOINTS", float(x + 14), float(cy), pal.textSecondary, "monoSm")
+        sc.text("BREAKPOINTS", float(x + 14), float(cy), pal.textMuted, "monoSm")
         by = cy + 20
         for i in range(min(len(app.debugger.breakpoints), 6)) {
             bp = app.debugger.breakpoints[i]
@@ -479,10 +482,8 @@ func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y:
             sc.text(truncateText(bp.toSpec(), 24), float(x + 30), float(by), pal.textPrimary, "monoSm")
             by += 20
         }
-        # Col 2: Call Stack
         c2x = x + 14 + colW
-        sc.line(float(c2x - 8), float(cy - 6), float(c2x - 8), float(y + h - 8), pal.border, 1.0)
-        sc.text("CALL STACK (udb native)", float(c2x), float(cy), pal.textSecondary, "monoSm")
+        sc.text("CALL STACK (udb native)", float(c2x), float(cy), pal.textMuted, "monoSm")
         fy = cy + 20
         frames = ["#0 UpStudioApp.openFile (studio_app.up:118)", "#1 ProjectIndexer.rebuildIndex (indexer.up:212)", "#2 main (src/main.up:54)"]
         if len(app.debugger.lastResult.frames) > 0 {
@@ -498,10 +499,8 @@ func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y:
                 fy += 20
             }
         }
-        # Col 3: Locals & Watches
         c3x = x + 14 + colW * 2
-        sc.line(float(c3x - 8), float(cy - 6), float(c3x - 8), float(y + h - 8), pal.border, 1.0)
-        sc.text("VARIABLES & WATCHES", float(c3x), float(cy), pal.textSecondary, "monoSm")
+        sc.text("VARIABLES & WATCHES", float(c3x), float(cy), pal.textMuted, "monoSm")
         vy = cy + 20
         vars = ["relPath = \"src/ide/studio_app.up\"", "lang = \"up\" (21 langs)", "modules.count() = 6", "startupUs = " + str(app.startupUs) + "us"]
         for i in range(len(vars)) {
@@ -509,15 +508,14 @@ func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y:
             vy += 20
         }
     } else if app.layout.bottomDockPanel == "profile" {
-        # Horizontal Flamegraph Bars + Telemetry KPIs
-        flameW = max(240, w - 240)
-        sc.text("CPU FLAMEGRAPH (up profile + up trace calltree)", float(x + 14), float(cy), pal.textSecondary, "monoSm")
+        flameW = max(240, w - 244)
+        sc.text("CPU FLAMEGRAPH (up profile + up trace calltree)", float(x + 14), float(cy), pal.textMuted, "monoSm")
         bars = [
-            "main() · 8.20 ms · 100.0%",
-            "UpStudioApp.init() · 5.40 ms · 65.8%",
-            "ProjectIndexer.rebuildIndex() · 2.90 ms · 35.4%",
-            "LspClient.probeLiveServer() · 1.85 ms · 22.6%",
-            "ModuleBus.registerBuiltins() · 0.02 ms · 0.3%"
+            "main()  8.20 ms  100.0%",
+            "UpStudioApp.init()  5.40 ms  65.8%",
+            "ProjectIndexer.rebuildIndex()  2.90 ms  35.4%",
+            "LspClient.probeLiveServer()  1.85 ms  22.6%",
+            "ModuleBus.registerBuiltins()  0.02 ms  0.3%"
         ]
         widths = [1.0, 0.72, 0.48, 0.34, 0.18]
         offsets = [0.0, 0.04, 0.08, 0.56, 0.78]
@@ -529,14 +527,12 @@ func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y:
             col = pal.flame0
             if i == 1 || i == 3 { col = pal.flame1 }
             else if i == 2 || i == 4 { col = pal.flame2 }
-            sc.roundRect(bx, float(by), bw, 22.0, 3.0, col, 1.0)
-            sc.strokeRect(bx, float(by), bw, 22.0, pal.borderFocus, 1.0)
+            sc.panel(bx, float(by), bw, 22.0, 6.0, col, pal.borderFocus)
             sc.text(truncateText(bars[i], int(bw / 7.0)), bx + 8.0, float(by + 5), pal.textPrimary, "monoSm")
             by += 26
         }
         kx = x + flameW + 28
-        sc.line(float(kx - 10), float(cy - 6), float(kx - 10), float(y + h - 8), pal.border, 1.0)
-        sc.text("METRICS", float(kx), float(cy), pal.textSecondary, "monoSm")
+        sc.text("METRICS", float(kx), float(cy), pal.textMuted, "monoSm")
         sc.text("Mean:     8.2 ms", float(kx), float(cy + 24), pal.textPrimary, "monoSm")
         sc.text("p95:      9.4 ms", float(kx), float(cy + 46), pal.textPrimary, "monoSm")
         sc.text("Peak RSS: 18.4 MB", float(kx), float(cy + 68), pal.textPrimary, "monoSm")
@@ -545,8 +541,8 @@ func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y:
     } else if app.layout.bottomDockPanel == "problems" {
         if len(app.lsp.diagnostics) == 0 {
             sc.circle(float(x + 20), float(cy + 7), 4.5, pal.diffAdd, 1.0)
-            sc.text("0 errors, 0 warnings — up check & up lint passed cleanly across workspace.", float(x + 32), float(cy), pal.textPrimary, "uiSm")
-            sc.text("LSP server: up lsp (JSON-RPC 2.0) · Symbols indexed: " + str(len(app.indexer.symbols)), float(x + 32), float(cy + 24), pal.textSecondary, "monoSm")
+            sc.text("0 errors, 0 warnings - up check and up lint passed cleanly across workspace.", float(x + 32), float(cy), pal.textPrimary, "uiSm")
+            sc.text("LSP server: up lsp (JSON-RPC 2.0)  Symbols indexed: " + str(len(app.indexer.symbols)), float(x + 32), float(cy + 24), pal.textSecondary, "monoSm")
         } else {
             dy = cy
             for i in range(min(len(app.lsp.diagnostics), 6)) {
@@ -576,48 +572,44 @@ func paintCodeEditorPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int
     gutterW = 58
     lineH = 20
 
-    sc.fillRect(float(x), float(y), float(w), float(h), pal.bgCanvas, 1.0)
-    sc.fillRect(float(x), float(y), float(gutterW), float(h), pal.bgSubtle, 1.0)
-    sc.line(float(x + gutterW), float(y), float(x + gutterW), float(y + h), pal.border, 1.0)
-
-    visLines = max(1, (h - 12) / lineH)
+    visLines = max(1, (h - 16) / lineH)
     startLn = clamp(app.editorScrollLine, 0, max(0, buf.lineCount() - 1))
-    maxChars = max(20, (w - gutterW - 24) / 8)
+    maxChars = max(20, (w - gutterW - 26) / 8)
 
     for row in range(visLines) {
         lineNo = startLn + row + 1
         if lineNo > buf.lineCount() { break }
         ry = y + 8 + row * lineH
 
-        # Active or paused debugger line highlight
+        # Active or paused debugger line highlight (subtle rounded pill band)
         if app.debugger.state == "paused" && app.debugger.currentLine == lineNo {
-            sc.fillRect(float(x + gutterW + 1), float(ry - 2), float(w - gutterW - 1), float(lineH), pal.debugLineBg, 1.0)
-            sc.fillRect(float(x + gutterW + 1), float(ry - 2), 3.0, float(lineH), pal.bpRed, 1.0)
+            sc.roundRect(float(x + 8), float(ry - 2), float(w - 16), float(lineH), 5.0, pal.debugLineBg, 1.0)
+            sc.roundRect(float(x + 8), float(ry - 1), 3.0, float(lineH - 2), 1.5, pal.bpRed, 1.0)
         } else if buf.cursorLine == lineNo {
-            sc.fillRect(float(x + gutterW + 1), float(ry - 2), float(w - gutterW - 1), float(lineH), pal.bgElevated, 0.65)
+            sc.roundRect(float(x + 8), float(ry - 2), float(w - 16), float(lineH), 5.0, pal.bgElevated, 0.72)
         }
 
         # Breakpoint red dot in gutter
         if app.debugger.hasBreakpointAt(relPath, lineNo) {
-            sc.circle(float(x + 14), float(ry + 7), 4.5, pal.bpRed, 1.0)
+            sc.circle(float(x + 16), float(ry + 7), 4.5, pal.bpRed, 1.0)
         }
-        sc.addHit("toggleBp", str(lineNo), x, ry - 2, 24, lineH)
+        sc.addHit("toggleBp", str(lineNo), x, ry - 2, 26, lineH)
 
         # Git diff bar in gutter
         for d in range(len(app.activeGutterDiffs)) {
             if app.activeGutterDiffs[d].line == lineNo {
                 dCol = pal.diffAdd
                 if app.activeGutterDiffs[d].kind == "deleted" { dCol = pal.diffDel }
-                sc.fillRect(float(x + gutterW - 3), float(ry - 2), 2.5, float(lineH), dCol, 1.0)
+                sc.roundRect(float(x + gutterW - 4), float(ry - 1), 2.5, float(lineH - 2), 1.2, dCol, 1.0)
             }
         }
 
         # Line number
         lnCol = pal.textMuted
         if buf.cursorLine == lineNo { lnCol = pal.textPrimary }
-        sc.text(padLineNum(lineNo), float(x + 24), float(ry + 2), lnCol, "monoSm")
+        sc.text(padLineNum(lineNo), float(x + 26), float(ry + 2), lnCol, "monoSm")
 
-        # Syntax-highlighted tokens (preserving exact column indentation via tk.start)
+        # Syntax-highlighted tokens
         srcLine = buf.lineAt(lineNo)
         toks = tokenizeLine(srcLine, lang)
         for t in range(len(toks)) {
@@ -635,11 +627,11 @@ func paintCodeEditorPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int
             }
         }
 
-        # Blinking-ready crisp 2px cursor caret
+        # Crisp 2px cursor caret
         if buf.cursorLine == lineNo {
             caretX = x + gutterW + 12 + (buf.cursorCol - 1) * 8
-            if caretX < x + w - 8 {
-                sc.fillRect(float(caretX), float(ry), 2.0, 16.0, pal.textPrimary, 1.0)
+            if caretX < x + w - 10 {
+                sc.roundRect(float(caretX), float(ry), 2.0, 16.0, 1.0, pal.textPrimary, 1.0)
             }
         }
         sc.addHit("editorLine", str(lineNo), x + gutterW, ry - 2, w - gutterW, lineH)
@@ -647,114 +639,102 @@ func paintCodeEditorPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int
 }
 
 func paintCsvViewerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
-    sc.fillRect(float(x), float(y), float(w), float(h), pal.bgCanvas, 1.0)
     tbl = parseCsvTable(app.activeBuffer().text(), ",")
     cols = max(1, min(tbl.colCount(), 6))
     colW = max(90, (w - 28) / cols)
 
-    # Header bar
-    sc.fillRect(float(x), float(y), float(w), 28.0, pal.bgSubtle, 1.0)
-    sc.line(float(x), float(y + 28), float(x + w), float(y + 28), pal.border, 1.0)
+    # Rounded table header pill strip
+    sc.roundRect(float(x + 10), float(y + 6), float(w - 20), 26.0, 6.0, pal.bgSubtle, 1.0)
     for c in range(min(len(tbl.headers), cols)) {
-        sc.text(truncateText(tbl.headers[c], colW / 8), float(x + 14 + c * colW), float(y + 7), pal.textPrimary, "monoBold")
+        sc.text(truncateText(tbl.headers[c], colW / 8), float(x + 18 + c * colW), float(y + 12), pal.textPrimary, "monoBold")
     }
 
-    ry = y + 32
-    maxRows = max(1, (h - 68) / 24)
+    ry = y + 36
+    maxRows = max(1, (h - 76) / 24)
     for r in range(min(tbl.rowCount(), maxRows)) {
         if r % 2 == 1 {
-            sc.fillRect(float(x), float(ry), float(w), 24.0, pal.bgSubtle, 0.7)
+            sc.roundRect(float(x + 10), float(ry), float(w - 20), 22.0, 5.0, pal.bgSubtle, 0.75)
         }
         row = tbl.rows[r]
         for c in range(min(len(row), cols)) {
-            sc.text(truncateText(row[c], colW / 8), float(x + 14 + c * colW), float(ry + 5), pal.textSecondary, "monoSm")
+            sc.text(truncateText(row[c], colW / 8), float(x + 18 + c * colW), float(ry + 4), pal.textSecondary, "monoSm")
         }
-        sc.line(float(x), float(ry + 24), float(x + w), float(ry + 24), pal.border, 0.5)
         ry += 24
     }
 
-    # Numeric stats strip
-    sy = y + h - 30
-    sc.fillRect(float(x), float(sy), float(w), 30.0, pal.bgSubtle, 1.0)
-    sc.line(float(x), float(sy), float(x + w), float(sy), pal.border, 1.0)
-    statTxt = "CSV Grid · " + str(tbl.rowCount()) + " rows × " + str(tbl.colCount()) + " cols"
-    if tbl.colCount() > 1 { statTxt = statTxt + " · " + tbl.columnSummary(1) }
-    sc.text(truncateText(statTxt, max(20, (w - 24) / 7)), float(x + 14), float(sy + 8), pal.diffAdd, "monoSm")
+    # Numeric stats footer pill
+    sy = y + h - 34
+    sc.roundRect(float(x + 10), float(sy), float(w - 20), 24.0, 6.0, pal.bgSubtle, 1.0)
+    statTxt = "CSV Grid  " + str(tbl.rowCount()) + " rows x " + str(tbl.colCount()) + " cols"
+    if tbl.colCount() > 1 { statTxt = statTxt + "  " + tbl.columnSummary(1) }
+    sc.text(truncateText(statTxt, max(20, (w - 32) / 7)), float(x + 18), float(sy + 6), pal.diffAdd, "monoSm")
 }
 
 func paintJsonViewerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
-    sc.fillRect(float(x), float(y), float(w), float(h), pal.bgCanvas, 1.0)
     vr = inspectJsonText(app.activeBuffer().text())
-    sc.fillRect(float(x), float(y), float(w), 28.0, pal.bgSubtle, 1.0)
-    sc.line(float(x), float(y + 28), float(x + w), float(y + 28), pal.border, 1.0)
-    hdr = "JSON Inspector · valid=" + str(vr.valid) + " · root=" + vr.rootKind + " · keys=" + str(vr.keyCount)
-    sc.text(hdr, float(x + 14), float(y + 7), pal.diffAdd, "monoSm")
+    sc.roundRect(float(x + 10), float(y + 6), float(w - 20), 26.0, 6.0, pal.bgSubtle, 1.0)
+    hdr = "JSON Inspector  valid=" + str(vr.valid) + "  root=" + vr.rootKind + "  keys=" + str(vr.keyCount)
+    sc.text(hdr, float(x + 18), float(y + 12), pal.diffAdd, "monoSm")
 
     lines = vr.formatted.split("\n")
     if !vr.valid { lines = app.activeBuffer().lines }
-    ry = y + 36
-    maxRows = max(1, (h - 44) / 20)
+    ry = y + 38
+    maxRows = max(1, (h - 48) / 20)
     for i in range(min(len(lines), maxRows)) {
-        sc.text(padLineNum(i + 1), float(x + 12), float(ry), pal.textMuted, "monoSm")
-        sc.text(truncateText(lines[i], max(20, (w - 64) / 8)), float(x + 52), float(ry), pal.textPrimary, "mono")
+        sc.text(padLineNum(i + 1), float(x + 14), float(ry), pal.textMuted, "monoSm")
+        sc.text(truncateText(lines[i], max(20, (w - 64) / 8)), float(x + 54), float(ry), pal.textPrimary, "mono")
         ry += 20
     }
 }
 
 func paintImageViewerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
-    sc.fillRect(float(x), float(y), float(w), float(h), pal.bgCanvas, 1.0)
     meta = inspectImageFile(app.activeBuffer().filePath)
-    sc.fillRect(float(x), float(y), float(w), 28.0, pal.bgSubtle, 1.0)
-    sc.line(float(x), float(y + 28), float(x + w), float(y + 28), pal.border, 1.0)
-    sc.text("Image Viewer · " + meta.summary + " · Zoom 100%", float(x + 14), float(y + 7), pal.textPrimary, "monoSm")
+    sc.roundRect(float(x + 10), float(y + 6), float(w - 20), 26.0, 6.0, pal.bgSubtle, 1.0)
+    sc.text("Image Viewer  " + meta.summary + "  Zoom 100%", float(x + 18), float(y + 12), pal.textPrimary, "monoSm")
 
-    # Checkerboard stage + centered `up` logo vector preview
     stageW = min(w - 80, 420)
     stageH = min(h - 80, 260)
     sx = x + (w - stageW) / 2
-    sy = y + 32 + (h - 32 - stageH) / 2
-    sc.roundRect(float(sx), float(sy), float(stageW), float(stageH), 8.0, pal.bgSubtle, 1.0)
-    sc.strokeRect(float(sx), float(sy), float(stageW), float(stageH), pal.borderFocus, 1.0)
+    sy = y + 36 + (h - 36 - stageH) / 2
+    sc.panel(float(sx), float(sy), float(stageW), float(stageH), 10.0, pal.bgSubtle, pal.borderFocus)
     sc.upLogo(float(sx + stageW / 2 - 72), float(sy + stageH / 2 - 48), 144.0, 96.0, pal.textPrimary)
 }
 
 func paintCenterWorkspace(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
-    # Editor Tab Bar (34px)
-    sc.fillRect(float(x), float(y), float(w), 34.0, pal.bgSubtle, 1.0)
-    sc.line(float(x), float(y + 34), float(x + w), float(y + 34), pal.border, 1.0)
+    # Floating rounded primary editor/viewer canvas
+    sc.panel(float(x), float(y), float(w), float(h), 10.0, pal.bgCanvas, pal.border)
 
-    tx = x + 4
+    # Gently rounded pill Editor Tab Bar (36px)
+    tx = x + 8
     for i in range(len(app.layout.tabs)) {
         tab = app.layout.tabs[i]
-        tw = clamp(len(tab.title) * 8 + 44, 110, 210)
+        tw = clamp(len(tab.title) * 8 + 42, 110, 206)
         if tx + tw > x + w - 8 { break }
         active = i == app.layout.activeTabIdx
         if active {
-            sc.fillRect(float(tx), float(y + 2), float(tw), 32.0, pal.bgCanvas, 1.0)
-            sc.fillRect(float(tx), float(y + 2), float(tw), 2.0, pal.textPrimary, 1.0)
+            sc.roundRect(float(tx), float(y + 6), float(tw), 24.0, 6.0, pal.bgElevated, 1.0)
         }
         tCol = pal.textSecondary
         if active { tCol = pal.textPrimary }
         lbl = tab.title
-        if tab.dirty { lbl = lbl + " •" }
-        sc.text(truncateText(lbl, (tw - 30) / 8), float(tx + 12), float(y + 10), tCol, "uiSm")
-        sc.text("×", float(tx + tw - 18), float(y + 9), pal.textMuted, "uiSm")
-        sc.addHit("selectTab", str(i), tx, y + 2, tw - 22, 32)
-        sc.addHit("closeTab", str(i), tx + tw - 22, y + 2, 22, 32)
-        tx += tw + 2
+        if tab.dirty { lbl = lbl + " *" }
+        sc.text(truncateText(lbl, (tw - 30) / 8), float(tx + 10), float(y + 11), tCol, "uiSm")
+        sc.text("x", float(tx + tw - 17), float(y + 11), pal.textMuted, "monoSm")
+        sc.addHit("selectTab", str(i), tx, y + 6, tw - 22, 24)
+        sc.addHit("closeTab", str(i), tx + tw - 22, y + 6, 22, 24)
+        tx += tw + 4
     }
+    sc.line(float(x + 10), float(y + 36), float(x + w - 10), float(y + 36), pal.border, 1.0)
 
-    # Breadcrumbs Bar (26px)
-    by = y + 34
-    sc.fillRect(float(x), float(by), float(w), 26.0, pal.bgCanvas, 1.0)
-    sc.line(float(x), float(by + 26), float(x + w), float(by + 26), pal.border, 1.0)
-    crumb = app.workspace.manifest.name + "  ›  " + app.activeRelPath().replace("/", "  ›  ")
-    sc.text(truncateText(crumb, max(20, (w - 160) / 7)), float(x + 14), float(by + 6), pal.textSecondary, "monoSm")
-    sc.text("LSP Ready · 0E 0W", float(x + w - 134), float(by + 6), pal.diffAdd, "monoSm")
+    # Clean Breadcrumbs strip (24px)
+    by = y + 36
+    crumb = app.workspace.manifest.name + "  /  " + app.activeRelPath().replace("/", "  /  ")
+    sc.text(truncateText(crumb, max(20, (w - 160) / 7)), float(x + 14), float(by + 5), pal.textMuted, "monoSm")
+    sc.text("LSP Ready  0E 0W", float(x + w - 128), float(by + 5), pal.diffAdd, "monoSm")
 
     # Editor / Viewer Content Area
-    edY = by + 26
-    edH = max(80, h - 60)
+    edY = by + 24
+    edH = max(80, h - 64)
     vk = app.activeViewerKind()
 
     if app.layout.splitMode == "vertical" && w >= 520 {
@@ -763,8 +743,7 @@ func paintCenterWorkspace(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: in
         else if vk == "json" { paintJsonViewerPane(sc, app, pal, x, edY, halfW, edH) }
         else if vk == "image" { paintImageViewerPane(sc, app, pal, x, edY, halfW, edH) }
         else { paintCodeEditorPane(sc, app, pal, x, edY, halfW, edH) }
-        sc.line(float(x + halfW), float(edY), float(x + halfW), float(edY + edH), pal.borderFocus, 1.0)
-        # Right split pane shows JSON/CSV companion or code preview
+        sc.line(float(x + halfW), float(edY + 6), float(x + halfW), float(edY + edH - 8), pal.border, 1.0)
         paintJsonViewerPane(sc, app, pal, x + halfW + 1, edY, w - halfW - 1, edH)
     } else {
         if vk == "csv" { paintCsvViewerPane(sc, app, pal, x, edY, w, edH) }
@@ -776,8 +755,7 @@ func paintCenterWorkspace(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: in
 
 func paintStatusBar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, h: int) -> nil {
     sy = h - 26
-    sc.fillRect(0.0, float(sy), float(w), 26.0, pal.bgSubtle, 1.0)
-    sc.line(0.0, float(sy), float(w), float(sy), pal.border, 1.0)
+    sc.fillRect(0.0, float(sy), float(w), 26.0, pal.bgChrome, 1.0)
 
     br = app.workspace.gitBranch
     if br == "" { br = "main" }
@@ -791,18 +769,16 @@ func paintStatusBar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, h: 
 
 func paintCommandPalette(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, h: int) -> nil {
     if !app.layout.paletteOpen { return }
-    # Flat monochrome dim overlay + 1px hairline border modal (ZERO drop shadows)
+    # Flat monochrome dim overlay + rounded 12px hairline modal (ZERO drop shadows, ZERO square strokes)
     sc.fillRect(0.0, 0.0, float(w), float(h), 0x000000, 0.45)
     mw = clamp(w / 2, 460, 620)
-    mh = 336
+    mh = 340
     mx = (w - mw) / 2
     my = 76
-    sc.roundRect(float(mx), float(my), float(mw), float(mh), 8.0, pal.bgSubtle, 1.0)
-    sc.strokeRect(float(mx), float(my), float(mw), float(mh), pal.borderFocus, 1.0)
+    sc.panel(float(mx), float(my), float(mw), float(mh), 12.0, pal.bgSubtle, pal.borderFocus)
 
-    # Search input header
-    sc.fillRect(float(mx + 12), float(my + 12), float(mw - 24), 34.0, pal.bgCanvas, 1.0)
-    sc.strokeRect(float(mx + 12), float(my + 12), float(mw - 24), 34.0, pal.border, 1.0)
+    # Rounded search input header
+    sc.panel(float(mx + 12), float(my + 12), float(mw - 24), 34.0, 8.0, pal.bgCanvas, pal.border)
     q = app.paletteQuery
     if q == "" { q = "Search files, symbols, commands, modules…" }
     sc.text(q, float(mx + 22), float(my + 22), pal.textPrimary, "ui")
@@ -812,7 +788,7 @@ func paintCommandPalette(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
     for i in range(min(len(cmds), 9)) {
         c = cmds[i]
         if i == 0 {
-            sc.roundRect(float(mx + 12), float(ry), float(mw - 24), 28.0, 5.0, pal.bgActive, 1.0)
+            sc.roundRect(float(mx + 12), float(ry), float(mw - 24), 28.0, 7.0, pal.bgActive, 1.0)
         }
         sc.text(c.category, float(mx + 22), float(ry + 7), pal.textMuted, "monoSm")
         sc.text(c.label, float(mx + 104), float(ry + 7), pal.textPrimary, "uiSm")
@@ -826,33 +802,35 @@ func buildIdeScene(app: UpStudioApp, winW: int, winH: int) -> IdeScene {
     sc = IdeScene(winW, winH)
     pal = IdePalette(app.theme.mode != "light")
 
-    # Background canvas
-    sc.fillRect(0.0, 0.0, float(sc.winW), float(sc.winH), pal.bgCanvas, 1.0)
+    # Outer flat monochrome chrome canvas
+    sc.fillRect(0.0, 0.0, float(sc.winW), float(sc.winH), pal.bgChrome, 1.0)
 
-    # 1. Top Seamless Toolbar (40px)
+    # 1. Top Seamless Toolbar (42px)
     paintToolbar(sc, app, pal, sc.winW)
 
-    # 2. Middle Workspace Body
-    topY = 40
-    statusH = 26
+    # 2. Middle Workspace Body (floating rounded panels with clean 6px gutters)
+    topY = 44
+    statusH = 28
     bodyH = max(200, sc.winH - topY - statusH)
-    leftW = paintLeftRailAndDock(sc, app, pal, topY, bodyH)
-    rightW = paintRightAgentDock(sc, app, pal, sc.winW, topY, bodyH)
+    leftEnd = paintLeftRailAndDock(sc, app, pal, topY, bodyH)
+    rightReserve = paintRightAgentDock(sc, app, pal, sc.winW, topY, bodyH)
 
-    centerX = leftW
-    centerW = max(260, sc.winW - leftW - rightW)
+    centerX = leftEnd
+    centerW = max(260, sc.winW - leftEnd - rightReserve)
     bottomH = 0
+    gap = 0
     if app.layout.bottomDockOpen {
         bottomH = clamp(bodyH / 3, 180, 236)
+        gap = 6
     }
-    editorH = max(120, bodyH - bottomH)
+    editorH = max(120, bodyH - bottomH - gap)
 
-    # 3. Center Editor / Viewer Canvas
+    # 3. Center Floating Rounded Editor / Viewer Canvas
     paintCenterWorkspace(sc, app, pal, centerX, topY, centerW, editorH)
 
-    # 4. Bottom Multi-Tab Tool Window (Problems / Debugger / Profiler / Terminal)
+    # 4. Bottom Floating Rounded Multi-Tab Tool Window
     if app.layout.bottomDockOpen {
-        paintBottomDock(sc, app, pal, centerX, topY + editorH, centerW, bottomH)
+        paintBottomDock(sc, app, pal, centerX, topY + editorH + gap, centerW, bottomH)
     }
 
     # 5. Bottom Status Bar (26px)

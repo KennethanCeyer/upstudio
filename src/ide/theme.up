@@ -43,6 +43,7 @@ class StudioTheme {
             "--text-muted:" + this.textMuted + ";" +
             "--accent-ink:" + this.accentInk + ";" +
             "--danger-text:" + this.dangerText + ";" +
+            "--radius-xs:6px;--radius-sm:8px;--radius-md:12px;--radius-lg:16px;--radius-pill:9999px;" +
             "--font-sans:" + this.fontSans + ";" +
             "--font-mono:" + this.fontMono + ";" +
             "}"
@@ -53,15 +54,15 @@ func studioDarkTheme() -> StudioTheme {
     return StudioTheme(
         "dark",
         "#000000",
-        "#0C0C0C",
-        "#141414",
-        "#1F1F1F",
+        "#111111",
+        "#1A1A1A",
+        "#262626",
         "#262626",
         "#FFFFFF",
         "#A1A1AA",
-        "#52525B",
+        "#71717A",
         "#FFFFFF",
-        "#D46A6A"
+        "#E5A0A0"
     )
 }
 

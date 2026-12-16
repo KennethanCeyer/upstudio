@@ -126,6 +126,14 @@ test "renderer icons design audit negative checks and studio app end to end" {
         sc = buildIdeScene(app, 1440, 900)
         assertGt(len(sc.cmds), 80)
         assertGt(len(sc.hits), 15)
+        roundPanels = 0
+        sharpStrokes = 0
+        for ci in range(len(sc.cmds)) {
+            if sc.cmds[ci].kind == "strokeRoundRect" { roundPanels += 1 }
+            if sc.cmds[ci].kind == "strokeRect" { sharpStrokes += 1 }
+        }
+        assertGt(roundPanels, 5)
+        assertEq(sharpStrokes, 0)
     }
     app.layout.paletteOpen = true
     scPal = buildIdeScene(app, 1440, 900)

@@ -26,6 +26,37 @@ func upLogoPointsY() -> List<float> {
     ]
 }
 
+func macStrokeRoundRectTd(cg: Ptr, winH: float, x: float, y: float, w: float, h: float, rad: float) -> nil {
+    if w <= 1.0 || h <= 1.0 { return }
+    ix = x + 0.5
+    iy = y + 0.5
+    iw = w - 1.0
+    ih = h - 1.0
+    r = rad
+    if r > iw * 0.5 { r = iw * 0.5 }
+    if r > ih * 0.5 { r = ih * 0.5 }
+    if r <= 0.5 {
+        macStrokeRectTd(cg, winH, ix, iy, iw, ih)
+        return
+    }
+    pi = 3.141592653589793
+    halfPi = pi * 0.5
+    yTop = winH - iy
+    yBot = winH - (iy + ih)
+    macCgBeginPath(cg)
+    macCgMoveTo(cg, ix + r, yBot)
+    macCgLineTo(cg, ix + iw - r, yBot)
+    macCgAddArc(cg, ix + iw - r, yBot + r, r, 0.0 - halfPi, 0.0, 0)
+    macCgLineTo(cg, ix + iw, yTop - r)
+    macCgAddArc(cg, ix + iw - r, yTop - r, r, 0.0, halfPi, 0)
+    macCgLineTo(cg, ix + r, yTop)
+    macCgAddArc(cg, ix + r, yTop - r, r, halfPi, pi, 0)
+    macCgLineTo(cg, ix, yBot + r)
+    macCgAddArc(cg, ix + r, yBot + r, r, pi, pi + halfPi, 0)
+    macCgClosePath(cg)
+    macCgStrokePath(cg)
+}
+
 # === macOS CoreGraphics + CoreText Native Renderer ===
 
 class MacIdeCtx {
@@ -161,6 +192,10 @@ class MacIdeCtx {
             } else if cmd.kind == "roundRect" {
                 macSetHexFill(cg, cmd.color, cmd.alpha)
                 macFillRoundRectTd(cg, winH, cmd.x, cmd.y, cmd.w, cmd.h, cmd.r)
+            } else if cmd.kind == "strokeRoundRect" {
+                macSetHexStroke(cg, cmd.color, cmd.alpha)
+                macCgSetLineWidth(cg, 1.0)
+                macStrokeRoundRectTd(cg, winH, cmd.x, cmd.y, cmd.w, cmd.h, cmd.r)
             } else if cmd.kind == "strokeRect" {
                 macSetHexStroke(cg, cmd.color, cmd.alpha)
                 macCgSetLineWidth(cg, 1.0)
@@ -394,6 +429,11 @@ func paintSceneCairo(cr: Ptr, fonts: LinuxIdeFonts, sc: IdeScene, scale: float) 
             lxCairoSetHex(cr, cmd.color, cmd.alpha)
             cairoRoundRect(cr, cmd.x, cmd.y, cmd.w, cmd.h, cmd.r)
             lxCairoFill(cr)
+        } else if cmd.kind == "strokeRoundRect" {
+            lxCairoSetHex(cr, cmd.color, cmd.alpha)
+            lxCairoLineWidth(cr, 1.0)
+            cairoRoundRect(cr, cmd.x + 0.5, cmd.y + 0.5, cmd.w - 1.0, cmd.h - 1.0, cmd.r)
+            lxCairoStroke(cr)
         } else if cmd.kind == "strokeRect" {
             lxCairoSetHex(cr, cmd.color, cmd.alpha)
             lxCairoLineWidth(cr, 1.0)
