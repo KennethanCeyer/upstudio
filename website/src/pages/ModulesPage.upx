@@ -1,4 +1,5 @@
 import { BUILTIN_MODULES } from '../data/content.upx'
+import { highlightCode } from '../lib/syntax.upx'
 
 export func ModulesPage({ theme }) {
     const mode = theme === "light" ? "light" : "dark"
@@ -22,6 +23,6 @@ export func ModulesPage({ theme }) {
             </tbody>
         </table>
         <h2 className="section-title">Invoke or Scaffold</h2>
-        <pre className="code-block"><code>{"upstudio --modules\nupstudio --module builtin.up-fmt format \"func main() { print(1) }\"\nupstudio --module builtin.json-schema format '{\"ide\":\"upstudio\"}'\nupstudio --module builtin.csv-inspector summary \"lang,ms\\nup,2.3\\nrust,2.5\""}</code></pre>
+        <pre className="code-block"><code>{highlightCode("upstudio --modules\nupstudio --module builtin.up-fmt format \"func main() { print(1) }\"\nupstudio --module builtin.json-schema format '{\"ide\":\"upstudio\"}'\nupstudio --module builtin.csv-inspector summary \"lang,ms\\nup,2.3\\nrust,2.5\"", "bash")}</code></pre>
     </div>
 }

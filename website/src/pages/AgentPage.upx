@@ -1,4 +1,5 @@
 import { AGENT_PROFILES } from '../data/content.upx'
+import { highlightCode } from '../lib/syntax.upx'
 
 export func AgentPage({ theme }) {
     const mode = theme === "light" ? "light" : "dark"
@@ -22,6 +23,6 @@ export func AgentPage({ theme }) {
             </tbody>
         </table>
         <h2 className="section-title">Test with Gemini API</h2>
-        <pre className="code-block"><code>{"export GEMINI_API_KEY=\"your-gemini-api-key\"\nupstudio --agent \"Add a JSON formatter command to src/ide/layout.up\" build\n\n# Offline deterministic suite (97.4% coverage)\ncd agent && up test --coverage --min-coverage 95 tests/"}</code></pre>
+        <pre className="code-block"><code>{highlightCode("export GEMINI_API_KEY=\"your-gemini-api-key\"\nupstudio --agent \"Add a JSON formatter command to src/ide/layout.up\" build\n\n# Offline deterministic suite (97.4% coverage)\ncd agent && up test --coverage --min-coverage 95 tests/", "bash")}</code></pre>
     </div>
 }

@@ -1,4 +1,5 @@
 import { INSTALLER_PACKAGES, RELEASE_TAG } from '../data/content.upx'
+import { highlightCode } from '../lib/syntax.upx'
 
 export func InstallPage({ theme }) {
     const mode = theme === "light" ? "light" : "dark"
@@ -27,16 +28,16 @@ export func InstallPage({ theme }) {
         </table>
 
         <h2 className="section-title">macOS / Linux One-Line Installer</h2>
-        <pre className="code-block"><code>{"curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh"}</code></pre>
+        <pre className="code-block"><code>{highlightCode("curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh", "bash")}</code></pre>
 
         <h2 className="section-title">macOS Local .dmg Bundle &amp; Retina Capture</h2>
-        <pre className="code-block"><code>{"git clone https://github.com/KennethanCeyer/upkit.git\ngit clone https://github.com/KennethanCeyer/upstudio.git\ncd upstudio\n./scripts/package_macos_and_capture.sh v0.2.0\n/Applications/UpStudio.app/Contents/MacOS/upstudio ."}</code></pre>
+        <pre className="code-block"><code>{highlightCode("git clone https://github.com/KennethanCeyer/upkit.git\ngit clone https://github.com/KennethanCeyer/upstudio.git\ncd upstudio\n./scripts/package_macos_and_capture.sh v0.2.0\n/Applications/UpStudio.app/Contents/MacOS/upstudio .", "bash")}</code></pre>
 
         <h2 className="section-title">Debian / Ubuntu (.deb)</h2>
-        <pre className="code-block"><code>{"curl -fLO https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.deb\nsudo dpkg -i upstudio-v0.2.0-linux-x86_64.deb\nupstudio ."}</code></pre>
+        <pre className="code-block"><code>{highlightCode("curl -fLO https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.deb\nsudo dpkg -i upstudio-v0.2.0-linux-x86_64.deb\nupstudio .", "bash")}</code></pre>
 
         <h2 className="section-title">Windows (PowerShell)</h2>
-        <pre className="code-block"><code>{"irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex"}</code></pre>
+        <pre className="code-block"><code>{highlightCode("irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex", "powershell")}</code></pre>
 
         <figure className="mac-frame">
             <img src={"/images/ide_debug_" + mode + ".webp"} alt="UpStudio Native Debugger Capture" />

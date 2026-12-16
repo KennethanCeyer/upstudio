@@ -1,4 +1,5 @@
 import { DOC_CHAPTERS } from '../data/content.upx'
+import { highlightCode } from '../lib/syntax.upx'
 
 export func DocsPage({ slug, theme, onNavigate }) {
     let active = DOC_CHAPTERS[0]
@@ -27,7 +28,7 @@ export func DocsPage({ slug, theme, onNavigate }) {
                 <figure className="mac-frame" style={{ marginBottom: "24px" }}>
                     <img src={"/images/" + active.imageBase + "_" + mode + ".webp"} alt={active.title + " native IDE capture"} />
                 </figure>
-                <pre className="code-block"><code>{active.code}</code></pre>
+                <pre className="code-block"><code>{highlightCode(active.code, active.slug === "shortcuts" ? "plain" : "bash")}</code></pre>
                 {active.sections.map((s) => (
                     <div key={s.heading}>
                         <h2>{s.heading}</h2>

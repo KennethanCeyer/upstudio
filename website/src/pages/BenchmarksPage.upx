@@ -1,4 +1,5 @@
 import { BENCHMARKS } from '../data/content.upx'
+import { highlightCode } from '../lib/syntax.upx'
 
 export func BenchmarksPage({ theme }) {
     const mode = theme === "light" ? "light" : "dark"
@@ -21,6 +22,6 @@ export func BenchmarksPage({ theme }) {
             </tbody>
         </table>
         <h2 className="section-title">Reproduce Locally</h2>
-        <pre className="code-block"><code>{"up test --coverage --min-coverage 95 tests/ agent/tests/\n./scripts/build_single.sh dist/upstudio -O3\n./dist/upstudio --no-gui\n./dist/upstudio --profile src/main.up"}</code></pre>
+        <pre className="code-block"><code>{highlightCode("up test --coverage --min-coverage 95 tests/ agent/tests/\n./scripts/build_single.sh dist/upstudio -O3\n./dist/upstudio --no-gui\n./dist/upstudio --profile src/main.up", "bash")}</code></pre>
     </div>
 }

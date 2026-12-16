@@ -10,6 +10,16 @@
   --text-muted: #52525b;
   --ink-btn-bg: #ffffff;
   --ink-btn-fg: #000000;
+  --tok-cmt: #8b949e;
+  --tok-kw: #d2a8ff;
+  --tok-type: #56d4dd;
+  --tok-str: #7ee787;
+  --tok-num: #ffa657;
+  --tok-fn: #79c0ff;
+  --tok-ann: #f2cc60;
+  --tok-prop: #ff7b72;
+  --tok-tag: #ff7b72;
+  --tok-op: #a1a1aa;
   --font-sans: 'Gilroy', 'Plus Jakarta Sans', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -25,7 +35,28 @@
   --text-muted: #a1a1aa;
   --ink-btn-bg: #101216;
   --ink-btn-fg: #ffffff;
+  --tok-cmt: #6e7781;
+  --tok-kw: #8250df;
+  --tok-type: #0e7490;
+  --tok-str: #15803d;
+  --tok-num: #c2410c;
+  --tok-fn: #0550ae;
+  --tok-ann: #a16207;
+  --tok-prop: #be123c;
+  --tok-tag: #be123c;
+  --tok-op: #52525b;
 }
+
+.tok-cmt { color: var(--tok-cmt); font-style: italic; }
+.tok-kw { color: var(--tok-kw); font-weight: 600; }
+.tok-type { color: var(--tok-type); font-weight: 500; }
+.tok-str { color: var(--tok-str); }
+.tok-num { color: var(--tok-num); font-weight: 500; }
+.tok-fn { color: var(--tok-fn); }
+.tok-ann { color: var(--tok-ann); font-weight: 500; }
+.tok-prop { color: var(--tok-prop); }
+.tok-tag { color: var(--tok-tag); font-weight: 500; }
+.tok-op { color: var(--tok-op); }
 
 * {
   box-sizing: border-box;
