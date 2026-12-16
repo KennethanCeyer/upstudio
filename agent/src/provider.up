@@ -170,9 +170,12 @@ class LlmProvider {
             v = os.env(this.apiKeyEnv)
             if v != "" { return v }
         }
-        g1 = os.env("GEMINI_API_KEY")
-        if g1 != "" { return g1 }
-        return os.env("GOOGLE_API_KEY")
+        if this.providerId == "gemini" {
+            g1 = os.env("GEMINI_API_KEY")
+            if g1 != "" { return g1 }
+            return os.env("GOOGLE_API_KEY")
+        }
+        return ""
     }
 
     func queueMockResponse(resp: LlmResponse) -> nil {
