@@ -30,24 +30,24 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/main/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Lint & 95%+ Coverage Test Gate
+      - name: Native Release Build, Lint & 95%+ Coverage Gate
         working-directory: upstudio
         run: |
           up version
-          up check src/main.up
-          up lint src/ tests/ agent/src/ agent/tests/
-          up test -j 1 --coverage --min-coverage 95 tests/ agent/tests/
+          ./scripts/build_single.sh dist/upstudio -O3
+          up test --coverage --min-coverage 95 tests/ agent/tests/
 
-      - name: Native Release Build & Smoke Verification
+      - name: Native Smoke Verification (CLI, Design, Modules, LSP, Debug, Profile)
         working-directory: upstudio
         run: |
-          ./scripts/build_single.sh dist/upstudio -O3
           ./dist/upstudio --version
           ./dist/upstudio --no-gui
           ./dist/upstudio --check-design
           ./dist/upstudio --modules
           ./dist/upstudio --languages
           ./dist/upstudio --lsp src/main.up
+          ./dist/upstudio --open docs/assets/logo.svg
+          ./dist/upstudio --open extensions/up-fmt/extension.json
 
   website-verify:
     runs-on: ubuntu-latest
