@@ -78,6 +78,50 @@ hdiutil detach "$MNT" -quiet || true
 /Applications/UpStudio.app/Contents/MacOS/upstudio --native-test
 /Applications/UpStudio.app/Contents/MacOS/upstudio --capture-e2e /tmp/upstudio_mac_shots
 
+echo "[upstudio-mac] 4b/5 capturing REAL live macOS Aqua NSWindow via screencapture -l..."
+cat > /tmp/upstudio_wid.swift <<'SWIFT'
+import CoreGraphics
+let pid = Int32(CommandLine.arguments[1]) ?? -1
+if let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+  for w in list {
+    if let p = w[kCGWindowOwnerPID as String] as? Int32, p == pid,
+       let b = w[kCGWindowBounds as String] as? [String: Any],
+       let width = b["Width"] as? Double, width > 400,
+       let num = w[kCGWindowNumber as String] as? Int {
+      print(num)
+      break
+    }
+  }
+}
+SWIFT
+swiftc -O /tmp/upstudio_wid.swift -o /tmp/upstudio_wid 2>/dev/null || true
+
+LIVE_OK=0
+for MODE in dark light; do
+  for SCEN in editor debug profile viewers agent palette; do
+    OUT_PNG="/tmp/upstudio_mac_shots/ide_${SCEN}_${MODE}_live.png"
+    /Applications/UpStudio.app/Contents/MacOS/upstudio --window-scenario "$SCEN" "$MODE" 3500 >/dev/null 2>&1 &
+    APP_PID=$!
+    WID=""
+    for _ in $(seq 1 40); do
+      if [ -x /tmp/upstudio_wid ]; then
+        WID="$(/tmp/upstudio_wid "$APP_PID" 2>/dev/null || true)"
+      fi
+      [ -n "$WID" ] && break
+      sleep 0.1
+    done
+    if [ -n "$WID" ]; then
+      sleep 0.45
+      if screencapture -x -l "$WID" "$OUT_PNG" 2>/dev/null && [ -s "$OUT_PNG" ]; then
+        mv "$OUT_PNG" "/tmp/upstudio_mac_shots/ide_${SCEN}_${MODE}.png"
+        LIVE_OK=$((LIVE_OK + 1))
+      fi
+    fi
+    wait "$APP_PID" 2>/dev/null || true
+  done
+done
+echo "[upstudio-mac] live Aqua NSWindow screencapture succeeded for ${LIVE_OK}/12 scenes"
+
 echo "[upstudio-mac] 5/5 converting MacBook Retina captures to WebP..."
 ./scripts/capture_to_webp.sh /tmp/upstudio_mac_shots
 

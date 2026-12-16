@@ -3,7 +3,7 @@
 import os
 import file
 import UpStudioApp from ide.studio_app
-import launchNativeIdeWindow, captureUpStudioE2e from ide.ide_gui
+import launchNativeIdeWindow, launchScenarioWindow, captureUpStudioE2e from ide.ide_gui
 import buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
 import supportedLanguages from core.syntax
 
@@ -69,6 +69,13 @@ func main() {
         if cmd == "--capture-e2e" && len(args) >= 3 {
             rc = captureUpStudioE2e(app, args[2])
             print("capture-e2e | os=" + app.host.nativePlatform() + " | dir=" + args[2] + " | rc=" + str(rc))
+            if rc != 0 { os.exit(1) }
+            return
+        }
+        if cmd == "--window-scenario" && len(args) >= 4 {
+            ms = 4000
+            if len(args) >= 5 { ms = int(args[4]) }
+            rc = launchScenarioWindow(app, args[2], args[3], ms)
             if rc != 0 { os.exit(1) }
             return
         }

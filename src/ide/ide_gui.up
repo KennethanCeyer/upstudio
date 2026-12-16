@@ -208,7 +208,7 @@ class MacIdeCtx {
     }
 }
 
-func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int) -> int {
+func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, autoCloseMs: int) -> int {
     if !macLoadFrameworks() { return -1 }
     nsApp = macMsgPtr0(macCls("NSApplication"), macSel("sharedApplication"))
     if nsApp.isNull() { return -2 }
@@ -232,11 +232,16 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int) -> i
     lastScene = buildIdeScene(app, winW, winH)
     dirty = true
     running = true
+    startUs = time.nowUs()
     rectBuf = c.alloc(32)
     ptBuf = c.alloc(16)
     modeStr = macNsStr("kCFRunLoopDefaultMode")
 
     while running {
+        if autoCloseMs > 0 && (time.nowUs() - startUs) >= autoCloseMs * 1000 {
+            running = false
+            break
+        }
         pool = macMsgPtr0(macMsgPtr0(macCls("NSAutoreleasePool"), macSel("alloc")), macSel("init"))
         sc = macInvokeGetF64(nsWin, "backingScaleFactor", 2.0)
         if sc < 1.0 { sc = 1.0 }
@@ -476,7 +481,7 @@ func launchNativeIdeWindow(app: UpStudioApp) -> int {
         }
     }
     if plat == "macos" {
-        return runMacDesktopIde(app, title, 1440, 900)
+        return runMacDesktopIde(app, title, 1440, 900, 0)
     }
     if plat == "linux" {
         if lxGtkInitCheck(c.null(), c.null()) == 0 { return -1 }
@@ -566,6 +571,15 @@ func setupCaptureScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
         app.paletteQuery = ""
         app.statusMessage = "Search Everywhere (Cmd+K)"
     }
+}
+
+func launchScenarioWindow(app: UpStudioApp, scenario: str, mode: str, autoCloseMs: int) -> int {
+    setupCaptureScenario(app, scenario, mode)
+    title = "UpStudio — " + app.workspace.manifest.name
+    if platformCurrentOs() == "macos" {
+        return runMacDesktopIde(app, title, 1440, 900, autoCloseMs)
+    }
+    return 0
 }
 
 func captureUpStudioE2e(app: UpStudioApp, outDir: str) -> int {

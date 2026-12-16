@@ -10,7 +10,7 @@ mkdir -p "$DOCS_DIR" "$WEB_DIR"
 
 for png in "$SRC_DIR"/ide_*.png; do
   base="$(basename "$png" .png)"
-  ffmpeg -y -v error -i "$png" -vf "scale=1920:1200:flags=lanczos" -c:v libwebp -quality 90 -compression_level 6 "$DOCS_DIR/${base}.webp"
+  ffmpeg -y -v error -i "$png" -vf "scale=1920:-2:flags=lanczos" -c:v libwebp -quality 90 -compression_level 6 "$DOCS_DIR/${base}.webp"
   cp "$DOCS_DIR/${base}.webp" "$WEB_DIR/${base}.webp"
 done
 
@@ -32,7 +32,7 @@ duration 1.8
 file '$SRC_DIR/ide_editor_${mode}.png'
 EOF
   ffmpeg -y -v error -f concat -safe 0 -i "$LIST_FILE" \
-    -vf "scale=1440:900:flags=lanczos" \
+    -vf "scale=1440:-2:flags=lanczos" \
     -c:v libwebp_anim -loop 0 -quality 84 -compression_level 5 \
     "$DOCS_DIR/workflow_${mode}.webp"
   cp "$DOCS_DIR/workflow_${mode}.webp" "$WEB_DIR/workflow_${mode}.webp"
