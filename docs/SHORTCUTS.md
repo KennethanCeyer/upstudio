@@ -10,7 +10,7 @@
 | Debug with `udb` | `Ctrl+D` | `Shift+F9` |
 | Toggle Breakpoint | `Cmd+F8` | `Ctrl+F8` |
 | Profile &amp; Flamegraph | `Cmd+Shift+P` | `Ctrl+Shift+P` |
-| Focus Agent Harness | `Cmd+I` | `Ctrl+I` |
+| Focus AI Assistant | `Cmd+I` | `Ctrl+I` |
 | Split Editor Right | `Cmd+\` | `Ctrl+\` |
 | Toggle Light / Dark Theme | `Cmd+Shift+T` | `Ctrl+Shift+T` |
 | Modules Panel | `Cmd+Shift+M` | `Ctrl+Shift+M` |

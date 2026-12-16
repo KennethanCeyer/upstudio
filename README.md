@@ -6,7 +6,7 @@
 <h1 align="center">UpStudio</h1>
 
 <p align="center">
-  Native desktop IDE for the <a href="https://uplang.dev">up</a> programming language — pure <code>up</code> Cocoa/CoreText &amp; GTK3/Cairo UI, live <code>up lsp</code>, <code>udb</code> debugger, CPU flamegraphs, and embedded OpenCode agent harness.
+  Native desktop IDE for the <a href="https://uplang.dev">up</a> programming language, built with native OS UI (Cocoa on macOS, GTK3 on Linux), live code intelligence, an interactive debugger, CPU flamegraphs, and a built-in AI coding assistant.
 </p>
 
 <p align="center">
@@ -18,17 +18,17 @@
 </p>
 
 <p align="center">
-  <img src="./docs/assets/workflow_dark.webp#gh-dark-mode-only" width="900" alt="UpStudio live native desktop workflow capture" />
-  <img src="./docs/assets/workflow_light.webp#gh-light-mode-only" width="900" alt="UpStudio live native desktop workflow capture" />
+  <img src="./docs/assets/workflow_dark.webp#gh-dark-mode-only" width="900" alt="UpStudio desktop IDE preview" />
+  <img src="./docs/assets/workflow_light.webp#gh-light-mode-only" width="900" alt="UpStudio desktop IDE preview" />
 </p>
 
-UpStudio compiles directly to native machine code through LLVM 18 with zero Electron, Chromium, or JVM runtime overhead — delivering a 645 KB macOS bundle, ~8.2 ms cold start, and direct integration with `up lsp`, `udb`, `up profile`, `up trace`, and `up test --coverage`.
+UpStudio compiles directly to native machine code via LLVM 18 without bundling Electron, Chromium, or a JVM. The macOS package is 645 KB, starts in about 8.2 ms, and integrates directly with the `up` toolchain (`up lsp`, `udb`, `up profile`, `up trace`, and `up test`).
 
 ## Install
 
-### One-Line CLI Install
+### Quick Install
 
-macOS / Linux:
+macOS and Linux (downloads the SHA-256 verified release binary for your platform):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh
@@ -40,7 +40,7 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex
 ```
 
-### Direct Release Packages (`v0.2.0`)
+### Direct Release Downloads (`v0.2.0`)
 
 | Platform | Package | Size | Download |
 | --- | --- | ---: | --- |
@@ -53,43 +53,42 @@ irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 |
 
 ## Quick Start
 
-Open any `up` workspace in the native desktop IDE or invoke headless toolchain diagnostics from the CLI:
+Open any `up` project in the desktop IDE, or run diagnostics, debugging, and profiling from the terminal:
 
 ```bash
-upstudio .                              # launch native Cocoa/GTK3 desktop IDE
-upstudio --lsp src/main.up              # probe live up lsp diagnostics and completion
-upstudio --debug src/main.up main       # run interactive udb breakpoint session
-upstudio --profile examples/fib.up      # capture latency distribution & flamegraph
-upstudio --modules                      # list active zero-copy ModuleBus plugins
+upstudio .                              # open the current project in UpStudio
+upstudio --lsp src/main.up              # check live diagnostics and completion
+upstudio --debug src/main.up main       # start an interactive udb debugging session
+upstudio --profile examples/fib.up      # measure runtime latency and generate a flamegraph
 ```
 
-## Native Desktop Captures
+## Screenshots
 
-| Editor & Live `up lsp` | Interactive `udb` Debugger |
+| Editor and Live `up lsp` | Interactive `udb` Debugger |
 | :---: | :---: |
 | ![Editor](docs/assets/ide_editor_dark.webp) | ![Debugger](docs/assets/ide_debug_dark.webp) |
 
-| CPU Flamegraph Profiler | Split Viewers (CSV Grid & JSON Inspector) |
+| CPU Flamegraph Profiler | Split Viewers (CSV Grid and JSON Inspector) |
 | :---: | :---: |
 | ![Profiler](docs/assets/ide_profile_dark.webp) | ![Viewers](docs/assets/ide_viewers_dark.webp) |
 
-| OpenCode Agent Harness (`upstudio/agent`) | Search Everywhere (`Cmd+K`) |
+| Built-In AI Coding Assistant | Search Everywhere (`Cmd+K`) |
 | :---: | :---: |
 | ![Agent](docs/assets/ide_agent_dark.webp) | ![Palette](docs/assets/ide_palette_dark.webp) |
 
-## Capabilities
+## What Is Included
 
-- **Native Cocoa/CoreText (macOS) & GTK3/Cairo (Linux) IDE:** Custom-rendered monochrome Light/Dark UI with zero drop shadows, clickable breakpoint gutter, split panes, and unified `up` brand geometry.
-- **JetBrains-Class Editor & Refactoring:** Auto-indent, bracket matching, comment toggle, line move/duplicate, grouped undo/redo, and project-wide `ProjectIndexer` (Go to Definition, Find Usages, Safe Rename preview & apply, Find in Files, Git gutter diff hunks).
-- **Full `up` Toolchain Integration:** Live LSP 3.17 (`up lsp` + `up check` diagnostics + dot-member completion + quick fixes), interactive `udb` debugger (line/function/conditional/logpoint breakpoints, stepping, watches, `.upstudio/launch.json`), hierarchical CPU flamegraph profiler (`up profile` + `up trace calltree`), and Test Explorer with LLVM coverage parsing.
-- **21-Language Syntax Highlighting & Native Viewers:** Zero-copy tokenizer for `up`, `upx`, Rust, Go, Python, TS/JS, C/C++, Swift, Zig, SQL, YAML, TOML, HTML, CSS, Markdown, JSON, CSV, Shell, and Text — plus binary Image Viewer (PNG/JPEG/GIF/WebP/SVG), JSON Tree/JSONPath, and RFC 4180 CSV Grid with column statistics.
-- **Zero-Copy ModuleBus (6 Built-In Modules) & Extensions:** `builtin.up-fmt`, `builtin.git-lens`, `builtin.csv-inspector`, `builtin.up-perf-hud`, `builtin.json-schema`, and `builtin.upterm-pane`, plus installable `extension.json` packages.
-- **Embedded OpenCode Agent Harness (`agent/`):** Pure-`up` agent runtime with 5 profiles (`build`, `plan`, `explore`, `debug`, `review`), permission guardrails, doom-loop detection, and SHA-256 workspace snapshots & rollback.
+- **Native Desktop Interface:** Renders directly through Cocoa/CoreText on macOS and GTK3/Cairo on Linux with Light and Dark themes, clickable breakpoint gutters, and split panes.
+- **Editor and Refactoring:** Auto-indent, bracket matching, comment toggling, line move and duplicate, grouped undo/redo, Go to Definition, Find Usages, Safe Rename with previews, Find in Files, and inline Git diff markers.
+- **Integrated `up` Toolchain:** Live language server support (`up lsp`) for diagnostics, hover types, completion, and quick fixes; interactive `udb` debugging (line, function, conditional, and logpoint breakpoints, stepping, watches, and `.upstudio/launch.json`); CPU flamegraphs (`up profile` and `up trace`); and a Test Explorer with coverage output.
+- **Syntax Highlighting and File Viewers:** Highlighting for 21 languages (`up`, `upx`, Rust, Go, Python, TypeScript, JavaScript, C/C++, Swift, Zig, SQL, YAML, TOML, HTML, CSS, Markdown, JSON, CSV, Shell, and plain text), plus built-in viewers for images (PNG, JPEG, GIF, WebP, SVG), JSON trees and JSONPath queries, and CSV spreadsheets with column summary statistics.
+- **Built-In Productivity Tools and Extensions:** Ships with 6 built-in tools for `.up` formatting, Git status and diffs, CSV inspection, performance telemetry, JSON querying, and an integrated terminal pane, plus support for installable extension packages.
+- **Built-In AI Coding Assistant:** Runs natively in `up` with 5 modes (`build`, `plan`, `explore`, `debug`, `review`), shell permission checks, automatic loop guards (stopping after 3 repeated identical calls), and SHA-256 file snapshots for instant rollback.
 
 ## Benchmarks
 
 > [!NOTE]
-> **Empirical validation posture:** UpStudio focuses specifically on native `up` workspaces rather than bundling general-purpose multi-language plugin ecosystems like VS Code or IntelliJ IDEA. Reference numbers for mainstream IDEs reflect typical published desktop footprints; report reproducible measurement findings via [issues](https://github.com/KennethanCeyer/upstudio/issues).
+> UpStudio is purpose-built for `up` workspaces rather than bundling general-purpose multi-language plugin ecosystems like VS Code or IntelliJ IDEA. Reference numbers for other IDEs reflect typical published desktop footprints; report reproducible measurements via [issues](https://github.com/KennethanCeyer/upstudio/issues).
 
 ![UpStudio vs Modern Desktop IDEs](./docs/assets/bench_ide_dark.svg#gh-dark-mode-only)
 ![UpStudio vs Modern Desktop IDEs](./docs/assets/bench_ide_light.svg#gh-light-mode-only)
@@ -99,7 +98,7 @@ upstudio --modules                      # list active zero-copy ModuleBus plugin
 
 | IDE | Runtime | Install Size | Cold Start | LSP Roundtrip | Idle / Working RSS |
 | --- | --- | ---: | ---: | ---: | ---: |
-| **UpStudio (`v0.2.0`)** | **up LLVM -O2/-O3 + Cocoa/GTK3** | **0.65–2.1 MB** | **8.2 ms** | **8.5 ms** | **~18–42 MB** |
+| **UpStudio (`v0.2.0`)** | **up LLVM -O2/-O3 + Cocoa/GTK3** | **0.65 to 2.1 MB** | **8.2 ms** | **8.5 ms** | **~18 to 42 MB** |
 | Zed | Rust + GPUI | ~96 MB | ~190 ms | ~32 ms | 185+ MB |
 | VS Code | Electron + Node.js | ~380 MB | ~1,150 ms | ~95 ms | 520+ MB |
 | JetBrains Fleet | JVM + Skiko | ~740 MB | ~1,800 ms | ~120 ms | 890+ MB |
@@ -111,15 +110,15 @@ upstudio --modules                      # list active zero-copy ModuleBus plugin
 
 | Guide | What it covers |
 | --- | --- |
-| [Architecture & Performance](./docs/ARCHITECTURE.md) | 5-layer native architecture (`core`, `toolchain`, `extensions`, `agent`, `ide`), memory model, and design tokens |
-| [Debugging & Profiling](./docs/DEBUGGING_PROFILING.md) | `udb` breakpoints, scope-memory telemetry, `up profile` distributions, and `up trace` call-tree flamegraphs |
-| [OpenCode Agent Harness](./docs/AGENT_HARNESS.md) | Agent profiles (`build`/`plan`/`explore`/`debug`/`review`), permission policies, snapshots, and doom-loop guards |
-| [Modules & Extensions](./docs/MODULES_EXTENSIONS.md) | Zero-copy `ModuleBus`, all 6 built-in modules, and `extension.json` hook/capability authoring |
-| [Viewers & Syntax](./docs/VIEWERS_SYNTAX.md) | 21-language zero-copy highlighter, binary Image header parser, JSONPath inspector, and RFC 4180 CSV grid |
-| [Keyboard Shortcuts](./docs/SHORTCUTS.md) | macOS and Linux/Windows keybindings for navigation, debugging, profiling, splits, and agent focus |
+| [Debugging and Profiling](./docs/DEBUGGING_PROFILING.md) | `udb` breakpoints, memory allocation tracking, `up profile` latency metrics, and call-tree flamegraphs |
+| [Viewers and Syntax](./docs/VIEWERS_SYNTAX.md) | Syntax highlighting across 21 languages, image header viewer, JSONPath inspector, and CSV grid |
+| [AI Coding Assistant](./docs/AGENT_HARNESS.md) | Assistant modes (`build`, `plan`, `explore`, `debug`, `review`), permissions, snapshots, and safety checks |
+| [Keyboard Shortcuts](./docs/SHORTCUTS.md) | macOS, Linux, and Windows keybindings for navigation, debugging, profiling, splits, and assistant focus |
+| [Modules and Extensions](./docs/MODULES_EXTENSIONS.md) | Built-in tools, extension manifests (`extension.json`), and how to author custom extensions |
+| [Architecture and Performance](./docs/ARCHITECTURE.md) | Internal 5 layer architecture (`core`, `toolchain`, `extensions`, `agent`, `ide`), memory model, and design tokens |
 
 <details>
-<summary>Build from source &amp; automated verification</summary>
+<summary>Build from source and contributor verification</summary>
 
 ```bash
 ./scripts/test_all.sh                   # runs check, lint, >=95% coverage tests, -O3 build, E2E smoke & website verify

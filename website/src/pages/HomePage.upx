@@ -34,21 +34,21 @@ export func HomePage({ theme, onNavigate }) {
     }
 
     const features = [
-        { icon: "ri-flashlight-line", title: "Native Cocoa & GTK3 Speed", body: "645 KB macOS bundle, 8.2 ms cold start, Retina 2x native CoreText & Cairo rendering with zero Electron or JVM." },
-        { icon: "ri-git-branch-line", title: "Project Index & Safe Rename", body: "Indexes classes, methods, functions & enums project-wide in milliseconds with Go to Definition, Find Usages, and Safe Rename." },
-        { icon: "ri-terminal-box-line", title: "Full LSP 3.17 & Quick Fixes", body: "Live up lsp JSON-RPC client with diagnostics, hover types, dot-member completion, formatting, and quick-fix code actions." },
-        { icon: "ri-bug-line", title: "Interactive udb Debugger", body: "Gutter breakpoints, conditional & logpoint rules, stepping controls, call stack, watches, and .upstudio/launch.json configs." },
-        { icon: "ri-pulse-line", title: "Flamegraph Profiler & Tests", body: "Hierarchical CPU flamegraphs from up profile & up trace calltree, Peak RSS telemetry, regression gates, and Test Explorer." },
-        { icon: "ri-sparkling-line", title: "OpenCode Agent & 6 Modules", body: "Migrated OpenCode agent harness (Gemini API, 5 profiles, SHA-256 rollback) plus 6 zero-copy built-in modules and 21 languages." }
+        { icon: "ri-flashlight-line", title: "Native Cocoa & GTK3 Speed", body: "645 KB macOS bundle, 8.2 ms cold start, and native Retina CoreText and Cairo rendering with no Electron or JVM." },
+        { icon: "ri-git-branch-line", title: "Project Index & Safe Rename", body: "Indexes classes, methods, functions, and enums across your workspace in milliseconds with Go to Definition, Find Usages, and Safe Rename." },
+        { icon: "ri-terminal-box-line", title: "Live LSP & Quick Fixes", body: "Connects directly to up lsp for real-time diagnostics, hover types, dot-member completion, formatting, and quick fixes." },
+        { icon: "ri-bug-line", title: "Interactive udb Debugger", body: "Click-to-set gutter breakpoints, conditional and logpoint rules, stepping controls, call stack inspection, watches, and launch.json configs." },
+        { icon: "ri-pulse-line", title: "Flamegraph Profiler & Tests", body: "Visualizes CPU flamegraphs from up profile and up trace alongside peak memory tracking, regression alerts, and a Test Explorer." },
+        { icon: "ri-sparkling-line", title: "AI Assistant & Built-In Viewers", body: "Includes a native AI coding assistant with 5 modes and SHA-256 file rollback, 21 highlighted languages, and built-in CSV, JSON, and image viewers." }
     ]
 
     return <div className="page-wrap">
         <section className="hero-split">
             <div className="hero-left">
-                <p className="eyebrow tnum">UpStudio {RELEASE_TAG} · Native LLVM Desktop IDE</p>
-                <h1>The standard native IDE for the up language.</h1>
+                <p className="eyebrow tnum">UpStudio {RELEASE_TAG} | Native Desktop IDE</p>
+                <h1>The native desktop IDE for the up language.</h1>
                 <p className="hero-lead">
-                    JetBrains-class docking ergonomics, project-wide refactoring, live up lsp, udb breakpoints, flamegraph profiling, 6 built-in modules, and a migrated OpenCode agent harness — compiled natively in pure up.
+                    Fast editing, project-wide refactoring, live up lsp diagnostics, interactive udb debugging, CPU flamegraphs, built-in file viewers, and an AI coding assistant in a single native binary.
                 </p>
 
                 <div className="cta-row">
@@ -74,9 +74,9 @@ export func HomePage({ theme, onNavigate }) {
                 </div>
             </div>
 
-            <aside className="download-card" aria-label="Installable Distributables">
+            <aside className="download-card" aria-label="Installable Releases">
                 <div className="download-card-hdr">
-                    <span className="download-card-title">Installable Releases</span>
+                    <span className="download-card-title">Release Downloads</span>
                     <span className="version-pill tnum">{RELEASE_TAG}</span>
                 </div>
                 <div className="pkg-list">
@@ -102,10 +102,10 @@ export func HomePage({ theme, onNavigate }) {
                 </div>
                 <div className="download-card-foot tnum">
                     <a href="https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/SHA256SUMS.txt">SHA256SUMS.txt</a>
-                    <span>·</span>
+                    <span>/</span>
                     <a href="https://github.com/KennethanCeyer/upstudio/releases/tag/v0.2.0">Release Notes</a>
-                    <span>·</span>
-                    <a href="/install" onClick={(e) => { e.preventDefault(); onNavigate("/install") }}>macOS .dmg Script</a>
+                    <span>/</span>
+                    <a href="/install" onClick={(e) => { e.preventDefault(); onNavigate("/install") }}>All Platforms</a>
                 </div>
             </aside>
         </section>
@@ -114,13 +114,13 @@ export func HomePage({ theme, onNavigate }) {
             <div className="kpi-item"><div className="kpi-label">macOS Package</div><div className="kpi-val tnum">645 KB</div></div>
             <div className="kpi-item"><div className="kpi-label">Cold Start</div><div className="kpi-val tnum">8.2 ms</div></div>
             <div className="kpi-item"><div className="kpi-label">Live up lsp</div><div className="kpi-val tnum">8.5 ms</div></div>
-            <div className="kpi-item"><div className="kpi-label">LLVM Coverage</div><div className="kpi-val tnum">97.1%</div></div>
+            <div className="kpi-item"><div className="kpi-label">Syntax Languages</div><div className="kpi-val tnum">21</div></div>
         </section>
 
         <MacShowcase theme={theme} />
 
-        <h2 className="section-title">JetBrains-class engineering, native LLVM speed</h2>
-        <p className="section-sub">Every core IDE subsystem built deep in pure up — zero Electron, zero JVM pauses, zero visual clutter.</p>
+        <h2 className="section-title">Desktop IDE ergonomics with native startup speed</h2>
+        <p className="section-sub">Compiled ahead of time to native machine code without Electron, Chromium, or JVM pauses.</p>
         <section className="grid-3">
             {features.map((f) => (
                 <article key={f.title} className="feature-tile">
@@ -131,10 +131,10 @@ export func HomePage({ theme, onNavigate }) {
             ))}
         </section>
 
-        <h2 className="section-title">Complete IDE Capability Matrix</h2>
+        <h2 className="section-title">What Is Included</h2>
         <table className="data-table">
             <thead>
-                <tr><th>Subsystem</th><th>Implemented Capabilities (v0.2.0)</th></tr>
+                <tr><th>Area</th><th>Capabilities ({RELEASE_TAG})</th></tr>
             </thead>
             <tbody>
                 {IDE_CAPABILITIES.map((c) => (
@@ -143,10 +143,10 @@ export func HomePage({ theme, onNavigate }) {
             </tbody>
         </table>
 
-        <h2 className="section-title">6 Built-In Zero-Copy Modules</h2>
+        <h2 className="section-title">6 Built-In Tools</h2>
         <table className="data-table">
             <thead>
-                <tr><th>Module</th><th>Kind</th><th className="num">Latency</th><th>Description</th></tr>
+                <tr><th>Tool</th><th>Category</th><th className="num">Latency</th><th>What it does</th></tr>
             </thead>
             <tbody>
                 {BUILTIN_MODULES.map((m) => (
@@ -155,7 +155,7 @@ export func HomePage({ theme, onNavigate }) {
             </tbody>
         </table>
 
-        <h2 className="section-title">Speed &amp; Footprint vs Modern IDEs</h2>
+        <h2 className="section-title">Footprint and Speed vs Other IDEs</h2>
         <table className="data-table">
             <thead>
                 <tr><th>IDE</th><th>Runtime</th><th className="num">Install Size</th><th className="num">Cold Start</th><th className="num">LSP</th><th className="num">RSS</th></tr>

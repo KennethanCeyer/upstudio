@@ -5,16 +5,16 @@ export func AgentPage({ theme }) {
     const mode = theme === "light" ? "light" : "dark"
     return <div className="page-wrap">
         <section className="hero">
-            <h1>OpenCode Agent Harness in pure up.</h1>
-            <p>Migrated into upstudio/agent and optimized for up's deterministic scope memory model — featuring multi-step tool dispatch, permission guardrails, atomic SHA-256 snapshots, and native Gemini API support.</p>
+            <h1>Built-In AI Coding Assistant.</h1>
+            <p>Compiled directly in up for fast startup, with multi-step tool execution, shell safety checks, automatic SHA-256 file snapshots for rollback, and Gemini API support.</p>
         </section>
         <figure className="mac-frame" style={{ marginBottom: "36px" }}>
-            <img src={"/images/ide_agent_" + mode + ".webp"} alt="UpStudio Agent Harness Native Capture" />
+            <img src={"/images/ide_agent_" + mode + ".webp"} alt="UpStudio AI Coding Assistant Capture" />
         </figure>
-        <h2 className="section-title">Agent Profiles</h2>
+        <h2 className="section-title">5 Assistant Modes</h2>
         <table className="data-table">
             <thead>
-                <tr><th>Profile</th><th>Mode</th><th>Mutations</th><th>Purpose</th></tr>
+                <tr><th>Mode</th><th>Scope</th><th>File Edits</th><th>Purpose</th></tr>
             </thead>
             <tbody>
                 {AGENT_PROFILES.map((p) => (
@@ -22,7 +22,7 @@ export func AgentPage({ theme }) {
                 ))}
             </tbody>
         </table>
-        <h2 className="section-title">Test with Gemini API</h2>
-        <pre className="code-block"><code>{highlightCode("export GEMINI_API_KEY=\"your-gemini-api-key\"\nupstudio --agent \"Add a JSON formatter command to src/ide/layout.up\" build\n\n# Offline deterministic suite (97.4% coverage)\ncd agent && up test --coverage --min-coverage 95 tests/", "bash")}</code></pre>
+        <h2 className="section-title">Run from the CLI</h2>
+        <pre className="code-block"><code>{highlightCode("export GEMINI_API_KEY=\"your-gemini-api-key\"\nupstudio --agent \"Add a JSON formatter command to src/ide/layout.up\" build\nupstudio --agent \"Review diff for memory safety\" review", "bash")}</code></pre>
     </div>
 }

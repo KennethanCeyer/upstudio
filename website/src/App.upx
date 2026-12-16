@@ -21,13 +21,13 @@ func normalizePath(p) {
 export func getRouteMeta(route) {
     const p = normalizePath(route)
     if p === "/agent" {
-        return { title: "Agent Harness | UpStudio", description: "OpenCode agent harness migrated to pure up with Gemini API and safety guardrails." }
+        return { title: "AI Assistant | UpStudio", description: "Built-in AI coding assistant for UpStudio with 5 modes, shell safety checks, and file rollback." }
     }
     if p === "/modules" {
-        return { title: "Modules & Extensions | UpStudio", description: "Zero-copy ModuleBus with 5 built-in sample modules and extension manifests." }
+        return { title: "Tools & Extensions | UpStudio", description: "6 built-in IDE tools for formatting, Git diffs, CSV, JSON, telemetry, and terminal tasks, plus installable extensions." }
     }
     if p === "/benchmarks" {
-        return { title: "Benchmarks | UpStudio", description: "8.2 ms cold start, 1.7 MB native binary, 8.5 ms LSP latency, 97.9% coverage." }
+        return { title: "Benchmarks | UpStudio", description: "8.2 ms cold start, 645 KB macOS bundle, and 8.5 ms LSP roundtrip compared with modern desktop IDEs." }
     }
     if p === "/install" {
         return { title: "Install | UpStudio", description: "Install UpStudio natively on macOS, Linux, and Windows." }
@@ -39,11 +39,11 @@ export func getRouteMeta(route) {
                 return { title: DOC_CHAPTERS[i].title + " | UpStudio Docs", description: DOC_CHAPTERS[i].description }
             }
         }
-        return { title: "Documentation | UpStudio", description: "UpStudio IDE guides for LSP, breakpoints, profiling, agent harness, and modules." }
+        return { title: "Documentation | UpStudio", description: "UpStudio IDE guides for installation, debugging, profiling, viewers, AI assistant, and extensions." }
     }
     return {
-        title: "UpStudio | Standard Native IDE for the up Language",
-        description: "Standard native IDE for the up programming language with live up lsp, breakpoints, profiling, zero-copy modules, and a migrated OpenCode agent harness."
+        title: "UpStudio | Native Desktop IDE for the up Language",
+        description: "Native desktop IDE for the up programming language with live code intelligence, interactive debugging, CPU flamegraphs, built-in file viewers, and an AI coding assistant."
     }
 }
 

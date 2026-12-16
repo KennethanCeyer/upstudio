@@ -1,19 +1,19 @@
-# Modules & Extensions Guide
+# Modules and Extensions Guide
 
-UpStudio separates high-frequency in-process capabilities (**ModuleBus**) from installable third-party packages (**ExtensionManager**).
+UpStudio ships with 6 built-in tools that run in-process for fast response times, and supports installable third-party extension packages. Most users only need the built-in tools; the extension manifest section below is for developers writing custom extensions.
 
-## Zero-Copy ModuleBus & 6 Built-In Modules
+## Using the 6 Built-In Tools
 
-| Module ID | Kind | Commands | Description |
+| Tool ID | Category | Commands | What it does |
 | --- | --- | --- | --- |
-| `builtin.up-fmt` | Formatter | `format` | Normalizes trailing whitespace, indentation, and blank lines in `.up` files |
-| `builtin.git-lens` | VCS | `branch`, `status`, `diff` | Live Git branch, working-tree status, and inline gutter diff hunks |
-| `builtin.csv-inspector` | Viewer | `summary`, `filter` | Column type inference, numeric averages/min/max, and RFC 4180 row filtering |
-| `builtin.up-perf-hud` | Telemetry | `snapshot` | Active module count, invocations, frame timing, and native latency metrics |
-| `builtin.json-schema` | Viewer | `format`, `query` | Structural JSON validation, 2-space pretty-printing, and JSONPath queries |
-| `builtin.upterm-pane` | Terminal | `exec`, `guard` | Embedded `upterm` terminal pane with destructive-command safety guardrails |
+| `builtin.up-fmt` | Formatter | `format` | Cleans up indentation, trailing whitespace, and blank lines in `.up` files |
+| `builtin.git-lens` | VCS | `branch`, `status`, `diff` | Shows the current Git branch, working-tree status, and inline editor diff markers |
+| `builtin.csv-inspector` | Viewer | `summary`, `filter` | Infers column types, calculates min/max/average for numeric columns, and filters CSV rows |
+| `builtin.up-perf-hud` | Telemetry | `snapshot` | Reports active tool counts, call counts, frame timing, and memory usage |
+| `builtin.json-schema` | Viewer | `format`, `query` | Validates JSON syntax, formats with 2 space indentation, and runs JSONPath queries |
+| `builtin.upterm-pane` | Terminal | `exec`, `guard` | Runs commands in an embedded terminal pane with checks blocking destructive shell commands |
 
-Invoke any module directly from the CLI or IDE command palette:
+You can also invoke any built-in tool from the command palette or CLI:
 
 ```bash
 upstudio --modules
@@ -21,9 +21,9 @@ upstudio --module builtin.json-schema format '{"ide":"upstudio"}'
 upstudio --module builtin.csv-inspector summary $'lang,ms\nup,2.3\nrust,2.5'
 ```
 
-## Extension Manifest (`extension.json`)
+## Writing a Custom Extension (`extension.json`)
 
-Third-party extensions declare lifecycle hooks (`onOpen`, `onSave`, `onCommand`, `onBuild`, `onDiagnostic`) and explicit least-privilege capabilities so untrusted extensions cannot read or mutate files outside declared scopes:
+To build a custom extension, create a folder with an `extension.json` manifest that declares which lifecycle events it listens to (`onOpen`, `onSave`, `onCommand`, `onBuild`, `onDiagnostic`) and the exact permissions it needs:
 
 ```json
 {

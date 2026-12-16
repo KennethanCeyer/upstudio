@@ -5,16 +5,16 @@ export func ModulesPage({ theme }) {
     const mode = theme === "light" ? "light" : "dark"
     return <div className="page-wrap">
         <section className="hero">
-            <h1>Zero-copy ModuleBus &amp; Extensions.</h1>
-            <p>Integrate formatters, VCS lenses, viewers, and telemetry directly over in-process typed ports, or install sandboxed extension directories.</p>
+            <h1>Built-In Tools &amp; Extensions.</h1>
+            <p>UpStudio ships with 6 fast built-in tools for formatting, Git diffs, CSV and JSON viewing, telemetry, and terminal tasks, plus support for installable extension packages.</p>
         </section>
         <figure className="mac-frame" style={{ marginBottom: "36px" }}>
-            <img src={"/images/ide_viewers_" + mode + ".webp"} alt="UpStudio Modules and Multi-Format Viewers Capture" />
+            <img src={"/images/ide_viewers_" + mode + ".webp"} alt="UpStudio Built-In Tools and Multi-Format Viewers Capture" />
         </figure>
-        <h2 className="section-title">6 Built-In Modules</h2>
+        <h2 className="section-title">6 Built-In Tools</h2>
         <table className="data-table">
             <thead>
-                <tr><th>Module ID</th><th>Kind</th><th className="num">Latency</th><th>Description</th></tr>
+                <tr><th>Tool ID</th><th>Category</th><th className="num">Latency</th><th>What it does</th></tr>
             </thead>
             <tbody>
                 {BUILTIN_MODULES.map((m) => (
@@ -22,7 +22,7 @@ export func ModulesPage({ theme }) {
                 ))}
             </tbody>
         </table>
-        <h2 className="section-title">Invoke or Scaffold</h2>
+        <h2 className="section-title">Run Built-In Tools from the CLI</h2>
         <pre className="code-block"><code>{highlightCode("upstudio --modules\nupstudio --module builtin.up-fmt format \"func main() { print(1) }\"\nupstudio --module builtin.json-schema format '{\"ide\":\"upstudio\"}'\nupstudio --module builtin.csv-inspector summary \"lang,ms\\nup,2.3\\nrust,2.5\"", "bash")}</code></pre>
     </div>
 }

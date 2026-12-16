@@ -5,10 +5,17 @@ export func InstallPage({ theme }) {
     const mode = theme === "light" ? "light" : "dark"
     return <div className="page-wrap">
         <section className="hero">
-            <p className="eyebrow tnum">UpStudio {RELEASE_TAG} · Direct Installers</p>
-            <h1>Download &amp; Install UpStudio.</h1>
-            <p>Native desktop distributables for macOS (Apple Silicon arm64 &amp; Intel x86_64), Linux (.deb &amp; .tar.gz for x86_64 &amp; ARM64), and Windows (.zip / .msi).</p>
+            <p className="eyebrow tnum">UpStudio {RELEASE_TAG} | Direct Installers</p>
+            <h1>Download and Install UpStudio.</h1>
+            <p>Prebuilt desktop packages for macOS (Apple Silicon and Intel), Linux (.deb for x86_64 and ARM64), and Windows (.zip).</p>
         </section>
+
+        <h2 className="section-title">Quick Install (macOS and Linux)</h2>
+        <p>Downloads the SHA-256 verified prebuilt binary for your platform and installs `upstudio` to your PATH.</p>
+        <pre className="code-block"><code>{highlightCode("curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh", "bash")}</code></pre>
+
+        <h2 className="section-title">Quick Install (Windows PowerShell)</h2>
+        <pre className="code-block"><code>{highlightCode("irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex", "powershell")}</code></pre>
 
         <h2 className="section-title">Direct Release Packages ({RELEASE_TAG})</h2>
         <table className="data-table">
@@ -27,22 +34,18 @@ export func InstallPage({ theme }) {
             </tbody>
         </table>
 
-        <h2 className="section-title">macOS / Linux One-Line Installer</h2>
-        <pre className="code-block"><code>{highlightCode("curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh", "bash")}</code></pre>
-
-        <h2 className="section-title">macOS Local .dmg Bundle &amp; Retina Capture</h2>
-        <pre className="code-block"><code>{highlightCode("git clone https://github.com/KennethanCeyer/upkit.git\ngit clone https://github.com/KennethanCeyer/upstudio.git\ncd upstudio\n./scripts/package_macos_and_capture.sh v0.2.0\n/Applications/UpStudio.app/Contents/MacOS/upstudio .", "bash")}</code></pre>
-
-        <h2 className="section-title">Debian / Ubuntu (.deb)</h2>
+        <h2 className="section-title">Debian and Ubuntu (.deb)</h2>
         <pre className="code-block"><code>{highlightCode("curl -fLO https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.deb\nsudo dpkg -i upstudio-v0.2.0-linux-x86_64.deb\nupstudio .", "bash")}</code></pre>
 
-        <h2 className="section-title">Windows (PowerShell)</h2>
-        <pre className="code-block"><code>{highlightCode("irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex", "powershell")}</code></pre>
+        <details style={{ marginTop: "24px" }}>
+            <summary>Build from source (contributors)</summary>
+            <pre className="code-block"><code>{highlightCode("git clone https://github.com/KennethanCeyer/upkit.git\ngit clone https://github.com/KennethanCeyer/upstudio.git\ncd upstudio\n./scripts/package_macos_and_capture.sh v0.2.0\n/Applications/UpStudio.app/Contents/MacOS/upstudio .", "bash")}</code></pre>
+        </details>
 
         <figure className="mac-frame">
             <img src={"/images/ide_debug_" + mode + ".webp"} alt="UpStudio Native Debugger Capture" />
             <figcaption className="frame-caption">
-                <span>Native desktop UpStudio running udb debugger with breakpoints and call stack.</span>
+                <span>UpStudio running an interactive udb debugging session with breakpoints and call stack.</span>
                 <span className="tnum">UpStudio {RELEASE_TAG}</span>
             </figcaption>
         </figure>

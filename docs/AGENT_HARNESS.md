@@ -1,21 +1,21 @@
-# OpenCode Agent Harness Migration (`upstudio/agent`)
+# Built-In AI Coding Assistant
 
-UpStudio embeds OpenCode's agentic coding architecture directly inside `agent/` as a native `up` package (`upstudio_agent`), eliminating Node.js/Bun runtime latency and garbage-collection pauses.
+UpStudio includes a native AI coding assistant inside the IDE dock (adapted from the OpenCode workflow and compiled directly in `up`), avoiding Node.js or Bun startup overhead.
 
-## Built-In Agent Profiles
+## Assistant Modes
 
-| Profile | Mode | Write / Bash | Purpose |
+| Mode | Scope | File Edits / Shell | Purpose |
 | --- | --- | --- | --- |
-| `build` | Primary | Enabled | End-to-end feature implementation, edits, builds, and tests |
-| `plan` | Primary | Read-only | Spec inspection, impact analysis, and implementation planning |
-| `explore` | Subagent | Read-only | Fast `glob`, `grep`, and symbol discovery across workspaces |
-| `debug` | Primary | Enabled | Breakpoint analysis, `udb` trace inspection, and bug fixes |
-| `review` | Subagent | Read-only | Diff audits for safety, coverage, and design-style compliance |
+| `build` | Primary | Enabled | Implement features, edit files, build, and run tests |
+| `plan` | Primary | Read-only | Inspect specs, check impact, and draft an implementation plan |
+| `explore` | Subagent | Read-only | Fast file, text, and symbol search across the workspace |
+| `debug` | Primary | Enabled | Inspect breakpoints and `udb` stack traces to fix bugs |
+| `review` | Subagent | Read-only | Audit diffs for safety, test coverage, and design consistency |
 
-## Safety &amp; Loop Reliability
+## Safety and Rollback
 
-- **Permission Policy:** Glob-scoped `allow` / `ask` / `deny` rules, per-session grants, and built-in guardrails blocking destructive shell commands (`rm -rf /`, `mkfs.*`, `dd of=/dev/`, fork bombs, force pushes).
-- **Atomic Workspace Snapshots:** Every `write` or `edit` snapshots original bytes + SHA-256 first, enabling instant `snapshot_diff` review and one-call `revertAll()`.
-- **Doom-Loop Guard:** Halts automatically if the model repeats an identical tool call signature 3 times consecutively.
-- **Context Compaction:** Summarizes older turns in place without memory leaks when estimated tokens exceed the configured threshold.
-- **Gemini API Security:** Passes `x-goog-api-key` through a short-lived local curl config file rather than CLI arguments so keys never leak into process listings.
+- **Permission Policy:** Glob-scoped `allow`, `ask`, and `deny` rules, per-session approvals, and built-in checks that block destructive shell commands (`rm -rf /`, `mkfs.*`, `dd of=/dev/`, fork bombs, and force pushes).
+- **Automatic File Snapshots:** Before any file write or edit, UpStudio records the original file contents and SHA-256 hash so you can review diffs and restore everything in one step with `revertAll()`.
+- **Repeated-Call Guard:** Stops automatically if the assistant repeats the exact same tool call 3 times in a row.
+- **Context Compaction:** Summarizes earlier conversation turns automatically when context grows past the configured token limit.
+- **API Key Protection:** Passes `x-goog-api-key` through a temporary local curl config file instead of command-line arguments so keys never appear in process listings.

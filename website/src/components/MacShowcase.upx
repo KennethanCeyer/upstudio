@@ -4,13 +4,13 @@ export func MacShowcase({ theme }) {
     const [tab, setTab] = useState("editor")
     const mode = theme === "light" ? "light" : "dark"
     const tabs = [
-        { id: "editor", label: "Editor & LSP", icon: "ri-code-s-slash-line", file: "ide_editor_" + mode + ".webp", caption: "Native monochrome IDE shell with Project Explorer, 21-language syntax highlighting, breakpoint gutter, and OpenCode Agent dock." },
-        { id: "debug", label: "Debugger (udb)", icon: "ri-bug-line", file: "ide_debug_" + mode + ".webp", caption: "Active udb debugger paused at breakpoint line 19 with Call Stack frames, Local Variables, Watches, and Structure Outline." },
-        { id: "profile", label: "Profiler Flamegraph", icon: "ri-pulse-line", file: "ide_profile_" + mode + ".webp", caption: "Hierarchical CPU flamegraph from up profile & up trace calltree alongside p95 latency, Peak RSS, and ModuleBus telemetry." },
-        { id: "viewers", label: "CSV / JSON / Image", icon: "ri-table-line", file: "ide_viewers_" + mode + ".webp", caption: "Vertical split workspace rendering native RFC 4180 CSV Data Grid with numeric stats beside structured JSON Inspector." },
-        { id: "agent", label: "OpenCode Agent", icon: "ri-sparkling-line", file: "ide_agent_" + mode + ".webp", caption: "Migrated OpenCode agent harness running multi-step tool calls on Gemini 2.5 Flash with SHA-256 snapshots and guardrails." },
-        { id: "palette", label: "Command Palette", icon: "ri-search-line", file: "ide_palette_" + mode + ".webp", caption: "Instant Search Everywhere (Cmd+K) modal matching workspace files, indexed symbols, IDE commands, and built-in modules." },
-        { id: "workflow", label: "Live Workflow", icon: "ri-play-circle-line", file: "workflow_" + mode + ".webp", caption: "Animated native desktop capture cycling through Editor, Debugger, Profiler, Split Viewers, Agent Harness, and Command Palette." }
+        { id: "editor", label: "Editor & LSP", icon: "ri-code-s-slash-line", file: "ide_editor_" + mode + ".webp", caption: "Native IDE workspace with Project Explorer, syntax highlighting for 21 languages, clickable breakpoint gutter, and AI assistant dock." },
+        { id: "debug", label: "Debugger (udb)", icon: "ri-bug-line", file: "ide_debug_" + mode + ".webp", caption: "Interactive udb debugger paused at line 19 with Call Stack frames, Local Variables, Watches, and Structure Outline." },
+        { id: "profile", label: "Profiler Flamegraph", icon: "ri-pulse-line", file: "ide_profile_" + mode + ".webp", caption: "Hierarchical CPU flamegraph from up profile and up trace alongside p95 latency and peak memory (RSS) metrics." },
+        { id: "viewers", label: "CSV / JSON / Image", icon: "ri-table-line", file: "ide_viewers_" + mode + ".webp", caption: "Split workspace showing a built-in CSV data table with numeric column statistics next to the JSON inspector." },
+        { id: "agent", label: "AI Assistant", icon: "ri-sparkling-line", file: "ide_agent_" + mode + ".webp", caption: "Built-in AI coding assistant running multi-step tasks on Gemini 2.5 Flash with SHA-256 file snapshots and rollback." },
+        { id: "palette", label: "Command Palette", icon: "ri-search-line", file: "ide_palette_" + mode + ".webp", caption: "Search Everywhere (Cmd+K) modal matching workspace files, project symbols, IDE commands, and built-in tools." },
+        { id: "workflow", label: "Live Workflow", icon: "ri-play-circle-line", file: "workflow_" + mode + ".webp", caption: "Animated desktop capture cycling through Editor, Debugger, Profiler, Split Viewers, AI Assistant, and Command Palette." }
     ]
     let active = tabs[0]
     for (let i = 0; i < tabs.length; i = i + 1) {
@@ -35,13 +35,13 @@ export func MacShowcase({ theme }) {
         <figure className="mac-frame">
             <img
                 src={"/images/" + active.file}
-                alt={"UpStudio native desktop capture - " + active.label}
+                alt={"UpStudio desktop capture: " + active.label}
                 loading="eager"
                 decoding="async"
             />
             <figcaption className="frame-caption">
                 <span>{active.caption}</span>
-                <span className="tnum">Native 2x HiDPI capture · {mode}</span>
+                <span className="tnum">Native 2x HiDPI capture ({mode})</span>
             </figcaption>
         </figure>
     </section>
