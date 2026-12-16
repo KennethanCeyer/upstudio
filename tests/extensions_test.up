@@ -7,7 +7,7 @@ import ExtensionManager, parseExtensionManifestFile from extensions.manager
 import ModuleBus, formatUpSource, isUnsafeTerminalCmd from extensions.modules
 
 func mkExtTmp(tag: str) -> str {
-    d = "/tmp/upstudio_ext_test_" + tag + "_" + str(os.pid())
+    d = path.join(file.tempDir(), "upstudio_ext_test_" + tag + "_" + str(os.pid()))
     file.mkdirAll(d)
     return d
 }

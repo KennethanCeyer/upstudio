@@ -2,6 +2,7 @@
 
 import os
 import file
+import path
 import json
 import time
 import process
@@ -284,9 +285,11 @@ class LspClient {
         t0 = time.nowUs()
         uri = "file://" + filePath
         stream = this.buildInitializeReq("file://" + rootDir) + this.buildDidOpenReq(uri, content) + this.buildHoverReq(uri, 0, 0) + this.buildShutdownAndExit()
-        tmpIn = "/tmp/upstudio_lsp_in_" + str(os.pid()) + "_" + str(t0) + ".rpc"
+        tmpIn = path.join(file.tempDir(), "upstudio_lsp_in_" + str(os.pid()) + "_" + str(t0) + ".rpc")
         file.writeAll(tmpIn, stream)
-        raw = process.capture(this.serverCmd + " < '" + tmpIn + "' 2>/dev/null")
+        errRedir = "2>/dev/null"
+        if os.platform() == "windows" { errRedir = "2>nul" }
+        raw = process.capture(this.serverCmd + " < \"" + tmpIn + "\" " + errRedir)
         if file.exists(tmpIn) { file.remove(tmpIn) }
         this.lastLatencyUs = max(1, time.nowUs() - t0)
         msgs = lspUnframeResponses(raw)

@@ -11,7 +11,7 @@ import detectViewerKind, inspectImageFile, inspectJsonText, queryJsonPath, parse
 import Workspace, fuzzyMatchScore, parseUpkgManifest from core.workspace
 
 func mkCoreTmp(tag: str) -> str {
-    d = "/tmp/upstudio_core_test_" + tag + "_" + str(os.pid())
+    d = path.join(file.tempDir(), "upstudio_core_test_" + tag + "_" + str(os.pid()))
     file.mkdirAll(d)
     return d
 }
@@ -239,9 +239,10 @@ test "workspace manifest fuzzy match and indexing" {
     allFound = ws.findFiles("", 0)
     assertGe(len(allFound), 3)
 
-    noMf = parseUpkgManifest("/tmp/upstudio_nonexistent_dir_xyz")
+    missingDir = path.join(file.tempDir(), "upstudio_nonexistent_dir_xyz")
+    noMf = parseUpkgManifest(missingDir)
     assertFalse(noMf.hasUpkg)
-    emptyWs = Workspace("/tmp/upstudio_nonexistent_dir_xyz")
+    emptyWs = Workspace(missingDir)
     assertEq(emptyWs.fileCount(), 0)
 }
 

@@ -9,7 +9,7 @@ import ProfilerController, compareProfileLatency, parseFlameTree from toolchain.
 import BuildController, parseDiagnostics, parseCoveragePercent, optFlagForProfile from toolchain.builder
 
 func mkTcTmp(tag: str) -> str {
-    d = "/tmp/upstudio_tc_test_" + tag + "_" + str(os.pid())
+    d = path.join(file.tempDir(), "upstudio_tc_test_" + tag + "_" + str(os.pid()))
     file.mkdirAll(d)
     return d
 }

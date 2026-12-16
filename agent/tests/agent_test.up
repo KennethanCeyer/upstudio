@@ -16,7 +16,7 @@ import LoopConfig, defaultLoopConfig, runAgentLoop from loop
 import AgentHarness from harness
 
 func mkTmpDir(tag: str) -> str {
-    d = "/tmp/upstudio_agent_test_" + tag + "_" + str(os.pid())
+    d = path.join(file.tempDir(), "upstudio_agent_test_" + tag + "_" + str(os.pid()))
     file.mkdirAll(d)
     return d
 }

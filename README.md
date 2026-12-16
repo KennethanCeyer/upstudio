@@ -10,9 +10,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/KennethanCeyer/upstudio/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/KennethanCeyer/upstudio/ci.yml?branch=main&style=flat&label=CI&labelColor=222222" alt="CI" /></a>
-  <a href="https://github.com/KennethanCeyer/upstudio/releases"><img src="https://img.shields.io/github/v/release/KennethanCeyer/upstudio?style=flat&label=release&labelColor=222222&color=555555" alt="Release" /></a>
-  <a href="./LICENSE"><img src="https://img.shields.io/github/license/KennethanCeyer/upstudio?style=flat&label=license&labelColor=222222&color=555555" alt="License" /></a>
+  <a href="https://github.com/KennethanCeyer/upstudio/actions/workflows/ci.yml"><img src="./docs/assets/badge_tests.svg" alt="Tests" /></a>
+  <a href="./scripts/test_all.sh"><img src="./docs/assets/badge_coverage.svg" alt="Coverage" /></a>
+  <a href="https://github.com/KennethanCeyer/upstudio/releases/tag/v0.2.0"><img src="https://img.shields.io/badge/release-v0.2.0-555555?style=flat&labelColor=222222" alt="Release" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-555555?style=flat&labelColor=222222" alt="License" /></a>
   <a href="https://studio.uplang.dev"><img src="https://img.shields.io/badge/docs-studio.uplang.dev-555555?style=flat&labelColor=222222" alt="Docs" /></a>
 </p>
 
@@ -118,12 +119,11 @@ upstudio --modules                      # list active zero-copy ModuleBus plugin
 | [Keyboard Shortcuts](./docs/SHORTCUTS.md) | macOS and Linux/Windows keybindings for navigation, debugging, profiling, splits, and agent focus |
 
 <details>
-<summary>Build from source &amp; verification</summary>
+<summary>Build from source &amp; automated verification</summary>
 
 ```bash
-up check src/main.up
-up lint src/ tests/ agent/src/ agent/tests/
-up test --coverage --min-coverage 95 tests/ agent/tests/
+./scripts/test_all.sh                   # runs check, lint, >=95% coverage tests, -O3 build, E2E smoke & website verify
+make badges                             # re-run all gates and refresh verified badge SVGs
 ./scripts/package_macos_and_capture.sh v0.2.0
 ```
 

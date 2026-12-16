@@ -11,7 +11,7 @@ import buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
 import LlmResponse, ToolCall, usageZero from upstudio_agent.types
 
 func mkIdeTmp(tag: str) -> str {
-    d = "/tmp/upstudio_ide_test_" + tag + "_" + str(os.pid())
+    d = path.join(file.tempDir(), "upstudio_ide_test_" + tag + "_" + str(os.pid()))
     file.mkdirAll(d)
     return d
 }

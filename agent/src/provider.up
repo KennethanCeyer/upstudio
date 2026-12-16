@@ -199,12 +199,13 @@ class LlmProvider {
     func callGeminiHttp(apiKey: str, systemPrompt: str, messages: List<AgentMessage>, toolSchemasJson: str, temperature: float) -> LlmResponse {
         payload = buildGeminiRequestJson(systemPrompt, messages, toolSchemasJson, temperature)
         stamp = str(os.pid()) + "_" + str(time.nowUs())
-        bodyPath = "/tmp/upstudio_gemini_req_" + stamp + ".json"
-        hdrPath = "/tmp/upstudio_gemini_hdr_" + stamp + ".cfg"
+        tmpDir = file.tempDir()
+        bodyPath = path.join(tmpDir, "upstudio_gemini_req_" + stamp + ".json")
+        hdrPath = path.join(tmpDir, "upstudio_gemini_hdr_" + stamp + ".cfg")
         file.writeAll(bodyPath, payload)
         endpoint = this.baseUrl + "/v1beta/models/" + this.model + ":generateContent"
         file.writeAll(hdrPath, "header = \"Content-Type: application/json\"\nheader = \"x-goog-api-key: " + apiKey + "\"\n")
-        cmd = "curl -sS --max-time 60 -K '" + hdrPath + "' -X POST --data-binary @" + bodyPath + " '" + endpoint + "' 2>&1"
+        cmd = "curl -sS --max-time 60 -K \"" + hdrPath + "\" -X POST --data-binary @\"" + bodyPath + "\" \"" + endpoint + "\" 2>&1"
         raw = process.capture(cmd)
         if file.exists(bodyPath) { file.remove(bodyPath) }
         if file.exists(hdrPath) { file.remove(hdrPath) }
