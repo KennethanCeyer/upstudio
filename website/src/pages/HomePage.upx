@@ -1,0 +1,78 @@
+import { MacShowcase } from '../components/MacShowcase.upx'
+import { BENCHMARKS, BUILTIN_MODULES } from '../data/content.upx'
+
+export func HomePage({ theme, onNavigate }) {
+    const features = [
+        { icon: "ri-flashlight-line", title: "Native LLVM Speed", body: "1.7 MB single executable, 8.2 ms cold start, zero JVM or Chromium overhead." },
+        { icon: "ri-terminal-box-line", title: "Live up lsp", body: "JSON-RPC 2.0 handshake, inline diagnostics, hover types, and <1 ms local symbols." },
+        { icon: "ri-bug-line", title: "Breakpoints & udb", body: "Line, function, and conditional breakpoints with live stack frames and heap scope deltas." },
+        { icon: "ri-pulse-line", title: "Profiler & Flamegraph", body: "Native up profile & up trace calltree metrics with p95/p99 and regression alerts." },
+        { icon: "ri-sparkling-line", title: "OpenCode Agent in up", body: "Migrated OpenCode agent loop, guardrails, snapshots, and Gemini API inside upstudio/agent." },
+        { icon: "ri-puzzle-line", title: "Modules & 21 Languages", body: "Zero-copy ModuleBus with 5 built-in modules plus Image, JSON, CSV, and multi-lang viewers." }
+    ]
+    return <div className="page-wrap">
+        <section className="hero">
+            <h1>The standard native IDE for the up language.</h1>
+            <p>Seamless monochrome docking UI, real up lsp, breakpoints, profiling, zero-copy modules, and a migrated OpenCode agent harness compiled natively in up.</p>
+            <div className="cta-row">
+                <a href="/install" className="btn-primary" onClick={(e) => { e.preventDefault(); onNavigate("/install") }}>
+                    <i className="ri-download-line" />
+                    <span>Install UpStudio</span>
+                </a>
+                <a href="/docs" className="btn-secondary" onClick={(e) => { e.preventDefault(); onNavigate("/docs") }}>
+                    <i className="ri-book-open-line" />
+                    <span>Read Docs</span>
+                </a>
+                <a href="/agent" className="btn-secondary" onClick={(e) => { e.preventDefault(); onNavigate("/agent") }}>
+                    <i className="ri-sparkling-line" />
+                    <span>Agent Harness</span>
+                </a>
+            </div>
+        </section>
+
+        <section className="kpi-strip" aria-label="Key metrics">
+            <div className="kpi-item"><div className="kpi-label">Cold Start</div><div className="kpi-val tnum">8.2 ms</div></div>
+            <div className="kpi-item"><div className="kpi-label">LSP Roundtrip</div><div className="kpi-val tnum">8.5 ms</div></div>
+            <div className="kpi-item"><div className="kpi-label">Native Binary</div><div className="kpi-val tnum">1.7 MB</div></div>
+            <div className="kpi-item"><div className="kpi-label">Test Coverage</div><div className="kpi-val tnum">97.9%</div></div>
+        </section>
+
+        <MacShowcase theme={theme} />
+
+        <h2 className="section-title">Built for zero-friction development</h2>
+        <p className="section-sub">JetBrains-class docking ergonomics stripped of visual noise, drop shadows, and runtime bloat.</p>
+        <section className="grid-3">
+            {features.map((f) => (
+                <article key={f.title} className="feature-tile">
+                    <i className={f.icon} />
+                    <h3>{f.title}</h3>
+                    <p>{f.body}</p>
+                </article>
+            ))}
+        </section>
+
+        <h2 className="section-title">Built-in Sample Modules</h2>
+        <table className="data-table">
+            <thead>
+                <tr><th>Module</th><th>Kind</th><th className="num">Latency</th><th>Description</th></tr>
+            </thead>
+            <tbody>
+                {BUILTIN_MODULES.map((m) => (
+                    <tr key={m.id}><td className="tnum">{m.id}</td><td>{m.kind}</td><td className="num">{m.latency}</td><td>{m.desc}</td></tr>
+                ))}
+            </tbody>
+        </table>
+
+        <h2 className="section-title">Speed &amp; Footprint</h2>
+        <table className="data-table">
+            <thead>
+                <tr><th>IDE</th><th>Runtime</th><th className="num">Size</th><th className="num">Cold Start</th><th className="num">LSP</th><th className="num">RSS</th></tr>
+            </thead>
+            <tbody>
+                {BENCHMARKS.map((b) => (
+                    <tr key={b.ide}><td>{b.ide}</td><td>{b.runtime}</td><td className="num">{b.size}</td><td className="num">{b.start}</td><td className="num">{b.lsp}</td><td className="num">{b.rss}</td></tr>
+                ))}
+            </tbody>
+        </table>
+    </div>
+}

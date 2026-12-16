@@ -1,0 +1,103 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const distDir = path.join(rootDir, "dist");
+const ssrDir = path.join(rootDir, ".ssr");
+const SITE_URL = "https://upstudio.uplang.dev";
+
+function isExecutable(filePath) {
+  try {
+    fs.accessSync(filePath, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveBundlerBinary() {
+  const candidates = [
+    process.env.UPTRANS_BIN,
+    path.join(os.homedir(), ".local/bin/uptrans"),
+    "/usr/local/bin/uptrans",
+    path.join(os.homedir(), ".local/bin/upx"),
+  ].filter(Boolean);
+  for (const c of candidates) {
+    if (isExecutable(c)) return c;
+  }
+  try {
+    const found = execFileSync("which", ["uptrans"], { encoding: "utf8" }).trim();
+    if (found && isExecutable(found)) return found;
+  } catch {}
+  throw new Error("uptrans binary not found. Install uptrans or set UPTRANS_BIN.");
+}
+
+function escapeAttr(s) {
+  return String(s).replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
+
+function injectSeo(baseHtml, routePath, ssrHtml, meta) {
+  const canonical = `${SITE_URL}${routePath === "/" ? "/" : routePath}`;
+  const jsonLd = JSON.stringify({
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: "UpStudio",
+    applicationCategory: "DeveloperApplication",
+    operatingSystem: "macOS, Linux, Windows",
+    url: canonical,
+    description: meta.description,
+  });
+  let html = baseHtml;
+  html = html.replace(/<title>[\s\S]*?<\/title>/, `<title>${escapeAttr(meta.title)}</title>`);
+  html = html.replace(/<meta name="description" content="[^"]*"\s*\/>/, `<meta name="description" content="${escapeAttr(meta.description)}" />`);
+  html = html.replace(/<link rel="canonical" href="[^"]*"\s*\/>/, `<link rel="canonical" href="${escapeAttr(canonical)}" />`);
+  html = html.replace(/<meta property="og:title" content="[^"]*"\s*\/>/, `<meta property="og:title" content="${escapeAttr(meta.title)}" />`);
+  html = html.replace(/<meta property="og:description" content="[^"]*"\s*\/>/, `<meta property="og:description" content="${escapeAttr(meta.description)}" />`);
+  html = html.replace(/<meta property="og:url" content="[^"]*"\s*\/>/, `<meta property="og:url" content="${escapeAttr(canonical)}" />`);
+  html = html.replace("<!--SEO_EXTRA-->", `<script type="application/ld+json">${jsonLd}</script>`);
+  html = html.replace("<!--SSR_OUTLET-->", ssrHtml);
+  return html;
+}
+
+async function main() {
+  const bundlerBin = resolveBundlerBinary();
+  fs.rmSync(distDir, { recursive: true, force: true });
+  fs.rmSync(ssrDir, { recursive: true, force: true });
+
+  console.log(`[build] bundling UpStudio website with ${bundlerBin}`);
+  execFileSync(
+    bundlerBin,
+    ["web", "bundle", "src/main.upx", "-o", "dist", "--minify", "--sourcemap", "--html", "index.html", "--public-dir", "public", "--no-check"],
+    { cwd: rootDir, stdio: "inherit" }
+  );
+
+  console.log(`[build] emitting SSR modules via ${bundlerBin} emit-js`);
+  execFileSync(bundlerBin, ["emit-js", "src", "-o", ".ssr", "--no-check"], { cwd: rootDir, stdio: "inherit" });
+
+  const ssrMod = await import(pathToFileURL(path.join(ssrDir, "ssr.js")).href);
+  const routes = ssrMod.getPrerenderRoutes();
+  const baseHtml = fs.readFileSync(path.join(distDir, "index.html"), "utf8");
+
+  for (const r of routes) {
+    const rendered = ssrMod.renderRoute(r.path);
+    const fullHtml = injectSeo(baseHtml, r.path, rendered, r);
+    const outFile = r.path === "/" ? path.join(distDir, "index.html") : path.join(distDir, r.path.replace(/^\/+/, ""), "index.html");
+    fs.mkdirSync(path.dirname(outFile), { recursive: true });
+    fs.writeFileSync(outFile, fullHtml, "utf8");
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const sitemapUrls = routes
+    .map((r) => `  <url>\n    <loc>${SITE_URL}${r.path === "/" ? "/" : r.path}</loc>\n    <lastmod>${today}</lastmod>\n    <priority>${r.path === "/" ? "1.0" : "0.8"}</priority>\n  </url>`)
+    .join("\n");
+  fs.writeFileSync(path.join(distDir, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${sitemapUrls}\n</urlset>\n`, "utf8");
+  console.log(`[build] pre-rendered ${routes.length} SSR/SEO route(s) into dist/`);
+}
+
+main().catch((err) => {
+  console.error("[build] fatal:", err);
+  process.exit(1);
+});

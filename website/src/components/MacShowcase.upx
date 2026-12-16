@@ -1,0 +1,34 @@
+import { useState } from 'react'
+
+export func MacShowcase({ theme }) {
+    const [tab, setTab] = useState("ide")
+    const mode = theme === "light" ? "light" : "dark"
+    const tabs = [
+        { id: "ide", label: "Editor & LSP", icon: "ri-code-s-slash-line", file: "mac_ide_" + mode + ".svg" },
+        { id: "debug", label: "Debugger (udb)", icon: "ri-bug-line", file: "mac_debug_" + mode + ".svg" },
+        { id: "profile", label: "Profiler & Flame", icon: "ri-pulse-line", file: "mac_profile_" + mode + ".svg" },
+        { id: "viewers", label: "Image / JSON / CSV", icon: "ri-table-line", file: "mac_viewers_" + mode + ".svg" }
+    ]
+    let activeFile = tabs[0].file
+    for (let i = 0; i < tabs.length; i = i + 1) {
+        if tabs[i].id === tab { activeFile = tabs[i].file }
+    }
+    return <section className="showcase" aria-label="macOS IDE Showcase">
+        <div className="showcase-tabs">
+            {tabs.map((item) => (
+                <button
+                    key={item.id}
+                    type="button"
+                    className={tab === item.id ? "tab-pill active" : "tab-pill"}
+                    onClick={() => { setTab(item.id) }}
+                >
+                    <i className={item.icon} />
+                    <span>{item.label}</span>
+                </button>
+            ))}
+        </div>
+        <div className="mac-frame">
+            <img src={"/assets/" + activeFile} alt={"UpStudio macOS " + tab + " preview"} />
+        </div>
+    </section>
+}

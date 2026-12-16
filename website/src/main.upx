@@ -1,0 +1,12 @@
+import './styles/app.css'
+import { createRoot, hydrateRoot } from 'react-dom/client'
+import { App } from './App.upx'
+
+const el = document.getElementById("root")
+if el {
+    if el.hasChildNodes() {
+        hydrateRoot(el, <App />)
+    } else {
+        createRoot(el).render(<App />)
+    }
+}

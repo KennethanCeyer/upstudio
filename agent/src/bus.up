@@ -1,0 +1,87 @@
+# upstudio/agent/src/bus.up - Zero-bloat typed event bus migrated from OpenCode Bus
+
+import time
+
+class BusEvent {
+    seq: int
+    topic: str
+    sessionId: str
+    payload: str
+    timestampMs: int
+
+    func init(seq: int, topic: str, sessionId: str, payload: str, timestampMs: int) {
+        this.seq = seq
+        this.topic = topic
+        this.sessionId = sessionId
+        this.payload = payload
+        this.timestampMs = timestampMs
+    }
+}
+
+class EventBus {
+    events: List<BusEvent>
+    maxRetained: int
+    nextSeq: int
+    subscribers: List<str>
+
+    func init(maxRetained: int) {
+        this.events = []
+        if maxRetained <= 0 {
+            this.maxRetained = 256
+        } else {
+            this.maxRetained = maxRetained
+        }
+        this.nextSeq = 1
+        this.subscribers = []
+    }
+
+    func subscribe(topicPattern: str) -> int {
+        this.subscribers.push(topicPattern)
+        return len(this.subscribers) - 1
+    }
+
+    func publish(topic: str, sessionId: str, payload: str) -> BusEvent {
+        ev = BusEvent(this.nextSeq, topic, sessionId, payload, time.nowMs())
+        this.nextSeq += 1
+        this.events.push(ev)
+        if len(this.events) > this.maxRetained {
+            this.events.remove(0)
+        }
+        return ev
+    }
+
+    func count() -> int {
+        return len(this.events)
+    }
+
+    func byTopic(topic: str) -> List<BusEvent> {
+        out: List<BusEvent> = []
+        for i in range(len(this.events)) {
+            if this.events[i].topic == topic {
+                out.push(this.events[i])
+            }
+        }
+        return out
+    }
+
+    func bySession(sessionId: str) -> List<BusEvent> {
+        out: List<BusEvent> = []
+        for i in range(len(this.events)) {
+            if this.events[i].sessionId == sessionId {
+                out.push(this.events[i])
+            }
+        }
+        return out
+    }
+
+    func lastEvent() -> BusEvent {
+        if len(this.events) == 0 {
+            return BusEvent(0, "", "", "", 0)
+        }
+        return this.events[len(this.events) - 1]
+    }
+
+    func clear() -> nil {
+        this.events.clear()
+    }
+}

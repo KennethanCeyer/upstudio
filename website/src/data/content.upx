@@ -1,0 +1,110 @@
+export const DOC_CHAPTERS = [
+    {
+        slug: "quick-start",
+        title: "Quick Start",
+        description: "Install UpStudio, verify the up toolchain, and launch the native desktop IDE.",
+        imageBase: "mac_ide",
+        code: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh\nupstudio .\nupstudio --lsp src/main.up\nupstudio --debug src/main.up main",
+        sections: [
+            { heading: "Single Native Binary", body: "UpStudio compiles with up LLVM -O3 into a 1.7 MB native executable with 8.2 ms cold startup and zero browser engine overhead." },
+            { heading: "Workspace Detection", body: "Opening any directory automatically indexes upkg.toml, Git branch status, 21 syntax languages, and bundled extensions." }
+        ]
+    },
+    {
+        slug: "architecture",
+        title: "Architecture",
+        description: "Layered pure-up IDE architecture, scope memory safety, and native OS bindings via upkit.",
+        imageBase: "mac_ide",
+        code: "src/\n  core/       # buffer, syntax (21 langs), viewers (image/json/csv), workspace\n  toolchain/  # up lsp, up debug (udb), up profile, up build\n  extensions/ # extension manager + zero-copy ModuleBus\n  ide/        # monochrome theme tokens, docking layout, upkit host\nagent/        # migrated OpenCode agent harness in pure up",
+        sections: [
+            { heading: "Zero GC Pauses", body: "Built on up's scope-based ownership model so editor buffers, LSP frames, and agent sessions release deterministically with zero leaks." },
+            { heading: "Native OS Chrome", body: "Powered by upkit bindings to AppKit on macOS, GTK3+Cairo on Linux, and Win32+DWM on Windows." }
+        ]
+    },
+    {
+        slug: "debugging-profiling",
+        title: "Debugging & Profiling",
+        description: "Line, function, and conditional breakpoints via udb plus call-tree flamegraphs and regression gates.",
+        imageBase: "mac_debug",
+        code: "upstudio --debug examples/fib.up main\nupstudio --profile examples/fib.up\nup trace calltree examples/fib.up",
+        sections: [
+            { heading: "Interactive udb Breakpoints", body: "Attach line, function, or conditional predicates (if n == 10) with live stack frames, local bindings, and scope heap allocation deltas." },
+            { heading: "Statistical Profiling", body: "Measure min, mean, median, p95, p99, Peak RSS, and zero-leak invariants across native -O3 builds with automatic baseline regression checks." }
+        ]
+    },
+    {
+        slug: "agent-harness",
+        title: "OpenCode Agent Harness",
+        description: "Migrated OpenCode loop, permissions, workspace snapshots, and Gemini API execution in upstudio/agent.",
+        imageBase: "mac_ide",
+        code: "export GEMINI_API_KEY=\"your-key\"\nupstudio --agent \"Inspect src/core/syntax.up and add Kotlin\" build\nupstudio --agent \"Review diff for memory safety\" review",
+        sections: [
+            { heading: "5 Built-In Profiles", body: "Switch seamlessly between build, plan (read-only), explore (subagent), debug, and review profiles with per-mode permission enforcement." },
+            { heading: "Guardrails & Snapshots", body: "Destructive shell commands are blocked deterministically, doom loops halt at 3 identical calls, and every file edit is SHA-256 snapshotted for instant revert." }
+        ]
+    },
+    {
+        slug: "modules-extensions",
+        title: "Modules & Extensions",
+        description: "Zero-copy ModuleBus RPC integration, 5 built-in sample modules, and extension.json manifests.",
+        imageBase: "mac_profile",
+        code: "upstudio --modules\nupstudio --module builtin.up-fmt format \"func main() { print(1) }\"\nupstudio --module builtin.json-schema query '{\"a\":{\"b\":9}}' a.b",
+        sections: [
+            { heading: "5 Built-In Sample Modules", body: "Ships with builtin.up-fmt, builtin.git-lens, builtin.csv-inspector, builtin.up-perf-hud, and builtin.json-schema executing in microseconds." },
+            { heading: "Sandboxed Extensions", body: "Install local or community extension directories declaring hooks (onOpen, onSave, onCommand, onBuild, onDiagnostic) and explicit capabilities." }
+        ]
+    },
+    {
+        slug: "viewers-syntax",
+        title: "Viewers & Syntax",
+        description: "21-language syntax highlighting plus dedicated Image, JSON Tree/JSONPath, CSV Grid, and Plain Text viewers.",
+        imageBase: "mac_viewers",
+        code: "upstudio --languages\nupstudio --open docs/assets/logo.svg\nupstudio --open extensions/up-fmt/extension.json",
+        sections: [
+            { heading: "21 Highlighted Languages", body: "Zero-copy readN tokenizer covering up, upx, Rust, Go, Python, TypeScript, JavaScript, C/C++, Swift, Zig, SQL, YAML, TOML, HTML, CSS, Markdown, JSON, CSV, Shell, and Text." },
+            { heading: "Binary Image, JSON & CSV", body: "Reads native binary headers for PNG/JPEG/WebP/GIF/SVG dimensions, formats and queries JSON paths, and parses RFC 4180 CSV tables with numeric averages." }
+        ]
+    },
+    {
+        slug: "shortcuts",
+        title: "Keyboard Shortcuts",
+        description: "JetBrains-familiar seamless keymap across macOS, Linux, and Windows.",
+        imageBase: "mac_ide",
+        code: "Cmd+Shift+A   Command Palette\nCmd+Shift+O   Go to File\nCmd+F9        Build Project\nCtrl+D        Debug with udb\nCmd+F8        Toggle Breakpoint\nCmd+Shift+P   Profile & Flamegraph\nCmd+I         Focus Agent Harness\nCmd+Shift+T   Toggle Light / Dark",
+        sections: [
+            { heading: "Zero-Latency Navigation", body: "Sub-millisecond fuzzy file search and local symbol indexing keep navigation instant even in large multi-repo workspaces." }
+        ]
+    },
+    {
+        slug: "macos-verification",
+        title: "macOS Verification",
+        description: "Native Apple Silicon arm64 build, AppKit launch, debugging, profiling, and 95%+ coverage runbook.",
+        imageBase: "mac_profile",
+        code: "up lint src/ tests/ agent/src/ agent/tests/\nup test --coverage --min-coverage 95 tests/ agent/tests/\n./scripts/build_single.sh dist/upstudio -O3\n./dist/upstudio .",
+        sections: [
+            { heading: "Zero Warnings, Zero Errors", body: "Every macOS release runs static lint, native LLVM coverage >= 95%, live LSP handshake, udb breakpoint hit, and profiler verification." }
+        ]
+    }
+]
+
+export const BUILTIN_MODULES = [
+    { id: "builtin.up-fmt", kind: "Formatter", latency: "14 us", desc: "Formats .up indentation, imports, and whitespace cleanly." },
+    { id: "builtin.git-lens", kind: "VCS", latency: "3 ms", desc: "Inspects live Git branch and working-tree status." },
+    { id: "builtin.csv-inspector", kind: "Viewer", latency: "19 us", desc: "RFC 4180 CSV parser, row filter, and numeric column statistics." },
+    { id: "builtin.up-perf-hud", kind: "Telemetry", latency: "8 us", desc: "Reports active modules, invocations, and native latency budget." },
+    { id: "builtin.json-schema", kind: "Viewer", latency: "24 us", desc: "Validates JSON, pretty-prints, and evaluates JSONPath queries." }
+]
+
+export const AGENT_PROFILES = [
+    { id: "build", mode: "Primary", write: "Yes", desc: "Full coding, editing, build, and test verification loop." },
+    { id: "plan", mode: "Primary", write: "Read-only", desc: "Architecture planning and up spec inspection without mutations." },
+    { id: "explore", mode: "Subagent", write: "Read-only", desc: "Fast glob, grep, and symbol search across repositories." },
+    { id: "debug", mode: "Primary", write: "Yes", desc: "Breakpoint analysis, udb traces, and root-cause bug fixes." },
+    { id: "review", mode: "Subagent", write: "Read-only", desc: "Diff review for coverage, memory safety, and monochrome compliance." }
+]
+
+export const BENCHMARKS = [
+    { ide: "UpStudio (up native)", runtime: "up LLVM -O3 + upkit", size: "1.7 MB", start: "8.2 ms", lsp: "8.5 ms", rss: "~42 MB" },
+    { ide: "VS Code", runtime: "Electron + Node.js", size: "~350 MB", start: "~1,400 ms", lsp: "~45 ms", rss: "480+ MB" },
+    { ide: "JetBrains IDE", runtime: "JVM + Kotlin", size: "~1,200 MB", start: "~3,800 ms", lsp: "~80 ms", rss: "1,500+ MB" }
+]

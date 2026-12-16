@@ -1,0 +1,40 @@
+import { DOC_CHAPTERS } from '../data/content.upx'
+
+export func DocsPage({ slug, theme, onNavigate }) {
+    let active = DOC_CHAPTERS[0]
+    for (let i = 0; i < DOC_CHAPTERS.length; i = i + 1) {
+        if DOC_CHAPTERS[i].slug === slug { active = DOC_CHAPTERS[i] }
+    }
+    const mode = theme === "light" ? "light" : "dark"
+    return <div className="page-wrap">
+        <div className="docs-layout">
+            <aside className="docs-nav" aria-label="Documentation chapters">
+                {DOC_CHAPTERS.map((ch) => {
+                    const href = ch.slug === "quick-start" ? "/docs" : "/docs/" + ch.slug
+                    return <a
+                        key={ch.slug}
+                        href={href}
+                        className={ch.slug === active.slug ? "active" : ""}
+                        onClick={(e) => { e.preventDefault(); onNavigate(href) }}
+                    >
+                        {ch.title}
+                    </a>
+                })}
+            </aside>
+            <article className="docs-body">
+                <h1>{active.title}</h1>
+                <p>{active.description}</p>
+                <div className="mac-frame" style={{ marginBottom: "24px" }}>
+                    <img src={"/assets/" + active.imageBase + "_" + mode + ".svg"} alt={active.title + " macOS preview"} />
+                </div>
+                <pre className="code-block"><code>{active.code}</code></pre>
+                {active.sections.map((s) => (
+                    <div key={s.heading}>
+                        <h2>{s.heading}</h2>
+                        <p>{s.body}</p>
+                    </div>
+                ))}
+            </article>
+        </div>
+    </div>
+}

@@ -1,0 +1,160 @@
+# upstudio/src/main.up - UpStudio Native IDE & CLI entrypoint for the up programming language
+
+import os
+import file
+import path
+import time
+import UpStudioApp from ide.studio_app
+import supportedLanguages from core.syntax
+import inspectImageFile, inspectJsonText, parseCsvTable from core.viewer
+
+func printUsage() -> nil {
+    print("upstudio 0.1.0 - Standard Native IDE for the up programming language")
+    print("Usage:")
+    print("  upstudio [dir]                          Launch native desktop IDE (macOS AppKit / Linux GTK3 / Win32)")
+    print("  upstudio --no-gui [dir]                 Inspect workspace, modules, LSP, and startup latency")
+    print("  upstudio --open <file>                  Open and inspect a file (code, image, json, csv, text)")
+    print("  upstudio --check <file.up>              Run up type/borrow checker with structured diagnostics")
+    print("  upstudio --build <file.up> [out] [prof] Build native binary (debug|default|release|size)")
+    print("  upstudio --debug <file.up> [bp]         Run udb debugger batch session with breakpoint")
+    print("  upstudio --profile <file.up>            Run profiler and call-tree trace")
+    print("  upstudio --lsp <file.up>                Probe live up lsp server and list symbols/diagnostics")
+    print("  upstudio --agent <prompt> [profile]     Run migrated OpenCode agent harness (Gemini API)")
+    print("  upstudio --modules                      List built-in and registered IDE modules")
+    print("  upstudio --module <id> <cmd> [payload]  Invoke a module over the zero-copy ModuleBus")
+    print("  upstudio --languages                    List all supported syntax highlighting languages")
+    print("  upstudio --check-design                 Render Dark/Light IDE shells and audit design compliance")
+    print("  upstudio --version                      Print version")
+}
+
+func main() {
+    args = os.args()
+    wsDir = os.cwd()
+    if len(args) >= 2 && !args[1].startsWith("-") && file.exists(args[1]) {
+        wsDir = args[1]
+    }
+    if len(args) >= 2 {
+        cmd = args[1]
+        if cmd == "--version" || cmd == "-v" {
+            print("upstudio 0.1.0")
+            return
+        }
+        if cmd == "--help" || cmd == "-h" {
+            printUsage()
+            return
+        }
+        if cmd == "--languages" {
+            langs = supportedLanguages()
+            print("Supported languages (" + str(len(langs)) + "):", langs.join(", "))
+            return
+        }
+    }
+
+    app = UpStudioApp(wsDir, "dark", "gemini-2.5-flash")
+
+    if len(args) >= 2 {
+        cmd = args[1]
+        if cmd == "--no-gui" {
+            if len(args) >= 3 && file.exists(args[2]) {
+                app = UpStudioApp(args[2], "dark", "gemini-2.5-flash")
+            }
+            print("upstudio ready | os=" + app.host.nativePlatform() + " | project=" + app.workspace.manifest.name + " | files=" + str(app.workspace.fileCount()) + " | modules=" + str(app.modules.count()) + " | extensions=" + str(app.extensions.count()) + " | startup=" + str(app.startupUs) + "us")
+            return
+        }
+        if cmd == "--open" && len(args) >= 3 {
+            if !app.openFile(args[2]) {
+                print("error: file not found:", args[2])
+                os.exit(1)
+            }
+            print("opened:", args[2], "| viewer:", app.inspectActiveViewer())
+            return
+        }
+        if cmd == "--check" && len(args) >= 3 {
+            res = app.builder.checkFile(args[2])
+            print("check ok=" + str(res.ok) + " elapsed=" + str(res.elapsedMs) + "ms diags=" + str(len(res.diagnostics)))
+            if !res.ok {
+                print(res.stdout)
+                os.exit(1)
+            }
+            return
+        }
+        if cmd == "--build" && len(args) >= 3 {
+            outBin = "dist/app"
+            prof = "release"
+            if len(args) >= 4 { outBin = args[3] }
+            if len(args) >= 5 { prof = args[4] }
+            res = app.builder.buildTarget(args[2], outBin, prof)
+            print("build ok=" + str(res.ok) + " profile=" + prof + " out=" + res.outputPath + " elapsed=" + str(res.elapsedMs) + "ms")
+            if !res.ok {
+                print(res.stdout)
+                os.exit(1)
+            }
+            return
+        }
+        if cmd == "--debug" && len(args) >= 3 {
+            if len(args) >= 4 {
+                app.debugger.addFuncBreakpoint(args[3], "")
+            } else {
+                app.debugger.addFuncBreakpoint("main", "")
+            }
+            res = app.debugger.runBatchSession(args[2], "bt; locals; continue")
+            print("debug ok=" + str(res.ok) + " engine=" + res.engine + " frames=" + str(len(res.frames)) + " elapsed=" + str(res.elapsedMs) + "ms")
+            print(res.output)
+            return
+        }
+        if cmd == "--profile" && len(args) >= 3 {
+            rep = app.profiler.profileFile(args[2])
+            print("profile ok=" + str(rep.ok) + " elapsed=" + str(rep.elapsedMs) + "ms")
+            print(rep.rawOutput)
+            return
+        }
+        if cmd == "--lsp" && len(args) >= 3 {
+            if !file.exists(args[2]) {
+                print("error: file not found:", args[2])
+                os.exit(1)
+            }
+            msgs = app.lsp.probeLiveServer(wsDir, args[2], file.readAll(args[2]))
+            print("lsp initialized=" + str(app.lsp.initialized) + " responses=" + str(len(msgs)) + " symbols=" + str(len(app.lsp.symbols)) + " diags=" + str(len(app.lsp.diagnostics)) + " latency=" + str(app.lsp.lastLatencyUs) + "us")
+            return
+        }
+        if cmd == "--agent" && len(args) >= 3 {
+            profile = "build"
+            if len(args) >= 4 { profile = args[3] }
+            res = app.agent.runPrompt("", profile, args[2])
+            print("agent ok=" + str(res.ok) + " profile=" + res.agentId + " steps=" + str(res.steps) + " tools=" + str(res.toolExecutions) + " finish=" + res.finishReason)
+            if res.ok {
+                print(res.finalText)
+            } else {
+                print("error:", res.error)
+                os.exit(1)
+            }
+            return
+        }
+        if cmd == "--modules" {
+            ids = app.modules.listIds()
+            print("Registered modules (" + str(len(ids)) + "):", ids.join(", "))
+            return
+        }
+        if cmd == "--module" && len(args) >= 4 {
+            pay = ""
+            if len(args) >= 5 { pay = args[4] }
+            resp = app.modules.invoke(args[2], args[3], pay, "")
+            print("module ok=" + str(resp.ok) + " elapsed=" + str(resp.elapsedUs) + "us")
+            if resp.ok { print(resp.output) } else { print("error:", resp.error); os.exit(1) }
+            return
+        }
+        if cmd == "--check-design" {
+            dIssues = app.auditDesign()
+            app.toggleTheme()
+            lIssues = app.auditDesign()
+            print("design audit | darkIssues=" + str(len(dIssues)) + " | lightIssues=" + str(len(lIssues)))
+            if len(dIssues) > 0 || len(lIssues) > 0 { os.exit(1) }
+            return
+        }
+    }
+
+    rc = app.launchNativeDesktop(app.theme.mode)
+    if rc != 0 {
+        print("upstudio native window unavailable (rc=" + str(rc) + "); run with --help for CLI options")
+    }
+}

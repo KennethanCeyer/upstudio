@@ -1,0 +1,121 @@
+# upstudio/agent/src/context.up - Instruction discovery, SKILL.md loader, and session compaction
+
+import file
+import path
+import AgentMessage, estimateTextTokens from types
+
+class SkillSpec {
+    name: str
+    description: str
+    filePath: str
+    body: str
+
+    func init(name: str, description: str, filePath: str, body: str) {
+        this.name = name
+        this.description = description
+        this.filePath = filePath
+        this.body = body
+    }
+}
+
+class CompactionResult {
+    compacted: bool
+    removedCount: int
+    beforeTokens: int
+    afterTokens: int
+    summary: str
+
+    func init(compacted: bool, removedCount: int, beforeTokens: int, afterTokens: int, summary: str) {
+        this.compacted = compacted
+        this.removedCount = removedCount
+        this.beforeTokens = beforeTokens
+        this.afterTokens = afterTokens
+        this.summary = summary
+    }
+}
+
+func discoverInstructions(workspaceDir: str) -> str {
+    candidates = ["UPSTUDIO.md", "AGENTS.md", "CLAUDE.md", "GEMINI.md"]
+    sb = StrBuf()
+    for i in range(len(candidates)) {
+        full = path.join(workspaceDir, candidates[i])
+        if file.exists(full) {
+            body = file.readAll(full).trim()
+            if body != "" {
+                sb.append("## " + candidates[i] + "\n" + body + "\n\n")
+            }
+        }
+    }
+    return sb.str().trim()
+}
+
+func parseSkillFile(skillPath: str) -> SkillSpec {
+    if !file.exists(skillPath) {
+        return SkillSpec("", "", skillPath, "")
+    }
+    raw = file.readAll(skillPath)
+    name = path.base(path.dir(skillPath))
+    desc = ""
+    body = raw
+    if raw.startsWith("---") {
+        lines = raw.split("\n")
+        endIdx = -1
+        for i in range(1, len(lines)) {
+            ln = lines[i].trim()
+            if ln == "---" {
+                endIdx = i
+                break
+            }
+            if ln.startsWith("name:") {
+                name = ln.readN(5, len(ln) - 5).toStr().trim()
+            } else if ln.startsWith("description:") {
+                desc = ln.readN(12, len(ln) - 12).toStr().trim()
+            }
+        }
+        if endIdx > 0 {
+            sb = StrBuf()
+            for j in range(endIdx + 1, len(lines)) {
+                sb.append(lines[j] + "\n")
+            }
+            body = sb.str().trim()
+        }
+    }
+    return SkillSpec(name, desc, skillPath, body)
+}
+
+func estimateHistoryTokens(messages: List<AgentMessage>) -> int {
+    total = 0
+    for i in range(len(messages)) {
+        total += messages[i].estimatedTokens()
+    }
+    return total
+}
+
+func compactHistory(messages: List<AgentMessage>, maxTokens: int, keepTail: int) -> CompactionResult {
+    before = estimateHistoryTokens(messages)
+    if before <= maxTokens || len(messages) <= keepTail + 1 {
+        return CompactionResult(false, 0, before, before, "")
+    }
+    cut = len(messages) - keepTail
+    if cut <= 0 {
+        return CompactionResult(false, 0, before, before, "")
+    }
+    sb = StrBuf()
+    sb.append("[Compacted " + str(cut) + " earlier messages]\n")
+    for i in range(cut) {
+        m = messages[i]
+        snippet = m.content.trim()
+        if len(snippet) > 160 {
+            snippet = snippet.readN(0, 160).toStr() + "..."
+        }
+        sb.append("- " + m.role + ": " + snippet + "\n")
+    }
+    summaryText = sb.str().trim()
+    summaryMsg = AgentMessage("compact-summary", "system", summaryText, "", "", 0)
+    for r in range(cut) {
+        messages.remove(0)
+    }
+    messages.insert(0, summaryMsg)
+    after = estimateHistoryTokens(messages)
+    return CompactionResult(true, cut, before, after, summaryText)
+}

@@ -1,0 +1,16 @@
+{
+  "name": "upstudio-uplang-dev",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Official upstudio.uplang.dev website for UpStudio IDE, built in .upx with React 19, uptrans web bundle, and static SSR/SEO pre-rendering.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "verify": "node scripts/verify-site.mjs",
+    "test": "node scripts/verify-site.mjs"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }
+}

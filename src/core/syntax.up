@@ -1,0 +1,257 @@
+# upstudio/src/core/syntax.up - High-speed multi-language syntax tokenizer and highlighter (18+ languages)
+
+import path
+
+class HighlightSpan {
+    start: int
+    length: int
+    kind: str
+
+    func init(start: int, length: int, kind: str) {
+        this.start = start
+        this.length = length
+        this.kind = kind
+    }
+}
+
+class LanguageSpec {
+    id: str
+    label: str
+    lineComment: str
+    keywords: str
+    types: str
+    constants: str
+
+    func init(id: str, label: str, lineComment: str, keywords: str, types: str, constants: str) {
+        this.id = id
+        this.label = label
+        this.lineComment = lineComment
+        this.keywords = keywords
+        this.types = types
+        this.constants = constants
+    }
+}
+
+func detectLanguageId(filePath: str) -> str {
+    low = path.base(filePath).toLower()
+    if low.endsWith(".up") { return "up" }
+    if low.endsWith(".upx") { return "upx" }
+    if low.endsWith(".rs") { return "rust" }
+    if low.endsWith(".go") { return "go" }
+    if low.endsWith(".py") { return "python" }
+    if low.endsWith(".ts") || low.endsWith(".tsx") { return "typescript" }
+    if low.endsWith(".js") || low.endsWith(".jsx") || low.endsWith(".mjs") { return "javascript" }
+    if low.endsWith(".c") || low.endsWith(".h") { return "c" }
+    if low.endsWith(".cpp") || low.endsWith(".hpp") || low.endsWith(".cc") { return "cpp" }
+    if low.endsWith(".swift") { return "swift" }
+    if low.endsWith(".zig") { return "zig" }
+    if low.endsWith(".sql") { return "sql" }
+    if low.endsWith(".yaml") || low.endsWith(".yml") { return "yaml" }
+    if low.endsWith(".toml") { return "toml" }
+    if low.endsWith(".html") || low.endsWith(".htm") || low.endsWith(".svg") { return "html" }
+    if low.endsWith(".css") { return "css" }
+    if low.endsWith(".md") || low.endsWith(".markdown") { return "markdown" }
+    if low.endsWith(".json") { return "json" }
+    if low.endsWith(".csv") { return "csv" }
+    if low.endsWith(".sh") || low.endsWith(".bash") || low.endsWith(".zsh") { return "shell" }
+    return "text"
+}
+
+func languageSpecFor(langId: str) -> LanguageSpec {
+    if langId == "up" || langId == "upx" {
+        return LanguageSpec(
+            langId, "up", "#",
+            "|func|class|enum|interface|import|from|export|return|if|else|for|in|while|break|continue|match|test|assert|with|as|is|try|catch|throw|up|down|side|watch|",
+            "|int|int32|float|bool|str|byte|nil|List|Map|Set|Bytes|StrBuf|Json|Ptr|Weak|Array|",
+            "|true|false|nil|this|"
+        )
+    }
+    if langId == "rust" {
+        return LanguageSpec(
+            "rust", "Rust", "//",
+            "|fn|struct|enum|impl|trait|pub|mod|use|let|mut|const|if|else|for|in|while|loop|match|return|async|await|where|move|ref|",
+            "|i32|i64|u32|u64|usize|f32|f64|bool|String|Vec|Option|Result|Box|Arc|",
+            "|true|false|None|Some|Ok|Err|self|Self|"
+        )
+    }
+    if langId == "go" {
+        return LanguageSpec(
+            "go", "Go", "//",
+            "|func|type|struct|interface|package|import|var|const|if|else|for|range|switch|case|return|go|defer|select|chan|map|",
+            "|int|int64|uint64|float64|bool|string|byte|error|any|",
+            "|true|false|nil|iota|"
+        )
+    }
+    if langId == "python" {
+        return LanguageSpec(
+            "python", "Python", "#",
+            "|def|class|import|from|as|if|elif|else|for|in|while|return|yield|try|except|finally|with|async|await|lambda|pass|break|continue|raise|",
+            "|int|float|str|bool|list|dict|set|tuple|bytes|Any|Optional|",
+            "|True|False|None|self|"
+        )
+    }
+    if langId == "typescript" || langId == "javascript" {
+        return LanguageSpec(
+            langId, "TypeScript", "//",
+            "|function|class|interface|type|import|from|export|const|let|var|if|else|for|of|in|while|return|async|await|try|catch|throw|new|extends|implements|",
+            "|number|string|boolean|void|unknown|never|Record|Array|Promise|Map|Set|",
+            "|true|false|null|undefined|this|"
+        )
+    }
+    if langId == "c" || langId == "cpp" || langId == "swift" || langId == "zig" {
+        return LanguageSpec(
+            langId, langId.toUpper(), "//",
+            "|fn|func|struct|class|enum|const|var|let|if|else|for|while|switch|case|return|import|include|pub|extern|static|inline|defer|try|catch|",
+            "|int|long|char|void|bool|float|double|size_t|u8|u32|u64|i32|i64|String|Int|Bool|",
+            "|true|false|null|NULL|nil|nullptr|self|"
+        )
+    }
+    if langId == "sql" {
+        return LanguageSpec(
+            "sql", "SQL", "--",
+            "|SELECT|FROM|WHERE|JOIN|LEFT|INNER|GROUP|ORDER|BY|LIMIT|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|TABLE|INDEX|AS|AND|OR|NOT|select|from|where|join|insert|update|delete|create|table|",
+            "|INT|INTEGER|TEXT|VARCHAR|REAL|BLOB|BOOLEAN|TIMESTAMP|",
+            "|NULL|TRUE|FALSE|null|true|false|"
+        )
+    }
+    if langId == "toml" || langId == "yaml" || langId == "shell" {
+        return LanguageSpec(
+            langId, langId.toUpper(), "#",
+            "|if|then|else|fi|for|do|done|while|case|esac|function|export|local|return|set|echo|exit|",
+            "|string|integer|boolean|array|table|",
+            "|true|false|null|yes|no|"
+        )
+    }
+    if langId == "json" {
+        return LanguageSpec("json", "JSON", "", "||", "||", "|true|false|null|")
+    }
+    return LanguageSpec(langId, langId.toUpper(), "", "||", "||", "|true|false|")
+}
+
+func supportedLanguages() -> List<str> {
+    return [
+        "up", "upx", "rust", "go", "python", "typescript", "javascript",
+        "c", "cpp", "swift", "zig", "sql", "yaml", "toml", "html",
+        "css", "markdown", "json", "csv", "shell", "text"
+    ]
+}
+
+func isIdentStart(b: int) -> bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+func isIdentCont(b: int) -> bool {
+    return isIdentStart(b) || (b >= 48 && b <= 57)
+}
+
+func isDigitByte(b: int) -> bool {
+    return b >= 48 && b <= 57
+}
+
+func tokenizeLine(line: str, langId: str) -> List<HighlightSpan> {
+    spec = languageSpecFor(langId)
+    spans: List<HighlightSpan> = []
+    n = len(line)
+    i = 0
+    while i < n {
+        b = line.byteAt(i)
+        if b == 32 || b == 9 {
+            i += 1
+            continue
+        }
+        if spec.lineComment != "" && i + len(spec.lineComment) <= n && line.readN(i, len(spec.lineComment)) == spec.lineComment {
+            spans.push(HighlightSpan(i, n - i, "comment"))
+            break
+        }
+        if b == 64 && (langId == "up" || langId == "upx" || langId == "python" || langId == "typescript") {
+            j = i + 1
+            while j < n && (isIdentCont(line.byteAt(j)) || line.byteAt(j) == 46) {
+                j += 1
+            }
+            spans.push(HighlightSpan(i, j - i, "decorator"))
+            i = j
+            continue
+        }
+        if b == 34 || b == 39 || b == 96 {
+            quote = b
+            j = i + 1
+            while j < n {
+                cur = line.byteAt(j)
+                if cur == 92 && j + 1 < n {
+                    j += 2
+                    continue
+                }
+                if cur == quote {
+                    j += 1
+                    break
+                }
+                j += 1
+            }
+            kind = "string"
+            if langId == "json" {
+                k = j
+                while k < n && (line.byteAt(k) == 32 || line.byteAt(k) == 9) { k += 1 }
+                if k < n && line.byteAt(k) == 58 { kind = "key" }
+            }
+            spans.push(HighlightSpan(i, j - i, kind))
+            i = j
+            continue
+        }
+        if isDigitByte(b) {
+            j = i + 1
+            while j < n && (isDigitByte(line.byteAt(j)) || line.byteAt(j) == 46 || line.byteAt(j) == 120 || line.byteAt(j) == 95) {
+                j += 1
+            }
+            spans.push(HighlightSpan(i, j - i, "number"))
+            i = j
+            continue
+        }
+        if isIdentStart(b) {
+            j = i + 1
+            while j < n && isIdentCont(line.byteAt(j)) {
+                j += 1
+            }
+            word = line.readN(i, j - i).toStr()
+            wrapped = "|" + word + "|"
+            kind = "ident"
+            if spec.keywords.contains(wrapped) {
+                kind = "keyword"
+            } else if spec.types.contains(wrapped) {
+                kind = "type"
+            } else if spec.constants.contains(wrapped) {
+                kind = "const"
+            } else if j < n && line.byteAt(j) == 40 {
+                kind = "func"
+            }
+            spans.push(HighlightSpan(i, j - i, kind))
+            i = j
+            continue
+        }
+        spans.push(HighlightSpan(i, 1, "punct"))
+        i += 1
+    }
+    return spans
+}
+
+func htmlEscapeText(s: str) -> str {
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+}
+
+func renderHighlightedHtmlLine(line: str, langId: str) -> str {
+    spans = tokenizeLine(line, langId)
+    sb = StrBuf()
+    pos = 0
+    for i in range(len(spans)) {
+        sp = spans[i]
+        if sp.start > pos {
+            sb.append(htmlEscapeText(line.readN(pos, sp.start - pos).toStr()))
+        }
+        tok = htmlEscapeText(line.readN(sp.start, sp.length).toStr())
+        sb.append("<span class=\"tok-" + sp.kind + "\">" + tok + "</span>")
+        pos = sp.start + sp.length
+    }
+    if pos < len(line) {
+        sb.append(htmlEscapeText(line.readN(pos, len(line) - pos).toStr()))
+    }
+    return sb.str()
+}

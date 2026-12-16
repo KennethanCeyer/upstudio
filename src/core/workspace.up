@@ -1,0 +1,170 @@
+# upstudio/src/core/workspace.up - Fast indexed workspace manager, upkg detection & fuzzy finder
+
+import file
+import path
+import process
+import detectLanguageId from core.syntax
+import detectViewerKind from core.viewer
+
+class FileEntry {
+    relPath: str
+    fullPath: str
+    langId: str
+    viewerKind: str
+
+    func init(relPath: str, fullPath: str, langId: str, viewerKind: str) {
+        this.relPath = relPath
+        this.fullPath = fullPath
+        this.langId = langId
+        this.viewerKind = viewerKind
+    }
+}
+
+class ProjectManifest {
+    name: str
+    version: str
+    hasUpkg: bool
+    dependencies: List<str>
+
+    func init(name: str, version: str, hasUpkg: bool) {
+        this.name = name
+        this.version = version
+        this.hasUpkg = hasUpkg
+        this.dependencies = []
+    }
+}
+
+func fuzzyMatchScore(query: str, candidate: str) -> int {
+    if query == "" { return 1 }
+    q = query.toLower()
+    c = candidate.toLower()
+    qi = 0
+    qn = len(q)
+    cn = len(c)
+    score = 0
+    streak = 0
+    for ci in range(cn) {
+        if qi < qn && c.byteAt(ci) == q.byteAt(qi) {
+            streak += 1
+            score += 10 + streak * 5
+            if ci == 0 || c.byteAt(ci - 1) == 47 || c.byteAt(ci - 1) == 95 {
+                score += 15
+            }
+            qi += 1
+        } else {
+            streak = 0
+        }
+    }
+    if qi < qn { return 0 }
+    return max(1, score - (cn - qn))
+}
+
+func parseUpkgManifest(rootDir: str) -> ProjectManifest {
+    tomlPath = path.join(rootDir, "upkg.toml")
+    if !file.exists(tomlPath) {
+        return ProjectManifest(path.base(rootDir), "0.0.0", false)
+    }
+    raw = file.readAll(tomlPath)
+    lines = raw.split("\n")
+    name = path.base(rootDir)
+    ver = "0.1.0"
+    inDeps = false
+    mf = ProjectManifest(name, ver, true)
+    for i in range(len(lines)) {
+        ln = lines[i].trim()
+        if ln == "" || ln.startsWith("#") { continue }
+        if ln.startsWith("[") {
+            inDeps = ln == "[dependencies]"
+            continue
+        }
+        eq = ln.indexOf("=")
+        if eq <= 0 { continue }
+        k = ln.readN(0, eq).toStr().trim()
+        v = ln.readN(eq + 1, len(ln) - eq - 1).toStr().trim().replace("\"", "")
+        if !inDeps {
+            if k == "name" { mf.name = v }
+            else if k == "version" { mf.version = v }
+        } else {
+            mf.dependencies.push(k)
+        }
+    }
+    return mf
+}
+
+class Workspace {
+    rootDir: str
+    manifest: ProjectManifest
+    files: List<FileEntry>
+    gitBranch: str
+
+    func init(rootDir: str) {
+        this.rootDir = rootDir
+        this.manifest = parseUpkgManifest(rootDir)
+        this.files = []
+        this.gitBranch = ""
+        this.refresh()
+    }
+
+    func refresh() -> int {
+        this.files.clear()
+        this.manifest = parseUpkgManifest(this.rootDir)
+        if !file.exists(this.rootDir) { return 0 }
+        raw = process.capture("find '" + this.rootDir + "' -maxdepth 5 -type f 2>/dev/null | sort")
+        lines = raw.split("\n")
+        prefix = this.rootDir + "/"
+        for i in range(len(lines)) {
+            ln = lines[i].trim()
+            if ln == "" { continue }
+            rel = ln
+            if ln.startsWith(prefix) {
+                rel = ln.readN(len(prefix), len(ln) - len(prefix)).toStr()
+            }
+            if rel.contains("/.git/") || rel.startsWith(".git/") || rel.contains("node_modules/") || rel.startsWith("dist/") {
+                continue
+            }
+            this.files.push(FileEntry(rel, ln, detectLanguageId(rel), detectViewerKind(rel)))
+        }
+        br = process.capture("git -C '" + this.rootDir + "' rev-parse --abbrev-ref HEAD 2>/dev/null").trim()
+        if br != "" && !br.contains("fatal") {
+            this.gitBranch = br
+        }
+        return len(this.files)
+    }
+
+    func fileCount() -> int {
+        return len(this.files)
+    }
+
+    func findFiles(query: str, limit: int) -> List<FileEntry> {
+        matches: List<FileEntry> = []
+        scores: List<int> = []
+        for i in range(len(this.files)) {
+            s = fuzzyMatchScore(query, this.files[i].relPath)
+            if s > 0 {
+                matches.push(this.files[i])
+                scores.push(s)
+            }
+        }
+        # Selection sort top-K by score descending
+        n = len(matches)
+        cap = limit
+        if cap <= 0 || cap > n { cap = n }
+        out: List<FileEntry> = []
+        used: List<bool> = []
+        for k in range(n) { used.push(false) }
+        for step in range(cap) {
+            bestIdx = -1
+            bestScore = -1
+            for j in range(n) {
+                if !used[j] && scores[j] > bestScore {
+                    bestScore = scores[j]
+                    bestIdx = j
+                }
+            }
+            if bestIdx < 0 { break }
+            used[bestIdx] = true
+            out.push(matches[bestIdx])
+        }
+        return out
+    }
+}

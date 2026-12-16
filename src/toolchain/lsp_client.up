@@ -1,0 +1,261 @@
+# upstudio/src/toolchain/lsp_client.up - JSON-RPC 2.0 LSP client bridging `up lsp` with <1ms local symbol index
+
+import os
+import file
+import json
+import time
+import process
+
+class LspDiagnostic {
+    filePath: str
+    line: int
+    col: int
+    severity: str
+    code: str
+    message: str
+
+    func init(filePath: str, line: int, col: int, severity: str, code: str, message: str) {
+        this.filePath = filePath
+        this.line = line
+        this.col = col
+        this.severity = severity
+        this.code = code
+        this.message = message
+    }
+}
+
+class LspSymbol {
+    name: str
+    kind: str
+    line: int
+    signature: str
+
+    func init(name: str, kind: str, line: int, signature: str) {
+        this.name = name
+        this.kind = kind
+        this.line = line
+        this.signature = signature
+    }
+}
+
+class LspCompletion {
+    label: str
+    kind: str
+    detail: str
+
+    func init(label: str, kind: str, detail: str) {
+        this.label = label
+        this.kind = kind
+        this.detail = detail
+    }
+}
+
+func lspFrameMessage(jsonBody: str) -> str {
+    return "Content-Length: " + str(len(jsonBody)) + "\r\n\r\n" + jsonBody
+}
+
+func indexOfFrom(hay: str, needle: str, start: int) -> int {
+    n = len(hay)
+    if start < 0 || start >= n { return -1 }
+    sub = hay.readN(start, n - start).toStr()
+    rel = sub.indexOf(needle)
+    if rel < 0 { return -1 }
+    return start + rel
+}
+
+func lspUnframeResponses(rawStream: str) -> List<str> {
+    out: List<str> = []
+    n = len(rawStream)
+    pos = 0
+    while pos < n {
+        hdrPos = indexOfFrom(rawStream, "Content-Length:", pos)
+        if hdrPos < 0 { break }
+        sep = indexOfFrom(rawStream, "\r\n\r\n", hdrPos)
+        sepLen = 4
+        sepLf = indexOfFrom(rawStream, "\n\n", hdrPos)
+        if sepLf >= 0 && (sep < 0 || sepLf < sep) {
+            sep = sepLf
+            sepLen = 2
+        }
+        if sep < 0 { break }
+        lenStr = rawStream.readN(hdrPos + 15, sep - (hdrPos + 15)).toStr().trim()
+        bodyLen = lenStr.toInt()
+        bodyStart = sep + sepLen
+        if bodyLen <= 0 || bodyStart + bodyLen > n { break }
+        out.push(rawStream.readN(bodyStart, bodyLen).toStr())
+        pos = bodyStart + bodyLen
+    }
+    return out
+}
+
+func extractUpSymbols(source: str) -> List<LspSymbol> {
+    syms: List<LspSymbol> = []
+    lines = source.split("\n")
+    for i in range(len(lines)) {
+        tr = lines[i].trim()
+        if tr.startsWith("func ") {
+            rest = tr.readN(5, len(tr) - 5).toStr()
+            paren = rest.indexOf("(")
+            if paren > 0 {
+                nm = rest.readN(0, paren).toStr().trim()
+                syms.push(LspSymbol(nm, "function", i + 1, tr))
+            }
+        } else if tr.startsWith("class ") {
+            rest = tr.readN(6, len(tr) - 6).toStr()
+            sp = rest.indexOf(" ")
+            nm = rest
+            if sp > 0 { nm = rest.readN(0, sp).toStr() }
+            syms.push(LspSymbol(nm.replace("{", "").trim(), "class", i + 1, tr))
+        } else if tr.startsWith("enum ") {
+            rest = tr.readN(5, len(tr) - 5).toStr()
+            sp = rest.indexOf(" ")
+            nm = rest
+            if sp > 0 { nm = rest.readN(0, sp).toStr() }
+            syms.push(LspSymbol(nm.replace("{", "").trim(), "enum", i + 1, tr))
+        }
+    }
+    return syms
+}
+
+class LspClient {
+    serverCmd: str
+    initialized: bool
+    nextReqId: int
+    diagnostics: List<LspDiagnostic>
+    symbols: List<LspSymbol>
+    lastLatencyUs: int
+
+    func init(serverCmd: str) {
+        if serverCmd == "" {
+            this.serverCmd = "up lsp"
+        } else {
+            this.serverCmd = serverCmd
+        }
+        this.initialized = false
+        this.nextReqId = 1
+        this.diagnostics = []
+        this.symbols = []
+        this.lastLatencyUs = 0
+    }
+
+    func buildInitializeReq(rootUri: str) -> str {
+        rid = this.nextReqId
+        this.nextReqId += 1
+        body = json.object()
+            .setStr("jsonrpc", "2.0")
+            .setInt("id", rid)
+            .setStr("method", "initialize")
+            .set("params", json.object().setStr("rootUri", rootUri))
+            .stringify()
+        return lspFrameMessage(body)
+    }
+
+    func buildDidOpenReq(fileUri: str, content: str) -> str {
+        td = json.object()
+            .setStr("uri", fileUri)
+            .setStr("languageId", "up")
+            .setInt("version", 1)
+            .setStr("text", content)
+        body = json.object()
+            .setStr("jsonrpc", "2.0")
+            .setStr("method", "textDocument/didOpen")
+            .set("params", json.object().set("textDocument", td))
+            .stringify()
+        return lspFrameMessage(body)
+    }
+
+    func buildHoverReq(fileUri: str, line: int, col: int) -> str {
+        rid = this.nextReqId
+        this.nextReqId += 1
+        params = json.object()
+            .set("textDocument", json.object().setStr("uri", fileUri))
+            .set("position", json.object().setInt("line", line).setInt("character", col))
+        body = json.object()
+            .setStr("jsonrpc", "2.0")
+            .setInt("id", rid)
+            .setStr("method", "textDocument/hover")
+            .set("params", params)
+            .stringify()
+        return lspFrameMessage(body)
+    }
+
+    func buildShutdownAndExit() -> str {
+        rid = this.nextReqId
+        this.nextReqId += 1
+        shut = json.object()
+            .setStr("jsonrpc", "2.0")
+            .setInt("id", rid)
+            .setStr("method", "shutdown")
+            .stringify()
+        ex = json.object()
+            .setStr("jsonrpc", "2.0")
+            .setStr("method", "exit")
+            .stringify()
+        return lspFrameMessage(shut) + lspFrameMessage(ex)
+    }
+
+    func probeLiveServer(rootDir: str, filePath: str, content: str) -> List<str> {
+        t0 = time.nowUs()
+        uri = "file://" + filePath
+        stream = this.buildInitializeReq("file://" + rootDir) + this.buildDidOpenReq(uri, content) + this.buildHoverReq(uri, 0, 0) + this.buildShutdownAndExit()
+        tmpIn = "/tmp/upstudio_lsp_in_" + str(os.pid()) + "_" + str(t0) + ".rpc"
+        file.writeAll(tmpIn, stream)
+        raw = process.capture("timeout 5 " + this.serverCmd + " < '" + tmpIn + "' 2>/dev/null")
+        if file.exists(tmpIn) { file.remove(tmpIn) }
+        this.lastLatencyUs = max(1, time.nowUs() - t0)
+        msgs = lspUnframeResponses(raw)
+        if len(msgs) > 0 {
+            this.initialized = true
+        }
+        this.symbols = extractUpSymbols(content)
+        this.parseDiagnosticsFromMessages(filePath, msgs)
+        return msgs
+    }
+
+    func parseDiagnosticsFromMessages(filePath: str, msgs: List<str>) -> nil {
+        this.diagnostics.clear()
+        for i in range(len(msgs)) {
+            obj = json.parse(msgs[i])
+            if obj.kind() != "object" { continue }
+            if obj.has("method") && obj.get("method").asStr() == "textDocument/publishDiagnostics" {
+                params = obj.get("params")
+                if params.has("diagnostics") {
+                    arr = params.get("diagnostics")
+                    for j in range(arr.len()) {
+                        d = arr.at(j)
+                        ln = 1
+                        col = 1
+                        if d.has("range") {
+                            st = d.get("range").get("start")
+                            ln = st.get("line").asInt() + 1
+                            col = st.get("character").asInt() + 1
+                        }
+                        sev = "error"
+                        if d.has("severity") && d.get("severity").asInt() == 2 {
+                            sev = "warning"
+                        }
+                        this.diagnostics.push(LspDiagnostic(filePath, ln, col, sev, "lsp", d.get("message").asStr()))
+                    }
+                }
+            }
+        }
+    }
+
+    func completePrefix(source: str, prefix: str) -> List<LspCompletion> {
+        syms = extractUpSymbols(source)
+        out: List<LspCompletion> = []
+        low = prefix.toLower()
+        for i in range(len(syms)) {
+            if low == "" || syms[i].name.toLower().startsWith(low) {
+                out.push(LspCompletion(syms[i].name, syms[i].kind, syms[i].signature))
+            }
+        }
+        builtins = ["print", "len", "range", "str", "int", "float", "assertEq", "assertTrue", "assertNoLeak"]
+        for b in range(len(builtins)) {
+            if low == "" || builtins[b].toLower().startsWith(low) {
+                out.push(LspCompletion(builtins[b], "builtin", "up stdlib builtin"))
+            }
+        }
+        return out
+    }
+}

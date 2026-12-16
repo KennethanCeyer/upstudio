@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 680" width="1120" height="680" role="img" aria-label="Debugger  udb native">
+  <style>
+    .sans { font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; }
+    .mono { font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-feature-settings: "tnum"; }
+    @keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+    @keyframes pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+    @keyframes scan { 0% { width: 120px; } 50% { width: 220px; } 100% { width: 120px; } }
+    .caret { animation: blink 1.1s steps(1, end) infinite; }
+    .live { animation: pulse 2.2s ease-in-out infinite; }
+  </style>
+  <!-- macOS Native Window Frame (flat, zero drop shadows) -->
+  <rect x="0.5" y="0.5" width="1119" height="679" rx="12" fill="#FFFFFF" stroke="#E4E4E7" stroke-width="1"/>
+  <!-- macOS Titlebar -->
+  <path d="M1 12 A11 11 0 0 1 12 1 H1108 A11 11 0 0 1 1119 12 V38 H1 Z" fill="#FAFAFA"/>
+  <line x1="1" y1="38.5" x2="1119" y2="38.5" stroke="#E4E4E7" stroke-width="1"/>
+  <!-- macOS monochrome traffic lights -->
+  <circle cx="22" cy="19.5" r="5.5" fill="none" stroke="#A1A1AA" stroke-width="1.2"/>
+  <circle cx="40" cy="19.5" r="5.5" fill="none" stroke="#A1A1AA" stroke-width="1.2"/>
+  <circle cx="58" cy="19.5" r="5.5" fill="none" stroke="#A1A1AA" stroke-width="1.2"/>
+  <!-- Exact up logo + title -->
+  <g transform="translate(82 12) scale(0.135)">
+    <path fill="#101216" d="M80.00 110.20 C75.77 108.92 72.14 105.84 69.50 102.33 C69.22 96.58 74.02 91.11 73.79 85.28 C73.58 79.96 70.34 75.10 69.89 69.71 C68.95 72.60 69.64 76.32 70.03 79.40 C50.80 77.66 32.51 68.21 19.53 53.98 C6.89 40.11 -0.33 20.56 2.75 1.82 C7.57 12.27 15.21 21.27 24.47 28.16 C31.84 33.65 41.47 35.33 48.14 41.60 C54.73 47.78 61.34 56.27 71.12 56.25 C75.00 51.69 75.21 43.36 83.89 41.99 C86.36 41.60 90.04 40.38 90.20 44.08 C88.11 43.00 86.67 45.97 85.96 47.56 C84.59 50.59 87.68 56.95 88.88 56.25 C98.66 56.27 105.27 47.78 111.86 41.60 C118.53 35.33 128.16 33.65 135.53 28.16 C144.79 21.27 152.43 12.27 157.25 1.82 C160.33 20.56 153.11 40.11 140.47 53.98 C127.49 68.21 109.20 77.66 89.97 79.40 C90.36 76.32 91.05 72.60 90.11 69.71 C89.66 75.10 86.42 79.96 86.21 85.28 C85.98 91.11 90.78 96.58 90.50 102.33 C87.86 105.84 84.23 108.92 80.00 110.20 Z"/>
+  </g>
+  <text x="112" y="23.5" class="sans" font-size="12.5" font-weight="600" fill="#101216">UpStudio</text>
+  <text x="176" y="23.5" class="mono" font-size="11.5" fill="#52525B">Debugger  udb native</text>
+  <!-- Top right action strip -->
+  <rect x="920" y="9" width="56" height="20" rx="4" fill="#EAEAEA"/>
+  <text x="948" y="22.5" class="mono" font-size="10.5" fill="#101216" text-anchor="middle">Build</text>
+  <rect x="984" y="9" width="56" height="20" rx="4" fill="none" stroke="#E4E4E7"/>
+  <text x="1012" y="22.5" class="mono" font-size="10.5" fill="#52525B" text-anchor="middle">Debug</text>
+  <rect x="1048" y="9" width="58" height="20" rx="4" fill="none" stroke="#E4E4E7"/>
+  <text x="1077" y="22.5" class="mono" font-size="10.5" fill="#52525B" text-anchor="middle">Profile</text>
+  <rect x="1" y="39" width="1118" height="615" fill="#FFFFFF"/>
+  <rect x="24" y="62" width="520" height="568" rx="8" fill="#FAFAFA" stroke="#E4E4E7"/>
+  <text x="42" y="88" class="mono" font-size="11.5" font-weight="600" fill="#101216">BREAKPOINTS &amp; SOURCE  fib_bench.up</text>
+  <line x1="24" y1="100" x2="544" y2="100" stroke="#E4E4E7"/>
+  <rect x="25" y="176" width="518" height="24" fill="#EAEAEA"/>
+  <circle cx="42" cy="188" r="5" fill="#B91C1C"/>
+  <text x="64" y="136" class="mono" font-size="12" fill="#A1A1AA">1   func fib(n: int) -&gt; int {</text>
+  <text x="64" y="162" class="mono" font-size="12" fill="#52525B">2       if n &lt;= 1 { return n }</text>
+  <text x="64" y="192" class="mono" font-size="12" font-weight="600" fill="#101216">3       return fib(n - 1) + fib(n - 2)</text>
+  <text x="64" y="220" class="mono" font-size="12" fill="#A1A1AA">4   }</text>
+  <text x="64" y="256" class="mono" font-size="12" fill="#52525B">6   func main() {</text>
+  <circle cx="42" cy="280" r="5" fill="#B91C1C"/>
+  <text x="64" y="284" class="mono" font-size="12" fill="#101216">7       ans = fib(10)   # if n == 10</text>
+  <text x="64" y="312" class="mono" font-size="12" fill="#52525B">8       print("fib(10) =", ans)</text>
+  <text x="64" y="340" class="mono" font-size="12" fill="#A1A1AA">9   }</text>
+
+  <rect x="568" y="62" width="528" height="270" rx="8" fill="#FAFAFA" stroke="#E4E4E7"/>
+  <text x="586" y="88" class="mono" font-size="11.5" font-weight="600" fill="#101216">CALL STACK &amp; MEMORY SCOPE (udb native)</text>
+  <line x1="568" y1="100" x2="1096" y2="100" stroke="#E4E4E7"/>
+  <text x="586" y="128" class="mono" font-size="12" font-weight="600" fill="#101216">#0  fib(n=10)   fib_bench.up:3</text>
+  <text x="586" y="156" class="mono" font-size="12" fill="#52525B">#1  main()      fib_bench.up:7</text>
+  <line x1="586" y1="180" x2="1078" y2="180" stroke="#E4E4E7"/>
+  <text x="586" y="206" class="mono" font-size="11.5" fill="#52525B">LIVE HEAP OBJECTS    0 obj (+0)</text>
+  <text x="586" y="232" class="mono" font-size="11.5" fill="#52525B">LIVE STRINGS         0 str (+0)</text>
+  <text x="586" y="258" class="mono" font-size="11.5" fill="#52525B">BREAKPOINT HITS      1 / conditional ok</text>
+  <text x="586" y="284" class="mono" font-size="11.5" fill="#101216">STEP ACTIONS         Step Over (F8)  Into (F7)  Out  Continue</text>
+
+  <rect x="568" y="352" width="528" height="278" rx="8" fill="#FAFAFA" stroke="#E4E4E7"/>
+  <text x="586" y="378" class="mono" font-size="11.5" font-weight="600" fill="#101216">WATCHES &amp; LOCALS</text>
+  <line x1="568" y1="390" x2="1096" y2="390" stroke="#E4E4E7"/>
+  <text x="586" y="420" class="mono" font-size="12" fill="#101216">n           int   10</text>
+  <text x="586" y="448" class="mono" font-size="12" fill="#52525B">n - 1       int   9</text>
+  <text x="586" y="476" class="mono" font-size="12" fill="#52525B">ans         int   55 (resolved on continue)</text>
+  <text x="586" y="514" class="mono" font-size="11.5" fill="#A1A1AA">Engine: up debug --native (LLVM -g instrumentation)</text>
+  <text x="586" y="538" class="mono" font-size="11.5" fill="#A1A1AA">VM Fallback: up debug --vm (upx bytecode debugger)</text>
+  <!-- Status bar -->
+  <line x1="1" y1="654.5" x2="1119" y2="654.5" stroke="#E4E4E7" stroke-width="1"/>
+  <path d="M1 655 H1119 V668 A11 11 0 0 1 1108 679 H12 A11 11 0 0 1 1 668 Z" fill="#FAFAFA"/>
+  <circle cx="18" cy="667" r="3" fill="#101216" class="live"/>
+  <text x="28" y="670.5" class="mono" font-size="10.5" fill="#52525B">main  up lsp 8.5ms  0 errors  0 warnings  coverage 97.9%</text>
+  <text x="1104" y="670.5" class="mono" font-size="10.5" fill="#52525B" text-anchor="end">macOS arm64  up 0.2.0  modules: 5  UTF-8</text>
+</svg>

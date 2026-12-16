@@ -1,0 +1,26 @@
+import { BENCHMARKS } from '../data/content.upx'
+
+export func BenchmarksPage({ theme }) {
+    const mode = theme === "light" ? "light" : "dark"
+    return <div className="page-wrap">
+        <section className="hero">
+            <h1>Faster than JVM &amp; Electron IDEs.</h1>
+            <p>Compiled ahead-of-time via LLVM -O3 with scope-owned memory and zero browser engine, delivering single-digit millisecond startup and LSP response times.</p>
+        </section>
+        <div className="mac-frame" style={{ marginBottom: "36px" }}>
+            <img src={"/assets/mac_profile_" + mode + ".svg"} alt="UpStudio Profiler and Benchmarks" />
+        </div>
+        <table className="data-table">
+            <thead>
+                <tr><th>IDE</th><th>Runtime</th><th className="num">Install Size</th><th className="num">Cold Start</th><th className="num">LSP Roundtrip</th><th className="num">RSS</th></tr>
+            </thead>
+            <tbody>
+                {BENCHMARKS.map((b) => (
+                    <tr key={b.ide}><td>{b.ide}</td><td>{b.runtime}</td><td className="num">{b.size}</td><td className="num">{b.start}</td><td className="num">{b.lsp}</td><td className="num">{b.rss}</td></tr>
+                ))}
+            </tbody>
+        </table>
+        <h2 className="section-title">Reproduce Locally</h2>
+        <pre className="code-block"><code>{"up test --coverage --min-coverage 95 tests/ agent/tests/\n./scripts/build_single.sh dist/upstudio -O3\n./dist/upstudio --no-gui\n./dist/upstudio --profile src/main.up"}</code></pre>
+    </div>
+}

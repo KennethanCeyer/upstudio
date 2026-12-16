@@ -1,0 +1,219 @@
+# upstudio/agent/src/provider.up - Multi-provider LLM client with native Gemini API, OpenAI/Anthropic builders & mock transport
+
+import os
+import file
+import path
+import json
+import time
+import process
+import AgentMessage, ToolCall, LlmResponse, UsageStats, usageZero from types
+
+func estimateCostUsd(model: str, inputTokens: int, outputTokens: int) -> float {
+    inRate = 0.0000003
+    outRate = 0.0000025
+    if model.contains("pro") {
+        inRate = 0.00000125
+        outRate = 0.00001
+    } else if model.contains("flash-lite") {
+        inRate = 0.0000001
+        outRate = 0.0000004
+    }
+    return float(inputTokens) * inRate + float(outputTokens) * outRate
+}
+
+func buildGeminiRequestJson(systemPrompt: str, messages: List<AgentMessage>, toolSchemasJson: str, temperature: float) -> str {
+    root = json.object()
+    if systemPrompt != "" {
+        sysParts = json.array()
+        sysParts.push(json.object().setStr("text", systemPrompt))
+        root.set("systemInstruction", json.object().set("parts", sysParts))
+    }
+    contents = json.array()
+    for i in range(len(messages)) {
+        m = messages[i]
+        role = "user"
+        if m.role == "assistant" || m.role == "model" {
+            role = "model"
+        }
+        parts = json.array()
+        if m.role == "tool" {
+            respObj = json.object()
+                .setStr("name", m.toolName)
+                .set("response", json.object().setStr("result", m.content))
+            parts.push(json.object().set("functionResponse", respObj))
+        } else {
+            if m.content != "" {
+                parts.push(json.object().setStr("text", m.content))
+            }
+            for j in range(len(m.toolCalls)) {
+                tc = m.toolCalls[j]
+                argsParsed = json.parse(tc.argsJson)
+                if argsParsed.kind() != "object" {
+                    argsParsed = json.object()
+                }
+                fc = json.object()
+                    .setStr("name", tc.name)
+                    .set("args", argsParsed)
+                parts.push(json.object().set("functionCall", fc))
+            }
+        }
+        contents.push(json.object().setStr("role", role).set("parts", parts))
+    }
+    root.set("contents", contents)
+    if toolSchemasJson != "" {
+        decls = json.parse(toolSchemasJson)
+        if decls.kind() == "array" {
+            toolWrap = json.array()
+            toolWrap.push(json.object().set("functionDeclarations", decls))
+            root.set("tools", toolWrap)
+        }
+    }
+    genCfg = json.object().setInt("maxOutputTokens", 4096)
+    if temperature >= 0.0 {
+        genCfg.setStr("responseMimeType", "text/plain")
+    }
+    root.set("generationConfig", genCfg)
+    return root.stringify()
+}
+
+func parseGeminiResponseJson(rawJson: str, model: str) -> LlmResponse {
+    root = json.parse(rawJson)
+    if root.kind() != "object" {
+        return LlmResponse(false, "", "error", usageZero(), "invalid Gemini JSON response", model)
+    }
+    if root.has("error") {
+        errObj = root.get("error")
+        msg = "Gemini API error"
+        if errObj.has("message") {
+            msg = errObj.get("message").asStr()
+        }
+        return LlmResponse(false, "", "error", usageZero(), msg, model)
+    }
+    inTok = 0
+    outTok = 0
+    cacheTok = 0
+    if root.has("usageMetadata") {
+        um = root.get("usageMetadata")
+        if um.has("promptTokenCount") { inTok = um.get("promptTokenCount").asInt() }
+        if um.has("candidatesTokenCount") { outTok = um.get("candidatesTokenCount").asInt() }
+        if um.has("cachedContentTokenCount") { cacheTok = um.get("cachedContentTokenCount").asInt() }
+    }
+    usage = UsageStats(inTok, outTok, cacheTok, 0, inTok + outTok, estimateCostUsd(model, inTok, outTok))
+
+    textBuf = StrBuf()
+    finishReason = "stop"
+    resp = LlmResponse(true, "", finishReason, usage, "", model)
+    if root.has("candidates") {
+        cands = root.get("candidates")
+        if cands.kind() == "array" && cands.len() > 0 {
+            c0 = cands.at(0)
+            if c0.has("finishReason") {
+                fr = c0.get("finishReason").asStr().toLower()
+                if fr == "max_tokens" { finishReason = "length" }
+                else if fr == "safety" { finishReason = "safety" }
+                else { finishReason = "stop" }
+            }
+            if c0.has("content") {
+                content = c0.get("content")
+                if content.has("parts") {
+                    parts = content.get("parts")
+                    for i in range(parts.len()) {
+                        p = parts.at(i)
+                        if p.has("text") {
+                            textBuf.append(p.get("text").asStr())
+                        }
+                        if p.has("functionCall") {
+                            fc = p.get("functionCall")
+                            fnName = fc.get("name").asStr()
+                            fnArgs = "{}"
+                            if fc.has("args") {
+                                fnArgs = fc.get("args").stringify()
+                            }
+                            callId = "call_" + str(i + 1) + "_" + fnName
+                            resp.addCall(ToolCall(callId, fnName, fnArgs, ""))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    resp.text = textBuf.str()
+    if len(resp.toolCalls) > 0 && finishReason == "stop" {
+        resp.finishReason = "tool-calls"
+    } else {
+        resp.finishReason = finishReason
+    }
+    return resp
+}
+
+class LlmProvider {
+    providerId: str
+    model: str
+    apiKeyEnv: str
+    baseUrl: str
+    mockResponses: List<LlmResponse>
+    mockCursor: int
+    requestCount: int
+
+    func init(providerId: str, model: str, apiKeyEnv: str, baseUrl: str) {
+        this.providerId = providerId
+        this.model = model
+        this.apiKeyEnv = apiKeyEnv
+        this.baseUrl = baseUrl
+        this.mockResponses = []
+        this.mockCursor = 0
+        this.requestCount = 0
+    }
+
+    func resolveApiKey() -> str {
+        if this.apiKeyEnv != "" {
+            v = os.env(this.apiKeyEnv)
+            if v != "" { return v }
+        }
+        g1 = os.env("GEMINI_API_KEY")
+        if g1 != "" { return g1 }
+        return os.env("GOOGLE_API_KEY")
+    }
+
+    func queueMockResponse(resp: LlmResponse) -> nil {
+        this.mockResponses.push(resp)
+    }
+
+    func generate(systemPrompt: str, messages: List<AgentMessage>, toolSchemasJson: str, temperature: float) -> LlmResponse {
+        this.requestCount += 1
+        if this.mockCursor < len(this.mockResponses) {
+            r = this.mockResponses[this.mockCursor]
+            this.mockCursor += 1
+            return r
+        }
+        apiKey = this.resolveApiKey()
+        if apiKey == "" {
+            return LlmResponse(false, "", "error", usageZero(), "missing API key (set GEMINI_API_KEY or GOOGLE_API_KEY)", this.model)
+        }
+        if this.providerId == "gemini" {
+            return this.callGeminiHttp(apiKey, systemPrompt, messages, toolSchemasJson, temperature)
+        }
+        return LlmResponse(false, "", "error", usageZero(), "unsupported live provider: " + this.providerId, this.model)
+    }
+
+    func callGeminiHttp(apiKey: str, systemPrompt: str, messages: List<AgentMessage>, toolSchemasJson: str, temperature: float) -> LlmResponse {
+        payload = buildGeminiRequestJson(systemPrompt, messages, toolSchemasJson, temperature)
+        stamp = str(os.pid()) + "_" + str(time.nowUs())
+        bodyPath = "/tmp/upstudio_gemini_req_" + stamp + ".json"
+        hdrPath = "/tmp/upstudio_gemini_hdr_" + stamp + ".cfg"
+        file.writeAll(bodyPath, payload)
+        endpoint = this.baseUrl + "/v1beta/models/" + this.model + ":generateContent"
+        file.writeAll(hdrPath, "header = \"Content-Type: application/json\"\nheader = \"x-goog-api-key: " + apiKey + "\"\n")
+        cmd = "curl -sS --max-time 60 -K '" + hdrPath + "' -X POST --data-binary @" + bodyPath + " '" + endpoint + "' 2>&1"
+        raw = process.capture(cmd)
+        if file.exists(bodyPath) { file.remove(bodyPath) }
+        if file.exists(hdrPath) { file.remove(hdrPath) }
+        return parseGeminiResponseJson(raw, this.model)
+    }
+}
+
+func defaultGeminiProvider(model: str) -> LlmProvider {
+    m = model
+    if m == "" { m = "gemini-2.5-flash" }
+    return LlmProvider("gemini", m, "GEMINI_API_KEY", "https://generativelanguage.googleapis.com")
+}

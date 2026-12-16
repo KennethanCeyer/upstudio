@@ -1,0 +1,143 @@
+# upstudio/tests/toolchain_test.up - Live & unit tests for LSP, Debugger, Profiler, and Builder
+
+import os
+import file
+import path
+import LspClient, lspFrameMessage, lspUnframeResponses, extractUpSymbols, indexOfFrom from toolchain.lsp_client
+import DebugController from toolchain.debugger
+import ProfilerController, compareProfileLatency from toolchain.profiler
+import BuildController, parseDiagnostics, optFlagForProfile from toolchain.builder
+
+func mkTcTmp(tag: str) -> str {
+    d = "/tmp/upstudio_tc_test_" + tag + "_" + str(os.pid())
+    file.mkdirAll(d)
+    return d
+}
+
+test "lsp client framing live up lsp probe diagnostics and completions" {
+    assertEq(indexOfFrom("abc", "a", -1), -1)
+    assertEq(indexOfFrom("abc", "z", 0), -1)
+    f = lspFrameMessage("{\"ok\":true}")
+    unframed = lspUnframeResponses(f + "Content-Length: 10\n\n{\"a\":1234}")
+    assertEq(len(unframed), 2)
+
+    src = "class Box {\n    v: int\n}\nenum Mode {\n    Fast\n}\nfunc helper(x: int) -> int {\n    return x + 1\n}\nfunc main() {\n    print(helper(2))\n}\n"
+    syms = extractUpSymbols(src)
+    assertEq(len(syms), 4)
+
+    dir = mkTcTmp("lsp")
+    fp = path.join(dir, "sample.up")
+    file.writeAll(fp, src)
+
+    client = LspClient("")
+    msgs = client.probeLiveServer(dir, fp, src)
+    assertTrue(client.initialized)
+    assertGe(len(msgs), 2)
+    assertEq(len(client.symbols), 4)
+
+    diagPayloads = [
+        "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"diagnostics\":[{\"range\":{\"start\":{\"line\":2,\"character\":4}},\"severity\":2,\"message\":\"unused var\"},{\"range\":{\"start\":{\"line\":3,\"character\":0}},\"severity\":1,\"message\":\"type mismatch\"}]}}"
+    ]
+    client.parseDiagnosticsFromMessages(fp, diagPayloads)
+    assertEq(len(client.diagnostics), 2)
+    assertEq(client.diagnostics[0].severity, "warning")
+    assertEq(client.diagnostics[1].severity, "error")
+
+    comps = client.completePrefix(src, "he")
+    assertGe(len(comps), 1)
+    allComps = client.completePrefix(src, "")
+    assertGe(len(allComps), 10)
+    file.remove(fp)
+}
+
+test "debugger breakpoints watches and live udb native batch session" {
+    dir = mkTcTmp("dbg")
+    fp = path.join(dir, "dbg_demo.up")
+    file.writeAll(fp, "func add(a: int, b: int) -> int {\n    return a + b\n}\nfunc main() {\n    r = add(3, 4)\n    print(r)\n}\n")
+
+    dbg = DebugController("")
+    assertEq(dbg.engine, "native")
+    bp1 = dbg.addLineBreakpoint(fp, 5, "r > 0")
+    assertTrue(bp1.toSpec().contains(" if r > 0"))
+    bp2 = dbg.addFuncBreakpoint("main", "")
+    assertEq(bp2.toSpec(), "main")
+    assertTrue(dbg.toggleBreakpoint(bp1.id))
+    assertFalse(dbg.toggleBreakpoint(999))
+    assertTrue(dbg.removeBreakpoint(bp1.id))
+    assertFalse(dbg.removeBreakpoint(999))
+    dbg.addWatch("r")
+    assertEq(len(dbg.watches), 1)
+
+    miss = dbg.runBatchSession(path.join(dir, "missing.up"), "")
+    assertFalse(miss.ok)
+
+    res = dbg.runBatchSession(fp, "")
+    assertTrue(res.ok)
+    assertGe(len(res.frames), 1)
+    assertTrue(res.output.contains("7"))
+    assertEq(dbg.state, "stopped")
+    file.remove(fp)
+}
+
+test "profiler latency comparison live profile and calltree trace" {
+    cmpZero = compareProfileLatency(0.0, 5.0, 10.0)
+    assertFalse(cmpZero.regressed)
+    cmpReg = compareProfileLatency(10.0, 12.5, 10.0)
+    assertTrue(cmpReg.regressed)
+    cmpOk = compareProfileLatency(10.0, 10.2, 10.0)
+    assertFalse(cmpOk.regressed)
+
+    dir = mkTcTmp("prof")
+    fp = path.join(dir, "prof_demo.up")
+    file.writeAll(fp, "func work(n: int) -> int {\n    s = 0\n    for i in range(n) { s += i }\n    return s\n}\nfunc main() {\n    print(work(100))\n}\n")
+
+    prof = ProfilerController(0, -1)
+    assertEq(prof.runs, 3)
+    assertEq(prof.warmup, 1)
+    assertFalse(prof.profileFile(path.join(dir, "nope.up")).ok)
+    assertFalse(prof.traceCallTree(path.join(dir, "nope.up")).ok)
+
+    pRep = prof.profileFile(fp)
+    assertTrue(pRep.ok)
+    assertGe(len(pRep.metrics), 1)
+
+    tRep = prof.traceCallTree(fp)
+    assertTrue(tRep.ok)
+    assertEq(prof.snapshotCount(), 2)
+    file.remove(fp)
+}
+
+test "builder check build test lint and diagnostics" {
+    assertEq(optFlagForProfile("debug"), "-O0 -g")
+    assertEq(optFlagForProfile("release"), "-O3")
+    assertEq(optFlagForProfile("size"), "-Os")
+    assertEq(optFlagForProfile("other"), "-O2")
+
+    ds = parseDiagnostics("error[E_TYPE]: mismatch\nsrc/a.up:1: [naming/camel-case] bad\n")
+    assertEq(len(ds), 2)
+
+    dir = mkTcTmp("bld")
+    fp = path.join(dir, "ok_app.up")
+    tFp = path.join(dir, "ok_test.up")
+    outBin = path.join(dir, "ok_bin")
+    file.writeAll(fp, "func main() {\n    print(\"ok\")\n}\n")
+    file.writeAll(tFp, "test \"simple\" => assertEq(1 + 1, 2)\n")
+
+    b = BuildController(dir)
+    chk = b.checkFile(fp)
+    assertTrue(chk.ok)
+
+    bld = b.buildTarget(fp, outBin, "release")
+    assertTrue(bld.ok)
+    assertTrue(file.exists(outBin))
+
+    tst = b.runTests(tFp, false)
+    assertTrue(tst.ok)
+
+    lnt = b.lintPaths(fp)
+    assertTrue(lnt.ok)
+
+    file.remove(fp)
+    file.remove(tFp)
+    file.remove(outBin)
+}

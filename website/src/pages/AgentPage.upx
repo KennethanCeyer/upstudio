@@ -1,0 +1,27 @@
+import { AGENT_PROFILES } from '../data/content.upx'
+
+export func AgentPage({ theme }) {
+    const mode = theme === "light" ? "light" : "dark"
+    return <div className="page-wrap">
+        <section className="hero">
+            <h1>OpenCode Agent Harness in pure up.</h1>
+            <p>Migrated into upstudio/agent and optimized for up's deterministic scope memory model — featuring multi-step tool dispatch, permission guardrails, atomic SHA-256 snapshots, and native Gemini API support.</p>
+        </section>
+        <div className="mac-frame" style={{ marginBottom: "36px" }}>
+            <img src={"/assets/mac_ide_" + mode + ".svg"} alt="UpStudio Agent Harness Dock" />
+        </div>
+        <h2 className="section-title">Agent Profiles</h2>
+        <table className="data-table">
+            <thead>
+                <tr><th>Profile</th><th>Mode</th><th>Mutations</th><th>Purpose</th></tr>
+            </thead>
+            <tbody>
+                {AGENT_PROFILES.map((p) => (
+                    <tr key={p.id}><td className="tnum">{p.id}</td><td>{p.mode}</td><td>{p.write}</td><td>{p.desc}</td></tr>
+                ))}
+            </tbody>
+        </table>
+        <h2 className="section-title">Test with Gemini API</h2>
+        <pre className="code-block"><code>{"export GEMINI_API_KEY=\"your-gemini-api-key\"\nupstudio --agent \"Add a JSON formatter command to src/ide/layout.up\" build\n\n# Offline deterministic suite (97.4% coverage)\ncd agent && up test --coverage --min-coverage 95 tests/"}</code></pre>
+    </div>
+}

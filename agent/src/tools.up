@@ -1,0 +1,329 @@
+# upstudio/agent/src/tools.up - Core OpenCode coding tools optimized in pure up
+
+import os
+import file
+import path
+import json
+import time
+import process
+import ToolCall, ToolResult from types
+import PermissionPolicy, globMatch from permission
+import WorkspaceSnapshot from snapshot
+
+func truncateToolOutput(text: str, maxBytes: int) -> str {
+    if len(text) <= maxBytes { return text }
+    return text.readN(0, maxBytes).toStr() + "\n...[truncated " + str(len(text) - maxBytes) + " bytes]"
+}
+
+func resolveSafePath(workspaceDir: str, relPath: str) -> str {
+    if relPath == "" { return workspaceDir }
+    clean = relPath.trim()
+    if clean.startsWith("/") {
+        if clean.startsWith(workspaceDir) { return clean }
+        return ""
+    }
+    if clean.contains("..") {
+        parts = clean.split("/")
+        depth = 0
+        for i in range(len(parts)) {
+            if parts[i] == ".." {
+                depth -= 1
+                if depth < 0 { return "" }
+            } else if parts[i] != "" && parts[i] != "." {
+                depth += 1
+            }
+        }
+    }
+    return path.join(workspaceDir, clean)
+}
+
+func shellQuoteArg(s: str) -> str {
+    sb = StrBuf()
+    sb.append("'")
+    for i in range(len(s)) {
+        b = s.byteAt(i)
+        if b == 39 {
+            sb.append("'\"'\"'")
+        } else {
+            sb.appendByte(byte(b))
+        }
+    }
+    sb.append("'")
+    return sb.str()
+}
+
+class TodoItem {
+    id: str
+    content: str
+    status: str
+
+    func init(id: str, content: str, status: str) {
+        this.id = id
+        this.content = content
+        this.status = status
+    }
+}
+
+class ToolRegistry {
+    workspaceDir: str
+    policy: PermissionPolicy
+    snapshot: WorkspaceSnapshot
+    todos: List<TodoItem>
+    maxOutputBytes: int
+    registeredTools: List<str>
+
+    func init(workspaceDir: str, policy: PermissionPolicy, snapshot: WorkspaceSnapshot) {
+        this.workspaceDir = workspaceDir
+        this.policy = policy
+        this.snapshot = snapshot
+        this.todos = []
+        this.maxOutputBytes = 32768
+        this.registeredTools = [
+            "read",
+            "write",
+            "edit",
+            "list",
+            "glob",
+            "grep",
+            "bash",
+            "todo",
+            "lsp_check",
+            "snapshot_diff"
+        ]
+    }
+
+    func toolSchemasJson() -> str {
+        arr = json.array()
+        specs = [
+            "read|Read a workspace file with optional line range|path",
+            "write|Create or overwrite a workspace file|path",
+            "edit|Replace an exact snippet in a workspace file|path",
+            "list|List files in a workspace directory|path",
+            "glob|Find files matching a glob pattern|pattern",
+            "grep|Search text pattern across workspace files|query",
+            "bash|Execute a shell command inside workspace|command",
+            "todo|Update or list structured agent task items|action",
+            "lsp_check|Run up check type and borrow diagnostics on a file|path",
+            "snapshot_diff|Return unified diff of all agent edits in this session|path"
+        ]
+        for i in range(len(specs)) {
+            parts = specs[i].split("|")
+            props = json.object()
+            props.set(parts[2], json.object().setStr("type", "string"))
+            if parts[0] == "write" {
+                props.set("content", json.object().setStr("type", "string"))
+            } else if parts[0] == "edit" {
+                props.set("target", json.object().setStr("type", "string"))
+                props.set("replacement", json.object().setStr("type", "string"))
+            }
+            req = json.array()
+            req.pushStr(parts[2])
+            params = json.object()
+                .setStr("type", "object")
+                .set("properties", props)
+                .set("required", req)
+            decl = json.object()
+                .setStr("name", parts[0])
+                .setStr("description", parts[1])
+                .set("parameters", params)
+            arr.push(decl)
+        }
+        return arr.stringify()
+    }
+
+    func execute(call: ToolCall) -> ToolResult {
+        t0 = time.nowMs()
+        if call.parseError != "" {
+            return ToolResult(call.id, call.name, false, "", call.parseError, false, max(0, time.nowMs() - t0))
+        }
+        argsObj = json.parse(call.argsJson)
+        if argsObj.kind() != "object" {
+            return ToolResult(call.id, call.name, false, "", "invalid tool arguments JSON object", false, max(0, time.nowMs() - t0))
+        }
+        target = ""
+        if argsObj.has("path") { target = argsObj.get("path").asStr() }
+        else if argsObj.has("command") { target = argsObj.get("command").asStr() }
+        else if argsObj.has("pattern") { target = argsObj.get("pattern").asStr() }
+        else if argsObj.has("query") { target = argsObj.get("query").asStr() }
+        else if argsObj.has("action") { target = argsObj.get("action").asStr() }
+
+        dec = this.policy.evaluate(call.name, target)
+        if !dec.allowed {
+            return ToolResult(call.id, call.name, false, "", "permission " + dec.action + ": " + dec.reason, false, max(0, time.nowMs() - t0))
+        }
+
+        res = this.dispatchTool(call.id, call.name, argsObj, t0)
+        if len(res.output) > this.maxOutputBytes {
+            res.output = truncateToolOutput(res.output, this.maxOutputBytes)
+            res.truncated = true
+        }
+        return res
+    }
+
+    func dispatchTool(callId: str, name: str, argsObj: Json, t0: int) -> ToolResult {
+        if name == "read" { return this.toolRead(callId, argsObj, t0) }
+        if name == "write" { return this.toolWrite(callId, argsObj, t0) }
+        if name == "edit" { return this.toolEdit(callId, argsObj, t0) }
+        if name == "list" { return this.toolList(callId, argsObj, t0) }
+        if name == "glob" { return this.toolGlob(callId, argsObj, t0) }
+        if name == "grep" { return this.toolGrep(callId, argsObj, t0) }
+        if name == "bash" { return this.toolBash(callId, argsObj, t0) }
+        if name == "todo" { return this.toolTodo(callId, argsObj, t0) }
+        if name == "lsp_check" { return this.toolLspCheck(callId, argsObj, t0) }
+        if name == "snapshot_diff" { return this.toolSnapshotDiff(callId, t0) }
+        return ToolResult(callId, name, false, "", "unknown tool: " + name, false, max(0, time.nowMs() - t0))
+    }
+
+    func toolRead(callId: str, argsObj: Json, t0: int) -> ToolResult {
+        rel = argsObj.get("path").asStr()
+        full = resolveSafePath(this.workspaceDir, rel)
+        if full == "" {
+            return ToolResult(callId, "read", false, "", "path outside workspace: " + rel, false, max(0, time.nowMs() - t0))
+        }
+        if !file.exists(full) {
+            return ToolResult(callId, "read", false, "", "file not found: " + rel, false, max(0, time.nowMs() - t0))
+        }
+        body = file.readAll(full)
+        startLine = 1
+        endLine = 0
+        if argsObj.has("startLine") { startLine = argsObj.get("startLine").asInt() }
+        if argsObj.has("endLine") { endLine = argsObj.get("endLine").asInt() }
+        if startLine > 1 || endLine > 0 {
+            lines = body.split("\n")
+            sb = StrBuf()
+            sIdx = max(0, startLine - 1)
+            eIdx = len(lines)
+            if endLine > 0 && endLine < eIdx { eIdx = endLine }
+            for i in range(sIdx, eIdx) {
+                sb.append(str(i + 1) + ": " + lines[i] + "\n")
+            }
+            body = sb.str()
+        }
+        return ToolResult(callId, "read", true, body, "", false, max(0, time.nowMs() - t0))
+    }
+
+    func toolWrite(callId: str, argsObj: Json, t0: int) -> ToolResult {
+        rel = argsObj.get("path").asStr()
+        content = argsObj.get("content").asStr()
+        full = resolveSafePath(this.workspaceDir, rel)
+        if full == "" {
+            return ToolResult(callId, "write", false, "", "path outside workspace: " + rel, false, max(0, time.nowMs() - t0))
+        }
+        dir = path.dir(full)
+        if dir != "" && !file.exists(dir) {
+            file.mkdirAll(dir)
+        }
+        this.snapshot.captureBeforeEdit(full)
+        file.writeAll(full, content)
+        return ToolResult(callId, "write", true, "wrote " + str(len(content)) + " bytes to " + rel, "", false, max(0, time.nowMs() - t0))
+    }
+
+    func toolEdit(callId: str, argsObj: Json, t0: int) -> ToolResult {
+        rel = argsObj.get("path").asStr()
+        target = argsObj.get("target").asStr()
+        replacement = argsObj.get("replacement").asStr()
+        full = resolveSafePath(this.workspaceDir, rel)
+        if full == "" || !file.exists(full) {
+            return ToolResult(callId, "edit", false, "", "file not found: " + rel, false, max(0, time.nowMs() - t0))
+        }
+        body = file.readAll(full)
+        if !body.contains(target) {
+            return ToolResult(callId, "edit", false, "", "target snippet not found in " + rel, false, max(0, time.nowMs() - t0))
+        }
+        this.snapshot.captureBeforeEdit(full)
+        updated = body.replace(target, replacement)
+        file.writeAll(full, updated)
+        return ToolResult(callId, "edit", true, "edited " + rel, "", false, max(0, time.nowMs() - t0))
+    }
+
+    func toolList(callId: str, argsObj: Json, t0: int) -> ToolResult {
+        rel = ""
+        if argsObj.has("path") { rel = argsObj.get("path").asStr() }
+        full = resolveSafePath(this.workspaceDir, rel)
+        if full == "" || !file.exists(full) {
+            return ToolResult(callId, "list", false, "", "directory not found: " + rel, false, max(0, time.nowMs() - t0))
+        }
+        out = process.capture("ls -1 " + shellQuoteArg(full) + " 2>/dev/null")
+        return ToolResult(callId, "list", true, out.trim(), "", false, max(0, time.nowMs() - t0))
+    }
+
+    func toolGlob(callId: str, argsObj: Json, t0: int) -> ToolResult {
+        pat = argsObj.get("pattern").asStr()
+        raw = process.capture("find " + shellQuoteArg(this.workspaceDir) + " -maxdepth 5 -type f 2>/dev/null | sort")
+        lines = raw.split("\n")
+        sb = StrBuf()
+        prefix = this.workspaceDir + "/"
+        for i in range(len(lines)) {
+            ln = lines[i].trim()
+            if ln == "" { continue }
+            rel = ln
+            if ln.startsWith(prefix) {
+                rel = ln.readN(len(prefix), len(ln) - len(prefix)).toStr()
+            }
+            if rel.contains("/.git/") || rel.startsWith(".git/") { continue }
+            if globMatch(pat, rel) || globMatch(pat, path.base(rel)) {
+                sb.append(rel + "\n")
+            }
+        }
+        return ToolResult(callId, "glob", true, sb.str().trim(), "", false, max(0, time.nowMs() - t0))
+    }
+
+    func toolGrep(callId: str, argsObj: Json, t0: int) -> ToolResult {
+        query = argsObj.get("query").asStr()
+        if query == "" {
+            return ToolResult(callId, "grep", false, "", "empty grep query", false, max(0, time.nowMs() - t0))
+        }
+        cmd = "grep -rn --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=dist -F " + shellQuoteArg(query) + " " + shellQuoteArg(this.workspaceDir) + " 2>/dev/null | head -n 60"
+        out = process.capture(cmd)
+        return ToolResult(callId, "grep", true, out.trim(), "", false, max(0, time.nowMs() - t0))
+    }
+
+    func toolBash(callId: str, argsObj: Json, t0: int) -> ToolResult {
+        cmd = argsObj.get("command").asStr()
+        wrapped = "cd " + shellQuoteArg(this.workspaceDir) + " && " + cmd + " 2>&1"
+        out = process.capture(wrapped)
+        return ToolResult(callId, "bash", true, out, "", false, max(0, time.nowMs() - t0))
+    }
+
+    func toolTodo(callId: str, argsObj: Json, t0: int) -> ToolResult {
+        action = argsObj.get("action").asStr()
+        if action == "add" {
+            content = argsObj.get("content").asStr()
+            tid = "t" + str(len(this.todos) + 1)
+            this.todos.push(TodoItem(tid, content, "pending"))
+            return ToolResult(callId, "todo", true, "added " + tid + ": " + content, "", false, max(0, time.nowMs() - t0))
+        }
+        if action == "done" {
+            tid = argsObj.get("id").asStr()
+            for i in range(len(this.todos)) {
+                if this.todos[i].id == tid {
+                    this.todos[i].status = "completed"
+                    return ToolResult(callId, "todo", true, "completed " + tid, "", false, max(0, time.nowMs() - t0))
+                }
+            }
+            return ToolResult(callId, "todo", false, "", "todo not found: " + tid, false, max(0, time.nowMs() - t0))
+        }
+        sb = StrBuf()
+        for i in range(len(this.todos)) {
+            t = this.todos[i]
+            sb.append("[" + t.status + "] " + t.id + ": " + t.content + "\n")
+        }
+        return ToolResult(callId, "todo", true, sb.str().trim(), "", false, max(0, time.nowMs() - t0))
+    }
+
+    func toolLspCheck(callId: str, argsObj: Json, t0: int) -> ToolResult {
+        rel = argsObj.get("path").asStr()
+        full = resolveSafePath(this.workspaceDir, rel)
+        if full == "" || !file.exists(full) {
+            return ToolResult(callId, "lsp_check", false, "", "file not found: " + rel, false, max(0, time.nowMs() - t0))
+        }
+        out = process.capture("up check " + shellQuoteArg(full) + " 2>&1")
+        return ToolResult(callId, "lsp_check", true, out.trim(), "", false, max(0, time.nowMs() - t0))
+    }
+
+    func toolSnapshotDiff(callId: str, t0: int) -> ToolResult {
+        d = this.snapshot.diffAll()
+        if d == "" { d = "(no edits recorded)" }
+        return ToolResult(callId, "snapshot_diff", true, d, "", false, max(0, time.nowMs() - t0))
+    }
+}

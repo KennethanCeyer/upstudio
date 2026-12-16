@@ -1,0 +1,135 @@
+# upstudio/agent/src/session.up - Agent session store, history, fork, revert & persistence (OpenCode Session)
+
+import file
+import json
+import time
+import AgentMessage, ToolCall, UsageStats, usageZero from types
+
+class AgentSession {
+    id: str
+    title: str
+    agentId: str
+    workspaceDir: str
+    createdAtMs: int
+    updatedAtMs: int
+    messages: List<AgentMessage>
+    usage: UsageStats
+    nextMsgSeq: int
+
+    func init(id: str, title: str, agentId: str, workspaceDir: str) {
+        now = time.nowMs()
+        this.id = id
+        this.title = title
+        this.agentId = agentId
+        this.workspaceDir = workspaceDir
+        this.createdAtMs = now
+        this.updatedAtMs = now
+        this.messages = []
+        this.usage = usageZero()
+        this.nextMsgSeq = 1
+    }
+
+    func appendMessage(role: str, content: str, toolCallId: str, toolName: str) -> AgentMessage {
+        mid = this.id + "_m" + str(this.nextMsgSeq)
+        this.nextMsgSeq += 1
+        now = time.nowMs()
+        msg = AgentMessage(mid, role, content, toolCallId, toolName, now)
+        this.messages.push(msg)
+        this.updatedAtMs = now
+        if this.title == "" && role == "user" {
+            t = content.trim()
+            if len(t) > 48 { t = t.readN(0, 48).toStr() }
+            this.title = t
+        }
+        return msg
+    }
+
+    func messageCount() -> int {
+        return len(this.messages)
+    }
+
+    func revertTo(count: int) -> int {
+        if count < 0 || count >= len(this.messages) { return 0 }
+        removed = len(this.messages) - count
+        while len(this.messages) > count {
+            this.messages.pop()
+        }
+        this.updatedAtMs = time.nowMs()
+        return removed
+    }
+
+    func fork(newId: str) -> AgentSession {
+        copy = AgentSession(newId, this.title + " (fork)", this.agentId, this.workspaceDir)
+        for i in range(len(this.messages)) {
+            m = this.messages[i]
+            cloned = copy.appendMessage(m.role, m.content, m.toolCallId, m.toolName)
+            for j in range(len(m.toolCalls)) {
+                tc = m.toolCalls[j]
+                cloned.addToolCall(ToolCall(tc.id, tc.name, tc.argsJson, tc.parseError))
+            }
+        }
+        copy.usage.add(this.usage)
+        return copy
+    }
+
+    func toJson() -> str {
+        arr = json.array()
+        for i in range(len(this.messages)) {
+            m = this.messages[i]
+            arr.push(
+                json.object()
+                    .setStr("id", m.id)
+                    .setStr("role", m.role)
+                    .setStr("content", m.content)
+                    .setStr("toolCallId", m.toolCallId)
+                    .setStr("toolName", m.toolName)
+            )
+        }
+        return json.object()
+            .setStr("id", this.id)
+            .setStr("title", this.title)
+            .setStr("agentId", this.agentId)
+            .setStr("workspaceDir", this.workspaceDir)
+            .setInt("inputTokens", this.usage.inputTokens)
+            .setInt("outputTokens", this.usage.outputTokens)
+            .set("messages", arr)
+            .stringify()
+    }
+
+    func saveToFile(filePath: str) -> bool {
+        file.writeAll(filePath, this.toJson())
+        return file.exists(filePath)
+    }
+}
+
+func loadSessionFromFile(filePath: str) -> AgentSession {
+    if !file.exists(filePath) {
+        return AgentSession("", "", "build", ".")
+    }
+    raw = file.readAll(filePath)
+    obj = json.parse(raw)
+    if obj.kind() != "object" {
+        return AgentSession("", "", "build", ".")
+    }
+    ses = AgentSession(
+        obj.get("id").asStr(),
+        obj.get("title").asStr(),
+        obj.get("agentId").asStr(),
+        obj.get("workspaceDir").asStr()
+    )
+    ses.usage.inputTokens = obj.get("inputTokens").asInt()
+    ses.usage.outputTokens = obj.get("outputTokens").asInt()
+    if obj.has("messages") {
+        msgs = obj.get("messages")
+        for i in range(msgs.len()) {
+            m = msgs.at(i)
+            ses.appendMessage(
+                m.get("role").asStr(),
+                m.get("content").asStr(),
+                m.get("toolCallId").asStr(),
+                m.get("toolName").asStr()
+            )
+        }
+    }
+    return ses
+}

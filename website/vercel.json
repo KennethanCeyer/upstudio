@@ -1,0 +1,10 @@
+{
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "cleanUrls": true,
+  "trailingSlash": false,
+  "rewrites": [
+    { "source": "/docs/:path*", "destination": "/docs/:path*/index.html" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ]
+}

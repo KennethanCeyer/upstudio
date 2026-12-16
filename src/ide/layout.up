@@ -1,0 +1,134 @@
+# upstudio/src/ide/layout.up - Seamless JetBrains-inspired docking layout, tabs, splits & command palette
+
+class EditorTab {
+    id: str
+    title: str
+    relPath: str
+    langId: str
+    viewerKind: str
+    dirty: bool
+    pinned: bool
+
+    func init(id: str, title: str, relPath: str, langId: str, viewerKind: str) {
+        this.id = id
+        this.title = title
+        this.relPath = relPath
+        this.langId = langId
+        this.viewerKind = viewerKind
+        this.dirty = false
+        this.pinned = false
+    }
+}
+
+class PaletteCommand {
+    id: str
+    label: str
+    shortcut: str
+    category: str
+
+    func init(id: str, label: str, shortcut: str, category: str) {
+        this.id = id
+        this.label = label
+        this.shortcut = shortcut
+        this.category = category
+    }
+}
+
+class IdeLayout {
+    tabs: List<EditorTab>
+    activeTabIdx: int
+    splitMode: str
+    leftDockOpen: bool
+    leftDockPanel: str
+    rightDockOpen: bool
+    rightDockPanel: str
+    bottomDockOpen: bool
+    bottomDockPanel: str
+    paletteOpen: bool
+    commands: List<PaletteCommand>
+
+    func init() {
+        this.tabs = []
+        this.activeTabIdx = -1
+        this.splitMode = "single"
+        this.leftDockOpen = true
+        this.leftDockPanel = "project"
+        this.rightDockOpen = true
+        this.rightDockPanel = "agent"
+        this.bottomDockOpen = true
+        this.bottomDockPanel = "debug"
+        this.paletteOpen = false
+        this.commands = []
+        this.registerDefaultCommands()
+    }
+
+    func registerDefaultCommands() -> nil {
+        this.commands.push(PaletteCommand("file.find", "Go to File", "Cmd+Shift+O", "Navigate"))
+        this.commands.push(PaletteCommand("symbol.find", "Go to Symbol", "Cmd+O", "Navigate"))
+        this.commands.push(PaletteCommand("build.run", "Build Project", "Cmd+F9", "Build"))
+        this.commands.push(PaletteCommand("debug.start", "Debug File", "Ctrl+D", "Debug"))
+        this.commands.push(PaletteCommand("debug.toggleBp", "Toggle Breakpoint", "Cmd+F8", "Debug"))
+        this.commands.push(PaletteCommand("profile.run", "Profile File", "Cmd+Shift+P", "Profile"))
+        this.commands.push(PaletteCommand("agent.focus", "Focus Agent", "Cmd+I", "Agent"))
+        this.commands.push(PaletteCommand("theme.toggle", "Toggle Theme", "Cmd+Shift+T", "View"))
+        this.commands.push(PaletteCommand("split.vertical", "Split Right", "Cmd+\\", "View"))
+        this.commands.push(PaletteCommand("modules.list", "Modules", "Cmd+Shift+M", "Modules"))
+    }
+
+    func openTab(id: str, title: str, relPath: str, langId: str, viewerKind: str) -> int {
+        for i in range(len(this.tabs)) {
+            if this.tabs[i].relPath == relPath {
+                this.activeTabIdx = i
+                return i
+            }
+        }
+        this.tabs.push(EditorTab(id, title, relPath, langId, viewerKind))
+        this.activeTabIdx = len(this.tabs) - 1
+        return this.activeTabIdx
+    }
+
+    func closeTab(idx: int) -> bool {
+        if idx < 0 || idx >= len(this.tabs) { return false }
+        this.tabs.remove(idx)
+        if len(this.tabs) == 0 {
+            this.activeTabIdx = -1
+        } else if this.activeTabIdx >= len(this.tabs) {
+            this.activeTabIdx = len(this.tabs) - 1
+        }
+        return true
+    }
+
+    func setDockPanel(region: str, panel: str) -> nil {
+        if region == "left" {
+            this.leftDockOpen = true
+            this.leftDockPanel = panel
+        } else if region == "right" {
+            this.rightDockOpen = true
+            this.rightDockPanel = panel
+        } else if region == "bottom" {
+            this.bottomDockOpen = true
+            this.bottomDockPanel = panel
+        }
+    }
+
+    func toggleSplit() -> str {
+        if this.splitMode == "single" {
+            this.splitMode = "vertical"
+        } else {
+            this.splitMode = "single"
+        }
+        return this.splitMode
+    }
+
+    func searchCommands(query: str) -> List<PaletteCommand> {
+        out: List<PaletteCommand> = []
+        low = query.toLower().trim()
+        for i in range(len(this.commands)) {
+            c = this.commands[i]
+            if low == "" || c.label.toLower().contains(low) || c.category.toLower().contains(low) {
+                out.push(c)
+            }
+        }
+        return out
+    }
+}

@@ -1,0 +1,9 @@
+{
+  "id": "upstudio.git-lens",
+  "name": "Git Lens",
+  "version": "0.1.0",
+  "description": "Inline Git branch, status gutter, and commit history inspector",
+  "entry": "main.up",
+  "hooks": ["onOpen", "onSave", "onCommand"],
+  "capabilities": ["vcs.read", "status.badge"]
+}

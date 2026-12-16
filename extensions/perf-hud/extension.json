@@ -1,0 +1,9 @@
+{
+  "id": "upstudio.perf-hud",
+  "name": "Performance HUD",
+  "version": "0.1.0",
+  "description": "Real-time build, LSP, and native frame latency HUD",
+  "entry": "main.up",
+  "hooks": ["onBuild", "onDiagnostic"],
+  "capabilities": ["telemetry.read", "status.badge"]
+}

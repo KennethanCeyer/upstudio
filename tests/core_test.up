@@ -1,0 +1,245 @@
+# upstudio/tests/core_test.up - Unit tests for buffer, multi-language syntax, viewers, and workspace
+
+import os
+import file
+import path
+import bytes
+import TextBuffer from core.buffer
+import detectLanguageId, languageSpecFor, supportedLanguages, tokenizeLine, renderHighlightedHtmlLine from core.syntax
+import detectViewerKind, inspectImageFile, inspectJsonText, queryJsonPath, parseCsvTable from core.viewer
+import Workspace, fuzzyMatchScore, parseUpkgManifest from core.workspace
+
+func mkCoreTmp(tag: str) -> str {
+    d = "/tmp/upstudio_core_test_" + tag + "_" + str(os.pid())
+    file.mkdirAll(d)
+    return d
+}
+
+test "text buffer editing undo redo search replace and folding" {
+    src = "func demo() {\n    x = 1\n    print(x)\n}"
+    buf = TextBuffer("demo.up", src)
+    assertEq(buf.lineCount(), 4)
+    assertEq(buf.lineAt(1), "func demo() {")
+    assertEq(buf.lineAt(99), "")
+
+    buf.setCursor(0, 0)
+    assertEq(buf.cursorLine, 1)
+    assertEq(buf.cursorCol, 1)
+    buf.setCursor(99, 999)
+    assertEq(buf.cursorLine, 4)
+    buf.setCursor(2, 5)
+    assertEq(buf.cursorCol, 5)
+
+    assertTrue(buf.replaceLine(2, "    x = 42"))
+    assertTrue(buf.replaceLine(2, "    x = 42"))
+    assertFalse(buf.replaceLine(99, "bad"))
+    assertTrue(buf.dirty)
+
+    assertTrue(buf.insertLine(3, "    y = 7"))
+    assertTrue(buf.insertLine(0, "# header"))
+    assertTrue(buf.insertLine(999, "# footer"))
+    assertEq(buf.lineCount(), 7)
+    assertTrue(buf.deleteLine(7))
+    assertFalse(buf.deleteLine(99))
+
+    assertTrue(buf.undo())
+    assertTrue(buf.undo())
+    assertTrue(buf.redo())
+    assertTrue(buf.undo())
+    while buf.undo() {
+        assertGe(buf.version, 1)
+    }
+    assertFalse(buf.undo())
+    assertFalse(buf.dirty)
+    while buf.redo() {
+        assertGe(buf.version, 1)
+    }
+    assertFalse(buf.redo())
+
+    hits = buf.search("PRINT", false)
+    assertEq(len(hits), 1)
+    assertEq(len(buf.search("", true)), 0)
+    changed = buf.replaceAll("42", "100")
+    assertEq(changed, 1)
+    assertEq(buf.replaceAll("", "x"), 0)
+    assertTrue(buf.text().contains("100"))
+
+    folds = buf.detectFolds()
+    assertGt(len(folds), 0)
+}
+
+test "multi-language detection tokenizer and html highlighting" {
+    assertGe(len(supportedLanguages()), 20)
+    assertEq(detectLanguageId("main.up"), "up")
+    assertEq(detectLanguageId("App.upx"), "upx")
+    assertEq(detectLanguageId("lib.rs"), "rust")
+    assertEq(detectLanguageId("main.go"), "go")
+    assertEq(detectLanguageId("app.py"), "python")
+    assertEq(detectLanguageId("index.ts"), "typescript")
+    assertEq(detectLanguageId("app.jsx"), "javascript")
+    assertEq(detectLanguageId("a.c"), "c")
+    assertEq(detectLanguageId("b.cpp"), "cpp")
+    assertEq(detectLanguageId("App.swift"), "swift")
+    assertEq(detectLanguageId("build.zig"), "zig")
+    assertEq(detectLanguageId("schema.sql"), "sql")
+    assertEq(detectLanguageId("ci.yml"), "yaml")
+    assertEq(detectLanguageId("upkg.toml"), "toml")
+    assertEq(detectLanguageId("index.html"), "html")
+    assertEq(detectLanguageId("app.css"), "css")
+    assertEq(detectLanguageId("README.md"), "markdown")
+    assertEq(detectLanguageId("pkg.json"), "json")
+    assertEq(detectLanguageId("data.csv"), "csv")
+    assertEq(detectLanguageId("run.sh"), "shell")
+    assertEq(detectLanguageId("notes.unknown"), "text")
+
+    assertEq(languageSpecFor("rust").lineComment, "//")
+    assertEq(languageSpecFor("go").lineComment, "//")
+    assertEq(languageSpecFor("python").lineComment, "#")
+    assertEq(languageSpecFor("typescript").lineComment, "//")
+    assertEq(languageSpecFor("cpp").lineComment, "//")
+    assertEq(languageSpecFor("sql").lineComment, "--")
+    assertEq(languageSpecFor("toml").lineComment, "#")
+    assertEq(languageSpecFor("json").id, "json")
+    assertEq(languageSpecFor("text").id, "text")
+
+    upSpans = tokenizeLine("@c.extern func calc(x: int) -> bool { return true } # note", "up")
+    assertGt(len(upSpans), 6)
+    jsonSpans = tokenizeLine("{\"key\": \"val\", \"n\": 12.5}", "json")
+    assertGt(len(jsonSpans), 4)
+    escSpans = tokenizeLine("s = \"a\\\"b\" + 0x10", "up")
+    assertGt(len(escSpans), 2)
+
+    html = renderHighlightedHtmlLine("func f() { return \"<ok>&\" } # hi", "up")
+    assertTrue(html.contains("tok-keyword"))
+    assertTrue(html.contains("&lt;ok&gt;&amp;"))
+    assertTrue(html.contains("tok-comment"))
+}
+
+test "image json csv and text viewers" {
+    assertEq(detectViewerKind("shot.png"), "image")
+    assertEq(detectViewerKind("cfg.json"), "json")
+    assertEq(detectViewerKind("metrics.csv"), "csv")
+    assertEq(detectViewerKind("notes.txt"), "text")
+    assertEq(detectViewerKind("main.up"), "code")
+    assertEq(detectViewerKind("README"), "text")
+
+    dir = mkCoreTmp("view")
+    assertFalse(inspectImageFile(path.join(dir, "missing.png")).valid)
+
+    svgPath = path.join(dir, "logo.svg")
+    file.writeAll(svgPath, "<svg viewBox=\"0 0 160 112\"><path d=\"M0 0\"/></svg>")
+    svgInfo = inspectImageFile(svgPath)
+    assertTrue(svgInfo.valid)
+    assertEq(svgInfo.format, "SVG")
+    assertEq(svgInfo.width, 160)
+    assertEq(svgInfo.height, 112)
+
+    svg2Path = path.join(dir, "sized.svg")
+    file.writeAll(svg2Path, "<svg width=\"320\" height=\"200\"></svg>")
+    svg2Info = inspectImageFile(svg2Path)
+    assertEq(svg2Info.width, 320)
+
+    pngPath = path.join(dir, "tiny.png")
+    pngB = bytes.alloc(24)
+    pngB.set(0, 137)
+    pngB.set(1, 80)
+    pngB.set(2, 78)
+    pngB.set(3, 71)
+    pngB.writeU32Be(16, 64)
+    pngB.writeU32Be(20, 32)
+    file.writeBytes(pngPath, pngB)
+    pngInfo = inspectImageFile(pngPath)
+    assertTrue(pngInfo.valid)
+    assertEq(pngInfo.format, "PNG")
+    assertEq(pngInfo.width, 64)
+    assertEq(pngInfo.height, 32)
+
+    gifPath = path.join(dir, "tiny.gif")
+    gifB = bytes.alloc(10)
+    gifB.set(0, 71)
+    gifB.set(1, 73)
+    gifB.set(2, 70)
+    gifB.writeU16Le(6, 40)
+    gifB.writeU16Le(8, 20)
+    file.writeBytes(gifPath, gifB)
+    gifInfo = inspectImageFile(gifPath)
+    assertEq(gifInfo.format, "GIF")
+    assertEq(gifInfo.width, 40)
+
+    jpgPath = path.join(dir, "tiny.jpg")
+    jpgB = bytes.alloc(4)
+    jpgB.set(0, 255)
+    jpgB.set(1, 216)
+    file.writeBytes(jpgPath, jpgB)
+    assertEq(inspectImageFile(jpgPath).format, "JPEG")
+
+    webpPath = path.join(dir, "tiny.webp")
+    file.writeAll(webpPath, "RIFF1234WEBPxxxx")
+    assertEq(inspectImageFile(webpPath).format, "WEBP")
+
+    badImg = path.join(dir, "bad.bin")
+    file.writeAll(badImg, "plain")
+    assertFalse(inspectImageFile(badImg).valid)
+
+    # JSON viewer
+    assertFalse(inspectJsonText("").valid)
+    assertFalse(inspectJsonText("{broken").valid)
+    jv = inspectJsonText("{\"name\":\"upstudio\",\"items\":[1,2,3],\"long\":\"" + "x".repeat(80) + "\"}")
+    assertTrue(jv.valid)
+    assertEq(jv.keyCount, 3)
+    assertTrue(jv.formatted.contains("\n"))
+    arrJv = inspectJsonText("[\"a\", \"" + "y".repeat(80) + "\"]")
+    assertTrue(arrJv.valid)
+    assertEq(arrJv.rootKind, "array")
+    assertEq(queryJsonPath("{\"a\":{\"b\":[10,20]}}", "$.a.b.1"), "20")
+    assertEq(queryJsonPath("{\"a\":1}", "$"), "{\"a\":1}")
+    assertEq(queryJsonPath("{\"a\":1}", "a.missing"), "")
+    assertEq(queryJsonPath("[1]", "9"), "")
+
+    # CSV viewer
+    csvRaw = "name,score,note\n\"alice\",95,\"top \"\"dev\"\"\"\nbob,85,fast\n"
+    tbl = parseCsvTable(csvRaw, "")
+    assertEq(tbl.colCount(), 3)
+    assertEq(tbl.rowCount(), 2)
+    assertEq(len(tbl.filterRows("alice")), 1)
+    assertTrue(tbl.columnSummary(1).contains("avg=90.00"))
+    assertTrue(tbl.columnSummary(0).contains("text"))
+    assertEq(tbl.columnSummary(99), "")
+
+    file.remove(svgPath)
+    file.remove(svg2Path)
+    file.remove(pngPath)
+    file.remove(gifPath)
+    file.remove(jpgPath)
+    file.remove(webpPath)
+    file.remove(badImg)
+}
+
+test "workspace manifest fuzzy match and indexing" {
+    assertEq(fuzzyMatchScore("", "src/main.up"), 1)
+    assertGt(fuzzyMatchScore("smu", "src/main.up"), 0)
+    assertEq(fuzzyMatchScore("zzz", "src/main.up"), 0)
+
+    dir = mkCoreTmp("ws")
+    file.mkdirAll(path.join(dir, "src"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"demoapp\"\nversion = \"0.2.0\"\n\n[dependencies]\nupkit = \"../upkit\"\n")
+    file.writeAll(path.join(dir, "src/main.up"), "func main() { print(1) }\n")
+    file.writeAll(path.join(dir, "data.json"), "{\"ok\":true}\n")
+
+    ws = Workspace(dir)
+    assertTrue(ws.manifest.hasUpkg)
+    assertEq(ws.manifest.name, "demoapp")
+    assertEq(len(ws.manifest.dependencies), 1)
+    assertGe(ws.fileCount(), 3)
+
+    found = ws.findFiles("main", 2)
+    assertGe(len(found), 1)
+    assertEq(found[0].relPath, "src/main.up")
+    allFound = ws.findFiles("", 0)
+    assertGe(len(allFound), 3)
+
+    noMf = parseUpkgManifest("/tmp/upstudio_nonexistent_dir_xyz")
+    assertFalse(noMf.hasUpkg)
+    emptyWs = Workspace("/tmp/upstudio_nonexistent_dir_xyz")
+    assertEq(emptyWs.fileCount(), 0)
+}

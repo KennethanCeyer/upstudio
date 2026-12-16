@@ -1,0 +1,180 @@
+# upstudio/src/ide/studio_app.up - Unified UpStudio IDE controller integrating toolchain, modules, viewers & agent harness
+
+import file
+import path
+import time
+import NativeHost from upkit.platform.native_host
+import Workspace from core.workspace
+import TextBuffer from core.buffer
+import detectLanguageId from core.syntax
+import detectViewerKind, inspectImageFile, inspectJsonText, parseCsvTable from core.viewer
+import LspClient from toolchain.lsp_client
+import DebugController from toolchain.debugger
+import ProfilerController from toolchain.profiler
+import BuildController from toolchain.builder
+import ExtensionManager from extensions.manager
+import ModuleBus from extensions.modules
+import StudioTheme, themeByMode from ide.theme
+import IdeLayout from ide.layout
+import renderIdeDocument, auditDesignCompliance from ide.renderer
+import AgentHarness from upstudio_agent.harness
+
+class UpStudioApp {
+    workspace: Workspace
+    buffers: Map<str, TextBuffer>
+    layout: IdeLayout
+    theme: StudioTheme
+    lsp: LspClient
+    debugger: DebugController
+    profiler: ProfilerController
+    builder: BuildController
+    extensions: ExtensionManager
+    modules: ModuleBus
+    agent: AgentHarness
+    host: NativeHost
+    startupUs: int
+
+    func init(workspaceDir: str, themeMode: str, model: str) {
+        t0 = time.nowUs()
+        this.workspace = Workspace(workspaceDir)
+        this.buffers = Map<str, TextBuffer>()
+        this.layout = IdeLayout()
+        this.theme = themeByMode(themeMode)
+        this.lsp = LspClient("up lsp")
+        this.debugger = DebugController("native")
+        this.profiler = ProfilerController(3, 1)
+        this.builder = BuildController(workspaceDir)
+        this.extensions = ExtensionManager()
+        this.modules = ModuleBus()
+        this.agent = AgentHarness(workspaceDir, model, "auto")
+        this.host = NativeHost("native")
+        this.startupUs = max(1, time.nowUs() - t0)
+        this.loadBundledExtensions(workspaceDir)
+    }
+
+    func loadBundledExtensions(workspaceDir: str) -> int {
+        extRoot = path.join(workspaceDir, "extensions")
+        if !file.exists(extRoot) { return 0 }
+        names = ["up-fmt", "git-lens", "csv-inspector", "perf-hud"]
+        loaded = 0
+        for i in range(len(names)) {
+            d = path.join(extRoot, names[i])
+            if file.exists(path.join(d, "extension.json")) {
+                if this.extensions.installFromDir(d) {
+                    loaded += 1
+                }
+            }
+        }
+        return loaded
+    }
+
+    func toggleTheme() -> str {
+        if this.theme.mode == "dark" {
+            this.theme = themeByMode("light")
+        } else {
+            this.theme = themeByMode("dark")
+        }
+        return this.theme.mode
+    }
+
+    func openFile(relPath: str) -> bool {
+        full = relPath
+        if !relPath.startsWith("/") {
+            full = path.join(this.workspace.rootDir, relPath)
+        }
+        if !file.exists(full) { return false }
+        content = file.readAll(full)
+        lang = detectLanguageId(full)
+        viewer = detectViewerKind(full)
+        this.buffers.set(relPath, TextBuffer(full, content))
+        this.layout.openTab("tab_" + relPath, path.base(full), relPath, lang, viewer)
+        this.extensions.dispatchHook("onOpen", relPath)
+        return true
+    }
+
+    func activeBuffer() -> TextBuffer {
+        if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
+            rp = this.layout.tabs[this.layout.activeTabIdx].relPath
+            if this.buffers.has(rp) {
+                return this.buffers.get(rp)
+            }
+        }
+        return TextBuffer("untitled.up", "# UpStudio ready\nfunc main() {\n    print(\"upstudio\")\n}\n")
+    }
+
+    func activeLanguage() -> str {
+        if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
+            return this.layout.tabs[this.layout.activeTabIdx].langId
+        }
+        return "up"
+    }
+
+    func inspectActiveViewer() -> str {
+        if this.layout.activeTabIdx < 0 || this.layout.activeTabIdx >= len(this.layout.tabs) {
+            return "code"
+        }
+        t = this.layout.tabs[this.layout.activeTabIdx]
+        buf = this.activeBuffer()
+        if t.viewerKind == "image" {
+            return inspectImageFile(buf.filePath).summary
+        }
+        if t.viewerKind == "json" {
+            vr = inspectJsonText(buf.text())
+            if !vr.valid { return "invalid json: " + vr.error }
+            return "JSON " + vr.rootKind + " keys=" + str(vr.keyCount)
+        }
+        if t.viewerKind == "csv" {
+            tbl = parseCsvTable(buf.text(), ",")
+            return "CSV rows=" + str(tbl.rowCount()) + " cols=" + str(tbl.colCount())
+        }
+        return t.viewerKind + " (" + t.langId + ", " + str(buf.lineCount()) + " lines)"
+    }
+
+    func renderHtml() -> str {
+        buf = this.activeBuffer()
+        lang = this.activeLanguage()
+        agentSummary = "model=" + this.agent.provider.model + " profiles=" + str(len(this.agent.listProfileIds()))
+        return renderIdeDocument(
+            this.theme,
+            this.layout,
+            this.workspace.manifest.name,
+            this.workspace.gitBranch,
+            buf,
+            lang,
+            this.debugger.breakpoints,
+            this.lsp.diagnostics,
+            agentSummary,
+            this.modules.count()
+        )
+    }
+
+    func auditDesign() -> List<str> {
+        return auditDesignCompliance(this.renderHtml())
+    }
+
+    func launchNativeDesktop(mode: str) -> int {
+        this.host.desktopReset()
+        for i in range(len(this.layout.tabs)) {
+            t = this.layout.tabs[i]
+            body = ""
+            if this.buffers.has(t.relPath) {
+                body = this.buffers.get(t.relPath).text()
+            }
+            this.host.desktopAddItem(t.title, t.langId + "   " + t.viewerKind, body)
+        }
+        if len(this.layout.tabs) == 0 {
+            b = this.activeBuffer()
+            this.host.desktopAddItem("main.up", "up   code", b.text())
+        }
+        statusRight = "LSP Ready   Modules " + str(this.modules.count()) + "   Agent " + this.agent.provider.model
+        return this.host.desktopRun(
+            "UpStudio - " + this.workspace.manifest.name,
+            this.workspace.rootDir,
+            mode,
+            1280,
+            800,
+            max(0, this.layout.activeTabIdx),
+            statusRight
+        )
+    }
+}

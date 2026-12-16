@@ -1,0 +1,221 @@
+# upstudio/src/core/buffer.up - High-speed indexed text buffer with undo/redo, folding, and search
+
+class EditOp {
+    kind: str
+    lineIdx: int
+    beforeText: str
+    afterText: str
+
+    func init(kind: str, lineIdx: int, beforeText: str, afterText: str) {
+        this.kind = kind
+        this.lineIdx = lineIdx
+        this.beforeText = beforeText
+        this.afterText = afterText
+    }
+}
+
+class FoldRegion {
+    startLine: int
+    endLine: int
+    label: str
+    collapsed: bool
+
+    func init(startLine: int, endLine: int, label: str, collapsed: bool) {
+        this.startLine = startLine
+        this.endLine = endLine
+        this.label = label
+        this.collapsed = collapsed
+    }
+}
+
+class SearchHit {
+    line: int
+    col: int
+    length: int
+    preview: str
+
+    func init(line: int, col: int, length: int, preview: str) {
+        this.line = line
+        this.col = col
+        this.length = length
+        this.preview = preview
+    }
+}
+
+class TextBuffer {
+    filePath: str
+    lines: List<str>
+    undoStack: List<EditOp>
+    redoStack: List<EditOp>
+    cursorLine: int
+    cursorCol: int
+    dirty: bool
+    version: int
+
+    func init(filePath: str, content: str) {
+        this.filePath = filePath
+        this.lines = content.split("\n")
+        if len(this.lines) == 0 {
+            this.lines.push("")
+        }
+        this.undoStack = []
+        this.redoStack = []
+        this.cursorLine = 1
+        this.cursorCol = 1
+        this.dirty = false
+        this.version = 1
+    }
+
+    func lineCount() -> int {
+        return len(this.lines)
+    }
+
+    func lineAt(oneBased: int) -> str {
+        idx = oneBased - 1
+        if idx < 0 || idx >= len(this.lines) { return "" }
+        return this.lines[idx]
+    }
+
+    func text() -> str {
+        return this.lines.join("\n")
+    }
+
+    func setCursor(line: int, col: int) -> nil {
+        if line < 1 {
+            this.cursorLine = 1
+        } else if line > len(this.lines) {
+            this.cursorLine = len(this.lines)
+        } else {
+            this.cursorLine = line
+        }
+        lineLen = len(this.lines[this.cursorLine - 1])
+        if col < 1 {
+            this.cursorCol = 1
+        } else if col > lineLen + 1 {
+            this.cursorCol = lineLen + 1
+        } else {
+            this.cursorCol = col
+        }
+    }
+
+    func replaceLine(oneBased: int, newText: str) -> bool {
+        idx = oneBased - 1
+        if idx < 0 || idx >= len(this.lines) { return false }
+        oldText = this.lines[idx]
+        if oldText == newText { return true }
+        this.lines[idx] = newText
+        this.undoStack.push(EditOp("replace", idx, oldText, newText))
+        this.redoStack.clear()
+        this.dirty = true
+        this.version += 1
+        return true
+    }
+
+    func insertLine(oneBased: int, text: str) -> bool {
+        idx = oneBased - 1
+        if idx < 0 { idx = 0 }
+        if idx > len(this.lines) { idx = len(this.lines) }
+        this.lines.insert(idx, text)
+        this.undoStack.push(EditOp("insert", idx, "", text))
+        this.redoStack.clear()
+        this.dirty = true
+        this.version += 1
+        return true
+    }
+
+    func deleteLine(oneBased: int) -> bool {
+        idx = oneBased - 1
+        if idx < 0 || idx >= len(this.lines) || len(this.lines) <= 1 { return false }
+        oldText = this.lines[idx]
+        this.lines.remove(idx)
+        this.undoStack.push(EditOp("delete", idx, oldText, ""))
+        this.redoStack.clear()
+        this.dirty = true
+        this.version += 1
+        return true
+    }
+
+    func undo() -> bool {
+        if len(this.undoStack) == 0 { return false }
+        op = this.undoStack.pop()
+        if op.kind == "replace" {
+            this.lines[op.lineIdx] = op.beforeText
+        } else if op.kind == "insert" {
+            this.lines.remove(op.lineIdx)
+        } else if op.kind == "delete" {
+            this.lines.insert(op.lineIdx, op.beforeText)
+        }
+        this.redoStack.push(op)
+        this.version += 1
+        if len(this.undoStack) == 0 {
+            this.dirty = false
+        }
+        return true
+    }
+
+    func redo() -> bool {
+        if len(this.redoStack) == 0 { return false }
+        op = this.redoStack.pop()
+        if op.kind == "replace" {
+            this.lines[op.lineIdx] = op.afterText
+        } else if op.kind == "insert" {
+            this.lines.insert(op.lineIdx, op.afterText)
+        } else if op.kind == "delete" {
+            this.lines.remove(op.lineIdx)
+        }
+        this.undoStack.push(op)
+        this.dirty = true
+        this.version += 1
+        return true
+    }
+
+    func search(query: str, caseSensitive: bool) -> List<SearchHit> {
+        hits: List<SearchHit> = []
+        if query == "" { return hits }
+        needle = query
+        if !caseSensitive { needle = query.toLower() }
+        for i in range(len(this.lines)) {
+            hay = this.lines[i]
+            probe = hay
+            if !caseSensitive { probe = hay.toLower() }
+            pos = probe.indexOf(needle)
+            if pos >= 0 {
+                hits.push(SearchHit(i + 1, pos + 1, len(query), hay.trim()))
+            }
+        }
+        return hits
+    }
+
+    func replaceAll(target: str, replacement: str) -> int {
+        if target == "" { return 0 }
+        changed = 0
+        for i in range(len(this.lines)) {
+            if this.lines[i].contains(target) {
+                this.replaceLine(i + 1, this.lines[i].replace(target, replacement))
+                changed += 1
+            }
+        }
+        return changed
+    }
+
+    func detectFolds() -> List<FoldRegion> {
+        folds: List<FoldRegion> = []
+        starts: List<int> = []
+        labels: List<str> = []
+        for i in range(len(this.lines)) {
+            tr = this.lines[i].trim()
+            if tr.endsWith("{") {
+                starts.push(i + 1)
+                labels.push(tr)
+            }
+            if tr.startsWith("}") && len(starts) > 0 {
+                sLine = starts.pop()
+                lbl = labels.pop()
+                if i + 1 > sLine {
+                    folds.push(FoldRegion(sLine, i + 1, lbl, false))
+                }
+            }
+        }
+        return folds
+    }
+}

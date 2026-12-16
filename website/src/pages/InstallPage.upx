@@ -1,0 +1,18 @@
+export func InstallPage({ theme }) {
+    const mode = theme === "light" ? "light" : "dark"
+    return <div className="page-wrap">
+        <section className="hero">
+            <h1>Install UpStudio.</h1>
+            <p>Native builds for macOS (Apple Silicon arm64), Linux (x86_64 / aarch64), and Windows.</p>
+        </section>
+        <h2 className="section-title">macOS / Linux One-Line Install</h2>
+        <pre className="code-block"><code>{"curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh"}</code></pre>
+        <h2 className="section-title">Windows (PowerShell)</h2>
+        <pre className="code-block"><code>{"irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex"}</code></pre>
+        <h2 className="section-title">Build &amp; Verify from Source (macOS / Linux)</h2>
+        <pre className="code-block"><code>{"git clone https://github.com/KennethanCeyer/upkit.git\ngit clone https://github.com/KennethanCeyer/upstudio.git\ncd upstudio\nup lint src/ tests/ agent/src/ agent/tests/\nup test --coverage --min-coverage 95 tests/ agent/tests/\n./scripts/build_single.sh dist/upstudio -O3\n./dist/upstudio ."}</code></pre>
+        <div className="mac-frame">
+            <img src={"/assets/mac_debug_" + mode + ".svg"} alt="UpStudio macOS Native Run" />
+        </div>
+    </div>
+}

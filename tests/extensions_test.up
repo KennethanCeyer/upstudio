@@ -1,0 +1,93 @@
+# upstudio/tests/extensions_test.up - Tests for ExtensionManager, ModuleBus, and all 5 built-in sample modules
+
+import os
+import file
+import path
+import ExtensionManager, parseExtensionManifestFile from extensions.manager
+import ModuleBus, formatUpSource from extensions.modules
+
+func mkExtTmp(tag: str) -> str {
+    d = "/tmp/upstudio_ext_test_" + tag + "_" + str(os.pid())
+    file.mkdirAll(d)
+    return d
+}
+
+test "extension manager scaffold install enable hooks and uninstall" {
+    dir = mkExtTmp("mgr")
+    extDir = path.join(dir, "sample-ext")
+
+    em = ExtensionManager()
+    assertFalse(em.scaffoldExtension(extDir, "", "bad"))
+    assertTrue(em.scaffoldExtension(extDir, "ext.sample", "Sample Ext"))
+    assertTrue(em.installFromDir(extDir))
+    assertEq(em.count(), 1)
+    assertEq(len(em.listIds()), 1)
+
+    res = em.dispatchHook("onSave", "main.up")
+    assertEq(len(res), 1)
+    assertTrue(res[0].handled)
+
+    assertTrue(em.setEnabled("ext.sample", false))
+    assertFalse(em.setEnabled("missing", true))
+    assertEq(len(em.dispatchHook("onSave", "main.up")), 0)
+
+    assertTrue(em.uninstall("ext.sample"))
+    assertFalse(em.uninstall("ext.sample"))
+    assertEq(em.count(), 0)
+
+    assertEq(parseExtensionManifestFile(path.join(dir, "missing.json")).id, "")
+    badJson = path.join(dir, "bad.json")
+    file.writeAll(badJson, "not-json")
+    assertEq(parseExtensionManifestFile(badJson).id, "")
+    assertFalse(em.installFromDir(dir))
+    file.remove(badJson)
+}
+
+test "module bus and all 5 built-in sample modules" {
+    bus = ModuleBus()
+    assertEq(bus.count(), 5)
+    assertEq(len(bus.listIds()), 5)
+
+    # 1. builtin.up-fmt
+    fmt = bus.invoke("builtin.up-fmt", "format", "func main() {   \n\n\n    print(1)  \n}", "")
+    assertTrue(fmt.ok)
+    assertFalse(fmt.output.contains("   \n"))
+    assertTrue(formatUpSource("a\n\n\nb").contains("a\n\nb"))
+
+    # 2. builtin.git-lens
+    br = bus.invoke("builtin.git-lens", "branch", ".", "")
+    assertTrue(br.ok)
+    st = bus.invoke("builtin.git-lens", "status", ".", "")
+    assertTrue(st.ok)
+
+    # 3. builtin.csv-inspector
+    csv = "lang,ms\nup,2.3\nrust,2.5\n"
+    cSum = bus.invoke("builtin.csv-inspector", "summary", csv, "")
+    assertTrue(cSum.ok)
+    assertTrue(cSum.output.contains("rows=2"))
+    cFilt = bus.invoke("builtin.csv-inspector", "filter", csv, "up")
+    assertTrue(cFilt.ok)
+    assertEq(cFilt.output, "matched=1")
+
+    # 4. builtin.up-perf-hud
+    hud = bus.invoke("builtin.up-perf-hud", "snapshot", "", "")
+    assertTrue(hud.ok)
+    assertTrue(hud.output.contains("up-native"))
+
+    # 5. builtin.json-schema
+    jFmt = bus.invoke("builtin.json-schema", "format", "{\"a\":1}", "")
+    assertTrue(jFmt.ok)
+    assertTrue(jFmt.output.contains("\"a\": 1"))
+    jBad = bus.invoke("builtin.json-schema", "format", "{bad", "")
+    assertFalse(jBad.ok)
+    jQ = bus.invoke("builtin.json-schema", "query", "{\"a\":{\"b\":9}}", "a.b")
+    assertTrue(jQ.ok)
+    assertEq(jQ.output, "9")
+
+    # Error & disable paths
+    assertFalse(bus.invoke("missing.mod", "run", "", "").ok)
+    assertFalse(bus.invoke("builtin.up-fmt", "unknown", "", "").ok)
+    assertTrue(bus.setEnabled("builtin.up-fmt", false))
+    assertFalse(bus.setEnabled("missing.mod", true))
+    assertFalse(bus.invoke("builtin.up-fmt", "format", "x", "").ok)
+}

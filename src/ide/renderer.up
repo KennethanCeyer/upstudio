@@ -1,0 +1,133 @@
+# upstudio/src/ide/renderer.up - Flat monochrome IDE HTML renderer + automated design-style auditor
+
+import StudioTheme, upLogoSvgPath from ide.theme
+import IdeLayout from ide.layout
+import TextBuffer from core.buffer
+import renderHighlightedHtmlLine from core.syntax
+import Breakpoint from toolchain.debugger
+import LspDiagnostic from toolchain.lsp_client
+
+func iconClassForViewer(kind: str) -> str {
+    if kind == "image" { return "ri-image-line" }
+    if kind == "json" { return "ri-braces-line" }
+    if kind == "csv" { return "ri-table-line" }
+    if kind == "text" { return "ri-file-text-line" }
+    return "ri-code-s-slash-line"
+}
+
+func renderIdeDocument(
+    theme: StudioTheme,
+    layout: IdeLayout,
+    projectName: str,
+    gitBranch: str,
+    activeBuf: TextBuffer,
+    activeLang: str,
+    breakpoints: List<Breakpoint>,
+    diagnostics: List<LspDiagnostic>,
+    agentStatus: str,
+    moduleCount: int
+) -> str {
+    sb = StrBuf()
+    sb.append("<!doctype html><html lang=\"en\" data-theme=\"" + theme.mode + "\"><head><meta charset=\"utf-8\"/>")
+    sb.append("<title>" + projectName + " - UpStudio</title>")
+    sb.append("<style>" + theme.cssVariables())
+    sb.append("*{box-sizing:border-box;margin:0;padding:0}body{background:var(--bg-canvas);color:var(--text-primary);font-family:var(--font-sans);font-size:13px;display:flex;flex-direction:column;height:100vh;overflow:hidden}")
+    sb.append(".topbar{height:38px;background:var(--bg-subtle);border-bottom:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;padding:0 12px}")
+    sb.append(".brand{display:flex;align-items:center;gap:8px;font-weight:600;letter-spacing:-0.01em}")
+    sb.append(".shell{flex:1;display:flex;min-height:0}.rail{width:44px;background:var(--bg-subtle);border-right:1px solid var(--border-subtle);display:flex;flex-direction:column;align-items:center;padding:8px 0;gap:8px}")
+    sb.append(".sidebar{width:236px;background:var(--bg-subtle);border-right:1px solid var(--border-subtle);padding:8px;overflow:auto}")
+    sb.append(".center{flex:1;display:flex;flex-direction:column;min-width:0}.tabs{height:34px;display:flex;align-items:center;border-bottom:1px solid var(--border-subtle);background:var(--bg-subtle)}")
+    sb.append(".tab{padding:0 12px;height:34px;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary)}.tab.active{background:var(--bg-canvas);color:var(--text-primary)}")
+    sb.append(".editor{flex:1;font-family:var(--font-mono);font-size:12.5px;line-height:1.65;overflow:auto;padding:8px 0;font-feature-settings:\"tnum\"}")
+    sb.append(".code-row{display:flex;padding:0 12px}.gutter{width:48px;color:var(--text-muted);text-align:right;padding-right:12px;user-select:none;display:flex;justify-content:flex-end;gap:6px}")
+    sb.append(".bp-dot{width:8px;height:8px;border-radius:50%;background:var(--danger-text);margin-top:6px}")
+    sb.append(".dock-right{width:300px;background:var(--bg-subtle);border-left:1px solid var(--border-subtle);padding:12px;display:flex;flex-direction:column;gap:8px}")
+    sb.append(".dock-bottom{height:150px;background:var(--bg-subtle);border-top:1px solid var(--border-subtle);padding:8px 12px;font-family:var(--font-mono);font-size:12px;font-feature-settings:\"tnum\"}")
+    sb.append(".statusbar{height:24px;background:var(--bg-subtle);border-top:1px solid var(--border-subtle);display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-family:var(--font-mono);font-size:11px;color:var(--text-secondary);font-feature-settings:\"tnum\"}")
+    sb.append(".tok-keyword{font-weight:600;color:var(--text-primary)}.tok-comment{color:var(--text-muted)}.tok-string,.tok-number{color:var(--text-secondary)}")
+    sb.append("</style></head><body>")
+
+    # Top bar with EXACT up logo
+    sb.append("<header class=\"topbar\"><div class=\"brand\">")
+    sb.append("<svg viewBox=\"0 0 160 112\" width=\"22\" height=\"16\" fill=\"none\" aria-label=\"up logo\"><path fill=\"currentColor\" d=\"" + upLogoSvgPath() + "\"/></svg>")
+    sb.append("<span>UpStudio</span><span style=\"color:var(--text-secondary);font-weight:400\">" + projectName + "</span></div>")
+    sb.append("<div style=\"display:flex;gap:12px;color:var(--text-secondary)\"><i class=\"ri-play-line\"></i><i class=\"ri-bug-line\"></i><i class=\"ri-pulse-line\"></i><i class=\"ri-terminal-box-line\"></i></div></header>")
+
+    # Workspace shell
+    sb.append("<main class=\"shell\">")
+    sb.append("<nav class=\"rail\"><i class=\"ri-folder-3-line\"></i><i class=\"ri-search-line\"></i><i class=\"ri-git-branch-line\"></i><i class=\"ri-bug-line\"></i><i class=\"ri-puzzle-line\"></i></nav>")
+    if layout.leftDockOpen {
+        sb.append("<aside class=\"sidebar\"><div style=\"font-size:11px;color:var(--text-muted);margin-bottom:8px\">PROJECT</div>")
+        for i in range(len(layout.tabs)) {
+            t = layout.tabs[i]
+            sb.append("<div style=\"padding:4px 6px;display:flex;align-items:center;gap:6px\"><i class=\"" + iconClassForViewer(t.viewerKind) + "\"></i><span>" + t.title + "</span></div>")
+        }
+        sb.append("</aside>")
+    }
+
+    sb.append("<section class=\"center\"><div class=\"tabs\">")
+    for i in range(len(layout.tabs)) {
+        t = layout.tabs[i]
+        cls = "tab"
+        if i == layout.activeTabIdx { cls = "tab active" }
+        sb.append("<div class=\"" + cls + "\"><i class=\"" + iconClassForViewer(t.viewerKind) + "\"></i><span>" + t.title + "</span></div>")
+    }
+    sb.append("</div><div class=\"editor\">")
+
+    maxLines = min(activeBuf.lineCount(), 80)
+    for ln in range(1, maxLines + 1) {
+        hasBp = false
+        for b in range(len(breakpoints)) {
+            if breakpoints[b].enabled && breakpoints[b].line == ln {
+                hasBp = true
+                break
+            }
+        }
+        bpMarkup = ""
+        if hasBp { bpMarkup = "<span class=\"bp-dot\"></span>" }
+        rendered = renderHighlightedHtmlLine(activeBuf.lineAt(ln), activeLang)
+        sb.append("<div class=\"code-row\"><span class=\"gutter\">" + bpMarkup + "<span>" + str(ln) + "</span></span><code>" + rendered + "</code></div>")
+    }
+    sb.append("</div>")
+
+    if layout.bottomDockOpen {
+        sb.append("<section class=\"dock-bottom\"><div>" + layout.bottomDockPanel.toUpper() + "  diagnostics=" + str(len(diagnostics)) + "  breakpoints=" + str(len(breakpoints)) + "</div></section>")
+    }
+    sb.append("</section>")
+
+    if layout.rightDockOpen {
+        sb.append("<aside class=\"dock-right\"><div style=\"display:flex;align-items:center;gap:6px;font-weight:600\"><i class=\"ri-sparkling-line\"></i><span>Agent</span></div>")
+        sb.append("<div style=\"color:var(--text-secondary);font-size:12px\">" + agentStatus + "</div></aside>")
+    }
+    sb.append("</main>")
+
+    # Status bar
+    br = gitBranch
+    if br == "" { br = "main" }
+    sb.append("<footer class=\"statusbar\"><span><i class=\"ri-git-branch-line\"></i> " + br + "  LSP ready</span>")
+    sb.append("<span>Ln " + str(activeBuf.cursorLine) + ", Col " + str(activeBuf.cursorCol) + "  " + activeLang + "  modules:" + str(moduleCount) + "</span></footer>")
+    sb.append("</body></html>")
+    return sb.str()
+}
+
+func auditDesignCompliance(html: str) -> List<str> {
+    issues: List<str> = []
+    if html.contains("box-shadow") { issues.push("forbidden box-shadow detected") }
+    if html.contains("drop-shadow") { issues.push("forbidden drop-shadow detected") }
+    if html.contains("text-shadow") { issues.push("forbidden text-shadow detected") }
+    if !html.contains("ri-") { issues.push("missing Remix Icons (ri-*)") }
+    if !html.contains(upLogoSvgPath()) { issues.push("missing exact canonical up logo SVG path") }
+    if !html.contains("font-feature-settings:\"tnum\"") { issues.push("missing tabular-nums setting") }
+    if !html.contains("data-theme=\"dark\"") && !html.contains("data-theme=\"light\"") {
+        issues.push("missing adaptive data-theme attribute")
+    }
+    # Verify zero 4-byte UTF-8 emojis (0xF0 prefix)
+    n = len(html)
+    for i in range(n) {
+        if html.byteAt(i) == 240 {
+            issues.push("forbidden emoji character detected")
+            break
+        }
+    }
+    return issues
+}

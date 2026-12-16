@@ -1,0 +1,180 @@
+# upstudio/src/toolchain/debugger.up - Interactive debugger & breakpoint controller integrating `up debug` (udb)
+
+import file
+import process
+import time
+
+class Breakpoint {
+    id: int
+    filePath: str
+    line: int
+    funcName: str
+    condition: str
+    enabled: bool
+    hitCount: int
+
+    func init(id: int, filePath: str, line: int, funcName: str, condition: str) {
+        this.id = id
+        this.filePath = filePath
+        this.line = line
+        this.funcName = funcName
+        this.condition = condition
+        this.enabled = true
+        this.hitCount = 0
+    }
+
+    func toSpec() -> str {
+        base = this.funcName
+        if base == "" {
+            base = this.filePath + ":" + str(this.line)
+        }
+        if this.condition != "" {
+            return base + " if " + this.condition
+        }
+        return base
+    }
+}
+
+class StackFrame {
+    index: int
+    funcName: str
+    location: str
+
+    func init(index: int, funcName: str, location: str) {
+        this.index = index
+        this.funcName = funcName
+        this.location = location
+    }
+}
+
+class DebugRunResult {
+    ok: bool
+    engine: str
+    targetFile: str
+    output: str
+    frames: List<StackFrame>
+    locals: Map<str, str>
+    elapsedMs: int
+
+    func init(ok: bool, engine: str, targetFile: str, output: str, elapsedMs: int) {
+        this.ok = ok
+        this.engine = engine
+        this.targetFile = targetFile
+        this.output = output
+        this.frames = []
+        this.locals = Map<str, str>()
+        this.elapsedMs = elapsedMs
+    }
+}
+
+class DebugController {
+    breakpoints: List<Breakpoint>
+    watches: List<str>
+    nextBpId: int
+    state: str
+    engine: str
+
+    func init(engine: str) {
+        this.breakpoints = []
+        this.watches = []
+        this.nextBpId = 1
+        this.state = "idle"
+        if engine == "" {
+            this.engine = "native"
+        } else {
+            this.engine = engine
+        }
+    }
+
+    func addLineBreakpoint(filePath: str, line: int, condition: str) -> Breakpoint {
+        bp = Breakpoint(this.nextBpId, filePath, line, "", condition)
+        this.nextBpId += 1
+        this.breakpoints.push(bp)
+        return bp
+    }
+
+    func addFuncBreakpoint(funcName: str, condition: str) -> Breakpoint {
+        bp = Breakpoint(this.nextBpId, "", 0, funcName, condition)
+        this.nextBpId += 1
+        this.breakpoints.push(bp)
+        return bp
+    }
+
+    func toggleBreakpoint(id: int) -> bool {
+        for i in range(len(this.breakpoints)) {
+            if this.breakpoints[i].id == id {
+                this.breakpoints[i].enabled = !this.breakpoints[i].enabled
+                return true
+            }
+        }
+        return false
+    }
+
+    func removeBreakpoint(id: int) -> bool {
+        for i in range(len(this.breakpoints)) {
+            if this.breakpoints[i].id == id {
+                this.breakpoints.remove(i)
+                return true
+            }
+        }
+        return false
+    }
+
+    func addWatch(expr: str) -> nil {
+        if expr.trim() != "" {
+            this.watches.push(expr.trim())
+        }
+    }
+
+    func buildUdbCommand(targetFile: str, batchCmds: str) -> str {
+        sb = StrBuf()
+        sb.append("up debug --" + this.engine)
+        for i in range(len(this.breakpoints)) {
+            bp = this.breakpoints[i]
+            if bp.enabled {
+                sb.append(" -b '" + bp.toSpec() + "'")
+            }
+        }
+        cmds = batchCmds
+        if cmds == "" {
+            cmds = "bt; locals; continue"
+        }
+        sb.append(" --batch '" + cmds + "' '" + targetFile + "' 2>&1")
+        return sb.str()
+    }
+
+    func runBatchSession(targetFile: str, batchCmds: str) -> DebugRunResult {
+        t0 = time.nowMs()
+        if !file.exists(targetFile) {
+            return DebugRunResult(false, this.engine, targetFile, "target file not found: " + targetFile, 0)
+        }
+        this.state = "running"
+        cmd = this.buildUdbCommand(targetFile, batchCmds)
+        out = process.capture(cmd)
+        elapsed = max(1, time.nowMs() - t0)
+        res = DebugRunResult(true, this.engine, targetFile, out, elapsed)
+        lines = out.split("\n")
+        frameIdx = 0
+        for i in range(len(lines)) {
+            ln = lines[i].trim()
+            if ln.startsWith("#") && ln.contains(" ") {
+                res.frames.push(StackFrame(frameIdx, ln, targetFile))
+                frameIdx += 1
+            } else if ln.contains(" = ") {
+                eq = ln.indexOf(" = ")
+                k = ln.readN(0, eq).toStr().trim()
+                v = ln.readN(eq + 3, len(ln) - eq - 3).toStr().trim()
+                if k != "" {
+                    res.locals.set(k, v)
+                }
+            }
+        }
+        for b in range(len(this.breakpoints)) {
+            if this.breakpoints[b].enabled && out.contains("Breakpoint") {
+                this.breakpoints[b].hitCount += 1
+            }
+        }
+        this.state = "stopped"
+        return res
+    }
+}

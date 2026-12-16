@@ -1,0 +1,103 @@
+# upstudio/agent/src/loop.up - Multi-step OpenCode agentic tool loop optimized in pure up
+
+import AgentProfile, AgentMessage, ToolCall, ToolResult, LoopResult, usageZero from types
+import EventBus from bus
+import ToolRegistry from tools
+import LlmProvider from provider
+import AgentSession from session
+import compactHistory from context
+
+class LoopConfig {
+    maxSteps: int
+    maxContextTokens: int
+    compactionKeepTail: int
+    doomLoopThreshold: int
+
+    func init(maxSteps: int, maxContextTokens: int, compactionKeepTail: int, doomLoopThreshold: int) {
+        this.maxSteps = maxSteps
+        this.maxContextTokens = maxContextTokens
+        this.compactionKeepTail = compactionKeepTail
+        this.doomLoopThreshold = doomLoopThreshold
+    }
+}
+
+func defaultLoopConfig(profile: AgentProfile) -> LoopConfig {
+    steps = profile.maxSteps
+    if steps <= 0 { steps = 16 }
+    return LoopConfig(steps, 64000, 6, 3)
+}
+
+func runAgentLoop(
+    session: AgentSession,
+    profile: AgentProfile,
+    provider: LlmProvider,
+    tools: ToolRegistry,
+    bus: EventBus,
+    systemPrompt: str,
+    cfg: LoopConfig
+) -> LoopResult {
+    bus.publish("loop.start", session.id, profile.id)
+    totalUsage = usageZero()
+    toolExecs = 0
+    compactions = 0
+    lastSig = ""
+    repeatSigCount = 0
+    schemasJson = tools.toolSchemasJson()
+
+    for step in range(1, cfg.maxSteps + 1) {
+        comp = compactHistory(session.messages, cfg.maxContextTokens, cfg.compactionKeepTail)
+        if comp.compacted {
+            compactions += 1
+            bus.publish("session.compacted", session.id, "removed=" + str(comp.removedCount))
+        }
+
+        bus.publish("loop.step", session.id, str(step))
+        resp = provider.generate(systemPrompt, session.messages, schemasJson, profile.temperature)
+        totalUsage.add(resp.usage)
+        session.usage.add(resp.usage)
+
+        if !resp.ok {
+            bus.publish("loop.error", session.id, resp.error)
+            return LoopResult(false, session.id, profile.id, "", "error", step, toolExecs, compactions, totalUsage, resp.error)
+        }
+
+        asstMsg = session.appendMessage("assistant", resp.text, "", "")
+        for i in range(len(resp.toolCalls)) {
+            asstMsg.addToolCall(resp.toolCalls[i])
+        }
+
+        if resp.finishReason == "length" || len(resp.toolCalls) == 0 {
+            bus.publish("loop.complete", session.id, resp.finishReason)
+            return LoopResult(true, session.id, profile.id, resp.text, resp.finishReason, step, toolExecs, compactions, totalUsage, "")
+        }
+
+        for i in range(len(resp.toolCalls)) {
+            call = resp.toolCalls[i]
+            sig = call.signature()
+            if sig == lastSig {
+                repeatSigCount += 1
+            } else {
+                lastSig = sig
+                repeatSigCount = 1
+            }
+            if repeatSigCount >= cfg.doomLoopThreshold {
+                bus.publish("loop.doom_loop", session.id, sig)
+                return LoopResult(false, session.id, profile.id, resp.text, "doom-loop", step, toolExecs, compactions, totalUsage, "doom loop detected on repeated tool call: " + call.name)
+            }
+
+            bus.publish("tool.before", session.id, call.name)
+            res = tools.execute(call)
+            toolExecs += 1
+            bus.publish("tool.after", session.id, call.name + ":" + str(res.ok))
+
+            resultText = res.output
+            if !res.ok {
+                resultText = "ERROR: " + res.error
+            }
+            session.appendMessage("tool", resultText, call.id, call.name)
+        }
+    }
+
+    bus.publish("loop.max_steps", session.id, str(cfg.maxSteps))
+    return LoopResult(false, session.id, profile.id, "", "max-steps", cfg.maxSteps, toolExecs, compactions, totalUsage, "max steps exceeded (" + str(cfg.maxSteps) + ")")
+}

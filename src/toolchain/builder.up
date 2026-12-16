@@ -1,0 +1,129 @@
+# upstudio/src/toolchain/builder.up - Build, check, test, coverage, and lint runner for `up` projects
+
+import file
+import path
+import process
+import time
+
+class BuildDiagnostic {
+    filePath: str
+    line: int
+    severity: str
+    message: str
+
+    func init(filePath: str, line: int, severity: str, message: str) {
+        this.filePath = filePath
+        this.line = line
+        this.severity = severity
+        this.message = message
+    }
+}
+
+class BuildResult {
+    ok: bool
+    command: str
+    profile: str
+    outputPath: str
+    stdout: str
+    diagnostics: List<BuildDiagnostic>
+    elapsedMs: int
+
+    func init(ok: bool, command: str, profile: str, outputPath: str, stdout: str, elapsedMs: int) {
+        this.ok = ok
+        this.command = command
+        this.profile = profile
+        this.outputPath = outputPath
+        this.stdout = stdout
+        this.diagnostics = []
+        this.elapsedMs = elapsedMs
+    }
+}
+
+func parseDiagnostics(output: str) -> List<BuildDiagnostic> {
+    diags: List<BuildDiagnostic> = []
+    lines = output.split("\n")
+    for i in range(len(lines)) {
+        ln = lines[i].trim()
+        if ln == "" { continue }
+        if ln.startsWith("error") || ln.contains("error[") {
+            diags.push(BuildDiagnostic("", 0, "error", ln))
+        } else if ln.startsWith("warning") || ln.contains("[naming/") || ln.contains("[perf/") || ln.contains("[style/") {
+            diags.push(BuildDiagnostic("", 0, "warning", ln))
+        }
+    }
+    return diags
+}
+
+func optFlagForProfile(profile: str) -> str {
+    if profile == "debug" { return "-O0 -g" }
+    if profile == "release" { return "-O3" }
+    if profile == "size" { return "-Os" }
+    return "-O2"
+}
+
+class BuildController {
+    workspaceDir: str
+    lastResult: BuildResult
+
+    func init(workspaceDir: str) {
+        this.workspaceDir = workspaceDir
+        this.lastResult = BuildResult(true, "", "default", "", "", 0)
+    }
+
+    func checkFile(filePath: str) -> BuildResult {
+        t0 = time.nowMs()
+        cmd = "cd '" + this.workspaceDir + "' && up check '" + filePath + "' 2>&1"
+        out = process.capture(cmd)
+        elapsed = max(1, time.nowMs() - t0)
+        diags = parseDiagnostics(out)
+        ok = out.contains("type check passed") && len(diags) == 0
+        res = BuildResult(ok, cmd, "check", "", out, elapsed)
+        res.diagnostics = diags
+        this.lastResult = res
+        return res
+    }
+
+    func buildTarget(entryFile: str, outPath: str, profile: str) -> BuildResult {
+        t0 = time.nowMs()
+        flags = optFlagForProfile(profile)
+        cmd = "cd '" + this.workspaceDir + "' && up build " + flags + " -o '" + outPath + "' '" + entryFile + "' 2>&1"
+        out = process.capture(cmd)
+        elapsed = max(1, time.nowMs() - t0)
+        diags = parseDiagnostics(out)
+        fullOut = outPath
+        if !outPath.startsWith("/") {
+            fullOut = path.join(this.workspaceDir, outPath)
+        }
+        ok = file.exists(fullOut) && len(diags) == 0
+        res = BuildResult(ok, cmd, profile, fullOut, out, elapsed)
+        res.diagnostics = diags
+        this.lastResult = res
+        return res
+    }
+
+    func runTests(testDir: str, withCoverage: bool) -> BuildResult {
+        t0 = time.nowMs()
+        covFlag = ""
+        if withCoverage { covFlag = "--coverage " }
+        cmd = "cd '" + this.workspaceDir + "' && up test " + covFlag + "'" + testDir + "' 2>&1"
+        out = process.capture(cmd)
+        elapsed = max(1, time.nowMs() - t0)
+        ok = out.contains("0 failed")
+        res = BuildResult(ok, cmd, "test", "", out, elapsed)
+        res.diagnostics = parseDiagnostics(out)
+        this.lastResult = res
+        return res
+    }
+
+    func lintPaths(targetPath: str) -> BuildResult {
+        t0 = time.nowMs()
+        cmd = "cd '" + this.workspaceDir + "' && up lint '" + targetPath + "' 2>&1"
+        out = process.capture(cmd)
+        elapsed = max(1, time.nowMs() - t0)
+        ok = out.contains("0 issues")
+        res = BuildResult(ok, cmd, "lint", "", out, elapsed)
+        res.diagnostics = parseDiagnostics(out)
+        this.lastResult = res
+        return res
+    }
+}

@@ -1,0 +1,9 @@
+[package]
+name = "upstudio"
+version = "0.1.0"
+
+[dependencies]
+upkit = "../upkit"
+upstudio_agent = "./agent"
+
+[dev]

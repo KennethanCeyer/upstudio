@@ -1,0 +1,162 @@
+# upstudio/agent/src/permission.up - Granular permission policy & guardrail engine migrated from OpenCode
+
+class PermissionRule {
+    tool: str
+    pattern: str
+    action: str
+    reason: str
+
+    func init(tool: str, pattern: str, action: str, reason: str) {
+        this.tool = tool
+        this.pattern = pattern
+        this.action = action
+        this.reason = reason
+    }
+}
+
+class PermissionDecision {
+    action: str
+    allowed: bool
+    reason: str
+    matchedRule: str
+
+    func init(action: str, allowed: bool, reason: str, matchedRule: str) {
+        this.action = action
+        this.allowed = allowed
+        this.reason = reason
+        this.matchedRule = matchedRule
+    }
+}
+
+func globMatch(pattern: str, text: str) -> bool {
+    if pattern == "*" { return true }
+    if pattern == text { return true }
+    pi = 0
+    ti = 0
+    pn = len(pattern)
+    tn = len(text)
+    starIdx = -1
+    matchIdx = 0
+    while ti < tn {
+        if pi < pn && (pattern.byteAt(pi) == 63 || pattern.byteAt(pi) == text.byteAt(ti)) {
+            pi += 1
+            ti += 1
+        } else if pi < pn && pattern.byteAt(pi) == 42 {
+            starIdx = pi
+            matchIdx = ti
+            pi += 1
+        } else if starIdx >= 0 {
+            pi = starIdx + 1
+            matchIdx += 1
+            ti = matchIdx
+        } else {
+            return false
+        }
+    }
+    while pi < pn && pattern.byteAt(pi) == 42 {
+        pi += 1
+    }
+    return pi == pn
+}
+
+func isDangerousShellCmd(cmd: str) -> str {
+    low = cmd.trim().toLower()
+    if low.contains("rm -rf /") || low.contains("rm -fr /") {
+        return "destructive recursive root removal blocked"
+    }
+    if low.contains("mkfs.") || low.contains("dd if=") && low.contains("of=/dev/") {
+        return "raw block device overwrite blocked"
+    }
+    if low.contains(":(){ :|:& };:") {
+        return "fork bomb signature blocked"
+    }
+    if low.contains("chmod -r 777 /") || low.contains("chown -r") && low.contains(" /") {
+        return "root filesystem permission wipe blocked"
+    }
+    if low.contains("git push") && (low.contains("--force") || low.contains(" -f")) {
+        return "force push requires explicit confirmation"
+    }
+    return ""
+}
+
+class PermissionPolicy {
+    mode: str
+    rules: List<PermissionRule>
+    sessionGrants: Map<str, bool>
+    auditLog: List<str>
+
+    func init(mode: str) {
+        if mode == "" {
+            this.mode = "auto"
+        } else {
+            this.mode = mode
+        }
+        this.rules = []
+        this.sessionGrants = Map<str, bool>()
+        this.auditLog = []
+        this.addRule("read", "*", "allow", "workspace reads allowed")
+        this.addRule("list", "*", "allow", "directory listing allowed")
+        this.addRule("glob", "*", "allow", "file search allowed")
+        this.addRule("grep", "*", "allow", "content search allowed")
+        this.addRule("lsp_check", "*", "allow", "LSP diagnostics allowed")
+        this.addRule("todo", "*", "allow", "task tracking allowed")
+        this.addRule("snapshot_diff", "*", "allow", "snapshot inspection allowed")
+    }
+
+    func addRule(tool: str, pattern: str, action: str, reason: str) -> nil {
+        this.rules.push(PermissionRule(tool, pattern, action, reason))
+    }
+
+    func grantSession(tool: str, target: str) -> nil {
+        this.sessionGrants.set(tool + ":" + target, true)
+    }
+
+    func evaluate(tool: str, target: str) -> PermissionDecision {
+        if tool == "bash" {
+            danger = isDangerousShellCmd(target)
+            if danger != "" {
+                this.auditLog.push("deny:bash:" + target + ":" + danger)
+                return PermissionDecision("deny", false, danger, "guardrail")
+            }
+        }
+        grantKey = tool + ":" + target
+        if this.sessionGrants.has(grantKey) {
+            this.auditLog.push("allow:" + grantKey + ":session-grant")
+            return PermissionDecision("allow", true, "granted for session", "session")
+        }
+        matchedAction = ""
+        matchedReason = ""
+        matchedLabel = ""
+        for i in range(len(this.rules)) {
+            r = this.rules[i]
+            if (r.tool == "*" || r.tool == tool) && globMatch(r.pattern, target) {
+                matchedAction = r.action
+                matchedReason = r.reason
+                matchedLabel = r.tool + ":" + r.pattern
+            }
+        }
+        if matchedAction != "" {
+            ok = matchedAction == "allow"
+            this.auditLog.push(matchedAction + ":" + grantKey + ":" + matchedLabel)
+            return PermissionDecision(matchedAction, ok, matchedReason, matchedLabel)
+        }
+        if this.mode == "readonly" {
+            if tool == "write" || tool == "edit" || tool == "bash" {
+                this.auditLog.push("deny:" + grantKey + ":readonly-mode")
+                return PermissionDecision("deny", false, "readonly mode blocks mutations", "mode:readonly")
+            }
+        }
+        if this.mode == "ask" {
+            if tool == "write" || tool == "edit" || tool == "bash" {
+                this.auditLog.push("ask:" + grantKey + ":ask-mode")
+                return PermissionDecision("ask", false, "user approval required", "mode:ask")
+            }
+        }
+        this.auditLog.push("allow:" + grantKey + ":default-" + this.mode)
+        return PermissionDecision("allow", true, "allowed by policy", "default")
+    }
+
+    func auditCount() -> int {
+        return len(this.auditLog)
+    }
+}

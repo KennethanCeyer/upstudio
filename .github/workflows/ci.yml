@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-and-build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout upstudio
+        uses: actions/checkout@v4
+        with:
+          path: upstudio
+
+      - name: Checkout sibling upkit
+        uses: actions/checkout@v4
+        with:
+          repository: KennethanCeyer/upkit
+          path: upkit
+
+      - name: Install up toolchain
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/main/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Lint & 95%+ Coverage Test Gate
+        working-directory: upstudio
+        run: |
+          up version
+          up check src/main.up
+          up lint src/ tests/ agent/src/ agent/tests/
+          up test --coverage --min-coverage 95 tests/ agent/tests/
+
+      - name: Native Release Build & Smoke Verification
+        working-directory: upstudio
+        run: |
+          ./scripts/build_single.sh dist/upstudio -O3
+          ./dist/upstudio --version
+          ./dist/upstudio --no-gui
+          ./dist/upstudio --check-design
+          ./dist/upstudio --modules
+          ./dist/upstudio --languages
+          ./dist/upstudio --lsp src/main.up
+
+  website-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build and verify website
+        working-directory: website
+        run: |
+          npm install
+          npm run build
+          npm run verify

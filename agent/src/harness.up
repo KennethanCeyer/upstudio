@@ -1,0 +1,143 @@
+# upstudio/agent/src/harness.up - Unified OpenCode-migrated AgentHarness facade for upstudio
+
+import os
+import path
+import AgentProfile, LoopResult, LlmResponse from types
+import EventBus from bus
+import PermissionPolicy from permission
+import WorkspaceSnapshot from snapshot
+import discoverInstructions, parseSkillFile, SkillSpec from context
+import ToolRegistry from tools
+import LlmProvider, defaultGeminiProvider from provider
+import AgentSession from session
+import LoopConfig, defaultLoopConfig, runAgentLoop from loop
+
+class AgentHarness {
+    workspaceDir: str
+    bus: EventBus
+    policy: PermissionPolicy
+    snapshot: WorkspaceSnapshot
+    tools: ToolRegistry
+    provider: LlmProvider
+    profiles: Map<str, AgentProfile>
+    sessions: Map<str, AgentSession>
+    skills: List<SkillSpec>
+    pluginHooks: List<str>
+    nextSessionSeq: int
+
+    func init(workspaceDir: str, model: str, permissionMode: str) {
+        this.workspaceDir = workspaceDir
+        this.bus = EventBus(512)
+        this.policy = PermissionPolicy(permissionMode)
+        this.snapshot = WorkspaceSnapshot()
+        this.tools = ToolRegistry(workspaceDir, this.policy, this.snapshot)
+        this.provider = defaultGeminiProvider(model)
+        this.profiles = Map<str, AgentProfile>()
+        this.sessions = Map<str, AgentSession>()
+        this.skills = []
+        this.pluginHooks = []
+        this.nextSessionSeq = 1
+        this.registerBuiltinProfiles(model)
+    }
+
+    func registerBuiltinProfiles(model: str) -> nil {
+        m = model
+        if m == "" { m = "gemini-2.5-flash" }
+        this.profiles.set("build", AgentProfile(
+            "build", "Build", "primary",
+            "Full coding, editing, build, and test execution agent",
+            "You are UpStudio Build Agent for the up programming language. Keep edits minimal, idiomatic, lint-clean, and verified.",
+            m, "gemini", 24, true, true, 0.2
+        ))
+        this.profiles.set("plan", AgentProfile(
+            "plan", "Plan", "primary",
+            "Read-only architecture planner and specification analyzer",
+            "You are UpStudio Plan Agent. Analyze code, inspect up specs, and produce concise actionable plans without mutating files.",
+            m, "gemini", 12, false, false, 0.2
+        ))
+        this.profiles.set("explore", AgentProfile(
+            "explore", "Explore", "subagent",
+            "Fast workspace search, glob, grep, and symbol discovery agent",
+            "You are UpStudio Explore Subagent. Locate files, symbols, and call graphs concisely.",
+            m, "gemini", 10, false, false, 0.1
+        ))
+        this.profiles.set("debug", AgentProfile(
+            "debug", "Debug", "primary",
+            "Breakpoint, udb trace, and root-cause diagnostics agent",
+            "You are UpStudio Debug Agent. Diagnose crashes, borrow checker errors, and test failures systematically.",
+            m, "gemini", 16, true, true, 0.1
+        ))
+        this.profiles.set("review", AgentProfile(
+            "review", "Review", "subagent",
+            "Code quality, coverage, and design-style compliance reviewer",
+            "You are UpStudio Review Agent. Audit diffs for bugs, memory safety, coverage gaps, and monochrome design compliance.",
+            m, "gemini", 8, false, false, 0.1
+        ))
+    }
+
+    func listProfileIds() -> List<str> {
+        return ["build", "plan", "explore", "debug", "review"]
+    }
+
+    func getProfile(id: str) -> AgentProfile {
+        if this.profiles.has(id) {
+            return this.profiles.get(id)
+        }
+        return this.profiles.get("build")
+    }
+
+    func registerPluginHook(hookName: str) -> nil {
+        this.pluginHooks.push(hookName)
+        this.bus.publish("plugin.registered", "global", hookName)
+    }
+
+    func loadSkill(skillPath: str) -> bool {
+        spec = parseSkillFile(skillPath)
+        if spec.name == "" { return false }
+        this.skills.push(spec)
+        this.bus.publish("skill.loaded", "global", spec.name)
+        return true
+    }
+
+    func createSession(agentId: str) -> AgentSession {
+        sid = "ses_" + str(this.nextSessionSeq)
+        this.nextSessionSeq += 1
+        prof = this.getProfile(agentId)
+        ses = AgentSession(sid, "", prof.id, this.workspaceDir)
+        this.sessions.set(sid, ses)
+        this.bus.publish("session.created", sid, prof.id)
+        return ses
+    }
+
+    func buildSystemPrompt(profile: AgentProfile) -> str {
+        sb = StrBuf()
+        sb.append(profile.systemPrompt + "\n")
+        inst = discoverInstructions(this.workspaceDir)
+        if inst != "" {
+            sb.append("\n# Workspace Instructions\n" + inst + "\n")
+        }
+        for i in range(len(this.skills)) {
+            sk = this.skills[i]
+            sb.append("\n# Skill: " + sk.name + "\n" + sk.body + "\n")
+        }
+        return sb.str()
+    }
+
+    func runPrompt(sessionId: str, agentId: str, prompt: str) -> LoopResult {
+        prof = this.getProfile(agentId)
+        ses = this.createSession(prof.id)
+        if sessionId != "" && this.sessions.has(sessionId) {
+            ses = this.sessions.get(sessionId)
+        }
+        prevMode = this.policy.mode
+        if !prof.allowWrite {
+            this.policy.mode = "readonly"
+        }
+        ses.appendMessage("user", prompt, "", "")
+        sysPrompt = this.buildSystemPrompt(prof)
+        cfg = defaultLoopConfig(prof)
+        res = runAgentLoop(ses, prof, this.provider, this.tools, this.bus, sysPrompt, cfg)
+        this.policy.mode = prevMode
+        return res
+    }
+}

@@ -1,0 +1,376 @@
+# upstudio/agent/tests/agent_test.up - Comprehensive tests for migrated OpenCode Agent Harness
+
+import os
+import file
+import path
+import json
+import UsageStats, usageZero, ToolCall, ToolResult, AgentMessage, AgentProfile, LlmResponse, estimateTextTokens from types
+import EventBus from bus
+import PermissionPolicy, globMatch, isDangerousShellCmd from permission
+import WorkspaceSnapshot, computeSimpleDiff from snapshot
+import discoverInstructions, parseSkillFile, estimateHistoryTokens, compactHistory from context
+import ToolRegistry, resolveSafePath, truncateToolOutput, shellQuoteArg from tools
+import LlmProvider, defaultGeminiProvider, estimateCostUsd, buildGeminiRequestJson, parseGeminiResponseJson from provider
+import AgentSession, loadSessionFromFile from session
+import LoopConfig, defaultLoopConfig, runAgentLoop from loop
+import AgentHarness from harness
+
+func mkTmpDir(tag: str) -> str {
+    d = "/tmp/upstudio_agent_test_" + tag + "_" + str(os.pid())
+    file.mkdirAll(d)
+    return d
+}
+
+test "types usage and token estimation" {
+    u = usageZero()
+    u.add(UsageStats(100, 50, 10, 5, 150, 0.001))
+    u.add(UsageStats(200, 100, 20, 0, 300, 0.002))
+    assertEq(u.totalTokens(), 450)
+    assertEq(u.contextTokens, 300)
+    js = u.toJson()
+    assertTrue(js.contains("\"inputTokens\":300"))
+    tc = ToolCall("c1", "read", "{\"path\":\"a.up\"}", "")
+    assertEq(tc.signature(), "read:{\"path\":\"a.up\"}")
+    msg = AgentMessage("m1", "assistant", "hello world", "", "", 10)
+    msg.addToolCall(tc)
+    assertGt(msg.estimatedTokens(), 0)
+    emptyMsg = AgentMessage("m2", "user", "", "", "", 10)
+    assertEq(emptyMsg.estimatedTokens(), 1)
+    assertEq(estimateTextTokens(""), 0)
+    assertGt(estimateTextTokens("abcdefgh"), 1)
+}
+
+test "event bus pubsub and retention cap" {
+    bus = EventBus(0)
+    assertEq(bus.maxRetained, 256)
+    emptyEv = bus.lastEvent()
+    assertEq(emptyEv.seq, 0)
+    small = EventBus(2)
+    idx = small.subscribe("loop.*")
+    assertEq(idx, 0)
+    small.publish("loop.start", "s1", "a")
+    small.publish("tool.before", "s1", "read")
+    small.publish("loop.complete", "s2", "stop")
+    assertEq(small.count(), 2)
+    assertEq(len(small.byTopic("loop.complete")), 1)
+    assertEq(len(small.bySession("s1")), 1)
+    assertEq(small.lastEvent().topic, "loop.complete")
+    small.clear()
+    assertEq(small.count(), 0)
+}
+
+test "permission glob guardrails and modes" {
+    assertTrue(globMatch("*", "anything"))
+    assertTrue(globMatch("src/*.up", "src/main.up"))
+    assertTrue(globMatch("a?c", "abc"))
+    assertTrue(globMatch("foo**", "foobar"))
+    assertFalse(globMatch("src/*.up", "tests/a.rs"))
+
+    assertNe(isDangerousShellCmd("rm -rf /"), "")
+    assertNe(isDangerousShellCmd("mkfs.ext4 /dev/sda"), "")
+    assertNe(isDangerousShellCmd("dd if=/dev/zero of=/dev/sda"), "")
+    assertNe(isDangerousShellCmd(":(){ :|:& };:"), "")
+    assertNe(isDangerousShellCmd("chmod -R 777 /"), "")
+    assertNe(isDangerousShellCmd("git push --force origin main"), "")
+    assertEq(isDangerousShellCmd("up test tests/"), "")
+
+    pAuto = PermissionPolicy("")
+    assertEq(pAuto.mode, "auto")
+    assertTrue(pAuto.evaluate("read", "src/main.up").allowed)
+    assertFalse(pAuto.evaluate("bash", "rm -rf /").allowed)
+    pAuto.grantSession("bash", "up build")
+    assertTrue(pAuto.evaluate("bash", "up build").allowed)
+    pAuto.addRule("write", "secret/*", "deny", "protected")
+    assertFalse(pAuto.evaluate("write", "secret/key.txt").allowed)
+    assertTrue(pAuto.evaluate("write", "src/ok.up").allowed)
+
+    pRo = PermissionPolicy("readonly")
+    assertFalse(pRo.evaluate("write", "a.up").allowed)
+    assertFalse(pRo.evaluate("bash", "ls").allowed)
+
+    pAsk = PermissionPolicy("ask")
+    dAsk = pAsk.evaluate("edit", "a.up")
+    assertEq(dAsk.action, "ask")
+    assertFalse(dAsk.allowed)
+    assertGt(pAuto.auditCount(), 0)
+}
+
+test "workspace snapshot diff and revert" {
+    dir = mkTmpDir("snap")
+    existing = path.join(dir, "hello.up")
+    created = path.join(dir, "new.up")
+    file.writeAll(existing, "line1\nline2")
+    snap = WorkspaceSnapshot()
+    assertEq(snap.diffFor(existing), "")
+    assertFalse(snap.revertFile(existing))
+    snap.captureBeforeEdit(existing)
+    snap.captureBeforeEdit(existing)
+    file.writeAll(existing, "line1\nline2_mod\nline3")
+    snap.captureBeforeEdit(created)
+    file.writeAll(created, "brand new")
+
+    assertEq(len(snap.touchedFiles()), 2)
+    diff = snap.diffAll()
+    assertTrue(diff.contains("-line2"))
+    assertTrue(diff.contains("+line2_mod"))
+    assertTrue(diff.contains("+line3"))
+    assertEq(computeSimpleDiff("x", "same", "same"), "")
+    assertTrue(computeSimpleDiff("x", "a\nb", "a").contains("-b"))
+
+    rev = snap.revertAll()
+    assertEq(rev, 2)
+    assertEq(file.readAll(existing), "line1\nline2")
+    assertFalse(file.exists(created))
+    snap.reset()
+    assertEq(len(snap.touchedFiles()), 0)
+    file.remove(existing)
+}
+
+test "context instruction discovery skill parsing and compaction" {
+    dir = mkTmpDir("ctx")
+    file.writeAll(path.join(dir, "UPSTUDIO.md"), "Follow monochrome flat style.")
+    inst = discoverInstructions(dir)
+    assertTrue(inst.contains("UPSTUDIO.md"))
+
+    skPath = path.join(dir, "SKILL.md")
+    file.writeAll(skPath, "---\nname: up-craft\ndescription: Craft idiomatic up\n---\nAlways use camelCase.")
+    sk = parseSkillFile(skPath)
+    assertEq(sk.name, "up-craft")
+    assertEq(sk.description, "Craft idiomatic up")
+    assertTrue(sk.body.contains("camelCase"))
+    missing = parseSkillFile(path.join(dir, "nope.md"))
+    assertEq(missing.name, "")
+
+    msgs: List<AgentMessage> = []
+    for i in range(10) {
+        msgs.push(AgentMessage("m" + str(i), "user", "message body payload ".repeat(12), "", "", i))
+    }
+    assertGt(estimateHistoryTokens(msgs), 100)
+    noComp = compactHistory(msgs, 999999, 4)
+    assertFalse(noComp.compacted)
+    comp = compactHistory(msgs, 50, 3)
+    assertTrue(comp.compacted)
+    assertEq(comp.removedCount, 7)
+    assertEq(len(msgs), 4)
+    assertEq(msgs[0].role, "system")
+    file.remove(path.join(dir, "UPSTUDIO.md"))
+    file.remove(skPath)
+}
+
+test "tool registry operations and safety" {
+    dir = mkTmpDir("tools")
+    policy = PermissionPolicy("auto")
+    snap = WorkspaceSnapshot()
+    reg = ToolRegistry(dir, policy, snap)
+    assertTrue(reg.toolSchemasJson().contains("lsp_check"))
+    assertEq(resolveSafePath(dir, ""), dir)
+    assertEq(resolveSafePath(dir, dir), dir)
+    assertEq(resolveSafePath(dir, "/etc/passwd"), "")
+    assertEq(resolveSafePath(dir, "../../etc/passwd"), "")
+    assertTrue(shellQuoteArg("a'b").contains("'\"'\"'"))
+    assertTrue(truncateToolOutput("abcdef", 3).contains("truncated"))
+
+    badParse = reg.execute(ToolCall("c0", "read", "{}", "json err"))
+    assertFalse(badParse.ok)
+    badObj = reg.execute(ToolCall("c0b", "read", "[]", ""))
+    assertFalse(badObj.ok)
+
+    wRes = reg.execute(ToolCall("c1", "write", "{\"path\":\"sub/demo.up\",\"content\":\"func main() {\\n    print(1)\\n}\\n\"}", ""))
+    assertTrue(wRes.ok)
+    rRes = reg.execute(ToolCall("c2", "read", "{\"path\":\"sub/demo.up\",\"startLine\":1,\"endLine\":2}", ""))
+    assertTrue(rRes.ok)
+    assertTrue(rRes.output.contains("func main"))
+    rMiss = reg.execute(ToolCall("c2b", "read", "{\"path\":\"missing.up\"}", ""))
+    assertFalse(rMiss.ok)
+    rEsc = reg.execute(ToolCall("c2c", "read", "{\"path\":\"../outside\"}", ""))
+    assertFalse(rEsc.ok)
+    wEsc = reg.execute(ToolCall("c2d", "write", "{\"path\":\"../outside\",\"content\":\"x\"}", ""))
+    assertFalse(wEsc.ok)
+
+    eRes = reg.execute(ToolCall("c3", "edit", "{\"path\":\"sub/demo.up\",\"target\":\"print(1)\",\"replacement\":\"print(42)\"}", ""))
+    assertTrue(eRes.ok)
+    eMiss = reg.execute(ToolCall("c3b", "edit", "{\"path\":\"sub/demo.up\",\"target\":\"NOPE\",\"replacement\":\"x\"}", ""))
+    assertFalse(eMiss.ok)
+    eFileMiss = reg.execute(ToolCall("c3c", "edit", "{\"path\":\"nope.up\",\"target\":\"a\",\"replacement\":\"b\"}", ""))
+    assertFalse(eFileMiss.ok)
+
+    lRes = reg.execute(ToolCall("c4", "list", "{\"path\":\"sub\"}", ""))
+    assertTrue(lRes.ok)
+    assertTrue(lRes.output.contains("demo.up"))
+    lMiss = reg.execute(ToolCall("c4b", "list", "{\"path\":\"missing_dir\"}", ""))
+    assertFalse(lMiss.ok)
+
+    gRes = reg.execute(ToolCall("c5", "glob", "{\"pattern\":\"*.up\"}", ""))
+    assertTrue(gRes.ok)
+    assertTrue(gRes.output.contains("demo.up"))
+
+    grRes = reg.execute(ToolCall("c6", "grep", "{\"query\":\"print(42)\"}", ""))
+    assertTrue(grRes.ok)
+    assertTrue(grRes.output.contains("print(42)"))
+    grEmpty = reg.execute(ToolCall("c6b", "grep", "{\"query\":\"\"}", ""))
+    assertFalse(grEmpty.ok)
+
+    bRes = reg.execute(ToolCall("c7", "bash", "{\"command\":\"echo ok\"}", ""))
+    assertTrue(bRes.ok)
+    assertTrue(bRes.output.contains("ok"))
+    bDeny = reg.execute(ToolCall("c7b", "bash", "{\"command\":\"rm -rf /\"}", ""))
+    assertFalse(bDeny.ok)
+
+    tAdd = reg.execute(ToolCall("c8", "todo", "{\"action\":\"add\",\"content\":\"verify\"}", ""))
+    assertTrue(tAdd.ok)
+    tDone = reg.execute(ToolCall("c8b", "todo", "{\"action\":\"done\",\"id\":\"t1\"}", ""))
+    assertTrue(tDone.ok)
+    tBad = reg.execute(ToolCall("c8c", "todo", "{\"action\":\"done\",\"id\":\"t99\"}", ""))
+    assertFalse(tBad.ok)
+    tLs = reg.execute(ToolCall("c8d", "todo", "{\"action\":\"list\"}", ""))
+    assertTrue(tLs.output.contains("completed"))
+
+    lspOk = reg.execute(ToolCall("c9", "lsp_check", "{\"path\":\"sub/demo.up\"}", ""))
+    assertTrue(lspOk.ok)
+    lspMiss = reg.execute(ToolCall("c9b", "lsp_check", "{\"path\":\"nope.up\"}", ""))
+    assertFalse(lspMiss.ok)
+
+    sdRes = reg.execute(ToolCall("c10", "snapshot_diff", "{\"path\":\"\"}", ""))
+    assertTrue(sdRes.ok)
+    assertTrue(sdRes.output.contains("demo.up"))
+
+    unk = reg.execute(ToolCall("c11", "does_not_exist", "{\"path\":\"x\"}", ""))
+    assertFalse(unk.ok)
+
+    reg.maxOutputBytes = 10
+    trunc = reg.execute(ToolCall("c12", "bash", "{\"command\":\"echo 0123456789abcdef\"}", ""))
+    assertTrue(trunc.truncated)
+
+    snap.revertAll()
+}
+
+test "provider gemini request builder parser and session persistence" {
+    assertGt(estimateCostUsd("gemini-2.5-pro", 1000, 500), 0.0)
+    assertGt(estimateCostUsd("gemini-2.5-flash-lite", 1000, 500), 0.0)
+    assertGt(estimateCostUsd("gemini-2.5-flash", 1000, 500), 0.0)
+
+    msgs: List<AgentMessage> = []
+    msgs.push(AgentMessage("m1", "user", "hello", "", "", 1))
+    asst = AgentMessage("m2", "assistant", "checking", "", "", 2)
+    asst.addToolCall(ToolCall("c1", "read", "{\"path\":\"a.up\"}", ""))
+    msgs.push(asst)
+    msgs.push(AgentMessage("m3", "tool", "file body", "c1", "read", 3))
+
+    reqJson = buildGeminiRequestJson("sys", msgs, "[{\"name\":\"read\"}]", 0.2)
+    assertTrue(reqJson.contains("systemInstruction"))
+    assertTrue(reqJson.contains("functionCall"))
+    assertTrue(reqJson.contains("functionResponse"))
+
+    okRaw = "{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[{\"text\":\"Done\"},{\"functionCall\":{\"name\":\"read\",\"args\":{\"path\":\"a.up\"}}}]}}],\"usageMetadata\":{\"promptTokenCount\":12,\"candidatesTokenCount\":8,\"cachedContentTokenCount\":2}}"
+    parsed = parseGeminiResponseJson(okRaw, "gemini-2.5-flash")
+    assertTrue(parsed.ok)
+    assertEq(parsed.text, "Done")
+    assertEq(parsed.finishReason, "tool-calls")
+    assertEq(len(parsed.toolCalls), 1)
+    assertEq(parsed.usage.inputTokens, 12)
+
+    errParsed = parseGeminiResponseJson("{\"error\":{\"message\":\"quota\"}}", "gemini-2.5-flash")
+    assertFalse(errParsed.ok)
+    assertEq(errParsed.error, "quota")
+    badParsed = parseGeminiResponseJson("not json", "gemini-2.5-flash")
+    assertFalse(badParsed.ok)
+    maxTokParsed = parseGeminiResponseJson("{\"candidates\":[{\"finishReason\":\"MAX_TOKENS\",\"content\":{\"parts\":[{\"text\":\"cut\"}]}}]}", "gemini-2.5-flash")
+    assertEq(maxTokParsed.finishReason, "length")
+    safetyParsed = parseGeminiResponseJson("{\"candidates\":[{\"finishReason\":\"SAFETY\",\"content\":{\"parts\":[]}}]}", "gemini-2.5-flash")
+    assertEq(safetyParsed.finishReason, "safety")
+
+    prov = defaultGeminiProvider("")
+    assertEq(prov.model, "gemini-2.5-flash")
+    provOther = LlmProvider("unknown", "m", "UPSTUDIO_NONEXISTENT_KEY_XYZ", "https://example.invalid")
+    assertEq(provOther.resolveApiKey(), "")
+    noKey = provOther.generate("sys", msgs, "", 0.1)
+    assertFalse(noKey.ok)
+
+    dir = mkTmpDir("ses")
+    sesPath = path.join(dir, "session.json")
+    ses = AgentSession("s1", "", "build", dir)
+    ses.appendMessage("user", "Build a super fast IDE for the up programming language now", "", "")
+    m2 = ses.appendMessage("assistant", "ok", "", "")
+    m2.addToolCall(ToolCall("c1", "read", "{}", ""))
+    assertEq(ses.messageCount(), 2)
+    forked = ses.fork("s2")
+    assertEq(forked.messageCount(), 2)
+    assertEq(forked.revertTo(1), 1)
+    assertEq(forked.revertTo(99), 0)
+    assertTrue(ses.saveToFile(sesPath))
+    loaded = loadSessionFromFile(sesPath)
+    assertEq(loaded.id, "s1")
+    assertEq(loaded.messageCount(), 2)
+    assertEq(loadSessionFromFile(path.join(dir, "missing.json")).id, "")
+    file.remove(sesPath)
+}
+
+test "agent harness full multi-step loop doom-loop and readonly plan mode" {
+    dir = mkTmpDir("harness")
+    file.writeAll(path.join(dir, "UPSTUDIO.md"), "Zero shadows.")
+    skPath = path.join(dir, "SKILL.md")
+    file.writeAll(skPath, "---\nname: ide\ndescription: IDE rules\n---\nUse Remix Icons.")
+
+    h = AgentHarness(dir, "gemini-2.5-flash", "auto")
+    assertEq(len(h.listProfileIds()), 5)
+    assertEq(h.getProfile("unknown").id, "build")
+    h.registerPluginHook("tool.execute.before")
+    assertTrue(h.loadSkill(skPath))
+    assertFalse(h.loadSkill(path.join(dir, "no_skill.md")))
+
+    # Step 1: tool call write; Step 2: final answer
+    r1 = LlmResponse(true, "Creating file", "tool-calls", UsageStats(40, 20, 0, 0, 60, 0.0001), "", "gemini-2.5-flash")
+    r1.addCall(ToolCall("call_1", "write", "{\"path\":\"app.up\",\"content\":\"func main() { print(7) }\\n\"}", ""))
+    r2 = LlmResponse(true, "Created app.up successfully.", "stop", UsageStats(50, 15, 0, 0, 65, 0.0001), "", "gemini-2.5-flash")
+    h.provider.queueMockResponse(r1)
+    h.provider.queueMockResponse(r2)
+
+    res = h.runPrompt("", "build", "Create app.up")
+    assertTrue(res.ok)
+    assertEq(res.steps, 2)
+    assertEq(res.toolExecutions, 1)
+    assertTrue(file.exists(path.join(dir, "app.up")))
+
+    # Plan mode (readonly) denies write
+    rRo1 = LlmResponse(true, "try write", "tool-calls", usageZero(), "", "gemini-2.5-flash")
+    rRo1.addCall(ToolCall("call_ro", "write", "{\"path\":\"blocked.up\",\"content\":\"x\"}", ""))
+    rRo2 = LlmResponse(true, "Cannot write in plan mode.", "stop", usageZero(), "", "gemini-2.5-flash")
+    h.provider.queueMockResponse(rRo1)
+    h.provider.queueMockResponse(rRo2)
+    resRo = h.runPrompt(res.sessionId, "plan", "Plan only")
+    assertTrue(resRo.ok)
+    assertFalse(file.exists(path.join(dir, "blocked.up")))
+
+    # Doom-loop detection
+    for k in range(3) {
+        rd = LlmResponse(true, "loop", "tool-calls", usageZero(), "", "gemini-2.5-flash")
+        rd.addCall(ToolCall("dl_" + str(k), "list", "{\"path\":\"\"}", ""))
+        h.provider.queueMockResponse(rd)
+    }
+    resDoom = h.runPrompt("", "build", "Trigger doom loop")
+    assertFalse(resDoom.ok)
+    assertEq(resDoom.finishReason, "doom-loop")
+
+    # Provider error propagation
+    h.provider.queueMockResponse(LlmResponse(false, "", "error", usageZero(), "upstream 503", "gemini-2.5-flash"))
+    resErr = h.runPrompt("", "debug", "Fail")
+    assertFalse(resErr.ok)
+    assertEq(resErr.error, "upstream 503")
+
+    # Max steps exhaustion + compaction trigger
+    sesSmall = h.createSession("build")
+    for m in range(8) {
+        sesSmall.appendMessage("user", "context padding ".repeat(15), "", "")
+    }
+    h.provider.queueMockResponse(LlmResponse(true, "s1", "tool-calls", usageZero(), "", "gemini-2.5-flash"))
+    h.provider.mockResponses[len(h.provider.mockResponses) - 1].addCall(ToolCall("ms1", "list", "{\"path\":\"\"}", ""))
+    cfg = LoopConfig(1, 30, 2, 5)
+    resMax = runAgentLoop(sesSmall, h.getProfile("build"), h.provider, h.tools, h.bus, "sys", cfg)
+    assertFalse(resMax.ok)
+    assertEq(resMax.finishReason, "max-steps")
+    assertGt(resMax.compactions, 0)
+
+    h.snapshot.revertAll()
+    file.remove(path.join(dir, "UPSTUDIO.md"))
+    file.remove(skPath)
+}

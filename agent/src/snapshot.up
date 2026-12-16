@@ -1,0 +1,123 @@
+# upstudio/agent/src/snapshot.up - Workspace snapshot, unified diff & revert engine (OpenCode Snapshot)
+
+import file
+import crypto
+
+class FileSnapshot {
+    filePath: str
+    existedBefore: bool
+    originalContent: str
+    originalHash: str
+    editCount: int
+
+    func init(filePath: str, existedBefore: bool, originalContent: str, originalHash: str) {
+        this.filePath = filePath
+        this.existedBefore = existedBefore
+        this.originalContent = originalContent
+        this.originalHash = originalHash
+        this.editCount = 1
+    }
+}
+
+func computeSimpleDiff(filePath: str, before: str, after: str) -> str {
+    if before == after { return "" }
+    bLines = before.split("\n")
+    aLines = after.split("\n")
+    sb = StrBuf()
+    sb.append("--- a/" + filePath + "\n+++ b/" + filePath + "\n")
+    maxN = len(bLines)
+    if len(aLines) > maxN { maxN = len(aLines) }
+    for i in range(maxN) {
+        hasB = i < len(bLines)
+        hasA = i < len(aLines)
+        if hasB && hasA {
+            if bLines[i] != aLines[i] {
+                sb.append("-" + bLines[i] + "\n+" + aLines[i] + "\n")
+            }
+        } else if hasB {
+            sb.append("-" + bLines[i] + "\n")
+        } else if hasA {
+            sb.append("+" + aLines[i] + "\n")
+        }
+    }
+    return sb.str()
+}
+
+class WorkspaceSnapshot {
+    entries: Map<str, FileSnapshot>
+    touchedOrder: List<str>
+
+    func init() {
+        this.entries = Map<str, FileSnapshot>()
+        this.touchedOrder = []
+    }
+
+    func captureBeforeEdit(filePath: str) -> nil {
+        if this.entries.has(filePath) {
+            cur = this.entries.get(filePath)
+            cur.editCount += 1
+            return
+        }
+        existed = file.exists(filePath)
+        content = ""
+        if existed {
+            content = file.readAll(filePath)
+        }
+        h = crypto.sha256(content)
+        this.entries.set(filePath, FileSnapshot(filePath, existed, content, h))
+        this.touchedOrder.push(filePath)
+    }
+
+    func touchedFiles() -> List<str> {
+        return this.touchedOrder
+    }
+
+    func diffFor(filePath: str) -> str {
+        if !this.entries.has(filePath) { return "" }
+        snap = this.entries.get(filePath)
+        cur = ""
+        if file.exists(filePath) {
+            cur = file.readAll(filePath)
+        }
+        return computeSimpleDiff(filePath, snap.originalContent, cur)
+    }
+
+    func diffAll() -> str {
+        sb = StrBuf()
+        for i in range(len(this.touchedOrder)) {
+            d = this.diffFor(this.touchedOrder[i])
+            if d != "" {
+                sb.append(d)
+            }
+        }
+        return sb.str()
+    }
+
+    func revertFile(filePath: str) -> bool {
+        if !this.entries.has(filePath) { return false }
+        snap = this.entries.get(filePath)
+        if snap.existedBefore {
+            file.writeAll(filePath, snap.originalContent)
+        } else {
+            if file.exists(filePath) {
+                file.remove(filePath)
+            }
+        }
+        return true
+    }
+
+    func revertAll() -> int {
+        reverted = 0
+        for i in range(len(this.touchedOrder)) {
+            if this.revertFile(this.touchedOrder[i]) {
+                reverted += 1
+            }
+        }
+        return reverted
+    }
+
+    func reset() -> nil {
+        this.entries.clear()
+        this.touchedOrder.clear()
+    }
+}

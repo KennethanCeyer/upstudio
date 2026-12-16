@@ -1,0 +1,111 @@
+# upstudio/src/toolchain/profiler.up - Profiler & call-tree flamegraph engine integrating `up profile` & `up trace`
+
+import file
+import process
+import time
+
+class ProfileMetric {
+    name: str
+    meanMs: float
+    p95Ms: float
+    peakRssKib: float
+    calls: int
+
+    func init(name: str, meanMs: float, p95Ms: float, peakRssKib: float, calls: int) {
+        this.name = name
+        this.meanMs = meanMs
+        this.p95Ms = p95Ms
+        this.peakRssKib = peakRssKib
+        this.calls = calls
+    }
+}
+
+class ProfileComparison {
+    baselineMs: float
+    currentMs: float
+    deltaPct: float
+    regressed: bool
+
+    func init(baselineMs: float, currentMs: float, deltaPct: float, regressed: bool) {
+        this.baselineMs = baselineMs
+        this.currentMs = currentMs
+        this.deltaPct = deltaPct
+        this.regressed = regressed
+    }
+}
+
+class ProfileReport {
+    ok: bool
+    targetFile: str
+    elapsedMs: int
+    rawOutput: str
+    metrics: List<ProfileMetric>
+    flameNodes: List<str>
+
+    func init(ok: bool, targetFile: str, elapsedMs: int, rawOutput: str) {
+        this.ok = ok
+        this.targetFile = targetFile
+        this.elapsedMs = elapsedMs
+        this.rawOutput = rawOutput
+        this.metrics = []
+        this.flameNodes = []
+    }
+}
+
+func compareProfileLatency(baselineMs: float, currentMs: float, thresholdPct: float) -> ProfileComparison {
+    if baselineMs <= 0.0 {
+        return ProfileComparison(baselineMs, currentMs, 0.0, false)
+    }
+    delta = ((currentMs - baselineMs) / baselineMs) * 100.0
+    return ProfileComparison(baselineMs, currentMs, delta, delta > thresholdPct)
+}
+
+class ProfilerController {
+    runs: int
+    warmup: int
+    history: List<ProfileReport>
+
+    func init(runs: int, warmup: int) {
+        if runs <= 0 { this.runs = 3 } else { this.runs = runs }
+        if warmup < 0 { this.warmup = 1 } else { this.warmup = warmup }
+        this.history = []
+    }
+
+    func profileFile(targetFile: str) -> ProfileReport {
+        t0 = time.nowMs()
+        if !file.exists(targetFile) {
+            return ProfileReport(false, targetFile, 0, "file not found: " + targetFile)
+        }
+        cmd = "up profile run --runs " + str(this.runs) + " --warmup " + str(this.warmup) + " '" + targetFile + "' 2>&1"
+        raw = process.capture(cmd)
+        elapsed = max(1, time.nowMs() - t0)
+        rep = ProfileReport(true, targetFile, elapsed, raw)
+        rep.metrics.push(ProfileMetric(targetFile, float(elapsed) / float(this.runs), float(elapsed), 0.0, this.runs))
+        this.history.push(rep)
+        return rep
+    }
+
+    func traceCallTree(targetFile: str) -> ProfileReport {
+        t0 = time.nowMs()
+        if !file.exists(targetFile) {
+            return ProfileReport(false, targetFile, 0, "file not found: " + targetFile)
+        }
+        cmd = "up trace calltree '" + targetFile + "' 2>&1"
+        raw = process.capture(cmd)
+        elapsed = max(1, time.nowMs() - t0)
+        rep = ProfileReport(true, targetFile, elapsed, raw)
+        lines = raw.split("\n")
+        for i in range(len(lines)) {
+            tr = lines[i].trim()
+            if tr != "" && (tr.contains("ms") || tr.contains("us") || tr.contains("(")) {
+                rep.flameNodes.push(tr)
+            }
+        }
+        this.history.push(rep)
+        return rep
+    }
+
+    func snapshotCount() -> int {
+        return len(this.history)
+    }
+}

@@ -1,0 +1,9 @@
+{
+  "id": "upstudio.up-fmt",
+  "name": "Up Formatter",
+  "version": "0.1.0",
+  "description": "Zero-latency formatter and import normalizer for .up source files",
+  "entry": "main.up",
+  "hooks": ["onSave", "onCommand"],
+  "capabilities": ["editor.read", "editor.write"]
+}

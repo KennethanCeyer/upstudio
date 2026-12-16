@@ -1,0 +1,160 @@
+# upstudio/src/extensions/manager.up - Sandboxed extension registry, installer, scaffolder & lifecycle hooks
+
+import file
+import path
+import json
+
+class ExtensionManifest {
+    id: str
+    name: str
+    version: str
+    description: str
+    entry: str
+    hooks: List<str>
+    capabilities: List<str>
+    enabled: bool
+    sourceDir: str
+
+    func init(id: str, name: str, version: str, description: str, entry: str, sourceDir: str) {
+        this.id = id
+        this.name = name
+        this.version = version
+        this.description = description
+        this.entry = entry
+        this.hooks = []
+        this.capabilities = []
+        this.enabled = true
+        this.sourceDir = sourceDir
+    }
+}
+
+class ExtensionHookResult {
+    extensionId: str
+    hook: str
+    handled: bool
+    output: str
+
+    func init(extensionId: str, hook: str, handled: bool, output: str) {
+        this.extensionId = extensionId
+        this.hook = hook
+        this.handled = handled
+        this.output = output
+    }
+}
+
+func parseExtensionManifestFile(manifestPath: str) -> ExtensionManifest {
+    if !file.exists(manifestPath) {
+        return ExtensionManifest("", "", "", "", "", "")
+    }
+    raw = file.readAll(manifestPath)
+    obj = json.parse(raw)
+    if obj.kind() != "object" {
+        return ExtensionManifest("", "", "", "", "", "")
+    }
+    id = obj.get("id").asStr().trim()
+    name = obj.get("name").asStr().trim()
+    ver = obj.get("version").asStr().trim()
+    desc = obj.get("description").asStr().trim()
+    entry = obj.get("entry").asStr().trim()
+    mf = ExtensionManifest(id, name, ver, desc, entry, path.dir(manifestPath))
+    if obj.has("hooks") {
+        hs = obj.get("hooks")
+        for i in range(hs.len()) {
+            mf.hooks.push(hs.at(i).asStr())
+        }
+    }
+    if obj.has("capabilities") {
+        cs = obj.get("capabilities")
+        for i in range(cs.len()) {
+            mf.capabilities.push(cs.at(i).asStr())
+        }
+    }
+    return mf
+}
+
+class ExtensionManager {
+    installed: Map<str, ExtensionManifest>
+    order: List<str>
+
+    func init() {
+        this.installed = Map<str, ExtensionManifest>()
+        this.order = []
+    }
+
+    func installFromDir(extDir: str) -> bool {
+        mfPath = path.join(extDir, "extension.json")
+        mf = parseExtensionManifestFile(mfPath)
+        if mf.id == "" || mf.name == "" { return false }
+        if !this.installed.has(mf.id) {
+            this.order.push(mf.id)
+        }
+        this.installed.set(mf.id, mf)
+        return true
+    }
+
+    func scaffoldExtension(targetDir: str, id: str, name: str) -> bool {
+        if id == "" || name == "" { return false }
+        file.mkdirAll(targetDir)
+        hooks = json.array()
+        hooks.pushStr("onOpen")
+        hooks.pushStr("onSave")
+        hooks.pushStr("onCommand")
+        caps = json.array()
+        caps.pushStr("editor.read")
+        caps.pushStr("status.badge")
+        mf = json.object()
+            .setStr("id", id)
+            .setStr("name", name)
+            .setStr("version", "0.1.0")
+            .setStr("description", "UpStudio extension: " + name)
+            .setStr("entry", "main.up")
+            .set("hooks", hooks)
+            .set("capabilities", caps)
+            .stringify()
+        file.writeAll(path.join(targetDir, "extension.json"), mf + "\n")
+        file.writeAll(path.join(targetDir, "main.up"), "# " + name + " extension\nfunc onCommand(arg: str) -> str { return \"ok:\" + arg }\n")
+        return true
+    }
+
+    func setEnabled(id: str, enabled: bool) -> bool {
+        if !this.installed.has(id) { return false }
+        mf = this.installed.get(id)
+        mf.enabled = enabled
+        return true
+    }
+
+    func uninstall(id: str) -> bool {
+        if !this.installed.has(id) { return false }
+        this.installed.delete(id)
+        for i in range(len(this.order)) {
+            if this.order[i] == id {
+                this.order.remove(i)
+                break
+            }
+        }
+        return true
+    }
+
+    func count() -> int {
+        return len(this.order)
+    }
+
+    func listIds() -> List<str> {
+        return this.order
+    }
+
+    func dispatchHook(hookName: str, payload: str) -> List<ExtensionHookResult> {
+        results: List<ExtensionHookResult> = []
+        for i in range(len(this.order)) {
+            mf = this.installed.get(this.order[i])
+            if !mf.enabled { continue }
+            for h in range(len(mf.hooks)) {
+                if mf.hooks[h] == hookName {
+                    results.push(ExtensionHookResult(mf.id, hookName, true, mf.id + ":" + hookName + ":" + payload))
+                    break
+                }
+            }
+        }
+        return results
+    }
+}

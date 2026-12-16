@@ -1,0 +1,205 @@
+# upstudio/agent/src/types.up - Canonical OpenCode-derived agent harness types in pure up
+
+import json
+
+class UsageStats {
+    inputTokens: int
+    outputTokens: int
+    cacheReadTokens: int
+    cacheWriteTokens: int
+    contextTokens: int
+    estimatedCostUsd: float
+
+    func init(inputTokens: int, outputTokens: int, cacheReadTokens: int, cacheWriteTokens: int, contextTokens: int, estimatedCostUsd: float) {
+        this.inputTokens = inputTokens
+        this.outputTokens = outputTokens
+        this.cacheReadTokens = cacheReadTokens
+        this.cacheWriteTokens = cacheWriteTokens
+        this.contextTokens = contextTokens
+        this.estimatedCostUsd = estimatedCostUsd
+    }
+
+    func add(step: UsageStats) -> nil {
+        this.inputTokens += step.inputTokens
+        this.outputTokens += step.outputTokens
+        this.cacheReadTokens += step.cacheReadTokens
+        this.cacheWriteTokens += step.cacheWriteTokens
+        if step.contextTokens > 0 {
+            this.contextTokens = step.contextTokens
+        }
+        this.estimatedCostUsd += step.estimatedCostUsd
+    }
+
+    func totalTokens() -> int {
+        return this.inputTokens + this.outputTokens
+    }
+
+    func toJson() -> str {
+        return json.object()
+            .setInt("inputTokens", this.inputTokens)
+            .setInt("outputTokens", this.outputTokens)
+            .setInt("cacheReadTokens", this.cacheReadTokens)
+            .setInt("cacheWriteTokens", this.cacheWriteTokens)
+            .setInt("contextTokens", this.contextTokens)
+            .stringify()
+    }
+}
+
+func usageZero() -> UsageStats {
+    return UsageStats(0, 0, 0, 0, 0, 0.0)
+}
+
+class ToolCall {
+    id: str
+    name: str
+    argsJson: str
+    parseError: str
+
+    func init(id: str, name: str, argsJson: str, parseError: str) {
+        this.id = id
+        this.name = name
+        this.argsJson = argsJson
+        this.parseError = parseError
+    }
+
+    func signature() -> str {
+        return this.name + ":" + this.argsJson
+    }
+}
+
+class ToolResult {
+    callId: str
+    toolName: str
+    ok: bool
+    output: str
+    error: str
+    truncated: bool
+    elapsedMs: int
+
+    func init(callId: str, toolName: str, ok: bool, output: str, error: str, truncated: bool, elapsedMs: int) {
+        this.callId = callId
+        this.toolName = toolName
+        this.ok = ok
+        this.output = output
+        this.error = error
+        this.truncated = truncated
+        this.elapsedMs = elapsedMs
+    }
+}
+
+class AgentMessage {
+    id: str
+    role: str
+    content: str
+    toolCalls: List<ToolCall>
+    toolCallId: str
+    toolName: str
+    timestampMs: int
+
+    func init(id: str, role: str, content: str, toolCallId: str, toolName: str, timestampMs: int) {
+        this.id = id
+        this.role = role
+        this.content = content
+        this.toolCalls = []
+        this.toolCallId = toolCallId
+        this.toolName = toolName
+        this.timestampMs = timestampMs
+    }
+
+    func addToolCall(call: ToolCall) -> nil {
+        this.toolCalls.push(call)
+    }
+
+    func estimatedTokens() -> int {
+        total = len(this.content)
+        for i in range(len(this.toolCalls)) {
+            total += len(this.toolCalls[i].name) + len(this.toolCalls[i].argsJson)
+        }
+        if total <= 0 { return 1 }
+        return (total + 3) / 4
+    }
+}
+
+class AgentProfile {
+    id: str
+    name: str
+    mode: str
+    description: str
+    systemPrompt: str
+    model: str
+    provider: str
+    maxSteps: int
+    allowWrite: bool
+    allowBash: bool
+    temperature: float
+
+    func init(id: str, name: str, mode: str, description: str, systemPrompt: str, model: str, provider: str, maxSteps: int, allowWrite: bool, allowBash: bool, temperature: float) {
+        this.id = id
+        this.name = name
+        this.mode = mode
+        this.description = description
+        this.systemPrompt = systemPrompt
+        this.model = model
+        this.provider = provider
+        this.maxSteps = maxSteps
+        this.allowWrite = allowWrite
+        this.allowBash = allowBash
+        this.temperature = temperature
+    }
+}
+
+class LlmResponse {
+    ok: bool
+    text: str
+    toolCalls: List<ToolCall>
+    finishReason: str
+    usage: UsageStats
+    error: str
+    model: str
+
+    func init(ok: bool, text: str, finishReason: str, usage: UsageStats, error: str, model: str) {
+        this.ok = ok
+        this.text = text
+        this.toolCalls = []
+        this.finishReason = finishReason
+        this.usage = usage
+        this.error = error
+        this.model = model
+    }
+
+    func addCall(call: ToolCall) -> nil {
+        this.toolCalls.push(call)
+    }
+}
+
+class LoopResult {
+    ok: bool
+    sessionId: str
+    agentId: str
+    finalText: str
+    finishReason: str
+    steps: int
+    toolExecutions: int
+    compactions: int
+    usage: UsageStats
+    error: str
+
+    func init(ok: bool, sessionId: str, agentId: str, finalText: str, finishReason: str, steps: int, toolExecutions: int, compactions: int, usage: UsageStats, error: str) {
+        this.ok = ok
+        this.sessionId = sessionId
+        this.agentId = agentId
+        this.finalText = finalText
+        this.finishReason = finishReason
+        this.steps = steps
+        this.toolExecutions = toolExecutions
+        this.compactions = compactions
+        this.usage = usage
+        this.error = error
+    }
+}
+
+func estimateTextTokens(text: str) -> int {
+    n = len(text)
+    if n <= 0 { return 0 }
+    return (n + 3) / 4
+}

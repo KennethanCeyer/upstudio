@@ -1,0 +1,9 @@
+{
+  "id": "upstudio.csv-inspector",
+  "name": "CSV Inspector",
+  "version": "0.1.0",
+  "description": "Tabular CSV grid viewer with column statistics and live filtering",
+  "entry": "main.up",
+  "hooks": ["onOpen", "onCommand"],
+  "capabilities": ["viewer.csv"]
+}

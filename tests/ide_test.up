@@ -1,0 +1,98 @@
+# upstudio/tests/ide_test.up - End-to-end tests for theme, layout, renderer, design compliance, and UpStudioApp
+
+import os
+import file
+import path
+import studioDarkTheme, studioLightTheme, themeByMode, upLogoSvgPath from ide.theme
+import IdeLayout from ide.layout
+import iconClassForViewer, renderIdeDocument, auditDesignCompliance from ide.renderer
+import UpStudioApp from ide.studio_app
+import LlmResponse, ToolCall, usageZero from upstudio_agent.types
+
+func mkIdeTmp(tag: str) -> str {
+    d = "/tmp/upstudio_ide_test_" + tag + "_" + str(os.pid())
+    file.mkdirAll(d)
+    return d
+}
+
+test "theme tokens exact up logo and layout docking" {
+    dark = studioDarkTheme()
+    light = studioLightTheme()
+    assertEq(dark.bgCanvas, "#000000")
+    assertEq(light.bgCanvas, "#FFFFFF")
+    assertEq(themeByMode("light").mode, "light")
+    assertEq(themeByMode("dark").mode, "dark")
+    assertTrue(dark.cssVariables().contains("--bg-canvas:#000000"))
+    assertTrue(upLogoSvgPath().startsWith("M80.00 110.20"))
+
+    lay = IdeLayout()
+    idx1 = lay.openTab("t1", "main.up", "src/main.up", "up", "code")
+    idx2 = lay.openTab("t2", "data.json", "data.json", "json", "json")
+    assertEq(idx1, 0)
+    assertEq(idx2, 1)
+    assertEq(lay.openTab("t1", "main.up", "src/main.up", "up", "code"), 0)
+    lay.setDockPanel("left", "search")
+    lay.setDockPanel("right", "modules")
+    lay.setDockPanel("bottom", "profile")
+    assertEq(lay.toggleSplit(), "vertical")
+    assertEq(lay.toggleSplit(), "single")
+    assertGt(len(lay.searchCommands("debug")), 0)
+    assertGe(len(lay.searchCommands("")), 8)
+    assertTrue(lay.closeTab(1))
+    assertTrue(lay.closeTab(0))
+    assertFalse(lay.closeTab(5))
+    assertEq(lay.activeTabIdx, -1)
+}
+
+test "renderer icons design audit negative checks and studio app end to end" {
+    assertEq(iconClassForViewer("image"), "ri-image-line")
+    assertEq(iconClassForViewer("json"), "ri-braces-line")
+    assertEq(iconClassForViewer("csv"), "ri-table-line")
+    assertEq(iconClassForViewer("text"), "ri-file-text-line")
+    assertEq(iconClassForViewer("code"), "ri-code-s-slash-line")
+
+    badHtml = "<div style=\"box-shadow:0 2px 4px #000;drop-shadow:none;text-shadow:none\">🚀</div>"
+    badIssues = auditDesignCompliance(badHtml)
+    assertGe(len(badIssues), 6)
+
+    dir = mkIdeTmp("app")
+    file.mkdirAll(path.join(dir, "src"))
+    file.mkdirAll(path.join(dir, "extensions/up-fmt"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"ideproj\"\nversion = \"0.1.0\"\n")
+    file.writeAll(path.join(dir, "src/main.up"), "func main() {\n    print(\"hello\")\n}\n")
+    file.writeAll(path.join(dir, "data.json"), "{\"ok\":true}\n")
+    file.writeAll(path.join(dir, "table.csv"), "a,b\n1,2\n")
+    file.writeAll(path.join(dir, "pic.svg"), "<svg viewBox=\"0 0 160 112\"></svg>")
+    file.writeAll(path.join(dir, "extensions/up-fmt/extension.json"), "{\"id\":\"upstudio.up-fmt\",\"name\":\"Up Formatter\",\"version\":\"0.1.0\",\"entry\":\"main.up\",\"hooks\":[\"onOpen\"]}")
+
+    app = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    assertEq(app.extensions.count(), 1)
+    assertEq(app.activeLanguage(), "up")
+    assertEq(app.inspectActiveViewer(), "code")
+    assertFalse(app.openFile("nonexistent.up"))
+
+    assertTrue(app.openFile("src/main.up"))
+    assertTrue(app.inspectActiveViewer().contains("code (up"))
+    app.debugger.addLineBreakpoint("src/main.up", 2, "")
+
+    darkIssues = app.auditDesign()
+    assertEq(len(darkIssues), 0)
+    assertEq(app.toggleTheme(), "light")
+    lightIssues = app.auditDesign()
+    assertEq(len(lightIssues), 0)
+    assertEq(app.toggleTheme(), "dark")
+
+    assertTrue(app.openFile("data.json"))
+    assertTrue(app.inspectActiveViewer().contains("JSON"))
+    assertTrue(app.openFile("table.csv"))
+    assertTrue(app.inspectActiveViewer().contains("CSV rows=1"))
+    assertTrue(app.openFile("pic.svg"))
+    assertTrue(app.inspectActiveViewer().contains("SVG 160x112"))
+
+    # Integrated migrated OpenCode agent harness run inside UpStudioApp
+    r1 = LlmResponse(true, "Checked project.", "stop", usageZero(), "", "gemini-2.5-flash")
+    app.agent.provider.queueMockResponse(r1)
+    agentRes = app.agent.runPrompt("", "build", "Summarize workspace")
+    assertTrue(agentRes.ok)
+    assertEq(agentRes.finalText, "Checked project.")
+}
