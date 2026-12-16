@@ -7,7 +7,11 @@ import { pathToFileURL } from "node:url";
 const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const distDir = path.join(rootDir, "dist");
 const ssrDir = path.join(rootDir, ".ssr");
+const cacheDir = path.join(rootDir, ".cache");
 const SITE_URL = "https://upstudio.uplang.dev";
+const UPTRANS_RELEASE_URL =
+  process.env.UPTRANS_DOWNLOAD_URL ||
+  "https://github.com/KennethanCeyer/uptrans/releases/download/v0.1.0/uptrans-linux-x86_64";
 
 function isExecutable(filePath) {
   try {
@@ -18,10 +22,11 @@ function isExecutable(filePath) {
   }
 }
 
-function resolveBundlerBinary() {
+async function resolveBundlerBinary() {
   const candidates = [
     process.env.UPTRANS_BIN,
     path.join(os.homedir(), ".local/bin/uptrans"),
+    path.join(cacheDir, "uptrans"),
     "/usr/local/bin/uptrans",
     path.join(os.homedir(), ".local/bin/upx"),
   ].filter(Boolean);
@@ -32,6 +37,19 @@ function resolveBundlerBinary() {
     const found = execFileSync("which", ["uptrans"], { encoding: "utf8" }).trim();
     if (found && isExecutable(found)) return found;
   } catch {}
+  if (process.platform === "linux" && process.arch === "x64") {
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const target = path.join(cacheDir, "uptrans");
+    console.log(`[build] downloading uptrans binary from ${UPTRANS_RELEASE_URL}`);
+    const resp = await fetch(UPTRANS_RELEASE_URL, { redirect: "follow" });
+    if (!resp.ok) {
+      throw new Error(`Failed to download uptrans (${resp.status} ${resp.statusText})`);
+    }
+    const buf = Buffer.from(await resp.arrayBuffer());
+    fs.writeFileSync(target, buf, { mode: 0o755 });
+    fs.chmodSync(target, 0o755);
+    return target;
+  }
   throw new Error("uptrans binary not found. Install uptrans or set UPTRANS_BIN.");
 }
 
@@ -63,7 +81,7 @@ function injectSeo(baseHtml, routePath, ssrHtml, meta) {
 }
 
 async function main() {
-  const bundlerBin = resolveBundlerBinary();
+  const bundlerBin = await resolveBundlerBinary();
   fs.rmSync(distDir, { recursive: true, force: true });
   fs.rmSync(ssrDir, { recursive: true, force: true });
 
