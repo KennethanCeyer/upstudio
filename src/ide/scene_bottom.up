@@ -3,118 +3,9 @@
 import path
 import UpStudioApp from ide.studio_app
 import TerminalTab, shellProfileLabel, shellProfileIcon from toolchain.terminal_mgr
-import IdeScene, IdePalette, truncateText, fmtOneDecimal from ide.scene_types
+import IdeScene, IdePalette, truncateText from ide.scene_types
 import paintLiveDebuggerPane from ide.debug_ui
-
-func buildSeriesPoints(vals: List<float>, minV: float, maxV: float, x: float, y: float, w: float, h: float, closeArea: bool) -> str {
-    n = len(vals)
-    if n < 2 { return "" }
-    span = maxV - minV
-    if span <= 0.001 { span = 1.0 }
-    sb = StrBuf()
-    for i in range(n) {
-        px = x + (float(i) / float(n - 1)) * w
-        norm = (vals[i] - minV) / span
-        if norm < 0.0 { norm = 0.0 }
-        if norm > 1.0 { norm = 1.0 }
-        py = y + h - norm * h
-        if i > 0 { sb.append(" ") }
-        sb.append(str(int(px * 10.0)) + "," + str(int(py * 10.0)))
-    }
-    if closeArea {
-        sb.append(" " + str(int((x + w) * 10.0)) + "," + str(int((y + h) * 10.0)))
-        sb.append(" " + str(int(x * 10.0)) + "," + str(int((y + h) * 10.0)))
-    }
-    return sb.str()
-}
-
-func paintTelemetryChartCard(sc: IdeScene, pal: IdePalette, title: str, liveVal: str, subVal: str, vals: List<float>, minV: float, maxV: float, accentCol: int, x: int, y: int, w: int, h: int) -> nil {
-    sc.surface(float(x), float(y), float(w), float(h), 8.0, pal.bgElevated)
-    sc.text(title, float(x + 10), float(y + 7), pal.textMuted, "monoSm")
-    sc.text(liveVal, float(x + w - len(liveVal) * 7 - 10), float(y + 7), accentCol, "monoBold")
-
-    gx = float(x + 8)
-    gy = float(y + 24)
-    gw = float(max(40, w - 16))
-    gh = float(max(24, h - 42))
-
-    # Subtle horizontal gridlines
-    sc.line(gx, gy + gh * 0.5, gx + gw, gy + gh * 0.5, pal.borderHairline, 0.8)
-    sc.line(gx, gy + gh, gx + gw, gy + gh, pal.borderHairline, 0.8)
-
-    areaPts = buildSeriesPoints(vals, minV, maxV, gx, gy, gw, gh, true)
-    linePts = buildSeriesPoints(vals, minV, maxV, gx, gy, gw, gh, false)
-    sc.areaPoly(areaPts, accentCol, 0.18)
-    sc.polyline(linePts, accentCol, 1.8)
-
-    # Live terminal dot at rightmost sample
-    if len(vals) >= 2 {
-        last = vals[len(vals) - 1]
-        norm = (last - minV) / max(0.001, maxV - minV)
-        if norm < 0.0 { norm = 0.0 }
-        if norm > 1.0 { norm = 1.0 }
-        sc.circle(gx + gw, gy + gh - norm * gh, 3.0, accentCol, 1.0)
-    }
-
-    sc.text(truncateText(subVal, max(12, (w - 20) / 7)), float(x + 10), float(y + h - 15), pal.textSecondary, "monoSm")
-}
-
-func paintLiveProfilerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, cy: int, w: int, h: int) -> nil {
-    # Left 52%: Interactive Stacked Flamegraph + Hotspot summary
-    flameW = max(260, (w - 36) * 52 / 100)
-    sc.text("FLAMEGRAPH & HOTSPOTS (up profile · live)", float(x + 14), float(cy), pal.textMuted, "monoSm")
-
-    bars = [
-        "main()  8.20 ms  100.0%",
-        "UpStudioApp.init()  5.40 ms  65.8%",
-        "ProjectIndexer.rebuildIndex()  2.90 ms  35.4%",
-        "LspClient.probeLiveServer()  1.85 ms  22.6%",
-        "paintCodeBufferPane()  1.46 ms  17.8%"
-    ]
-    widths = [1.0, 0.76, 0.50, 0.36, 0.28]
-    offsets = [0.0, 0.03, 0.06, 0.56, 0.68]
-    fCols = [pal.flame0, pal.flame1, pal.flame2, pal.flame3, pal.flame4]
-    by = cy + 20
-    for i in range(len(bars)) {
-        bx = float(x + 14) + float(flameW) * offsets[i]
-        bw = max(124.0, float(flameW) * widths[i])
-        if bx + bw > float(x + 14 + flameW) { bw = float(x + 14 + flameW) - bx }
-        sc.surface(bx, float(by), bw, 22.0, 6.0, fCols[i])
-        sc.text(truncateText(bars[i], max(10, int(bw / 7.0) - 2)), bx + 8.0, float(by + 5), pal.textPrimary, "monoSm")
-        by += 25
-    }
-
-    # Right 48%: Real-Time Live Telemetry Strip Charts (CPU %, Memory RSS, Frame Latency)
-    chartX = x + flameW + 24
-    chartAreaW = max(180, w - flameW - 36)
-    cpuVals: List<float> = []
-    memVals: List<float> = []
-    frmVals: List<float> = []
-    for i in range(len(app.profiler.samples)) {
-        sp = app.profiler.samples[i]
-        cpuVals.push(sp.cpuPct)
-        memVals.push(sp.memMb)
-        frmVals.push(sp.frameMs)
-    }
-
-    halfW = max(84, (chartAreaW - 8) / 2)
-    topCardH = 74
-    paintTelemetryChartCard(
-        sc, pal, "CPU LIVE", fmtOneDecimal(app.profiler.latestCpuPct()) + "%",
-        "peak 42.1% · native", cpuVals, 0.0, 50.0, pal.tokFn,
-        chartX, cy, halfW, topCardH
-    )
-    paintTelemetryChartCard(
-        sc, pal, "RSS MEMORY", fmtOneDecimal(app.profiler.latestMemMb()) + " MB",
-        "0 leaks · -O3", memVals, 14.0, 22.0, pal.tokType,
-        chartX + halfW + 8, cy, chartAreaW - halfW - 8, topCardH
-    )
-    paintTelemetryChartCard(
-        sc, pal, "FRAME / LSP LATENCY", fmtOneDecimal(app.profiler.latestFrameMs()) + " ms",
-        "p95 8.4ms · delta -4.1% PASS", frmVals, 2.0, 12.0, pal.diffAdd,
-        chartX, cy + topCardH + 8, chartAreaW, max(54, h - topCardH - 18)
-    )
-}
+import paintLiveProfilerPane from ide.profiler_ui
 
 func paintProblemsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, cy: int, w: int, h: int) -> nil {
     # Filter bar: All / Errors / Warnings / Lint
@@ -342,10 +233,21 @@ func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y:
             dx += 31
         }
     } else if app.layout.bottomDockPanel == "profile" {
-        sc.surface(float(x + w - 114), float(y + 6), 102.0, 24.0, 6.0, pal.bgElevated)
-        sc.circle(float(x + w - 102), float(y + 18), 3.0, pal.diffAdd, 1.0)
-        sc.text("Live 2 Hz", float(x + w - 92), float(y + 11), pal.textPrimary, "monoSm")
-        sc.addHit("action", "profile.liveTick", x + w - 114, y + 6, 102, 24)
+        px = x + w - 252
+        sc.surface(float(px), float(y + 6), 66.0, 24.0, 6.0, pal.bgElevated)
+        sc.icon("play", float(px + 7), float(y + 12), 11.0, pal.textPrimary)
+        sc.text("Trace", float(px + 22), float(y + 11), pal.textPrimary, "monoSm")
+        sc.addHit("action", "profile.traceActive", px, y + 6, 66, 24)
+
+        sc.surface(float(px + 71), float(y + 6), 64.0, 24.0, 6.0, pal.bgElevated)
+        sc.icon("camera", float(px + 78), float(y + 12), 11.0, pal.textPrimary)
+        sc.text("Snap", float(px + 94), float(y + 11), pal.textPrimary, "monoSm")
+        sc.addHit("action", "profile.takeSnapshot", px + 71, y + 6, 64, 24)
+
+        sc.surface(float(px + 140), float(y + 6), 102.0, 24.0, 6.0, pal.bgElevated)
+        sc.circle(float(px + 152), float(y + 18), 3.0, pal.diffAdd, 1.0)
+        sc.text("Live 2 Hz", float(px + 162), float(y + 11), pal.textPrimary, "monoSm")
+        sc.addHit("action", "profile.liveTick", px + 140, y + 6, 102, 24)
     } else if app.layout.bottomDockPanel == "problems" {
         sc.surface(float(x + w - 126), float(y + 6), 114.0, 24.0, 6.0, pal.bgElevated)
         sc.icon("check-circle", float(x + w - 118), float(y + 12), 11.0, pal.textPrimary)

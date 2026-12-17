@@ -1,5 +1,6 @@
 # upstudio/src/ide/ide_scene.up - Unified JetBrains/VS Code native IDE scene builder (Top Menu Bar + Multi-Category Settings + UpLight Neutral Design)
 
+import time
 import UpStudioApp from ide.studio_app
 import DrawCmd, HitBox, IdePalette, IdeScene from ide.scene_types
 import paintToolbar, paintLeftRailAndDock, paintRightAgentDock, paintStatusBar from ide.scene_chrome
@@ -41,6 +42,7 @@ func paintCommandPalette(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
 }
 
 func buildIdeScene(app: UpStudioApp, winW: int, winH: int) -> IdeScene {
+    tFrame0 = time.nowUs()
     sc = IdeScene(winW, winH)
     pal = IdePalette(app.theme.id)
 
@@ -77,6 +79,7 @@ func buildIdeScene(app: UpStudioApp, winW: int, winH: int) -> IdeScene {
     paintSettingsModal(sc, app, pal, sc.winW, sc.winH)
     paintBreakpointEditorPopover(sc, app, pal, sc.winW, sc.winH)
     paintContextMenu(sc, app, pal, sc.winW, sc.winH)
+    app.profiler.recordFrameLatency(float(max(100, time.nowUs() - tFrame0)) / 1000.0)
     return sc
 }
 
@@ -376,6 +379,22 @@ func handleIdeKeyWithMods(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool,
     if app.layout.openMenuId != "" {
         if keyName == "Right" { return cycleOpenMenu(app, 1) }
         if keyName == "Left" { return cycleOpenMenu(app, -1) }
+    }
+    if app.layout.bottomDockOpen && app.layout.bottomDockPanel == "profile" && app.profiler.filterFocused && !app.layout.paletteOpen && !app.layout.settingsOpen {
+        if keyName == "Escape" || keyName == "Return" {
+            app.profiler.filterFocused = false
+            return true
+        }
+        if keyName == "BackSpace" {
+            if len(app.profiler.flameFilter) > 0 {
+                app.profiler.flameFilter = app.profiler.flameFilter.readN(0, len(app.profiler.flameFilter) - 1).toStr()
+            }
+            return true
+        }
+        if ch != "" {
+            app.profiler.flameFilter = app.profiler.flameFilter + ch
+            return true
+        }
     }
     if app.layout.bottomDockOpen && app.layout.bottomDockPanel == "debug" && app.debugger.activeSubTab == "console" && !app.layout.paletteOpen && !app.layout.settingsOpen && !app.layout.findBarOpen && !app.layout.quickFixOpen {
         if keyName == "Return" {

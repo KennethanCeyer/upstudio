@@ -129,6 +129,10 @@ func buildIdeMenus(app: UpStudioApp) -> List<MenuGroup> {
     mRun.add("Stop Debugger", "debug.stop", "Shift+F5", false)
     mRun.sep()
     mRun.add("Start Live Profiler", "profile.run", scOr(app, "profile.run", "Cmd+Shift+P"), false)
+    mRun.add("Trace Active Call Tree", "profile.traceActive", "", false)
+    mRun.add("Take Heap Snapshot", "profile.takeSnapshot", "", false)
+    mRun.add("Save Performance Baseline", "profile.saveBaseline", "", false)
+    mRun.add("Export Profiler JSON", "profile.exportJson", "", false)
     menus.push(mRun)
 
     mRef = MenuGroup("refactor", "Refactor")

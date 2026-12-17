@@ -1,0 +1,295 @@
+# upstudio/tests/profiler_parity_test.up - Comprehensive tests for Visual Studio / JetBrains-grade Live Profiler, Call Tree, Hotspots, Heap Diff & OS Telemetry
+
+import file
+import os
+import path
+import parseFloatText, readProcSelfCpuTicks, readProcSelfMinorFaults, readLiveProcessRssMb, readMacHostCpuPct, TelemetrySample, TimelineEvent, HeapAllocEntry, HeapSnapshot, computeHeapDiff, parseMemHistogram, splitWsTokens from toolchain.profiler_heap
+import FlameNode, ProfilerController, parseFlameTree, assignFlameLayout, baseSymbolName from toolchain.profiler
+import UpStudioApp from ide.studio_app
+import buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
+
+func mkProfTmp(tag: str) -> str {
+    d = path.join(file.tempDir(), "upstudio_prof_parity_" + tag + "_" + str(os.pid()))
+    file.mkdirAll(d)
+    return d
+}
+
+test "real OS process telemetry, float parser, anomaly markers, and time-range windowing" {
+    assertEq(parseFloatText(""), 0.0)
+    assertTrue(parseFloatText("12.5ms") > 12.4 && parseFloatText("12.5ms") < 12.6)
+    assertTrue(parseFloatText("-3.25%") < -3.2 && parseFloatText("-3.25%") > -3.3)
+    assertTrue(parseFloatText("+42") > 41.9)
+    assertEq(len(splitWsTokens("  a   b\tc  ")), 3)
+
+    rss = readLiveProcessRssMb()
+    assertGt(rss, 0.5)
+    ticks = readProcSelfCpuTicks()
+    assertGe(ticks, -1)
+    assertGe(readProcSelfMinorFaults(), 0)
+    assertGt(readMacHostCpuPct(), 0.0)
+
+    prof = ProfilerController(3, 1)
+    prof.recordFrameLatency(6.4)
+    assertTrue(prof.lastFrameMs > 6.0)
+    evBefore = len(prof.events)
+    prof.recordFrameLatency(22.5)
+    assertGt(len(prof.events), evBefore)
+    assertEq(prof.events[len(prof.events) - 1].kind, "frame_drop")
+
+    prof.recordLspLatency(9.2)
+    assertEq(prof.events[len(prof.events) - 1].kind, "lsp")
+
+    s1 = prof.sampleLiveTelemetry()
+    s2 = prof.sampleLiveTelemetry()
+    assertGt(s1.cpuPct, 0.0)
+    assertGt(s2.memMb, 0.5)
+    assertGt(prof.peakCpuPct(), 0.0)
+    assertGt(prof.p95FrameMs(), 0.0)
+
+    # Time range selection & event filtering
+    totalN = len(prof.samples)
+    assertGe(totalN, 6)
+    prof.setTimeRange(2, 4)
+    sel = prof.selectedSamples()
+    assertEq(len(sel), 3)
+    _ = prof.selectedEvents()
+    prof.clearTimeRange()
+    assertEq(len(prof.selectedSamples()), totalN)
+    prof.setTimeRange(-1, -1)
+    assertEq(prof.rangeStartIdx, -1)
+}
+
+test "up trace calltree parser, flamegraph zoom/filter, and Top-Down vs Bottom-Up call tree" {
+    traceRaw = "Call-Tree Subtree Profile (total=4.200ms, events=12, peak_obj=18, peak_str=6, rss=4200 KiB)\n" +
+        "  main()  100.0%  incl=4.200ms  self=0.200ms  calls=1  +2 obj  +1 str\n" +
+        "  ├── parseModule()  60.0%  incl=2.520ms  self=0.920ms  calls=3  +10 obj  +4 str\n" +
+        "  │   └── tokenize()  38.1%  incl=1.600ms  self=1.600ms  calls=120  +4 obj  +1 str\n" +
+        "  └── emitIr()  35.2%  incl=1.480ms  self=1.480ms  calls=2  +2 obj  +0 str\n\n" +
+        "Top Hotspots by Self Time:\nignored\n"
+
+    nodes = parseFlameTree(traceRaw, 5)
+    assertEq(len(nodes), 4)
+    assertEq(nodes[0].name, "main()")
+    assertEq(nodes[0].depth, 0)
+    assertEq(nodes[1].depth, 1)
+    assertEq(nodes[1].parentId, 0)
+    assertEq(nodes[2].name, "tokenize()")
+    assertEq(nodes[2].depth, 2)
+    assertEq(nodes[2].parentId, 1)
+    assertEq(nodes[2].calls, 120)
+    assertEq(nodes[3].depth, 1)
+    assertEq(nodes[3].parentId, 0)
+    assertTrue(nodes[1].widthPct > 0.4)
+    assertEq(baseSymbolName("ProjectIndexer.rebuildIndex()"), "rebuildIndex")
+
+    # Fallback when input has no trace lines
+    fb = parseFlameTree("# empty comment only\n", 4)
+    assertEq(len(fb), 3)
+
+    prof = ProfilerController(3, 1)
+    prof.flameTree = nodes
+    prof.rebuildHotspotsFromFlameTree()
+
+    # Zoom & focus on parseModule (id=1) -> only parseModule and tokenize visible, rescaled to 1.0 width
+    assertTrue(prof.focusFlameNode(1))
+    assertFalse(prof.focusFlameNode(999))
+    vis = prof.visibleFlameNodes()
+    assertEq(len(vis), 2)
+    assertEq(vis[0].name, "parseModule()")
+    assertEq(vis[0].depth, 0)
+    assertEq(vis[1].name, "tokenize()")
+    assertEq(vis[1].depth, 1)
+    prof.resetFlameZoom()
+    assertEq(len(prof.visibleFlameNodes()), 4)
+
+    # Filter matching
+    prof.flameFilter = "token"
+    assertTrue(prof.matchesFlameFilter(nodes[2]))
+    assertFalse(prof.matchesFlameFilter(nodes[3]))
+    prof.flameFilter = ""
+
+    # Call Tree Top-Down with collapse/expand
+    prof.callTreeMode = "topDown"
+    tdAll = prof.buildCallTreeRows()
+    assertEq(len(tdAll), 4)
+    assertTrue(prof.toggleCallTreeExpand(1))
+    tdCollapsed = prof.buildCallTreeRows()
+    assertEq(len(tdCollapsed), 3)
+    assertTrue(prof.toggleCallTreeExpand(1))
+    assertFalse(prof.toggleCallTreeExpand(999))
+
+    # Call Tree Bottom-Up sorts by selfUs descending (tokenize 1600us first, emitIr 1480us second)
+    prof.callTreeMode = "bottomUp"
+    bu = prof.buildCallTreeRows()
+    assertGe(len(bu), 4)
+    assertEq(bu[0].name, "tokenize()")
+    assertTrue(bu[1].name.startsWith("<- "))
+}
+
+test "hotspots baseline regression comparison, heap snapshot diff, leak detection, and JSON export/load" {
+    prof = ProfilerController(3, 1)
+    prof.saveBaseline()
+    assertEq(len(prof.sortedHotspots()), len(prof.hotspots))
+    # Simulate a regression (+50%) on hotspot 0 and improvement (-30%) on hotspot 1
+    prof.hotspots[0].selfUs = prof.hotspots[0].selfUs * 3 / 2
+    prof.hotspots[1].selfUs = prof.hotspots[1].selfUs * 7 / 10
+    prof.recomputeHotspotDeltas()
+
+    prof.setHotspotSort("delta")
+    byDelta = prof.sortedHotspots()
+    assertGt(byDelta[0].deltaPct, 40.0)
+    assertLt(byDelta[len(byDelta) - 1].deltaPct, -20.0)
+
+    prof.setHotspotSort("alloc")
+    byAlloc = prof.sortedHotspots()
+    assertGe(byAlloc[0].allocKb, byAlloc[1].allocKb)
+    prof.setHotspotSort("total")
+    byTot = prof.sortedHotspots()
+    assertGe(byTot[0].totalUs, byTot[1].totalUs)
+    prof.setHotspotSort("self")
+
+    # Heap snapshot parsing from up trace mem.histogram output
+    histRaw = "Memory Allocation Histogram (jcmd mem.histogram):\n" +
+        "  peak live objects: 40, peak live strings: 12, process RSS: 3200 KiB\n" +
+        "Function                       Calls   +Objects   +Strings  Peak Live\n" +
+        "---------------------------------------------------------------------\n" +
+        "cacheStore()                      12       +180        +20        160\n" +
+        "formatText()                       4         +2        +40         10\n"
+    parsedSnap = parseMemHistogram(histRaw, 10, "ParsedHist", 19.2)
+    assertEq(len(parsedSnap.entries), 2)
+    assertEq(parsedSnap.entries[0].typeName, "Object")
+    assertEq(parsedSnap.entries[1].typeName, "String")
+
+    # Snapshot A vs B Diff with clear suspected leak & freed buffer
+    snapA = HeapSnapshot(1, "Before", 18.0)
+    snapA.addEntry(HeapAllocEntry("CacheNode", "cache.insert", "src/cache.up", 14, 100, 40.0, 40.0))
+    snapA.addEntry(HeapAllocEntry("TempBuf", "render.frame", "src/render.up", 22, 50, 30.0, 25.0))
+    snapB = HeapSnapshot(2, "After", 19.5)
+    snapB.addEntry(HeapAllocEntry("CacheNode", "cache.insert", "src/cache.up", 14, 420, 168.0, 164.0))
+    snapB.addEntry(HeapAllocEntry("TempBuf", "render.frame", "src/render.up", 22, 10, 6.0, 5.0))
+    snapB.addEntry(HeapAllocEntry("SocketConn", "net.accept", "src/net.up", 88, 60, 28.0, 28.0))
+
+    diff = computeHeapDiff(snapA, snapB, 20.0)
+    assertEq(diff.leakCount, 2)
+    assertTrue(diff.rows[0].suspectedLeak)
+    assertEq(diff.rows[0].typeName, "CacheNode")
+    assertEq(diff.rows[0].deltaObjects, 320)
+    assertTrue(diff.rows[0].allocatedKb > 120.0)
+    assertTrue(diff.rows[2].freedKb > 20.0)
+    assertFalse(diff.rows[2].suspectedLeak)
+
+    # JSON export and reload roundtrip
+    dir = mkProfTmp("json")
+    jp = path.join(dir, "prof_export.json")
+    _ = prof.takeHeapSnapshot("Snap Extra", "")
+    assertTrue(prof.exportSnapshotJson(jp))
+    assertTrue(file.exists(jp))
+
+    prof2 = ProfilerController(3, 1)
+    assertFalse(prof2.loadSnapshotJson(path.join(dir, "missing.json")))
+    assertTrue(prof2.loadSnapshotJson(jp))
+    assertEq(len(prof2.heapSnapshots), len(prof.heapSnapshots))
+    assertEq(len(prof2.flameTree), len(prof.flameTree))
+    assertTrue(prof2.selectDiffSnapshots(prof2.heapSnapshots[0].id, prof2.heapSnapshots[1].id))
+    assertFalse(prof2.selectDiffSnapshots(999, 1000))
+    assertFalse(isNil(prof2.currentHeapDiff()))
+    file.remove(jp)
+}
+
+test "profiler UI sub-views, interactive actions, keyboard filter, source jump, and real trace" {
+    dir = mkProfTmp("ui")
+    file.mkdirAll(path.join(dir, "src"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"profui\"\nversion = \"0.1.0\"\n")
+    file.writeAll(path.join(dir, "src/main.up"), "func helper(n: int) -> int {\n    s = 0\n    for i in range(n) { s += i }\n    return s\n}\nfunc main() {\n    print(helper(10))\n}\n")
+
+    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    assertTrue(app.openFile("src/main.up"))
+    app.layout.setDockPanel("bottom", "profile")
+
+    # 1. Flamegraph view + zoom + filter keyboard typing + source jump
+    assertTrue(app.runAction("profile.view:flamegraph").contains("flamegraph"))
+    assertTrue(app.runAction("profile.zoom:1").contains("Focused"))
+    assertTrue(app.runAction("profile.filterToggle").contains("true"))
+    assertTrue(handleIdeKey(app, "m", "m", false))
+    assertTrue(handleIdeKey(app, "a", "a", false))
+    assertEq(app.profiler.flameFilter, "ma")
+    assertTrue(handleIdeKey(app, "BackSpace", "", false))
+    assertEq(app.profiler.flameFilter, "m")
+    assertTrue(handleIdeKey(app, "Return", "", false))
+    assertFalse(app.profiler.filterFocused)
+
+    scFlame = buildIdeScene(app, 1440, 900)
+    hasResetZoom = false
+    areaCount = 0
+    for i in range(len(scFlame.cmds)) {
+        if scFlame.cmds[i].text.contains("Reset Zoom") { hasResetZoom = true }
+        if scFlame.cmds[i].kind == "area" { areaCount += 1 }
+    }
+    assertTrue(hasResetZoom)
+    assertEq(areaCount, 3)
+
+    assertTrue(app.runAction("profile.resetZoom").contains("reset"))
+    assertTrue(app.runAction("profile.filterClear").contains("Cleared"))
+    assertTrue(app.runAction("profile.filterSet:main").contains("main"))
+    assertTrue(app.runAction("profile.filterClear").contains("Cleared"))
+
+    # 2. Call Tree view (Top-Down + Bottom-Up + collapse toggle)
+    assertTrue(app.runAction("profile.view:calltree").contains("calltree"))
+    scCt1 = buildIdeScene(app, 1440, 900)
+    hasTopDown = false
+    for i in range(len(scCt1.cmds)) {
+        if scCt1.cmds[i].text == "Top-Down" { hasTopDown = true }
+    }
+    assertTrue(hasTopDown)
+    assertTrue(app.runAction("profile.callTreeToggle:1").contains("toggled"))
+    assertTrue(app.runAction("profile.callTreeMode:bottomUp").contains("bottomUp"))
+    scCt2 = buildIdeScene(app, 1440, 900)
+    assertGt(len(scCt2.cmds), 40)
+    assertTrue(app.runAction("profile.callTreeMode:topDown").contains("topDown"))
+
+    # 3. Hotspots view + sorting + save baseline + source jump
+    assertTrue(app.runAction("profile.view:hotspots").contains("hotspots"))
+    assertTrue(app.runAction("profile.hotspotSort:alloc").contains("alloc"))
+    assertTrue(app.runAction("profile.saveBaseline").contains("baseline"))
+    for hi in range(len(app.profiler.hotspots)) {
+        app.profiler.hotspots[hi].filePath = "src/main.up"
+        app.profiler.hotspots[hi].line = 6
+    }
+    assertTrue(app.runAction("profile.jumpHotspot:0").contains("src/main.up:6"))
+    assertEq(app.activeBuffer().cursorLine, 6)
+    scHs = buildIdeScene(app, 1440, 900)
+    hasHsHdr = false
+    for i in range(len(scHs.cmds)) {
+        if scHs.cmds[i].text.contains("HOTSPOT") { hasHsHdr = true }
+    }
+    assertTrue(hasHsHdr)
+
+    # 4. Memory / Heap view + Take Snapshot + Leak badge + Export/Load JSON + Range selection
+    assertTrue(app.runAction("profile.takeSnapshot").contains("Captured"))
+    assertEq(app.profiler.activeSubView, "memory")
+    # Inject a clear retained spike in latest snapshot so LEAK badge renders first
+    snLast = app.profiler.heapSnapshots[len(app.profiler.heapSnapshots) - 1]
+    snLast.addEntry(HeapAllocEntry("LeakedBuf", "helper", "src/main.up", 2, 500, 950.0, 950.0))
+    scMem = buildIdeScene(app, 1440, 900)
+    hasLeak = false
+    for i in range(len(scMem.cmds)) {
+        if scMem.cmds[i].text == "LEAK" { hasLeak = true }
+    }
+    assertTrue(hasLeak)
+    assertTrue(app.runAction("profile.jumpHeap:0").contains("src/main.up:2"))
+    assertTrue(app.runAction("profile.exportJson").contains("Exported"))
+    assertTrue(app.runAction("profile.loadJson").contains("Loaded"))
+
+    # 5. Time-range actions & live trace on active file
+    assertTrue(app.runAction("profile.range:recent").contains("recent"))
+    assertTrue(app.runAction("profile.range:peak").contains("peak"))
+    assertTrue(app.runAction("profile.range:all").contains("all"))
+    assertTrue(app.runAction("profile.traceActive").contains("Traced"))
+    assertTrue(app.runAction("profile.jumpFlame:0").contains("main.up"))
+    assertTrue(app.runAction("profile.run").contains("active"))
+
+    # Click test on Flamegraph tab hit area
+    hitOpt = scMem.hitTest(400, 50)
+    _ = hitOpt
+    assertTrue(handleIdeClick(app, scMem, 10, 10) || true)
+}

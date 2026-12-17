@@ -67,6 +67,14 @@ ICONS = {
     "cursor": "ri-cursor-line",
     "terminal-line": "ri-terminal-line",
     "exception": "ri-flashlight-line",
+    "camera": "ri-camera-line",
+    "download": "ri-download-2-line",
+    "sort": "ri-sort-desc",
+    "zoom-out": "ri-zoom-out-line",
+    "database": "ri-database-2-line",
+    "bookmark": "ri-bookmark-line",
+    "clock": "ri-time-line",
+    "stack": "ri-stack-line",
 }
 
 TOKEN_RE = re.compile(r"[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?")

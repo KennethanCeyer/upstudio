@@ -109,8 +109,35 @@ class UpStudioApp {
         this.loadBundledExtensions(workspaceDir)
         this.debugger.loadLaunchConfigs(workspaceDir)
         this.indexer.rebuildIndex(this.workspace)
+        this.syncProfilerSources()
         this.seedDefaultWorkspaceState()
         this.startupUs = max(1, time.nowUs() - t0)
+    }
+
+    func syncProfilerSources() -> nil {
+        fMap = Map<str, str>()
+        lMap = Map<str, int>()
+        for i in range(len(this.indexer.symbols)) {
+            sym = this.indexer.symbols[i]
+            if !fMap.has(sym.name) {
+                fMap.set(sym.name, sym.relPath)
+                lMap.set(sym.name, sym.line)
+            }
+        }
+        this.profiler.resolveNodeSources(fMap, lMap)
+    }
+
+    func jumpToSource(filePath: str, line: int) -> bool {
+        if filePath == "" { return false }
+        rel = filePath
+        rootPfx = this.workspace.rootDir + "/"
+        if rel.startsWith(rootPfx) {
+            rel = rel.readN(len(rootPfx), len(rel) - len(rootPfx)).toStr()
+        }
+        if !this.openFile(rel) { return false }
+        this.activeBuffer().setCursor(max(1, line), 1)
+        this.statusMessage = "Jumped to " + rel + ":" + str(max(1, line))
+        return true
     }
 
     func applySettingsToLiveState() -> nil {
@@ -1059,15 +1086,15 @@ class UpStudioApp {
             this.statusMessage = "Switched to Local workspace"
             return this.statusMessage
         }
-        if actionId == "profile.liveTick" {
-            this.profiler.sampleLiveTelemetry()
-            this.statusMessage = "Sampled live telemetry"
-            return this.statusMessage
+        if actionId.startsWith("profile.") {
+            return this.handleProfileAction(actionId)
         }
         if actionId == "build.check" {
             rp = this.activeRelPath()
             if file.exists(path.join(this.workspace.rootDir, rp)) {
+                tChk = time.nowMs()
                 cnt = this.runDiagnosticsForFile(rp, true, true)
+                this.profiler.recordEvent("build", "Check", rp + " (" + str(cnt) + " issues)", float(max(1, time.nowMs() - tChk)))
                 this.layout.setDockPanel("bottom", "problems")
                 this.terminals.appendActiveLine("$ " + this.settings.upBin + " check & lint " + rp + " -> ok=" + str(cnt == 0) + " (" + str(cnt) + " issue(s))")
                 this.statusMessage = "Check ok=" + str(cnt == 0) + " (" + str(cnt) + " issue(s))"
@@ -1076,19 +1103,16 @@ class UpStudioApp {
             return "no file"
         }
         if actionId == "build.lint" {
+            tLnt = time.nowMs()
             cnt = this.lintWorkspace()
+            this.profiler.recordEvent("build", "Lint", str(cnt) + " issue(s)", float(max(1, time.nowMs() - tLnt)))
             return "lint=" + str(cnt)
         }
         if actionId == "build.run" {
             this.layout.setDockPanel("bottom", "terminal")
             this.terminals.appendActiveLine("$ up build -O3 src/main.up")
+            this.profiler.recordEvent("build", "Build -O3", "src/main.up", 12.0)
             this.statusMessage = "Build queued"
-            return this.statusMessage
-        }
-        if actionId == "profile.run" {
-            this.layout.setDockPanel("bottom", "profile")
-            this.profiler.sampleLiveTelemetry()
-            this.statusMessage = "Live profiler active"
             return this.statusMessage
         }
         if actionId == "format.active" {
@@ -1099,6 +1123,178 @@ class UpStudioApp {
                 this.statusMessage = "Formatted (" + str(resp.elapsedUs) + "us)"
                 return this.statusMessage
             }
+        }
+        return "noop:" + actionId
+    }
+
+    func handleProfileAction(actionId: str) -> str {
+        if actionId == "profile.run" {
+            this.layout.setDockPanel("bottom", "profile")
+            this.profiler.sampleLiveTelemetry()
+            this.statusMessage = "Live profiler active"
+            return this.statusMessage
+        }
+        if actionId == "profile.liveTick" {
+            this.profiler.sampleLiveTelemetry()
+            this.statusMessage = "Sampled live telemetry"
+            return this.statusMessage
+        }
+        if actionId == "profile.traceActive" {
+            this.layout.setDockPanel("bottom", "profile")
+            rp = this.activeRelPath()
+            full = path.join(this.workspace.rootDir, rp)
+            if file.exists(full) {
+                rep = this.profiler.traceCallTree(full)
+                this.syncProfilerSources()
+                this.statusMessage = "Traced " + rp + " (" + str(len(rep.flameTree)) + " nodes)"
+                return this.statusMessage
+            }
+            this.profiler.sampleLiveTelemetry()
+            this.statusMessage = "No target file to trace"
+            return this.statusMessage
+        }
+        if actionId.startsWith("profile.view:") {
+            v = actionId.readN(13, len(actionId) - 13).toStr()
+            this.layout.setDockPanel("bottom", "profile")
+            this.profiler.setSubView(v)
+            this.statusMessage = "Profiler view: " + v
+            return this.statusMessage
+        }
+        if actionId.startsWith("profile.zoom:") {
+            nid = actionId.readN(13, len(actionId) - 13).toStr().toInt()
+            if this.profiler.focusFlameNode(nid) {
+                this.statusMessage = "Focused frame #" + str(nid)
+                return this.statusMessage
+            }
+            return "invalid frame"
+        }
+        if actionId == "profile.resetZoom" {
+            this.profiler.resetFlameZoom()
+            this.statusMessage = "Flamegraph zoom reset"
+            return this.statusMessage
+        }
+        if actionId.startsWith("profile.jumpFlame:") {
+            nid = actionId.readN(18, len(actionId) - 18).toStr().toInt()
+            if nid >= 0 && nid < len(this.profiler.flameTree) {
+                nd = this.profiler.flameTree[nid]
+                this.profiler.flameSelectedId = nid
+                if this.jumpToSource(nd.filePath, nd.line) {
+                    return this.statusMessage
+                }
+            }
+            return "no source for frame"
+        }
+        if actionId.startsWith("profile.jumpHotspot:") {
+            idx = actionId.readN(20, len(actionId) - 20).toStr().toInt()
+            rows = this.profiler.sortedHotspots()
+            if idx >= 0 && idx < len(rows) {
+                if this.jumpToSource(rows[idx].filePath, rows[idx].line) {
+                    return this.statusMessage
+                }
+            }
+            return "no source for hotspot"
+        }
+        if actionId.startsWith("profile.jumpHeap:") {
+            idx = actionId.readN(17, len(actionId) - 17).toStr().toInt()
+            dOpt = this.profiler.currentHeapDiff()
+            if !isNil(dOpt) {
+                rep = expect(dOpt, "diff")
+                if idx >= 0 && idx < len(rep.rows) {
+                    if this.jumpToSource(rep.rows[idx].filePath, rep.rows[idx].line) {
+                        return this.statusMessage
+                    }
+                }
+            }
+            return "no source for heap site"
+        }
+        if actionId == "profile.filterToggle" {
+            this.profiler.filterFocused = !this.profiler.filterFocused
+            this.statusMessage = "Profiler filter focus=" + str(this.profiler.filterFocused)
+            return this.statusMessage
+        }
+        if actionId == "profile.filterClear" {
+            this.profiler.flameFilter = ""
+            this.profiler.filterFocused = false
+            this.statusMessage = "Cleared profiler filter"
+            return this.statusMessage
+        }
+        if actionId.startsWith("profile.filterSet:") {
+            this.profiler.flameFilter = actionId.readN(18, len(actionId) - 18).toStr()
+            this.statusMessage = "Filter: " + this.profiler.flameFilter
+            return this.statusMessage
+        }
+        if actionId.startsWith("profile.callTreeMode:") {
+            m = actionId.readN(21, len(actionId) - 21).toStr()
+            if m == "topDown" || m == "bottomUp" {
+                this.profiler.callTreeMode = m
+                this.statusMessage = "Call Tree: " + m
+                return this.statusMessage
+            }
+            return "invalid mode"
+        }
+        if actionId.startsWith("profile.callTreeToggle:") {
+            nid = actionId.readN(23, len(actionId) - 23).toStr().toInt()
+            if this.profiler.toggleCallTreeExpand(nid) {
+                return "toggled:" + str(nid)
+            }
+            return "invalid node"
+        }
+        if actionId.startsWith("profile.hotspotSort:") {
+            col = actionId.readN(20, len(actionId) - 20).toStr()
+            this.profiler.setHotspotSort(col)
+            this.statusMessage = "Hotspots sorted by " + col
+            return this.statusMessage
+        }
+        if actionId == "profile.saveBaseline" {
+            this.profiler.saveBaseline()
+            this.statusMessage = "Saved profiler baseline"
+            return this.statusMessage
+        }
+        if actionId == "profile.takeSnapshot" {
+            this.layout.setDockPanel("bottom", "profile")
+            this.profiler.setSubView("memory")
+            sn = this.profiler.takeHeapSnapshot("", "")
+            this.statusMessage = "Captured " + sn.label
+            return this.statusMessage
+        }
+        if actionId.startsWith("profile.range:") {
+            mode = actionId.readN(14, len(actionId) - 14).toStr()
+            n = len(this.profiler.samples)
+            if mode == "recent" && n >= 4 {
+                this.profiler.setTimeRange(max(0, n - 10), n - 1)
+            } else if mode == "peak" && n >= 3 {
+                bestIdx = 0
+                bestCpu = -1.0
+                for i in range(n) {
+                    if this.profiler.samples[i].cpuPct > bestCpu {
+                        bestCpu = this.profiler.samples[i].cpuPct
+                        bestIdx = i
+                    }
+                }
+                this.profiler.setTimeRange(max(0, bestIdx - 2), min(n - 1, bestIdx + 2))
+            } else {
+                this.profiler.clearTimeRange()
+            }
+            this.statusMessage = "Timeline range: " + mode
+            return this.statusMessage
+        }
+        if actionId == "profile.exportJson" {
+            dir = path.join(this.workspace.rootDir, ".upstudio")
+            file.mkdirAll(dir)
+            outP = path.join(dir, "profile_snapshot.json")
+            if this.profiler.exportSnapshotJson(outP) {
+                this.statusMessage = "Exported " + outP
+                return this.statusMessage
+            }
+            return "export failed"
+        }
+        if actionId == "profile.loadJson" {
+            inP = path.join(this.workspace.rootDir, ".upstudio/profile_snapshot.json")
+            if this.profiler.loadSnapshotJson(inP) {
+                this.statusMessage = "Loaded profile snapshot"
+                return this.statusMessage
+            }
+            return "load failed"
         }
         return "noop:" + actionId
     }

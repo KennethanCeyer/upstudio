@@ -1,0 +1,458 @@
+# upstudio/src/ide/profiler_ui.up - Visual Studio / JetBrains-grade Profiler UI (Flamegraph, Call Tree, Hotspots, Memory/Heap Diff & Live OS Telemetry)
+
+import path
+import UpStudioApp from ide.studio_app
+import IdeScene, IdePalette, truncateText, fmtOneDecimal from ide.scene_types
+import FlameNode, CallTreeRow, HotspotRow from toolchain.profiler
+import TelemetrySample, TimelineEvent, HeapDiffReport from toolchain.profiler_heap
+
+func buildProfilerSeries(vals: List<float>, minV: float, maxV: float, x: float, y: float, w: float, h: float, closeArea: bool) -> str {
+    n = len(vals)
+    if n < 2 { return "" }
+    span = maxV - minV
+    if span <= 0.001 { span = 1.0 }
+    sb = StrBuf()
+    for i in range(n) {
+        px = x + (float(i) / float(n - 1)) * w
+        norm = (vals[i] - minV) / span
+        if norm < 0.0 { norm = 0.0 }
+        if norm > 1.0 { norm = 1.0 }
+        py = y + h - norm * h
+        if i > 0 { sb.append(" ") }
+        sb.append(str(int(px * 10.0)) + "," + str(int(py * 10.0)))
+    }
+    if closeArea {
+        sb.append(" " + str(int((x + w) * 10.0)) + "," + str(int((y + h) * 10.0)))
+        sb.append(" " + str(int(x * 10.0)) + "," + str(int((y + h) * 10.0)))
+    }
+    return sb.str()
+}
+
+func fmtDurationUs(us: int) -> str {
+    if us >= 1000 {
+        return fmtOneDecimal(float(us) / 1000.0) + "ms"
+    }
+    return str(us) + "us"
+}
+
+func fmtSignedPct(v: float) -> str {
+    if v > 0.05 { return "+" + fmtOneDecimal(v) + "%" }
+    if v < -0.05 { return fmtOneDecimal(v) + "%" }
+    return "0.0%"
+}
+
+func eventMarkerColor(pal: IdePalette, kind: str) -> int {
+    col = pal.diffAdd
+    if kind == "frame_drop" { col = pal.bpRed }
+    else if kind == "gc_alloc" { col = pal.warnYellow }
+    else if kind == "lsp" { col = pal.tokType }
+    else if kind == "snapshot" { col = pal.tokKeyword }
+    return col
+}
+
+func paintTelemetryCard(sc: IdeScene, pal: IdePalette, title: str, liveVal: str, subVal: str, vals: List<float>, minV: float, maxV: float, accentCol: int, x: int, y: int, w: int, h: int) -> nil {
+    sc.surface(float(x), float(y), float(w), float(h), 8.0, pal.bgElevated)
+    sc.text(title, float(x + 9), float(y + 6), pal.textMuted, "monoSm")
+    sc.text(liveVal, float(x + w - len(liveVal) * 7 - 9), float(y + 6), accentCol, "monoBold")
+
+    gx = float(x + 8)
+    gy = float(y + 22)
+    gw = float(max(36, w - 16))
+    gh = float(max(20, h - 38))
+
+    sc.line(gx, gy + gh * 0.5, gx + gw, gy + gh * 0.5, pal.borderHairline, 0.8)
+    sc.line(gx, gy + gh, gx + gw, gy + gh, pal.borderHairline, 0.8)
+
+    areaPts = buildProfilerSeries(vals, minV, maxV, gx, gy, gw, gh, true)
+    linePts = buildProfilerSeries(vals, minV, maxV, gx, gy, gw, gh, false)
+    sc.areaPoly(areaPts, accentCol, 0.18)
+    sc.polyline(linePts, accentCol, 1.8)
+
+    if len(vals) >= 2 {
+        last = vals[len(vals) - 1]
+        norm = (last - minV) / max(0.001, maxV - minV)
+        if norm < 0.0 { norm = 0.0 }
+        if norm > 1.0 { norm = 1.0 }
+        sc.circle(gx + gw, gy + gh - norm * gh, 2.8, accentCol, 1.0)
+    }
+    sc.text(truncateText(subVal, max(10, (w - 18) / 7)), float(x + 9), float(y + h - 14), pal.textSecondary, "monoSm")
+}
+
+func paintTimelineMarkersOverlay(sc: IdeScene, app: UpStudioApp, pal: IdePalette, minTick: int, maxTick: int, x: int, y: int, w: int, h: int) -> nil {
+    evs = app.profiler.selectedEvents()
+    if maxTick <= minTick || len(evs) == 0 { return }
+    gx = float(x + 8)
+    gy = float(y + 22)
+    gw = float(max(36, w - 16))
+    gh = float(max(20, h - 38))
+    spanTicks = max(1, maxTick - minTick)
+    shown = min(len(evs), 10)
+    start = len(evs) - shown
+    for i in range(start, len(evs)) {
+        ev = evs[i]
+        frac = float(ev.tick - minTick) / float(spanTicks)
+        if frac < 0.0 { frac = 0.0 }
+        if frac > 1.0 { frac = 1.0 }
+        mx = gx + frac * gw
+        col = eventMarkerColor(pal, ev.kind)
+        sc.line(mx, gy + 2.0, mx, gy + gh, col, 1.0)
+        sc.circle(mx, gy + 4.0, 2.5, col, 1.0)
+    }
+}
+
+func paintFlamegraphView(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
+    prof = app.profiler
+    # Top filter & zoom strip (22px)
+    fBoxW = min(220, max(120, w / 2))
+    fBg = pal.bgCanvas
+    if prof.filterFocused { fBg = pal.bgActive }
+    sc.surface(float(x), float(y), float(fBoxW), 20.0, 5.0, fBg)
+    sc.icon("search", float(x + 6), float(y + 4), 11.0, pal.textMuted)
+    fTxt = prof.flameFilter
+    fCol = pal.textPrimary
+    if fTxt == "" {
+        fTxt = "Filter frames…"
+        fCol = pal.textMuted
+    }
+    sc.text(truncateText(fTxt, max(8, (fBoxW - 28) / 7)), float(x + 22), float(y + 4), fCol, "monoSm")
+    sc.addHit("action", "profile.filterToggle", x, y, fBoxW, 20)
+
+    rx = x + fBoxW + 6
+    if prof.flameFilter != "" {
+        sc.surface(float(rx), float(y), 46.0, 20.0, 5.0, pal.bgElevated)
+        sc.text("Clear", float(rx + 8), float(y + 4), pal.textSecondary, "monoSm")
+        sc.addHit("action", "profile.filterClear", rx, y, 46, 20)
+        rx += 52
+    }
+    if prof.flameFocusId >= 0 {
+        sc.surface(float(rx), float(y), 86.0, 20.0, 5.0, pal.bgActive)
+        sc.icon("zoom-out", float(rx + 6), float(y + 4), 11.0, pal.textPrimary)
+        sc.text("Reset Zoom", float(rx + 21), float(y + 4), pal.textPrimary, "monoSm")
+        sc.addHit("action", "profile.resetZoom", rx, y, 86, 20)
+    }
+
+    # Stacked data-driven flamegraph bars from visibleFlameNodes()
+    nodes = prof.visibleFlameNodes()
+    fCols = [pal.flame0, pal.flame1, pal.flame2, pal.flame3, pal.flame4]
+    baseY = y + 26
+    rowH = 21
+    maxDepth = max(1, (h - 54) / (rowH + 3))
+    for i in range(len(nodes)) {
+        nd = nodes[i]
+        if nd.depth >= maxDepth { continue }
+        bx = float(x) + float(w) * nd.startPct
+        bw = max(46.0, float(w) * nd.widthPct - 2.0)
+        if bx + bw > float(x + w) { bw = max(24.0, float(x + w) - bx) }
+        by = baseY + nd.depth * (rowH + 3)
+
+        matched = prof.matchesFlameFilter(nd)
+        col = fCols[nd.depth % len(fCols)]
+        alpha = 0.92
+        if !matched { alpha = 0.25 }
+        sc.roundRect(bx, float(by), bw, float(rowH), 5.0, col, alpha)
+        if nd.id == prof.flameSelectedId {
+            sc.line(bx + 3.0, float(by + rowH - 1), bx + bw - 3.0, float(by + rowH - 1), pal.textPrimary, 1.5)
+        }
+        lbl = nd.name + " " + fmtDurationUs(nd.totalUs)
+        tCol = pal.textPrimary
+        if !matched { tCol = pal.textMuted }
+        sc.text(truncateText(lbl, max(5, int(bw / 7.0) - 2)), bx + 6.0, float(by + 4), tCol, "monoSm")
+        sc.addHit("action", "profile.zoom:" + str(nd.id), int(bx), by, int(bw), rowH)
+    }
+
+    # Selected frame detail footer with self vs total & Jump button
+    selOpt = prof.selectedFlameNode()
+    if !isNil(selOpt) {
+        sel = expect(selOpt, "flame")
+        fy = y + h - 22
+        sc.surface(float(x), float(fy), float(w), 20.0, 5.0, pal.bgElevated)
+        loc = ""
+        if sel.filePath != "" { loc = " · " + path.base(sel.filePath) + ":" + str(sel.line) }
+        info = sel.name + "  self " + fmtDurationUs(sel.selfUs) + " · total " + fmtDurationUs(sel.totalUs) + " · " + str(sel.calls) + "x" + loc
+        sc.text(truncateText(info, max(14, (w - 64) / 7)), float(x + 8), float(fy + 4), pal.textSecondary, "monoSm")
+        jx = x + w - 54
+        sc.surface(float(jx), float(fy + 1), 50.0, 18.0, 4.0, pal.bgActive)
+        sc.text("Jump", float(jx + 11), float(fy + 3), pal.textPrimary, "monoSm")
+        sc.addHit("action", "profile.jumpFlame:" + str(sel.id), jx, fy + 1, 50, 18)
+    }
+}
+
+func paintCallTreeView(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
+    prof = app.profiler
+    # Mode toggle strip: Top-Down | Bottom-Up + column labels
+    tdBg = pal.bgElevated; buBg = pal.bgElevated
+    tdFg = pal.textSecondary; buFg = pal.textSecondary
+    if prof.callTreeMode == "topDown" { tdBg = pal.bgActive; tdFg = pal.textPrimary }
+    else { buBg = pal.bgActive; buFg = pal.textPrimary }
+
+    sc.surface(float(x), float(y), 76.0, 20.0, 5.0, tdBg)
+    sc.text("Top-Down", float(x + 9), float(y + 4), tdFg, "monoSm")
+    sc.addHit("action", "profile.callTreeMode:topDown", x, y, 76, 20)
+
+    sc.surface(float(x + 82), float(y), 82.0, 20.0, 5.0, buBg)
+    sc.text("Bottom-Up", float(x + 90), float(y + 4), buFg, "monoSm")
+    sc.addHit("action", "profile.callTreeMode:bottomUp", x + 82, y, 82, 20)
+
+    sc.text("Self", float(x + w - 168), float(y + 4), pal.textMuted, "monoSm")
+    sc.text("Total", float(x + w - 114), float(y + 4), pal.textMuted, "monoSm")
+    sc.text("Calls", float(x + w - 58), float(y + 4), pal.textMuted, "monoSm")
+
+    rows = prof.buildCallTreeRows()
+    maxRows = max(1, (h - 26) / 21)
+    ry = y + 25
+    for i in range(min(len(rows), maxRows)) {
+        r = rows[i]
+        if i % 2 == 1 {
+            sc.roundRect(float(x), float(ry - 1), float(w), 20.0, 4.0, pal.bgElevated, 0.5)
+        }
+        indent = min(4, r.depth) * 14
+        if r.hasChildren {
+            chev = "chevron-right"
+            if r.expanded { chev = "chevron-down" }
+            sc.icon(chev, float(x + 4 + indent), float(ry + 3), 11.0, pal.textMuted)
+            sc.addHit("action", "profile.callTreeToggle:" + str(r.nodeId), x + indent, ry - 1, 18, 20)
+        }
+        nameX = x + 20 + indent
+        nameAvail = max(60, w - 196 - indent)
+        sc.text(truncateText(r.name, max(8, nameAvail / 7)), float(nameX), float(ry + 3), pal.textPrimary, "monoSm")
+        # Subtle % fill bar under self column
+        barW = max(3.0, min(42.0, r.pct * 0.42))
+        sc.roundRect(float(x + w - 170), float(ry + 14), barW, 2.5, 1.0, pal.tokFn, 0.8)
+        sc.text(fmtDurationUs(r.selfUs), float(x + w - 168), float(ry + 2), pal.textPrimary, "monoSm")
+        sc.text(fmtDurationUs(r.totalUs), float(x + w - 114), float(ry + 2), pal.textSecondary, "monoSm")
+        sc.text(str(r.calls), float(x + w - 54), float(ry + 2), pal.textMuted, "monoSm")
+        sc.addHit("action", "profile.jumpFlame:" + str(r.nodeId), nameX, ry - 1, max(40, w - (nameX - x)), 20)
+        ry += 21
+    }
+}
+
+func paintHotspotsView(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
+    prof = app.profiler
+    # Sortable column header bar + Save Baseline pill
+    sc.text("HOTSPOT SYMBOL", float(x + 6), float(y + 4), pal.textMuted, "monoSm")
+    sCols = ["self", "total", "alloc", "delta"]
+    sLbls = ["Self", "Total", "Alloc", "Delta"]
+    sXs = [x + w - 236, x + w - 180, x + w - 122, x + w - 64]
+    for i in range(len(sCols)) {
+        act = prof.hotspotSortBy == sCols[i]
+        bg = pal.bgElevated
+        fg = pal.textMuted
+        if act { bg = pal.bgActive; fg = pal.textPrimary }
+        sc.surface(float(sXs[i] - 4), float(y), 52.0, 19.0, 4.0, bg)
+        sc.text(sLbls[i], float(sXs[i] + 2), float(y + 3), fg, "monoSm")
+        sc.addHit("action", "profile.hotspotSort:" + sCols[i], sXs[i] - 4, y, 52, 19)
+    }
+
+    rows = prof.sortedHotspots()
+    maxRows = max(1, (h - 26) / 21)
+    ry = y + 24
+    for i in range(min(len(rows), maxRows)) {
+        hr = rows[i]
+        if i % 2 == 1 {
+            sc.roundRect(float(x), float(ry - 1), float(w), 20.0, 4.0, pal.bgElevated, 0.5)
+        }
+        sc.text(truncateText(hr.symbol, max(10, (w - 252) / 7)), float(x + 6), float(ry + 3), pal.textPrimary, "monoSm")
+        sc.text(fmtDurationUs(hr.selfUs), float(sXs[0]), float(ry + 3), pal.textPrimary, "monoSm")
+        sc.text(fmtDurationUs(hr.totalUs), float(sXs[1]), float(ry + 3), pal.textSecondary, "monoSm")
+        sc.text(fmtOneDecimal(hr.allocKb) + "K", float(sXs[2]), float(ry + 3), pal.textSecondary, "monoSm")
+        dCol = pal.textMuted
+        if hr.deltaPct > 5.0 { dCol = pal.bpRed }
+        else if hr.deltaPct < -2.0 { dCol = pal.diffAdd }
+        sc.text(fmtSignedPct(hr.deltaPct), float(sXs[3]), float(ry + 3), dCol, "monoSm")
+        sc.addHit("action", "profile.jumpHotspot:" + str(i), x, ry - 1, w, 20)
+        ry += 21
+    }
+}
+
+func paintMemoryHeapView(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
+    prof = app.profiler
+    # Action bar: Snapshot A vs B status + Take Snapshot + Cycle Diff + Export JSON
+    diffOpt = prof.currentHeapDiff()
+    hdr = "Snapshots: " + str(len(prof.heapSnapshots))
+    if !isNil(diffOpt) {
+        d = expect(diffOpt, "diff")
+        hdr = d.baseLabel + " -> " + d.currLabel + "  (" + str(d.leakCount) + " leak)"
+    }
+    sc.text(truncateText(hdr, max(12, (w - 196) / 7)), float(x + 4), float(y + 4), pal.textSecondary, "monoSm")
+
+    bx = x + w - 186
+    sc.surface(float(bx), float(y), 88.0, 20.0, 5.0, pal.bgActive)
+    sc.icon("camera", float(bx + 6), float(y + 4), 11.0, pal.textPrimary)
+    sc.text("Snapshot", float(bx + 21), float(y + 4), pal.textPrimary, "monoSm")
+    sc.addHit("action", "profile.takeSnapshot", bx, y, 88, 20)
+
+    sc.surface(float(bx + 94), float(y), 90.0, 20.0, 5.0, pal.bgElevated)
+    sc.icon("download", float(bx + 100), float(y + 4), 11.0, pal.textPrimary)
+    sc.text("Export JSON", float(bx + 114), float(y + 4), pal.textPrimary, "monoSm")
+    sc.addHit("action", "profile.exportJson", bx + 94, y, 90, 20)
+
+    if isNil(diffOpt) {
+        sc.text("Take two heap snapshots to inspect allocated/freed/retained deltas.", float(x + 6), float(y + 30), pal.textMuted, "uiSm")
+        return
+    }
+    rep = expect(diffOpt, "diff")
+
+    # Column header
+    sc.text("TYPE / ALLOC SITE", float(x + 6), float(y + 25), pal.textMuted, "monoSm")
+    sc.text("dObj", float(x + w - 182), float(y + 25), pal.textMuted, "monoSm")
+    sc.text("Retained", float(x + w - 126), float(y + 25), pal.textMuted, "monoSm")
+    sc.text("Status", float(x + w - 58), float(y + 25), pal.textMuted, "monoSm")
+
+    maxRows = max(1, (h - 46) / 21)
+    ry = y + 43
+    for i in range(min(len(rep.rows), maxRows)) {
+        r = rep.rows[i]
+        if i % 2 == 1 {
+            sc.roundRect(float(x), float(ry - 1), float(w), 20.0, 4.0, pal.bgElevated, 0.5)
+        }
+        site = r.typeName + " @ " + r.allocSite
+        sc.text(truncateText(site, max(10, (w - 200) / 7)), float(x + 6), float(ry + 3), pal.textPrimary, "monoSm")
+        dObjStr = str(r.deltaObjects)
+        if r.deltaObjects > 0 { dObjStr = "+" + dObjStr }
+        sc.text(dObjStr, float(x + w - 182), float(ry + 3), pal.textSecondary, "monoSm")
+        retStr = fmtOneDecimal(r.retainedDeltaKb) + "K"
+        if r.retainedDeltaKb > 0.0 { retStr = "+" + retStr }
+        rCol = pal.textSecondary
+        if r.retainedDeltaKb > 0.0 { rCol = pal.warnYellow }
+        else if r.retainedDeltaKb < 0.0 { rCol = pal.diffAdd }
+        sc.text(retStr, float(x + w - 126), float(ry + 3), rCol, "monoSm")
+        if r.suspectedLeak {
+            sc.surface(float(x + w - 58), float(ry + 1), 52.0, 16.0, 4.0, pal.bpRed)
+            sc.text("LEAK", float(x + w - 46), float(ry + 2), pal.textPrimary, "monoBold")
+        } else {
+            sc.text("ok", float(x + w - 48), float(ry + 3), pal.diffAdd, "monoSm")
+        }
+        sc.addHit("action", "profile.jumpHeap:" + str(i), x, ry - 1, w, 20)
+        ry += 21
+    }
+}
+
+func paintLiveProfilerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, cy: int, w: int, h: int) -> nil {
+    prof = app.profiler
+    leftW = max(290, (w - 36) * 54 / 100)
+    lx = x + 12
+
+    # Sub-view switcher tabs: Flamegraph | Call Tree | Hotspots | Memory / Heap
+    vIds = ["flamegraph", "calltree", "hotspots", "memory"]
+    vLbls = ["Flamegraph", "Call Tree", "Hotspots", "Memory / Heap"]
+    vIcons = ["flame", "stack", "sort", "database"]
+    vx = lx
+    for i in range(len(vIds)) {
+        act = prof.activeSubView == vIds[i]
+        vw = len(vLbls[i]) * 7 + 30
+        bg = pal.bgElevated
+        fg = pal.textMuted
+        if act { bg = pal.bgActive; fg = pal.textPrimary }
+        sc.surface(float(vx), float(cy - 2), float(vw), 22.0, 6.0, bg)
+        sc.icon(vIcons[i], float(vx + 7), float(cy + 3), 11.0, fg)
+        sc.text(vLbls[i], float(vx + 22), float(cy + 3), fg, "monoSm")
+        sc.addHit("action", "profile.view:" + vIds[i], vx, cy - 2, vw, 22)
+        vx += vw + 5
+    }
+
+    # Save Baseline compact button on right edge of left sub-view bar
+    if vx + 74 <= lx + leftW {
+        bx = lx + leftW - 72
+        sc.surface(float(bx), float(cy - 2), 72.0, 22.0, 6.0, pal.bgElevated)
+        sc.icon("bookmark", float(bx + 6), float(cy + 3), 11.0, pal.textSecondary)
+        sc.text("Baseline", float(bx + 20), float(cy + 3), pal.textSecondary, "monoSm")
+        sc.addHit("action", "profile.saveBaseline", bx, cy - 2, 72, 22)
+    }
+
+    subY = cy + 25
+    subH = max(84, h - 30)
+    if prof.activeSubView == "calltree" {
+        paintCallTreeView(sc, app, pal, lx, subY, leftW, subH)
+    } else if prof.activeSubView == "hotspots" {
+        paintHotspotsView(sc, app, pal, lx, subY, leftW, subH)
+    } else if prof.activeSubView == "memory" {
+        paintMemoryHeapView(sc, app, pal, lx, subY, leftW, subH)
+    } else {
+        paintFlamegraphView(sc, app, pal, lx, subY, leftW, subH)
+    }
+
+    # Right 46%: Real OS Telemetry Strip Charts + Timeline Event Markers + Time Range selector
+    chartX = lx + leftW + 12
+    chartAreaW = max(180, w - leftW - 36)
+    samps = prof.selectedSamples()
+    evs = prof.selectedEvents()
+
+    # Time range selector bar (22px)
+    rIds = ["all", "recent", "peak"]
+    rLbls = ["All", "Recent", "Peak"]
+    rx = chartX
+    for i in range(len(rIds)) {
+        rAct = (rIds[i] == "all" && prof.rangeStartIdx < 0) || (rIds[i] != "all" && prof.rangeStartIdx >= 0 && i == 1)
+        rw = len(rLbls[i]) * 7 + 16
+        rBg = pal.bgElevated
+        rFg = pal.textMuted
+        if rAct { rBg = pal.bgActive; rFg = pal.textPrimary }
+        sc.surface(float(rx), float(cy - 2), float(rw), 20.0, 5.0, rBg)
+        sc.text(rLbls[i], float(rx + 8), float(cy + 2), rFg, "monoSm")
+        sc.addHit("action", "profile.range:" + rIds[i], rx, cy - 2, rw, 20)
+        rx += rw + 5
+    }
+    evSummary = str(len(evs)) + " events"
+    if len(evs) > 0 {
+        lastEv = evs[len(evs) - 1]
+        evSummary = lastEv.label + " (" + str(len(evs)) + ")"
+    }
+    sc.text(truncateText(evSummary, max(8, (chartX + chartAreaW - rx - 6) / 7)), float(rx + 4), float(cy + 2), pal.textSecondary, "monoSm")
+
+    cpuVals: List<float> = []
+    memVals: List<float> = []
+    frmVals: List<float> = []
+    minMem = 99999.0
+    maxMem = 0.0
+    maxCpu = 10.0
+    maxFrm = 10.0
+    for i in range(len(samps)) {
+        sp = samps[i]
+        cpuVals.push(sp.cpuPct)
+        memVals.push(sp.memMb)
+        frmVals.push(sp.frameMs)
+        if sp.memMb < minMem { minMem = sp.memMb }
+        if sp.memMb > maxMem { maxMem = sp.memMb }
+        if sp.cpuPct > maxCpu { maxCpu = sp.cpuPct }
+        if sp.frameMs > maxFrm { maxFrm = sp.frameMs }
+    }
+    if minMem > maxMem { minMem = 0.0; maxMem = 32.0 }
+    memLo = max(0.0, minMem - 2.0)
+    memHi = max(memLo + 4.0, maxMem + 2.0)
+    cpuHi = max(20.0, maxCpu * 1.25)
+    frmHi = max(12.0, maxFrm * 1.35)
+
+    halfW = max(84, (chartAreaW - 8) / 2)
+    topCardH = 68
+    paintTelemetryCard(
+        sc, pal, "CPU (OS)", fmtOneDecimal(prof.latestCpuPct()) + "%",
+        "peak " + fmtOneDecimal(prof.peakCpuPct()) + "% · /proc", cpuVals, 0.0, cpuHi, pal.tokFn,
+        chartX, subY, halfW, topCardH
+    )
+    leakStr = "0 leaks · " + str(len(prof.heapSnapshots)) + " snaps"
+    dOpt = prof.currentHeapDiff()
+    if !isNil(dOpt) {
+        dd = expect(dOpt, "diff")
+        if dd.leakCount > 0 { leakStr = str(dd.leakCount) + " leak(s) · " + str(len(prof.heapSnapshots)) + " snaps" }
+    }
+    paintTelemetryCard(
+        sc, pal, "RSS MEMORY", fmtOneDecimal(prof.latestMemMb()) + " MB",
+        leakStr, memVals, memLo, memHi, pal.tokType,
+        chartX + halfW + 8, subY, chartAreaW - halfW - 8, topCardH
+    )
+    botCardY = subY + topCardH + 8
+    botCardH = max(54, subH - topCardH - 8)
+    paintTelemetryCard(
+        sc, pal, "FRAME / LSP + TIMELINE", fmtOneDecimal(prof.latestFrameMs()) + " ms",
+        "p95 " + fmtOneDecimal(prof.p95FrameMs()) + "ms · lsp " + fmtOneDecimal(prof.lastLspMs) + "ms",
+        frmVals, 0.0, frmHi, pal.diffAdd,
+        chartX, botCardY, chartAreaW, botCardH
+    )
+    minTick = 0
+    maxTick = 0
+    if len(samps) >= 2 {
+        minTick = samps[0].tick
+        maxTick = samps[len(samps) - 1].tick
+    }
+    paintTimelineMarkersOverlay(sc, app, pal, minTick, maxTick, chartX, botCardY, chartAreaW, botCardH)
+}
