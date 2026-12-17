@@ -64,6 +64,25 @@ class BracketMatch {
     }
 }
 
+class CursorPos {
+    line: int
+    col: int
+    anchorLine: int
+    anchorCol: int
+
+    func init(line: int, col: int, anchorLine: int, anchorCol: int) {
+        this.line = line
+        this.col = col
+        this.anchorLine = anchorLine
+        this.anchorCol = anchorCol
+    }
+
+    func hasSelection() -> bool {
+        if this.anchorLine <= 0 { return false }
+        return this.anchorLine != this.line || this.anchorCol != this.col
+    }
+}
+
 func isWordByte(b: int) -> bool {
     if b >= 97 && b <= 122 { return true }
     if b >= 65 && b <= 90 { return true }
@@ -90,6 +109,8 @@ class TextBuffer {
     cursorCol: int
     selAnchorLine: int
     selAnchorCol: int
+    extraCursors: List<CursorPos>
+    collapsedFoldStarts: Map<int, bool>
     dirty: bool
     version: int
 
@@ -105,6 +126,8 @@ class TextBuffer {
         this.cursorCol = 1
         this.selAnchorLine = 0
         this.selAnchorCol = 0
+        this.extraCursors = []
+        this.collapsedFoldStarts = Map<int, bool>()
         this.dirty = false
         this.version = 1
     }
@@ -274,6 +297,12 @@ class TextBuffer {
 
     func insertText(snippet: str) -> bool {
         if snippet == "" { return false }
+        if len(this.extraCursors) > 0 {
+            return this.insertTextMulti(snippet)
+        }
+        if this.hasSelection() {
+            return this.replacePrimarySelection(snippet)
+        }
         this.clearSelection()
         ln = this.lineAt(this.cursorLine)
         pos = clamp(this.cursorCol - 1, 0, len(ln))
@@ -295,6 +324,40 @@ class TextBuffer {
         return true
     }
 
+    func replacePrimarySelection(snippet: str) -> bool {
+        sLine = this.selAnchorLine
+        sCol = this.selAnchorCol
+        eLine = this.cursorLine
+        eCol = this.cursorCol
+        if sLine > eLine || (sLine == eLine && sCol > eCol) {
+            tmpL = sLine; sLine = eLine; eLine = tmpL
+            tmpC = sCol; sCol = eCol; eCol = tmpC
+        }
+        if sLine == eLine {
+            ln = this.lineAt(sLine)
+            st = clamp(sCol - 1, 0, len(ln))
+            en = clamp(eCol - 1, st, len(ln))
+            updated = ln.readN(0, st).toStr() + snippet + ln.readN(en, len(ln) - en).toStr()
+            this.clearSelection()
+            this.replaceLine(sLine, updated)
+            this.setCursor(sLine, st + len(snippet) + 1)
+            return true
+        }
+        first = this.lineAt(sLine)
+        last = this.lineAt(eLine)
+        st = clamp(sCol - 1, 0, len(first))
+        en = clamp(eCol - 1, 0, len(last))
+        merged = first.readN(0, st).toStr() + snippet + last.readN(en, len(last) - en).toStr()
+        outLines: List<str> = []
+        for i in range(sLine - 1) { outLines.push(this.lines[i]) }
+        outLines.push(merged)
+        for i in range(eLine, len(this.lines)) { outLines.push(this.lines[i]) }
+        this.clearSelection()
+        this.replaceAllText(outLines.join("\n"))
+        this.setCursor(sLine, st + len(snippet) + 1)
+        return true
+    }
+
     func insertNewlineWithIndent() -> bool {
         this.clearSelection()
         ln = this.lineAt(this.cursorLine)
@@ -312,6 +375,12 @@ class TextBuffer {
     }
 
     func backspace() -> bool {
+        if len(this.extraCursors) > 0 {
+            return this.backspaceMulti()
+        }
+        if this.hasSelection() {
+            return this.replacePrimarySelection("")
+        }
         this.clearSelection()
         ln = this.lineAt(this.cursorLine)
         pos = clamp(this.cursorCol - 1, 0, len(ln))
@@ -333,6 +402,12 @@ class TextBuffer {
     }
 
     func deleteForward() -> bool {
+        if len(this.extraCursors) > 0 {
+            return this.deleteForwardMulti()
+        }
+        if this.hasSelection() {
+            return this.replacePrimarySelection("")
+        }
         this.clearSelection()
         ln = this.lineAt(this.cursorLine)
         pos = clamp(this.cursorCol - 1, 0, len(ln))
@@ -568,10 +643,285 @@ class TextBuffer {
                 sLine = starts.pop()
                 lbl = labels.pop()
                 if i + 1 > sLine {
-                    folds.push(FoldRegion(sLine, i + 1, lbl, false))
+                    isCol = this.collapsedFoldStarts.has(sLine) && this.collapsedFoldStarts.get(sLine)
+                    folds.push(FoldRegion(sLine, i + 1, lbl, isCol))
                 }
             }
         }
         return folds
+    }
+
+    func hasMultiCursor() -> bool {
+        return len(this.extraCursors) > 0
+    }
+
+    func cursorCount() -> int {
+        return 1 + len(this.extraCursors)
+    }
+
+    func clearExtraCursors() -> nil {
+        this.extraCursors.clear()
+    }
+
+    func addCursor(line: int, col: int) -> bool {
+        cl = clamp(line, 1, len(this.lines))
+        cc = clamp(col, 1, len(this.lines[cl - 1]) + 1)
+        if cl == this.cursorLine && cc == this.cursorCol { return false }
+        for i in range(len(this.extraCursors)) {
+            if this.extraCursors[i].line == cl && this.extraCursors[i].col == cc {
+                return false
+            }
+        }
+        this.extraCursors.push(CursorPos(cl, cc, 0, 0))
+        return true
+    }
+
+    func selectNextOccurrence() -> bool {
+        if !this.hasSelection() {
+            ln = this.lineAt(this.cursorLine)
+            n = len(ln)
+            if n == 0 { return false }
+            pos = clamp(this.cursorCol - 1, 0, n - 1)
+            if !isWordByte(ln.byteAt(pos)) && pos > 0 && isWordByte(ln.byteAt(pos - 1)) {
+                pos -= 1
+            }
+            if !isWordByte(ln.byteAt(pos)) { return false }
+            s = pos
+            while s > 0 && isWordByte(ln.byteAt(s - 1)) { s -= 1 }
+            e = pos + 1
+            while e < n && isWordByte(ln.byteAt(e)) { e += 1 }
+            this.setSelection(this.cursorLine, s + 1, this.cursorLine, e + 1)
+            return true
+        }
+        needle = this.selectedText()
+        if needle == "" || needle.contains("\n") { return false }
+
+        # Find starting point after the last added cursor (or primary cursor)
+        fromLine = this.cursorLine
+        fromCol = max(this.cursorCol, this.selAnchorCol)
+        if len(this.extraCursors) > 0 {
+            lastC = this.extraCursors[len(this.extraCursors) - 1]
+            fromLine = lastC.line
+            fromCol = max(lastC.col, lastC.anchorCol)
+        }
+
+        total = len(this.lines)
+        nLen = len(needle)
+        for scanPass in range(2) {
+            startL = fromLine
+            endL = total
+            if scanPass == 1 {
+                startL = 1
+                endL = fromLine
+            }
+            for l in range(startL, endL + 1) {
+                ln = this.lines[l - 1]
+                searchStart = 0
+                if scanPass == 0 && l == fromLine {
+                    searchStart = clamp(fromCol - 1, 0, len(ln))
+                }
+                while searchStart + nLen <= len(ln) {
+                    sub = ln.readN(searchStart, len(ln) - searchStart).toStr()
+                    rel = sub.indexOf(needle)
+                    if rel < 0 { break }
+                    foundIdx = searchStart + rel
+                    aCol = foundIdx + 1
+                    cCol = foundIdx + nLen + 1
+                    dup = false
+                    if l == this.cursorLine && (cCol == this.cursorCol || aCol == this.selAnchorCol) {
+                        dup = true
+                    }
+                    for k in range(len(this.extraCursors)) {
+                        ec = this.extraCursors[k]
+                        if ec.line == l && (ec.col == cCol || ec.anchorCol == aCol) {
+                            dup = true
+                        }
+                    }
+                    if !dup {
+                        this.extraCursors.push(CursorPos(l, cCol, l, aCol))
+                        return true
+                    }
+                    searchStart = foundIdx + nLen
+                }
+            }
+        }
+        return false
+    }
+
+    func collectAllCursors() -> List<CursorPos> {
+        all: List<CursorPos> = []
+        all.push(CursorPos(this.cursorLine, this.cursorCol, this.selAnchorLine, this.selAnchorCol))
+        for i in range(len(this.extraCursors)) {
+            c = this.extraCursors[i]
+            all.push(CursorPos(c.line, c.col, c.anchorLine, c.anchorCol))
+        }
+        return all
+    }
+
+    func applyMultiCursorOp(mode: str, snippet: str) -> bool {
+        if len(this.extraCursors) == 0 { return false }
+        all = this.collectAllCursors()
+        n = len(all)
+        # Sort indices by (line desc, col desc) so edits never shift earlier cursor coordinates
+        order: List<int> = []
+        for i in range(n) { order.push(i) }
+        for i in range(n) {
+            for j in range(i + 1, n) {
+                a = all[order[i]]
+                b = all[order[j]]
+                if b.line > a.line || (b.line == a.line && b.col > a.col) {
+                    tmp = order[i]
+                    order[i] = order[j]
+                    order[j] = tmp
+                }
+            }
+        }
+
+        workLines: List<str> = []
+        for i in range(len(this.lines)) { workLines.push(this.lines[i]) }
+        changed = false
+        for oi in range(n) {
+            idx = order[oi]
+            cp = all[idx]
+            if cp.line < 1 || cp.line > len(workLines) { continue }
+            ln = workLines[cp.line - 1]
+            oldLen = len(ln)
+            editCol = cp.col
+            if cp.hasSelection() && cp.anchorLine == cp.line {
+                sC = min(cp.anchorCol, cp.col)
+                eC = max(cp.anchorCol, cp.col)
+                st = clamp(sC - 1, 0, len(ln))
+                en = clamp(eC - 1, st, len(ln))
+                rep = snippet
+                if mode != "insert" { rep = "" }
+                workLines[cp.line - 1] = ln.readN(0, st).toStr() + rep + ln.readN(en, len(ln) - en).toStr()
+                all[idx] = CursorPos(cp.line, st + len(rep) + 1, 0, 0)
+                editCol = sC
+                changed = true
+            } else if mode == "insert" {
+                pos = clamp(cp.col - 1, 0, len(ln))
+                workLines[cp.line - 1] = ln.readN(0, pos).toStr() + snippet + ln.readN(pos, len(ln) - pos).toStr()
+                all[idx] = CursorPos(cp.line, pos + len(snippet) + 1, 0, 0)
+                changed = true
+            } else if mode == "backspace" {
+                pos = clamp(cp.col - 1, 0, len(ln))
+                if pos > 0 {
+                    workLines[cp.line - 1] = ln.readN(0, pos - 1).toStr() + ln.readN(pos, len(ln) - pos).toStr()
+                    all[idx] = CursorPos(cp.line, pos, 0, 0)
+                    changed = true
+                }
+            } else if mode == "delete" {
+                pos = clamp(cp.col - 1, 0, len(ln))
+                if pos < len(ln) {
+                    workLines[cp.line - 1] = ln.readN(0, pos).toStr() + ln.readN(pos + 1, len(ln) - pos - 1).toStr()
+                    all[idx] = CursorPos(cp.line, pos + 1, 0, 0)
+                    changed = true
+                }
+            }
+            delta = len(workLines[cp.line - 1]) - oldLen
+            if delta != 0 {
+                for prevOi in range(oi) {
+                    pIdx = order[prevOi]
+                    if all[pIdx].line == cp.line && all[pIdx].col >= editCol {
+                        all[pIdx].col = max(1, all[pIdx].col + delta)
+                    }
+                }
+            }
+        }
+        if !changed { return false }
+        this.replaceAllText(workLines.join("\n"))
+        this.cursorLine = all[0].line
+        this.cursorCol = all[0].col
+        this.clearSelection()
+        this.extraCursors.clear()
+        for i in range(1, len(all)) {
+            this.extraCursors.push(all[i])
+        }
+        return true
+    }
+
+    func insertTextMulti(snippet: str) -> bool {
+        return this.applyMultiCursorOp("insert", snippet)
+    }
+
+    func backspaceMulti() -> bool {
+        return this.applyMultiCursorOp("backspace", "")
+    }
+
+    func deleteForwardMulti() -> bool {
+        return this.applyMultiCursorOp("delete", "")
+    }
+
+    func foldStartingAt(startLine: int) -> FoldRegion? {
+        folds = this.detectFolds()
+        for i in range(len(folds)) {
+            if folds[i].startLine == startLine {
+                return folds[i]
+            }
+        }
+        return nil
+    }
+
+    func isFoldCollapsed(startLine: int) -> bool {
+        return this.collapsedFoldStarts.has(startLine) && this.collapsedFoldStarts.get(startLine)
+    }
+
+    func toggleFoldAt(startLine: int) -> bool {
+        fOpt = this.foldStartingAt(startLine)
+        if isNil(fOpt) { return false }
+        next = !this.isFoldCollapsed(startLine)
+        this.collapsedFoldStarts.set(startLine, next)
+        return true
+    }
+
+    func foldAll() -> int {
+        folds = this.detectFolds()
+        for i in range(len(folds)) {
+            this.collapsedFoldStarts.set(folds[i].startLine, true)
+        }
+        return len(folds)
+    }
+
+    func unfoldAll() -> int {
+        folds = this.detectFolds()
+        count = 0
+        for i in range(len(folds)) {
+            if this.isFoldCollapsed(folds[i].startLine) {
+                this.collapsedFoldStarts.set(folds[i].startLine, false)
+                count += 1
+            }
+        }
+        return count
+    }
+
+    func isLineHiddenByFold(lineNo: int) -> bool {
+        folds = this.detectFolds()
+        for i in range(len(folds)) {
+            f = folds[i]
+            if f.collapsed && lineNo > f.startLine && lineNo <= f.endLine {
+                return true
+            }
+        }
+        return false
+    }
+
+    func visibleLineNumbers() -> List<int> {
+        folds = this.detectFolds()
+        out: List<int> = []
+        n = len(this.lines)
+        for lineNo in range(1, n + 1) {
+            hidden = false
+            for fi in range(len(folds)) {
+                f = folds[fi]
+                if f.collapsed && lineNo > f.startLine && lineNo <= f.endLine {
+                    hidden = true
+                    break
+                }
+            }
+            if !hidden {
+                out.push(lineNo)
+            }
+        }
+        return out
     }
 }

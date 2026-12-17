@@ -1,0 +1,127 @@
+# upstudio/src/ide/ws_panels_ui.up - Workspace Find & Replace dock & Test Explorer dock with live LLVM coverage toggle
+
+import path
+import UpStudioApp from ide.studio_app
+import IdeScene, IdePalette, truncateText, fmtOneDecimal from ide.scene_types
+
+func paintWorkspaceSearchDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, dockX: int, yStart: int, dockW: int, maxBottom: int) -> nil {
+    y = yStart
+    # Query input box
+    sc.surface(float(dockX + 10), float(y), float(dockW - 20), 26.0, 6.0, pal.bgCanvas)
+    sc.icon("search", float(dockX + 17), float(y + 7), 12.0, pal.textMuted)
+    q = app.wsSearch.query
+    qCol = pal.textPrimary
+    if q == "" { q = "Search workspace…"; qCol = pal.textMuted }
+    sc.text(truncateText(q, max(12, (dockW - 50) / 7)), float(dockX + 34), float(y + 7), qCol, "monoSm")
+    sc.addHit("action", "wsSearch.focus:query", dockX + 10, y, dockW - 20, 26)
+    y += 30
+
+    # Replace input box
+    sc.surface(float(dockX + 10), float(y), float(dockW - 20), 26.0, 6.0, pal.bgCanvas)
+    rep = app.wsSearch.replaceWith
+    rCol = pal.textPrimary
+    if rep == "" { rep = "Replace with…"; rCol = pal.textMuted }
+    sc.text(truncateText(rep, max(12, (dockW - 36) / 7)), float(dockX + 18), float(y + 7), rCol, "monoSm")
+    sc.addHit("action", "wsSearch.focus:replace", dockX + 10, y, dockW - 20, 26)
+    y += 32
+
+    # Filter toggles: Aa (case), Ab (whole word), .* (regex) + Replace All
+    cBg = pal.bgElevated
+    if app.wsSearch.caseSensitive { cBg = pal.bgActive }
+    sc.surface(float(dockX + 10), float(y), 26.0, 22.0, 5.0, cBg)
+    sc.text("Aa", float(dockX + 15), float(y + 5), pal.textPrimary, "monoSm")
+    sc.addHit("action", "wsSearch.toggleCase", dockX + 10, y, 26, 22)
+
+    wBg = pal.bgElevated
+    if app.wsSearch.wholeWord { wBg = pal.bgActive }
+    sc.surface(float(dockX + 40), float(y), 26.0, 22.0, 5.0, wBg)
+    sc.text("Ab", float(dockX + 45), float(y + 5), pal.textPrimary, "monoSm")
+    sc.addHit("action", "wsSearch.toggleWholeWord", dockX + 40, y, 26, 22)
+
+    rxBg = pal.bgElevated
+    if app.wsSearch.useRegex { rxBg = pal.bgActive }
+    sc.surface(float(dockX + 70), float(y), 26.0, 22.0, 5.0, rxBg)
+    sc.text(".*", float(dockX + 76), float(y + 5), pal.textPrimary, "monoSm")
+    sc.addHit("action", "wsSearch.toggleRegex", dockX + 70, y, 26, 22)
+
+    repW = max(68, dockW - 110)
+    sc.surface(float(dockX + 102), float(y), float(repW), 22.0, 5.0, pal.bgActive)
+    sc.text("Replace All", float(dockX + 110), float(y + 5), pal.textPrimary, "monoSm")
+    sc.addHit("action", "wsSearch.replaceAll", dockX + 102, y, repW, 22)
+    y += 30
+
+    # Summary line
+    sumTxt = str(len(app.wsSearch.matches)) + " hits · " + str(app.wsSearch.filesMatched) + " files"
+    sc.text(sumTxt, float(dockX + 12), float(y), pal.textMuted, "monoSm")
+    y += 18
+
+    # Preview match list
+    for i in range(min(len(app.wsSearch.matches), 12)) {
+        if y + 32 > maxBottom { break }
+        m = app.wsSearch.matches[i]
+        sc.icon("file-code", float(dockX + 12), float(y + 2), 11.0, pal.textMuted)
+        sc.text(truncateText(path.base(m.relPath) + ":" + str(m.line), 23), float(dockX + 27), float(y + 1), pal.textPrimary, "monoSm")
+        sc.text(truncateText(m.lineText, max(16, (dockW - 28) / 7)), float(dockX + 14), float(y + 15), pal.textSecondary, "monoSm")
+        sc.addHit("action", "nav.jumpFileLine:" + m.relPath + ":" + str(m.line), dockX + 8, y, dockW - 16, 30)
+        y += 32
+    }
+}
+
+func paintTestExplorerDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, dockX: int, yStart: int, dockW: int, maxBottom: int) -> nil {
+    y = yStart
+    # Action bar: Run All | Failed | Coverage
+    bW = (dockW - 28) / 3
+    sc.surface(float(dockX + 10), float(y), float(bW), 24.0, 6.0, pal.bgActive)
+    sc.icon("play", float(dockX + 15), float(y + 6), 11.0, pal.textPrimary)
+    sc.text("Run All", float(dockX + 29), float(y + 6), pal.textPrimary, "monoSm")
+    sc.addHit("action", "tests.runAll", dockX + 10, y, bW, 24)
+
+    sc.surface(float(dockX + 14 + bW), float(y), float(bW), 24.0, 6.0, pal.bgElevated)
+    sc.text("Failed", float(dockX + 24 + bW), float(y + 6), pal.textSecondary, "monoSm")
+    sc.addHit("action", "tests.rerunFailed", dockX + 14 + bW, y, bW, 24)
+
+    covBg = pal.bgElevated
+    if app.testExplorer.overlayVisible { covBg = pal.bgActive }
+    sc.surface(float(dockX + 18 + bW * 2), float(y), float(dockW - 28 - bW * 2), 24.0, 6.0, covBg)
+    sc.text("Cov", float(dockX + 28 + bW * 2), float(y + 6), pal.textPrimary, "monoSm")
+    sc.addHit("action", "tests.toggleCoverage", dockX + 18 + bW * 2, y, dockW - 28 - bW * 2, 24)
+    y += 32
+
+    # Summary pill
+    covStr = fmtOneDecimal(app.testExplorer.overallCoveragePct) + "%"
+    summary = str(app.testExplorer.passedCount()) + "P · " + str(app.testExplorer.failedCount()) + "F · " + str(app.testExplorer.readyCount()) + "R · " + covStr
+    sc.text(summary, float(dockX + 12), float(y), pal.textSecondary, "monoSm")
+    sc.line(float(dockX + 12), float(y + 18), float(dockX + dockW - 12), float(y + 18), pal.borderHairline, 0.7)
+    y += 24
+
+    # Inline failure detail banner if selected test failed
+    if app.testExplorer.selectedIdx >= 0 && app.testExplorer.selectedIdx < len(app.testExplorer.tests) {
+        selT = app.testExplorer.tests[app.testExplorer.selectedIdx]
+        if selT.status == "failed" && selT.failureOutput != "" && y + 40 < maxBottom {
+            sc.roundRect(float(dockX + 10), float(y), float(dockW - 20), 34.0, 6.0, pal.bpRed, 0.14)
+            sc.text(truncateText(selT.name, 24), float(dockX + 16), float(y + 4), pal.bpRed, "monoBold")
+            sc.text(truncateText(selT.failureOutput, max(16, (dockW - 32) / 7)), float(dockX + 16), float(y + 18), pal.textPrimary, "monoSm")
+            y += 40
+        }
+    }
+
+    # Test tree entries
+    for i in range(len(app.testExplorer.tests)) {
+        if y + 24 > maxBottom { break }
+        t = app.testExplorer.tests[i]
+        isSel = i == app.testExplorer.selectedIdx
+        if isSel {
+            sc.surface(float(dockX + 8), float(y), float(dockW - 16), 22.0, 6.0, pal.bgActive)
+        }
+        stIc = "clock"
+        stCol = pal.textMuted
+        if t.status == "passed" { stIc = "check-circle"; stCol = pal.diffAdd }
+        else if t.status == "failed" { stIc = "error-circle"; stCol = pal.bpRed }
+        sc.icon(stIc, float(dockX + 13), float(y + 5), 11.0, stCol)
+        sc.text(truncateText(t.name, max(12, (dockW - 62) / 7)), float(dockX + 29), float(y + 5), pal.textPrimary, "uiSm")
+        sc.addHit("action", "tests.select:" + str(i), dockX + 8, y, dockW - 38, 22)
+        sc.icon("play", float(dockX + dockW - 24), float(y + 5), 10.0, pal.textSecondary)
+        sc.addHit("action", "tests.runSingle:" + str(i), dockX + dockW - 28, y, 20, 22)
+        y += 24
+    }
+}

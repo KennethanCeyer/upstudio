@@ -5,6 +5,7 @@ import UpStudioApp from ide.studio_app
 import IdeScene, IdePalette, truncateText, padLineNum, iconForFile from ide.scene_types
 import paintQuickFixPopover from ide.quickfix_ui
 import paintBreakpointBadge, paintDataTipPopover from ide.debug_ui
+import paintSideBySideDiffPane from ide.git_ui
 import tokenizeLine from core.syntax
 import parseCsvTable, inspectJsonText, inspectImageFile from core.viewer
 
@@ -124,9 +125,10 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
     if app.settings.uiDensity == "compact" { lineH = 18 }
 
     visLines = max(1, (h - 14) / lineH)
+    visibleNums = buf.visibleLineNumbers()
     startLn = 0
     if isPrimary {
-        startLn = clamp(app.editorScrollLine, 0, max(0, buf.lineCount() - 1))
+        startLn = clamp(app.editorScrollLine, 0, max(0, len(visibleNums) - 1))
     }
     maxChars = max(16, codeW / 8)
     caretPx = x + gutterW + 12
@@ -135,8 +137,9 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
     cursorDiags = app.diagnosticsForLine(relPath, buf.cursorLine)
 
     for row in range(visLines) {
-        lineNo = startLn + row + 1
-        if lineNo > buf.lineCount() { break }
+        vIdx = startLn + row
+        if vIdx >= len(visibleNums) { break }
+        lineNo = visibleNums[vIdx]
         ry = y + 8 + row * lineH
         srcLine = buf.lineAt(lineNo)
         lineDiags = app.diagnosticsForLine(relPath, lineNo)
@@ -180,19 +183,53 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
             sc.text(padLineNum(lineNo), float(x + 24), float(ry + 2), lnCol, "monoSm")
         }
 
-        # Code folding chevron on class/func declarations
-        trimmed = srcLine.trim()
-        if trimmed.startsWith("class ") || trimmed.startsWith("func ") {
-            sc.icon("chevron-down", float(x + 51), float(ry + 4), 9.0, pal.textMuted)
+        # Interactive Code Folding chevron (collapses/expands real FoldRegion blocks)
+        foldOpt = buf.foldStartingAt(lineNo)
+        if !isNil(foldOpt) {
+            fr = expect(foldOpt, "fold")
+            fIc = "chevron-down"
+            if fr.collapsed { fIc = "chevron-right" }
+            sc.icon(fIc, float(x + 51), float(ry + 4), 9.0, pal.textSecondary)
+            if isPrimary {
+                sc.addHit("toggleFold", str(lineNo), x + 47, ry - 2, 16, lineH)
+            }
         }
 
-        # Git diff bar in gutter
+        # LLVM line coverage gutter bar (green=covered, red=uncovered) or Git diff gutter bar
         if isPrimary {
-            for d in range(len(app.activeGutterDiffs)) {
-                if app.activeGutterDiffs[d].line == lineNo {
-                    dCol = pal.diffAdd
-                    if app.activeGutterDiffs[d].kind == "deleted" { dCol = pal.diffDel }
-                    sc.roundRect(float(x + gutterW - 3), float(ry - 1), 2.5, float(lineH - 2), 1.2, dCol, 1.0)
+            covState = app.testExplorer.coverageStateForLine(relPath, lineNo)
+            if covState != "" {
+                cBarCol = pal.diffAdd
+                if covState == "uncovered" { cBarCol = pal.diffDel }
+                sc.roundRect(float(x + gutterW - 3), float(ry - 1), 2.5, float(lineH - 2), 1.2, cBarCol, 0.92)
+            } else {
+                for d in range(len(app.activeGutterDiffs)) {
+                    if app.activeGutterDiffs[d].line == lineNo {
+                        dCol = pal.diffAdd
+                        if app.activeGutterDiffs[d].kind == "deleted" { dCol = pal.diffDel }
+                        sc.roundRect(float(x + gutterW - 3), float(ry - 1), 2.5, float(lineH - 2), 1.2, dCol, 1.0)
+                    }
+                }
+            }
+        }
+
+        # Primary & Multi-Cursor selection highlight
+        if isPrimary && buf.hasSelection() && buf.selAnchorLine == lineNo && buf.cursorLine == lineNo {
+            sC = min(buf.selAnchorCol, buf.cursorCol)
+            eC = max(buf.selAnchorCol, buf.cursorCol)
+            sx = float(x + gutterW + 10 + (sC - 1) * 8)
+            sw = float(max(1, eC - sC) * 8)
+            sc.roundRect(sx, float(ry - 1), sw, float(lineH - 2), 3.0, pal.accentSoft, 0.9)
+        }
+        if isPrimary && buf.hasMultiCursor() {
+            for ci in range(len(buf.extraCursors)) {
+                ec = buf.extraCursors[ci]
+                if ec.line == lineNo && ec.hasSelection() && ec.anchorLine == lineNo {
+                    sC = min(ec.anchorCol, ec.col)
+                    eC = max(ec.anchorCol, ec.col)
+                    sx = float(x + gutterW + 10 + (sC - 1) * 8)
+                    sw = float(max(1, eC - sC) * 8)
+                    sc.roundRect(sx, float(ry - 1), sw, float(lineH - 2), 3.0, pal.accentSoft, 0.85)
                 }
             }
         }
@@ -226,6 +263,22 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
             }
         }
 
+        # Folded block summary pill (`... N lines`)
+        if !isNil(foldOpt) {
+            fr = expect(foldOpt, "fold")
+            if fr.collapsed {
+                hiddenCnt = max(1, fr.endLine - fr.startLine)
+                fPill = "... " + str(hiddenCnt) + " lines"
+                fx = x + gutterW + 16 + min(len(srcLine), maxChars - 14) * 8
+                fw = float(len(fPill) * 7 + 12)
+                if fx + int(fw) < x + w - miniW - 8 {
+                    sc.surface(float(fx), float(ry), fw, 16.0, 4.0, pal.bgActive)
+                    sc.text(fPill, float(fx + 6), float(ry + 2), pal.textSecondary, "monoSm")
+                    if isPrimary { sc.addHit("toggleFold", str(lineNo), fx, ry - 1, int(fw), lineH) }
+                }
+            }
+        }
+
         # Crisp inline diagnostic squiggle underline
         if len(lineDiags) > 0 && srcLine.trim() != "" {
             d0 = lineDiags[0]
@@ -244,7 +297,7 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
             sc.polyline(buildSquigglePoints(sqX, float(ry + lineH - 2), sqW), sqCol, 1.3)
         }
 
-        # Crisp accent caret
+        # Crisp primary & multi-cursor carets
         if isPrimary && buf.cursorLine == lineNo {
             cx = x + gutterW + 10 + (buf.cursorCol - 1) * 8
             if cx < x + w - miniW - 10 {
@@ -253,8 +306,19 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
                 caretPy = ry + 22
             }
         }
+        if isPrimary && buf.hasMultiCursor() {
+            for ci in range(len(buf.extraCursors)) {
+                ec = buf.extraCursors[ci]
+                if ec.line == lineNo {
+                    ecx = x + gutterW + 10 + (ec.col - 1) * 8
+                    if ecx < x + w - miniW - 10 {
+                        sc.roundRect(float(ecx), float(ry), 2.0, 16.0, 1.0, pal.textPrimary, 0.92)
+                    }
+                }
+            }
+        }
 
-        # Real-time inline debugger variable values (JetBrains inline values)
+        # Real-time inline debugger variable values OR inline Git Blame annotation
         if isPrimary && app.settings.inlineValues && app.debugger.state == "paused" {
             hint = app.debugger.inlineHintForLine(lineNo)
             if hint != "" {
@@ -265,6 +329,15 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
                     pw = min(float(availPx), float(len(lbl) * 7 + 14))
                     sc.roundRect(float(hx), float(ry), pw, 16.0, 4.0, pal.accentSoft, 0.82)
                     sc.text(lbl, float(hx + 7), float(ry + 2), pal.tokProperty, "monoSm")
+                }
+            }
+        } else if isPrimary && app.gitBlameVisible {
+            blameTxt = app.git.blameForLine(relPath, lineNo)
+            if blameTxt != "" {
+                bx = x + gutterW + 22 + min(len(srcLine), maxChars - 18) * 8
+                availPx = (x + w - miniW - 12) - bx
+                if availPx >= 110 {
+                    sc.text(truncateText(blameTxt, availPx / 7), float(bx), float(ry + 2), pal.textMuted, "monoSm")
                 }
             }
         }
@@ -391,6 +464,7 @@ func paintPaneByKind(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: TextB
     if vk == "csv" { paintCsvViewerPane(sc, pal, buf, x, y, w, h) }
     else if vk == "json" { paintJsonViewerPane(sc, pal, buf, x, y, w, h) }
     else if vk == "image" { paintImageViewerPane(sc, pal, buf, x, y, w, h) }
+    else if vk == "diff" { paintSideBySideDiffPane(sc, app, pal, x, y, w, h) }
     else { paintCodeBufferPane(sc, app, pal, buf, lang, relPath, isPrimary, x, y, w, h) }
 }
 

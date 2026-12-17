@@ -1,0 +1,231 @@
+# upstudio/src/ide/nav_ui.up - Fast Navigation Popups (Go to Line Cmd+G, Symbol in File Cmd+Shift+O, Workspace Symbol Cmd+T, Recent Files Cmd+E)
+
+import path
+import UpStudioApp from ide.studio_app
+import IdeScene, IdePalette, truncateText from ide.scene_types
+
+class NavItem {
+    label: str
+    detail: str
+    iconName: str
+    actionId: str
+
+    func init(label: str, detail: str, iconName: str, actionId: str) {
+        this.label = label
+        this.detail = detail
+        this.iconName = iconName
+        this.actionId = actionId
+    }
+}
+
+func buildNavPopupItems(app: UpStudioApp) -> List<NavItem> {
+    items: List<NavItem> = []
+    mode = app.layout.navPopupMode
+    q = app.layout.navPopupQuery.trim()
+    lowQ = q.toLower()
+    activeRp = app.activeRelPath()
+
+    if mode == "gotoLine" {
+        buf = app.activeBuffer()
+        targetLn = buf.cursorLine
+        targetCol = 1
+        if q != "" {
+            clean = q.replace(":", " ").trim()
+            parts = clean.split(" ")
+            parsedLn = parts[0].toInt()
+            if parsedLn > 0 { targetLn = clamp(parsedLn, 1, buf.lineCount()) }
+            if len(parts) > 1 {
+                parsedCol = parts[1].toInt()
+                if parsedCol > 0 { targetCol = parsedCol }
+            }
+        }
+        preview = buf.lineAt(targetLn).trim()
+        items.push(NavItem("Jump to Line " + str(targetLn) + ", Col " + str(targetCol), truncateText(preview, 34), "arrow-right", "nav.jumpFileLine:" + activeRp + ":" + str(targetLn)))
+        # Also show quick landmark lines (outline symbols)
+        syms = app.indexer.fileOutline(activeRp)
+        for i in range(min(len(syms), 7)) {
+            s = syms[i]
+            ic = "sym-func"
+            if s.kind == "class" { ic = "sym-class" }
+            else if s.kind == "enum" { ic = "sym-enum" }
+            items.push(NavItem(s.name, "Ln " + str(s.line), ic, "nav.jumpFileLine:" + activeRp + ":" + str(s.line)))
+        }
+        return items
+    }
+
+    if mode == "fileSymbols" {
+        syms = app.indexer.fileOutline(activeRp)
+        for i in range(len(syms)) {
+            s = syms[i]
+            if lowQ != "" && !s.name.toLower().contains(lowQ) && !s.container.toLower().contains(lowQ) {
+                continue
+            }
+            ic = "sym-func"
+            if s.kind == "class" { ic = "sym-class" }
+            else if s.kind == "enum" { ic = "sym-enum" }
+            det = s.kind + " · :" + str(s.line)
+            if s.container != "" { det = s.container + " · :" + str(s.line) }
+            items.push(NavItem(s.name, det, ic, "nav.jumpFileLine:" + activeRp + ":" + str(s.line)))
+            if len(items) >= 10 { break }
+        }
+        return items
+    }
+
+    if mode == "workspaceSymbols" {
+        syms = app.indexer.searchSymbols(q, 10)
+        for i in range(len(syms)) {
+            s = syms[i]
+            ic = "sym-func"
+            if s.kind == "class" { ic = "sym-class" }
+            else if s.kind == "enum" { ic = "sym-enum" }
+            det = path.base(s.relPath) + ":" + str(s.line)
+            items.push(NavItem(s.name, det, ic, "nav.jumpFileLine:" + s.relPath + ":" + str(s.line)))
+        }
+        return items
+    }
+
+    if mode == "recentFiles" {
+        srcList: List<str> = []
+        for i in range(len(app.recentFiles)) {
+            srcList.push(app.recentFiles[i])
+        }
+        if len(srcList) == 0 {
+            for i in range(min(len(app.workspace.files), 10)) {
+                srcList.push(app.workspace.files[i].relPath)
+            }
+        }
+        for i in range(len(srcList)) {
+            rp = srcList[i]
+            if lowQ != "" && !rp.toLower().contains(lowQ) { continue }
+            items.push(NavItem(path.base(rp), rp, "clock", "nav.jumpFileLine:" + rp + ":1"))
+            if len(items) >= 10 { break }
+        }
+    }
+    return items
+}
+
+func commitNavPopup(app: UpStudioApp) -> bool {
+    if !app.layout.navPopupOpen { return false }
+    items = buildNavPopupItems(app)
+    if len(items) == 0 {
+        app.layout.closeNavPopup()
+        return true
+    }
+    idx = clamp(app.layout.navSelectedIdx, 0, len(items) - 1)
+    act = items[idx].actionId
+    # For gotoLine, also support explicit line:col positioning
+    if app.layout.navPopupMode == "gotoLine" && idx == 0 {
+        q = app.layout.navPopupQuery.trim()
+        if q != "" {
+            buf = app.activeBuffer()
+            clean = q.replace(":", " ").trim()
+            parts = clean.split(" ")
+            ln = clamp(parts[0].toInt(), 1, buf.lineCount())
+            col = 1
+            if len(parts) > 1 { col = max(1, parts[1].toInt()) }
+            buf.setCursor(ln, col)
+            app.editorScrollLine = max(0, ln - 5)
+            app.layout.closeNavPopup()
+            app.statusMessage = "Line " + str(ln) + ", Col " + str(col)
+            return true
+        }
+    }
+    app.runAction(act)
+    app.layout.closeNavPopup()
+    return true
+}
+
+func handleNavPopupKey(app: UpStudioApp, keyName: str, ch: str) -> bool {
+    if !app.layout.navPopupOpen { return false }
+    items = buildNavPopupItems(app)
+    if keyName == "Escape" {
+        app.layout.closeNavPopup()
+        return true
+    }
+    if keyName == "Return" {
+        return commitNavPopup(app)
+    }
+    if keyName == "Down" && len(items) > 0 {
+        app.layout.navSelectedIdx = (app.layout.navSelectedIdx + 1) % len(items)
+        return true
+    }
+    if keyName == "Up" && len(items) > 0 {
+        app.layout.navSelectedIdx = (app.layout.navSelectedIdx - 1 + len(items)) % len(items)
+        return true
+    }
+    if keyName == "BackSpace" {
+        if len(app.layout.navPopupQuery) > 0 {
+            app.layout.navPopupQuery = app.layout.navPopupQuery.readN(0, len(app.layout.navPopupQuery) - 1).toStr()
+            app.layout.navSelectedIdx = 0
+        }
+        return true
+    }
+    if ch != "" {
+        app.layout.navPopupQuery = app.layout.navPopupQuery + ch
+        app.layout.navSelectedIdx = 0
+        return true
+    }
+    return false
+}
+
+func paintNavPopup(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, h: int) -> nil {
+    if !app.layout.navPopupOpen { return }
+    sc.fillRect(0.0, 0.0, float(w), float(h), 0x000000, 0.36)
+    mw = clamp(w / 2, 440, 560)
+    items = buildNavPopupItems(app)
+    mh = clamp(76 + max(1, len(items)) * 30, 128, 376)
+    mx = (w - mw) / 2
+    my = 78
+    sc.popover(float(mx), float(my), float(mw), float(mh), 11.0, pal.bgSubtle, pal.borderFocus)
+
+    hdr = "Go to Line (Cmd+G)"
+    ph = "Type line or line:col (e.g. 42 or 42:12)…"
+    ic = "compass"
+    if app.layout.navPopupMode == "fileSymbols" {
+        hdr = "Go to Symbol in File (Cmd+Shift+O)"
+        ph = "Filter symbols in " + path.base(app.activeRelPath()) + "…"
+        ic = "outline"
+    } else if app.layout.navPopupMode == "workspaceSymbols" {
+        hdr = "Go to Symbol in Workspace (Cmd+T)"
+        ph = "Search classes, functions & enums across workspace…"
+        ic = "sym-class"
+    } else if app.layout.navPopupMode == "recentFiles" {
+        hdr = "Recent Files (Cmd+E)"
+        ph = "Filter recently opened files…"
+        ic = "clock"
+    }
+
+    sc.icon(ic, float(mx + 14), float(my + 11), 13.0, pal.textSecondary)
+    sc.text(hdr, float(mx + 33), float(my + 11), pal.textSecondary, "monoSm")
+
+    sc.surface(float(mx + 12), float(my + 32), float(mw - 24), 30.0, 7.0, pal.bgCanvas)
+    q = app.layout.navPopupQuery
+    qCol = pal.textPrimary
+    if q == "" {
+        q = ph
+        qCol = pal.textMuted
+    }
+    sc.text(truncateText(q, 54), float(mx + 22), float(my + 40), qCol, "monoSm")
+
+    ry = my + 70
+    if len(items) == 0 {
+        sc.text("No matching entries", float(mx + 22), float(ry + 6), pal.textMuted, "uiSm")
+        return
+    }
+    selIdx = clamp(app.layout.navSelectedIdx, 0, len(items) - 1)
+    for i in range(min(len(items), 10)) {
+        it = items[i]
+        isSel = i == selIdx
+        if isSel {
+            sc.surface(float(mx + 12), float(ry), float(mw - 24), 26.0, 6.0, pal.bgActive)
+        }
+        icCol = pal.textMuted
+        if isSel { icCol = pal.textPrimary }
+        sc.icon(it.iconName, float(mx + 20), float(ry + 7), 12.0, icCol)
+        sc.text(truncateText(it.label, 30), float(mx + 38), float(ry + 6), pal.textPrimary, "uiSm")
+        det = truncateText(it.detail, 26)
+        sc.text(det, float(mx + mw - len(det) * 7 - 20), float(ry + 7), pal.textMuted, "monoSm")
+        sc.addHit("action", it.actionId, mx + 12, ry, mw - 24, 26)
+        ry += 29
+    }
+}

@@ -1,0 +1,315 @@
+# upstudio/src/core/ws_search.up - Workspace Find & Replace engine (regex, case-sensitive, whole-word, multi-file preview & Replace All)
+
+import file
+import path
+import Workspace from core.workspace
+import isWordByte from core.buffer
+
+class MatchSpan {
+    start: int
+    end: int
+
+    func init(start: int, end: int) {
+        this.start = start
+        this.end = end
+    }
+}
+
+class WorkspaceSearchMatch {
+    relPath: str
+    line: int
+    col: int
+    matchText: str
+    lineText: str
+    previewReplaced: str
+
+    func init(relPath: str, line: int, col: int, matchText: str, lineText: str, previewReplaced: str) {
+        this.relPath = relPath
+        this.line = line
+        this.col = col
+        this.matchText = matchText
+        this.lineText = lineText
+        this.previewReplaced = previewReplaced
+    }
+}
+
+class WorkspaceSearchState {
+    query: str
+    replaceWith: str
+    caseSensitive: bool
+    wholeWord: bool
+    useRegex: bool
+    focusedField: str
+    matches: List<WorkspaceSearchMatch>
+    filesMatched: int
+    lastReplaceCount: int
+
+    func init() {
+        this.query = ""
+        this.replaceWith = ""
+        this.caseSensitive = false
+        this.wholeWord = false
+        this.useRegex = false
+        this.focusedField = ""
+        this.matches = []
+        this.filesMatched = 0
+        this.lastReplaceCount = 0
+    }
+}
+
+func byteEqualsCase(a: int, b: int, caseSensitive: bool) -> bool {
+    if a == b { return true }
+    if caseSensitive { return false }
+    la = a
+    lb = b
+    if la >= 65 && la <= 90 { la += 32 }
+    if lb >= 65 && lb <= 90 { lb += 32 }
+    return la == lb
+}
+
+func matchCharClass(ch: int, pat: str, pos: int, caseSensitive: bool) -> int {
+    # pat[pos] == '[' ; returns end index after ']' if matched, or -1 if not matched (or -2 if malformed)
+    n = len(pat)
+    end = pos + 1
+    while end < n && pat.byteAt(end) != 93 { end += 1 }
+    if end >= n { return -2 }
+    negate = false
+    i = pos + 1
+    if i < end && pat.byteAt(i) == 94 {
+        negate = true
+        i += 1
+    }
+    hit = false
+    while i < end {
+        c1 = pat.byteAt(i)
+        if i + 2 < end && pat.byteAt(i + 1) == 45 {
+            c2 = pat.byteAt(i + 2)
+            if ch >= c1 && ch <= c2 { hit = true }
+            i += 3
+        } else {
+            if byteEqualsCase(ch, c1, caseSensitive) { hit = true }
+            i += 1
+        }
+    }
+    if negate { hit = !hit }
+    if hit { return end + 1 }
+    return -1
+}
+
+func matchAtomAt(text: str, ti: int, pat: str, pi: int, caseSensitive: bool) -> int {
+    # Returns next pattern index if atom at pat[pi] matches text[ti], else -1
+    if ti >= len(text) { return -1 }
+    ch = text.byteAt(ti)
+    pb = pat.byteAt(pi)
+    if pb == 46 {
+        # '.' matches any non-newline char
+        if ch != 10 { return pi + 1 }
+        return -1
+    }
+    if pb == 92 && pi + 1 < len(pat) {
+        esc = pat.byteAt(pi + 1)
+        if esc == 100 {
+            if ch >= 48 && ch <= 57 { return pi + 2 }
+            return -1
+        }
+        if esc == 119 {
+            if isWordByte(ch) { return pi + 2 }
+            return -1
+        }
+        if esc == 115 {
+            if ch == 32 || ch == 9 { return pi + 2 }
+            return -1
+        }
+        if byteEqualsCase(ch, esc, caseSensitive) { return pi + 2 }
+        return -1
+    }
+    if pb == 91 {
+        res = matchCharClass(ch, pat, pi, caseSensitive)
+        if res >= 0 { return res }
+        return -1
+    }
+    if byteEqualsCase(ch, pb, caseSensitive) { return pi + 1 }
+    return -1
+}
+
+func atomEndIndex(pat: str, pi: int) -> int {
+    pb = pat.byteAt(pi)
+    if pb == 92 && pi + 1 < len(pat) { return pi + 2 }
+    if pb == 91 {
+        end = pi + 1
+        while end < len(pat) && pat.byteAt(end) != 93 { end += 1 }
+        if end < len(pat) { return end + 1 }
+    }
+    return pi + 1
+}
+
+func regexMatchHere(text: str, ti: int, pat: str, pi: int, caseSensitive: bool) -> int {
+    # Returns end index in text if pat[pi..] matches at text[ti..], else -1
+    if pi >= len(pat) { return ti }
+    if pat.byteAt(pi) == 36 && pi == len(pat) - 1 {
+        if ti == len(text) { return ti }
+        return -1
+    }
+    aEnd = atomEndIndex(pat, pi)
+    quant = 0
+    if aEnd < len(pat) {
+        qb = pat.byteAt(aEnd)
+        if qb == 42 || qb == 43 || qb == 63 { quant = qb }
+    }
+    if quant != 0 {
+        nextPi = aEnd + 1
+        if quant == 63 {
+            # '?' : try 1 then 0
+            if matchAtomAt(text, ti, pat, pi, caseSensitive) >= 0 {
+                r1 = regexMatchHere(text, ti + 1, pat, nextPi, caseSensitive)
+                if r1 >= 0 { return r1 }
+            }
+            return regexMatchHere(text, ti, pat, nextPi, caseSensitive)
+        }
+        # '*' or '+': greedy consume then backtrack
+        cur = ti
+        count = 0
+        while cur < len(text) && matchAtomAt(text, cur, pat, pi, caseSensitive) >= 0 {
+            cur += 1
+            count += 1
+        }
+        minNeed = 0
+        if quant == 43 { minNeed = 1 }
+        while count >= minNeed {
+            r = regexMatchHere(text, ti + count, pat, nextPi, caseSensitive)
+            if r >= 0 { return r }
+            count -= 1
+        }
+        return -1
+    }
+    nextAtom = matchAtomAt(text, ti, pat, pi, caseSensitive)
+    if nextAtom < 0 { return -1 }
+    return regexMatchHere(text, ti + 1, pat, nextAtom, caseSensitive)
+}
+
+func matchBranch(line: str, startIdx: int, branch: str, caseSensitive: bool) -> int {
+    if branch == "" { return -1 }
+    if branch.startsWith("^") {
+        if startIdx != 0 { return -1 }
+        return regexMatchHere(line, 0, branch.readN(1, len(branch) - 1).toStr(), 0, caseSensitive)
+    }
+    return regexMatchHere(line, startIdx, branch, 0, caseSensitive)
+}
+
+func isWordBoundarySpan(line: str, start: int, end: int) -> bool {
+    if start > 0 && isWordByte(line.byteAt(start - 1)) { return false }
+    if end < len(line) && isWordByte(line.byteAt(end)) { return false }
+    return true
+}
+
+func findSpansInLine(line: str, query: str, caseSensitive: bool, wholeWord: bool, useRegex: bool) -> List<MatchSpan> {
+    spans: List<MatchSpan> = []
+    if query == "" { return spans }
+    n = len(line)
+    if !useRegex {
+        needle = query
+        hay = line
+        if !caseSensitive {
+            needle = query.toLower()
+            hay = line.toLower()
+        }
+        qLen = len(needle)
+        pos = 0
+        while pos + qLen <= n {
+            sub = hay.readN(pos, n - pos).toStr()
+            rel = sub.indexOf(needle)
+            if rel < 0 { break }
+            st = pos + rel
+            en = st + qLen
+            if !wholeWord || isWordBoundarySpan(line, st, en) {
+                spans.push(MatchSpan(st, en))
+            }
+            pos = en
+        }
+        return spans
+    }
+    branches = query.split("|")
+    pos = 0
+    while pos <= n {
+        bestEnd = -1
+        for bi in range(len(branches)) {
+            en = matchBranch(line, pos, branches[bi], caseSensitive)
+            if en > bestEnd { bestEnd = en }
+        }
+        if bestEnd > pos {
+            if !wholeWord || isWordBoundarySpan(line, pos, bestEnd) {
+                spans.push(MatchSpan(pos, bestEnd))
+                pos = bestEnd
+                continue
+            }
+        }
+        pos += 1
+    }
+    return spans
+}
+
+func applyLineSpansReplace(line: str, spans: List<MatchSpan>, replaceWith: str) -> str {
+    if len(spans) == 0 { return line }
+    sb = StrBuf()
+    cursor = 0
+    for i in range(len(spans)) {
+        sp = spans[i]
+        if sp.start > cursor {
+            sb.append(line.readN(cursor, sp.start - cursor).toStr())
+        }
+        sb.append(replaceWith)
+        cursor = sp.end
+    }
+    if cursor < len(line) {
+        sb.append(line.readN(cursor, len(line) - cursor).toStr())
+    }
+    return sb.str()
+}
+
+func searchWorkspace(ws: Workspace, query: str, replaceWith: str, caseSensitive: bool, wholeWord: bool, useRegex: bool, limit: int) -> List<WorkspaceSearchMatch> {
+    out: List<WorkspaceSearchMatch> = []
+    if query == "" { return out }
+    cap = limit
+    if cap <= 0 { cap = 200 }
+    for fi in range(len(ws.files)) {
+        fe = ws.files[fi]
+        if fe.viewerKind == "image" || !file.exists(fe.fullPath) { continue }
+        lines = file.readAll(fe.fullPath).split("\n")
+        for li in range(len(lines)) {
+            ln = lines[li]
+            spans = findSpansInLine(ln, query, caseSensitive, wholeWord, useRegex)
+            if len(spans) > 0 {
+                rep = applyLineSpansReplace(ln, spans, replaceWith)
+                sp0 = spans[0]
+                mTxt = ln.readN(sp0.start, sp0.end - sp0.start).toStr()
+                out.push(WorkspaceSearchMatch(fe.relPath, li + 1, sp0.start + 1, mTxt, ln.trim(), rep.trim()))
+                if len(out) >= cap { return out }
+            }
+        }
+    }
+    return out
+}
+
+func replaceAllWorkspace(ws: Workspace, query: str, replaceWith: str, caseSensitive: bool, wholeWord: bool, useRegex: bool) -> int {
+    if query == "" { return 0 }
+    totalReplaced = 0
+    for fi in range(len(ws.files)) {
+        fe = ws.files[fi]
+        if fe.viewerKind == "image" || !file.exists(fe.fullPath) { continue }
+        raw = file.readAll(fe.fullPath)
+        lines = raw.split("\n")
+        fileChanged = false
+        for li in range(len(lines)) {
+            spans = findSpansInLine(lines[li], query, caseSensitive, wholeWord, useRegex)
+            if len(spans) > 0 {
+                lines[li] = applyLineSpansReplace(lines[li], spans, replaceWith)
+                totalReplaced += len(spans)
+                fileChanged = true
+            }
+        }
+        if fileChanged {
+            file.writeAll(fe.fullPath, lines.join("\n"))
+        }
+    }
+    return totalReplaced
+}

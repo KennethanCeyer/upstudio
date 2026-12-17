@@ -1,0 +1,258 @@
+# upstudio/src/core/session.up - Workspace session persistence (.upstudio/session.json) for tabs, split mode, dock sizes, recent files & breakpoints
+
+import file
+import path
+
+class SavedBreakpoint {
+    kind: str
+    filePath: str
+    line: int
+    funcName: str
+    condition: str
+    hitCondition: str
+    logMessage: str
+    enabled: bool
+
+    func init(kind: str, filePath: str, line: int, funcName: str, condition: str, hitCondition: str, logMessage: str, enabled: bool) {
+        this.kind = kind
+        this.filePath = filePath
+        this.line = line
+        this.funcName = funcName
+        this.condition = condition
+        this.hitCondition = hitCondition
+        this.logMessage = logMessage
+        this.enabled = enabled
+    }
+}
+
+class WorkspaceSessionState {
+    openTabPaths: List<str>
+    pinnedTabPaths: List<str>
+    activeTabPath: str
+    splitMode: str
+    leftDockOpen: bool
+    leftDockPanel: str
+    leftDockWidth: int
+    rightDockOpen: bool
+    rightDockPanel: str
+    rightDockWidth: int
+    bottomDockOpen: bool
+    bottomDockPanel: str
+    bottomDockHeight: int
+    recentFiles: List<str>
+    breakpoints: List<SavedBreakpoint>
+
+    func init() {
+        this.openTabPaths = []
+        this.pinnedTabPaths = []
+        this.activeTabPath = ""
+        this.splitMode = "single"
+        this.leftDockOpen = true
+        this.leftDockPanel = "project"
+        this.leftDockWidth = 240
+        this.rightDockOpen = true
+        this.rightDockPanel = "agent"
+        this.rightDockWidth = 340
+        this.bottomDockOpen = true
+        this.bottomDockPanel = "debug"
+        this.bottomDockHeight = 224
+        this.recentFiles = []
+        this.breakpoints = []
+    }
+}
+
+func sesEsc(s: str) -> str {
+    return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
+}
+
+func sesUnesc(s: str) -> str {
+    return s.replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\")
+}
+
+func sesBoolStr(v: bool) -> str {
+    if v { return "true" }
+    return "false"
+}
+
+func sesStrListJson(items: List<str>) -> str {
+    sb = StrBuf()
+    sb.append("[")
+    for i in range(len(items)) {
+        if i > 0 { sb.append(", ") }
+        sb.append("\"" + sesEsc(items[i]) + "\"")
+    }
+    sb.append("]")
+    return sb.str()
+}
+
+func serializeSessionJson(st: WorkspaceSessionState) -> str {
+    rows: List<str> = [
+        "{",
+        "  \"activeTabPath\": \"" + sesEsc(st.activeTabPath) + "\",",
+        "  \"splitMode\": \"" + sesEsc(st.splitMode) + "\",",
+        "  \"leftDockOpen\": " + sesBoolStr(st.leftDockOpen) + ",",
+        "  \"leftDockPanel\": \"" + sesEsc(st.leftDockPanel) + "\",",
+        "  \"leftDockWidth\": " + str(clamp(st.leftDockWidth, 160, 420)) + ",",
+        "  \"rightDockOpen\": " + sesBoolStr(st.rightDockOpen) + ",",
+        "  \"rightDockPanel\": \"" + sesEsc(st.rightDockPanel) + "\",",
+        "  \"rightDockWidth\": " + str(clamp(st.rightDockWidth, 220, 520)) + ",",
+        "  \"bottomDockOpen\": " + sesBoolStr(st.bottomDockOpen) + ",",
+        "  \"bottomDockPanel\": \"" + sesEsc(st.bottomDockPanel) + "\",",
+        "  \"bottomDockHeight\": " + str(clamp(st.bottomDockHeight, 120, 420)) + ",",
+        "  \"openTabPaths\": " + sesStrListJson(st.openTabPaths) + ",",
+        "  \"pinnedTabPaths\": " + sesStrListJson(st.pinnedTabPaths) + ",",
+        "  \"recentFiles\": " + sesStrListJson(st.recentFiles) + ",",
+        "  \"breakpoints\": ["
+    ]
+    for i in range(len(st.breakpoints)) {
+        bp = st.breakpoints[i]
+        comma = ""
+        if i + 1 < len(st.breakpoints) { comma = "," }
+        rows.push("    {\"kind\": \"" + sesEsc(bp.kind) + "\", \"filePath\": \"" + sesEsc(bp.filePath) + "\", \"line\": " + str(bp.line) + ", \"funcName\": \"" + sesEsc(bp.funcName) + "\", \"condition\": \"" + sesEsc(bp.condition) + "\", \"hitCondition\": \"" + sesEsc(bp.hitCondition) + "\", \"logMessage\": \"" + sesEsc(bp.logMessage) + "\", \"enabled\": " + sesBoolStr(bp.enabled) + "}" + comma)
+    }
+    rows.push("  ]")
+    rows.push("}")
+    return rows.join("\n") + "\n"
+}
+
+func extractJsonStrVal(line: str, key: str) -> str {
+    needle = "\"" + key + "\":"
+    pos = line.indexOf(needle)
+    if pos < 0 { return "" }
+    rest = line.readN(pos + len(needle), len(line) - pos - len(needle)).toStr().trim()
+    if !rest.startsWith("\"") { return "" }
+    i = 1
+    while i < len(rest) {
+        if rest.byteAt(i) == 92 && i + 1 < len(rest) {
+            i += 2
+            continue
+        }
+        if rest.byteAt(i) == 34 {
+            return sesUnesc(rest.readN(1, i - 1).toStr())
+        }
+        i += 1
+    }
+    return ""
+}
+
+func extractJsonIntVal(line: str, key: str, fallback: int) -> int {
+    needle = "\"" + key + "\":"
+    pos = line.indexOf(needle)
+    if pos < 0 { return fallback }
+    rest = line.readN(pos + len(needle), len(line) - pos - len(needle)).toStr().trim()
+    end = 0
+    while end < len(rest) && ((rest.byteAt(end) >= 48 && rest.byteAt(end) <= 57) || (end == 0 && rest.byteAt(end) == 45)) {
+        end += 1
+    }
+    if end == 0 { return fallback }
+    return rest.readN(0, end).toStr().toInt()
+}
+
+func extractJsonBoolVal(line: str, key: str, fallback: bool) -> bool {
+    needle = "\"" + key + "\":"
+    pos = line.indexOf(needle)
+    if pos < 0 { return fallback }
+    rest = line.readN(pos + len(needle), len(line) - pos - len(needle)).toStr().trim()
+    if rest.startsWith("true") { return true }
+    if rest.startsWith("false") { return false }
+    return fallback
+}
+
+func parseJsonStrList(line: str) -> List<str> {
+    out: List<str> = []
+    lb = line.indexOf("[")
+    rb = line.lastIndexOf("]")
+    if lb < 0 || rb <= lb { return out }
+    inner = line.readN(lb + 1, rb - lb - 1).toStr().trim()
+    if inner == "" { return out }
+    i = 0
+    n = len(inner)
+    while i < n {
+        if inner.byteAt(i) == 34 {
+            j = i + 1
+            while j < n {
+                if inner.byteAt(j) == 92 && j + 1 < n { j += 2; continue }
+                if inner.byteAt(j) == 34 { break }
+                j += 1
+            }
+            if j < n {
+                out.push(sesUnesc(inner.readN(i + 1, j - i - 1).toStr()))
+                i = j + 1
+                continue
+            }
+        }
+        i += 1
+    }
+    return out
+}
+
+func parseSessionJson(raw: str) -> WorkspaceSessionState {
+    st = WorkspaceSessionState()
+    lines = raw.split("\n")
+    inBps = false
+    for i in range(len(lines)) {
+        ln = lines[i].trim()
+        if ln == "" { continue }
+        if ln.startsWith("\"breakpoints\":") {
+            inBps = true
+            continue
+        }
+        if inBps {
+            if ln.startsWith("]") {
+                inBps = false
+                continue
+            }
+            if ln.startsWith("{") {
+                k = extractJsonStrVal(ln, "kind")
+                fp = extractJsonStrVal(ln, "filePath")
+                lNum = extractJsonIntVal(ln, "line", 0)
+                fnm = extractJsonStrVal(ln, "funcName")
+                cond = extractJsonStrVal(ln, "condition")
+                hc = extractJsonStrVal(ln, "hitCondition")
+                lm = extractJsonStrVal(ln, "logMessage")
+                en = extractJsonBoolVal(ln, "enabled", true)
+                if k != "" {
+                    st.breakpoints.push(SavedBreakpoint(k, fp, lNum, fnm, cond, hc, lm, en))
+                }
+            }
+            continue
+        }
+        if ln.startsWith("\"activeTabPath\":") { st.activeTabPath = extractJsonStrVal(ln, "activeTabPath") }
+        else if ln.startsWith("\"splitMode\":") { st.splitMode = extractJsonStrVal(ln, "splitMode") }
+        else if ln.startsWith("\"leftDockOpen\":") { st.leftDockOpen = extractJsonBoolVal(ln, "leftDockOpen", true) }
+        else if ln.startsWith("\"leftDockPanel\":") { st.leftDockPanel = extractJsonStrVal(ln, "leftDockPanel") }
+        else if ln.startsWith("\"leftDockWidth\":") { st.leftDockWidth = clamp(extractJsonIntVal(ln, "leftDockWidth", 240), 160, 420) }
+        else if ln.startsWith("\"rightDockOpen\":") { st.rightDockOpen = extractJsonBoolVal(ln, "rightDockOpen", true) }
+        else if ln.startsWith("\"rightDockPanel\":") { st.rightDockPanel = extractJsonStrVal(ln, "rightDockPanel") }
+        else if ln.startsWith("\"rightDockWidth\":") { st.rightDockWidth = clamp(extractJsonIntVal(ln, "rightDockWidth", 340), 220, 520) }
+        else if ln.startsWith("\"bottomDockOpen\":") { st.bottomDockOpen = extractJsonBoolVal(ln, "bottomDockOpen", true) }
+        else if ln.startsWith("\"bottomDockPanel\":") { st.bottomDockPanel = extractJsonStrVal(ln, "bottomDockPanel") }
+        else if ln.startsWith("\"bottomDockHeight\":") { st.bottomDockHeight = clamp(extractJsonIntVal(ln, "bottomDockHeight", 224), 120, 420) }
+        else if ln.startsWith("\"openTabPaths\":") { st.openTabPaths = parseJsonStrList(ln) }
+        else if ln.startsWith("\"pinnedTabPaths\":") { st.pinnedTabPaths = parseJsonStrList(ln) }
+        else if ln.startsWith("\"recentFiles\":") { st.recentFiles = parseJsonStrList(ln) }
+    }
+    return st
+}
+
+func sessionFilePath(rootDir: str) -> str {
+    return path.join(path.join(rootDir, ".upstudio"), "session.json")
+}
+
+func saveSessionToWorkspace(rootDir: str, st: WorkspaceSessionState) -> bool {
+    if rootDir == "" || !file.exists(rootDir) { return false }
+    cfgDir = path.join(rootDir, ".upstudio")
+    if !file.exists(cfgDir) {
+        file.mkdirAll(cfgDir)
+    }
+    file.writeAll(sessionFilePath(rootDir), serializeSessionJson(st))
+    return true
+}
+
+func loadSessionFromWorkspace(rootDir: str) -> WorkspaceSessionState? {
+    fp = sessionFilePath(rootDir)
+    if !file.exists(fp) { return nil }
+    raw = file.tryReadAll(fp)
+    if raw.trim() == "" { return nil }
+    return parseSessionJson(raw)
+}

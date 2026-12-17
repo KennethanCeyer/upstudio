@@ -1,0 +1,585 @@
+# upstudio/src/core/git_client.up - Full interactive Git Source Control client (stage/unstage file & hunk, commit, branches, stash, blame, log & side-by-side diff)
+
+import file
+import path
+import process
+
+class GitStatusEntry {
+    relPath: str
+    indexCode: str
+    workCode: str
+    staged: bool
+    unstaged: bool
+    untracked: bool
+
+    func init(relPath: str, indexCode: str, workCode: str, staged: bool, unstaged: bool, untracked: bool) {
+        this.relPath = relPath
+        this.indexCode = indexCode
+        this.workCode = workCode
+        this.staged = staged
+        this.unstaged = unstaged
+        this.untracked = untracked
+    }
+
+    func badgeCode() -> str {
+        if this.untracked { return "U" }
+        if this.staged && this.unstaged { return this.indexCode + this.workCode }
+        if this.staged { return this.indexCode }
+        return this.workCode
+    }
+}
+
+class GitBranchInfo {
+    name: str
+    current: bool
+
+    func init(name: str, current: bool) {
+        this.name = name
+        this.current = current
+    }
+}
+
+class GitCommitInfo {
+    hash: str
+    shortHash: str
+    author: str
+    date: str
+    subject: str
+
+    func init(hash: str, shortHash: str, author: str, date: str, subject: str) {
+        this.hash = hash
+        this.shortHash = shortHash
+        this.author = author
+        this.date = date
+        this.subject = subject
+    }
+}
+
+class GitStashEntry {
+    refName: str
+    message: str
+
+    func init(refName: str, message: str) {
+        this.refName = refName
+        this.message = message
+    }
+}
+
+class GitBlameLine {
+    line: int
+    shortHash: str
+    author: str
+    date: str
+    summary: str
+
+    func init(line: int, shortHash: str, author: str, date: str, summary: str) {
+        this.line = line
+        this.shortHash = shortHash
+        this.author = author
+        this.date = date
+        this.summary = summary
+    }
+
+    func annotation() -> str {
+        return this.shortHash + " · " + this.author + " · " + this.date
+    }
+}
+
+class DiffRow {
+    leftLine: int
+    leftText: str
+    leftKind: str
+    rightLine: int
+    rightText: str
+    rightKind: str
+    hunkIdx: int
+
+    func init(leftLine: int, leftText: str, leftKind: str, rightLine: int, rightText: str, rightKind: str, hunkIdx: int) {
+        this.leftLine = leftLine
+        this.leftText = leftText
+        this.leftKind = leftKind
+        this.rightLine = rightLine
+        this.rightText = rightText
+        this.rightKind = rightKind
+        this.hunkIdx = hunkIdx
+    }
+}
+
+func shQuote(s: str) -> str {
+    return "'" + s.replace("'", "'\\''") + "'"
+}
+
+func parseHunkHeaderStart(hdr: str, prefix: str) -> int {
+    pos = hdr.indexOf(prefix)
+    if pos < 0 { return 1 }
+    rest = hdr.readN(pos + len(prefix), len(hdr) - pos - len(prefix)).toStr()
+    end = 0
+    while end < len(rest) && rest.byteAt(end) >= 48 && rest.byteAt(end) <= 57 {
+        end += 1
+    }
+    if end == 0 { return 1 }
+    return max(1, rest.readN(0, end).toStr().toInt())
+}
+
+func buildSideBySideRows(unifiedDiff: str) -> List<DiffRow> {
+    rows: List<DiffRow> = []
+    if unifiedDiff.trim() == "" { return rows }
+    lines = unifiedDiff.split("\n")
+    leftNo = 0
+    rightNo = 0
+    hunkIdx = -1
+    inHunk = false
+    i = 0
+    n = len(lines)
+    while i < n {
+        ln = lines[i]
+        if ln.startsWith("@@ ") {
+            hunkIdx += 1
+            inHunk = true
+            leftNo = parseHunkHeaderStart(ln, "-")
+            rightNo = parseHunkHeaderStart(ln, "+")
+            rows.push(DiffRow(0, ln, "hunk", 0, ln, "hunk", hunkIdx))
+            i += 1
+            continue
+        }
+        if !inHunk {
+            i += 1
+            continue
+        }
+        if ln.startsWith("diff --git") || ln.startsWith("---") || ln.startsWith("+++") {
+            inHunk = false
+            i += 1
+            continue
+        }
+        if ln.startsWith("-") {
+            remLines: List<str> = []
+            while i < n && lines[i].startsWith("-") && !lines[i].startsWith("---") {
+                remLines.push(lines[i].readN(1, len(lines[i]) - 1).toStr())
+                i += 1
+            }
+            addLines: List<str> = []
+            while i < n && lines[i].startsWith("+") && !lines[i].startsWith("+++") {
+                addLines.push(lines[i].readN(1, len(lines[i]) - 1).toStr())
+                i += 1
+            }
+            pairMax = max(len(remLines), len(addLines))
+            for k in range(pairMax) {
+                lNo = 0
+                lTxt = ""
+                lKind = "empty"
+                if k < len(remLines) {
+                    lNo = leftNo
+                    leftNo += 1
+                    lTxt = remLines[k]
+                    lKind = "removed"
+                }
+                rNo = 0
+                rTxt = ""
+                rKind = "empty"
+                if k < len(addLines) {
+                    rNo = rightNo
+                    rightNo += 1
+                    rTxt = addLines[k]
+                    rKind = "added"
+                }
+                rows.push(DiffRow(lNo, lTxt, lKind, rNo, rTxt, rKind, hunkIdx))
+            }
+            continue
+        }
+        if ln.startsWith("+") {
+            rTxt = ln.readN(1, len(ln) - 1).toStr()
+            rows.push(DiffRow(0, "", "empty", rightNo, rTxt, "added", hunkIdx))
+            rightNo += 1
+            i += 1
+            continue
+        }
+        if ln.startsWith(" ") {
+            ctx = ln.readN(1, len(ln) - 1).toStr()
+            rows.push(DiffRow(leftNo, ctx, "same", rightNo, ctx, "same", hunkIdx))
+            leftNo += 1
+            rightNo += 1
+        }
+        i += 1
+    }
+    return rows
+}
+
+func extractSingleHunkPatch(unifiedDiff: str, targetHunkIdx: int) -> str {
+    if unifiedDiff.trim() == "" || targetHunkIdx < 0 { return "" }
+    lines = unifiedDiff.split("\n")
+    header: List<str> = []
+    hunkBody: List<str> = []
+    hunkIdx = -1
+    seenHeaderEnd = false
+    for i in range(len(lines)) {
+        ln = lines[i]
+        if ln.startsWith("@@ ") {
+            seenHeaderEnd = true
+            hunkIdx += 1
+            if hunkIdx == targetHunkIdx {
+                hunkBody.push(ln)
+            }
+            continue
+        }
+        if !seenHeaderEnd {
+            header.push(ln)
+        } else if hunkIdx == targetHunkIdx {
+            hunkBody.push(ln)
+        }
+    }
+    if len(hunkBody) == 0 { return "" }
+    out = header.join("\n") + "\n" + hunkBody.join("\n")
+    if !out.endsWith("\n") { out = out + "\n" }
+    return out
+}
+
+func parseBlamePorcelain(raw: str) -> List<GitBlameLine> {
+    out: List<GitBlameLine> = []
+    if raw.trim() == "" { return out }
+    lines = raw.split("\n")
+    curHash = ""
+    curLine = 0
+    curAuthor = ""
+    curSummary = ""
+    curDate = ""
+    for i in range(len(lines)) {
+        ln = lines[i]
+        if ln.startsWith("\t") {
+            if curLine > 0 && curHash != "" {
+                sh = curHash
+                if len(sh) > 7 { sh = sh.readN(0, 7).toStr() }
+                if curDate == "" { curDate = "head" }
+                out.push(GitBlameLine(curLine, sh, curAuthor, curDate, curSummary))
+            }
+            continue
+        }
+        if ln.startsWith("author ") {
+            curAuthor = ln.readN(7, len(ln) - 7).toStr().trim()
+        } else if ln.startsWith("summary ") {
+            curSummary = ln.readN(8, len(ln) - 8).toStr().trim()
+        } else if ln.startsWith("author-time ") {
+            curDate = ln.readN(12, len(ln) - 12).toStr().trim()
+        } else {
+            parts = ln.split(" ")
+            if len(parts) >= 3 && len(parts[0]) >= 7 {
+                candLine = parts[2].toInt()
+                if candLine > 0 {
+                    curHash = parts[0]
+                    curLine = candLine
+                }
+            }
+        }
+    }
+    return out
+}
+
+class GitClient {
+    rootDir: str
+    activeSubTab: str
+    commitMessageDraft: str
+    newBranchDraft: str
+    focusedInput: str
+    entries: List<GitStatusEntry>
+    branches: List<GitBranchInfo>
+    commits: List<GitCommitInfo>
+    stashes: List<GitStashEntry>
+    activeBranch: str
+    lastError: str
+    diffRelPath: str
+    diffStaged: bool
+    diffRows: List<DiffRow>
+    blamePath: str
+    blameLines: List<GitBlameLine>
+
+    func init(rootDir: str) {
+        this.rootDir = rootDir
+        this.activeSubTab = "changes"
+        this.commitMessageDraft = ""
+        this.newBranchDraft = ""
+        this.focusedInput = ""
+        this.entries = []
+        this.branches = []
+        this.commits = []
+        this.stashes = []
+        this.activeBranch = "main"
+        this.lastError = ""
+        this.diffRelPath = ""
+        this.diffStaged = false
+        this.diffRows = []
+        this.blamePath = ""
+        this.blameLines = []
+    }
+
+    func runGit(args: str) -> str {
+        if this.rootDir == "" || !file.exists(this.rootDir) { return "" }
+        return process.capture("git -C " + shQuote(this.rootDir) + " " + args + " 2>&1")
+    }
+
+    func refreshAll() -> int {
+        this.refreshStatus()
+        this.refreshBranches()
+        this.refreshLog(20)
+        this.refreshStashes()
+        return len(this.entries)
+    }
+
+    func refreshStatus() -> int {
+        this.entries.clear()
+        out = this.runGit("status --porcelain")
+        lines = out.split("\n")
+        for i in range(len(lines)) {
+            ln = lines[i]
+            if len(ln) < 4 { continue }
+            if ln.startsWith("fatal:") { continue }
+            ix = ln.readN(0, 1).toStr()
+            wk = ln.readN(1, 1).toStr()
+            rp = ln.readN(3, len(ln) - 3).toStr().trim()
+            if rp.contains(" -> ") {
+                arr = rp.split(" -> ")
+                rp = arr[len(arr) - 1].trim()
+            }
+            if rp == "" { continue }
+            untracked = ix == "?" && wk == "?"
+            staged = !untracked && ix != " "
+            unstaged = !untracked && wk != " "
+            this.entries.push(GitStatusEntry(rp, ix, wk, staged, unstaged, untracked))
+        }
+        return len(this.entries)
+    }
+
+    func stagedEntries() -> List<GitStatusEntry> {
+        out: List<GitStatusEntry> = []
+        for i in range(len(this.entries)) {
+            if this.entries[i].staged { out.push(this.entries[i]) }
+        }
+        return out
+    }
+
+    func unstagedEntries() -> List<GitStatusEntry> {
+        out: List<GitStatusEntry> = []
+        for i in range(len(this.entries)) {
+            if this.entries[i].unstaged || this.entries[i].untracked { out.push(this.entries[i]) }
+        }
+        return out
+    }
+
+    func stageFile(relPath: str) -> bool {
+        if relPath == "" { return false }
+        out = this.runGit("add -- " + shQuote(relPath))
+        this.lastError = ""
+        if out.startsWith("fatal:") || out.startsWith("error:") {
+            this.lastError = out.trim()
+            return false
+        }
+        this.refreshStatus()
+        return true
+    }
+
+    func unstageFile(relPath: str) -> bool {
+        if relPath == "" { return false }
+        out = this.runGit("reset HEAD -- " + shQuote(relPath))
+        if out.startsWith("fatal:") {
+            _ = this.runGit("rm --cached -- " + shQuote(relPath))
+        }
+        this.refreshStatus()
+        return true
+    }
+
+    func stageAll() -> bool {
+        _ = this.runGit("add -A")
+        this.refreshStatus()
+        return true
+    }
+
+    func unstageAll() -> bool {
+        _ = this.runGit("reset HEAD")
+        this.refreshStatus()
+        return true
+    }
+
+    func stageHunk(relPath: str, hunkIdx: int) -> bool {
+        raw = this.runGit("diff -- " + shQuote(relPath))
+        patch = extractSingleHunkPatch(raw, hunkIdx)
+        if patch == "" { return false }
+        tmpPatch = path.join(this.rootDir, ".git/upstudio_hunk.patch")
+        file.writeAll(tmpPatch, patch)
+        out = this.runGit("apply --cached " + shQuote(tmpPatch))
+        if file.exists(tmpPatch) { file.remove(tmpPatch) }
+        if out.startsWith("error:") || out.startsWith("fatal:") {
+            this.lastError = out.trim()
+            return false
+        }
+        this.refreshStatus()
+        return true
+    }
+
+    func unstageHunk(relPath: str, hunkIdx: int) -> bool {
+        raw = this.runGit("diff --cached -- " + shQuote(relPath))
+        patch = extractSingleHunkPatch(raw, hunkIdx)
+        if patch == "" { return false }
+        tmpPatch = path.join(this.rootDir, ".git/upstudio_hunk.patch")
+        file.writeAll(tmpPatch, patch)
+        out = this.runGit("apply --cached -R " + shQuote(tmpPatch))
+        if file.exists(tmpPatch) { file.remove(tmpPatch) }
+        if out.startsWith("error:") || out.startsWith("fatal:") {
+            this.lastError = out.trim()
+            return false
+        }
+        this.refreshStatus()
+        return true
+    }
+
+    func commit(message: str) -> bool {
+        msg = message.trim()
+        if msg == "" {
+            this.lastError = "Commit message cannot be empty"
+            return false
+        }
+        out = this.runGit("commit -m " + shQuote(msg))
+        if out.contains("nothing to commit") || out.startsWith("fatal:") || out.startsWith("error:") {
+            this.lastError = out.trim()
+            return false
+        }
+        this.commitMessageDraft = ""
+        this.lastError = ""
+        this.refreshStatus()
+        this.refreshLog(20)
+        return true
+    }
+
+    func refreshBranches() -> int {
+        this.branches.clear()
+        out = this.runGit("branch --list")
+        lines = out.split("\n")
+        for i in range(len(lines)) {
+            ln = lines[i]
+            if ln.trim() == "" || ln.startsWith("fatal:") { continue }
+            cur = ln.startsWith("*")
+            nm = ln
+            if cur { nm = ln.readN(1, len(ln) - 1).toStr() }
+            nm = nm.trim()
+            if nm != "" {
+                this.branches.push(GitBranchInfo(nm, cur))
+                if cur { this.activeBranch = nm }
+            }
+        }
+        return len(this.branches)
+    }
+
+    func switchBranch(name: str) -> bool {
+        nm = name.trim()
+        if nm == "" { return false }
+        out = this.runGit("checkout " + shQuote(nm))
+        if out.startsWith("error:") || out.startsWith("fatal:") {
+            this.lastError = out.trim()
+            return false
+        }
+        this.lastError = ""
+        this.refreshAll()
+        return true
+    }
+
+    func createBranch(name: str) -> bool {
+        nm = name.trim()
+        if nm == "" { return false }
+        out = this.runGit("checkout -b " + shQuote(nm))
+        if out.startsWith("error:") || out.startsWith("fatal:") {
+            this.lastError = out.trim()
+            return false
+        }
+        this.newBranchDraft = ""
+        this.lastError = ""
+        this.refreshAll()
+        return true
+    }
+
+    func refreshStashes() -> int {
+        this.stashes.clear()
+        out = this.runGit("stash list")
+        lines = out.split("\n")
+        for i in range(len(lines)) {
+            ln = lines[i].trim()
+            if ln == "" || ln.startsWith("fatal:") { continue }
+            col = ln.indexOf(":")
+            if col > 0 {
+                rName = ln.readN(0, col).toStr().trim()
+                msg = ln.readN(col + 1, len(ln) - col - 1).toStr().trim()
+                this.stashes.push(GitStashEntry(rName, msg))
+            }
+        }
+        return len(this.stashes)
+    }
+
+    func stashPush(message: str) -> bool {
+        args = "stash push -u"
+        if message.trim() != "" {
+            args = args + " -m " + shQuote(message.trim())
+        }
+        out = this.runGit(args)
+        if out.contains("No local changes") || out.startsWith("fatal:") {
+            this.lastError = out.trim()
+            return false
+        }
+        this.refreshStatus()
+        this.refreshStashes()
+        return true
+    }
+
+    func stashPop() -> bool {
+        out = this.runGit("stash pop")
+        if out.startsWith("error:") || out.startsWith("fatal:") || out.contains("No stash entries") {
+            this.lastError = out.trim()
+            return false
+        }
+        this.refreshStatus()
+        this.refreshStashes()
+        return true
+    }
+
+    func refreshLog(limit: int) -> int {
+        this.commits.clear()
+        cap = max(1, limit)
+        out = this.runGit("log -n " + str(cap) + " --pretty=format:'%H|%h|%an|%cs|%s'")
+        lines = out.split("\n")
+        for i in range(len(lines)) {
+            ln = lines[i].trim()
+            if ln == "" || ln.startsWith("fatal:") { continue }
+            parts = ln.split("|")
+            if len(parts) >= 5 {
+                subj = parts[4]
+                for p in range(5, len(parts)) { subj = subj + "|" + parts[p] }
+                this.commits.push(GitCommitInfo(parts[0], parts[1], parts[2], parts[3], subj))
+            }
+        }
+        return len(this.commits)
+    }
+
+    func loadBlame(relPath: str) -> int {
+        this.blamePath = relPath
+        this.blameLines.clear()
+        if relPath == "" { return 0 }
+        raw = this.runGit("blame --line-porcelain -- " + shQuote(relPath))
+        this.blameLines = parseBlamePorcelain(raw)
+        return len(this.blameLines)
+    }
+
+    func blameForLine(relPath: str, lineNo: int) -> str {
+        if this.blamePath != relPath { return "" }
+        for i in range(len(this.blameLines)) {
+            if this.blameLines[i].line == lineNo {
+                return this.blameLines[i].annotation()
+            }
+        }
+        return ""
+    }
+
+    func loadSideBySideDiff(relPath: str, staged: bool) -> int {
+        this.diffRelPath = relPath
+        this.diffStaged = staged
+        args = "diff -U3 -- " + shQuote(relPath)
+        if staged { args = "diff --cached -U3 -- " + shQuote(relPath) }
+        raw = this.runGit(args)
+        this.diffRows = buildSideBySideRows(raw)
+        return len(this.diffRows)
+    }
+}

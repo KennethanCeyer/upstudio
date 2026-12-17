@@ -75,6 +75,14 @@ ICONS = {
     "bookmark": "ri-bookmark-line",
     "clock": "ri-time-line",
     "stack": "ri-stack-line",
+    "tests": "ri-test-tube-line",
+    "git-commit": "ri-git-commit-line",
+    "archive": "ri-archive-line",
+    "history": "ri-history-line",
+    "diff": "ri-split-cells-horizontal",
+    "subtract": "ri-subtract-line",
+    "refresh": "ri-refresh-line",
+    "compass": "ri-compass-3-line",
 }
 
 TOKEN_RE = re.compile(r"[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?")

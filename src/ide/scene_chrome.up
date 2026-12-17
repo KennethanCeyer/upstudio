@@ -4,6 +4,8 @@ import path
 import UpStudioApp from ide.studio_app
 import IdeScene, IdePalette, truncateText, iconForFile, fmtOneDecimal from ide.scene_types
 import paintBreakpointBadge from ide.debug_ui
+import paintGitSourceControlDock from ide.git_ui
+import paintWorkspaceSearchDock, paintTestExplorerDock from ide.ws_panels_ui
 
 func paintToolbar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int) -> nil {
     sc.fillRect(0.0, 0.0, float(w), 42.0, pal.bgChrome, 1.0)
@@ -118,8 +120,8 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
     railW = 44
     sc.surface(float(railX), float(topY), float(railW), float(bodyH), 10.0, pal.bgSubtle)
 
-    railPanels = ["project", "search", "git", "debug", "outline", "remote", "modules"]
-    railIcons = ["folder", "search", "git", "debug", "outline", "remote", "modules"]
+    railPanels = ["project", "search", "git", "debug", "tests", "outline", "remote", "modules"]
+    railIcons = ["folder", "search", "git", "debug", "tests", "outline", "remote", "modules"]
     for i in range(len(railPanels)) {
         ry = topY + 10 + i * 38
         active = app.layout.leftDockOpen && app.layout.leftDockPanel == railPanels[i]
@@ -145,15 +147,16 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
 
     if !app.layout.leftDockOpen { return railX + railW + 8 }
 
-    dockW = 240
+    dockW = clamp(app.layout.leftDockWidth, 160, 420)
     dockX = railX + railW + 8
     sc.surface(float(dockX), float(topY), float(dockW), float(bodyH), 10.0, pal.bgSubtle)
 
     hdr = "EXPLORER"
     if app.layout.leftDockPanel == "outline" { hdr = "OUTLINE" }
-    else if app.layout.leftDockPanel == "search" { hdr = "SEARCH" }
+    else if app.layout.leftDockPanel == "search" { hdr = "SEARCH & REPLACE" }
     else if app.layout.leftDockPanel == "git" { hdr = "SOURCE CONTROL" }
     else if app.layout.leftDockPanel == "debug" { hdr = "RUN & DEBUG" }
+    else if app.layout.leftDockPanel == "tests" { hdr = "TEST EXPLORER" }
     else if app.layout.leftDockPanel == "remote" { hdr = "REMOTE SSH" }
     else if app.layout.leftDockPanel == "modules" { hdr = "MODULES" }
     sc.text(hdr, float(dockX + 14), float(topY + 12), pal.textMuted, "monoSm")
@@ -254,42 +257,19 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
             y += 40
             if y + 36 > topY + bodyH { break }
         }
+    } else if app.layout.leftDockPanel == "tests" {
+        paintTestExplorerDock(sc, app, pal, dockX, y, dockW, topY + bodyH - 8)
     } else if app.layout.leftDockPanel == "git" {
-        sc.icon("git", float(dockX + 14), float(y + 4), 13.0, pal.textPrimary)
-        sc.text(app.workspace.gitBranch, float(dockX + 32), float(y + 4), pal.textPrimary, "monoBold")
-        sc.line(float(dockX + 12), float(y + 26), float(dockX + dockW - 12), float(y + 26), pal.borderHairline, 0.8)
-        y += 36
-        if len(app.indexer.gitChanges) == 0 {
-            sc.icon("check-circle", float(dockX + 14), float(y + 2), 13.0, pal.textSecondary)
-            sc.text("Working tree clean", float(dockX + 32), float(y + 2), pal.textSecondary, "uiSm")
-        } else {
-            for i in range(min(len(app.indexer.gitChanges), maxRows - 2)) {
-                gc = app.indexer.gitChanges[i]
-                sc.text(gc.code, float(dockX + 14), float(y + 3), pal.textPrimary, "monoSm")
-                sc.text(truncateText(gc.relPath, 21), float(dockX + 36), float(y + 3), pal.textSecondary, "uiSm")
-                y += 22
-            }
-        }
+        paintGitSourceControlDock(sc, app, pal, dockX, y, dockW, topY + bodyH - 8)
     } else {
-        sc.surface(float(dockX + 10), float(y), float(dockW - 20), 28.0, 7.0, pal.bgCanvas)
-        sc.icon("search", float(dockX + 17), float(y + 7), 12.0, pal.textMuted)
-        sc.text("UpStudioApp", float(dockX + 34), float(y + 7), pal.textPrimary, "monoSm")
-        y += 36
-        hits = app.indexer.findInFiles(app.workspace, "UpStudioApp", false, maxRows - 2)
-        for i in range(min(len(hits), maxRows - 2)) {
-            h = hits[i]
-            sc.icon("file-code", float(dockX + 14), float(y + 3), 12.0, pal.textMuted)
-            sc.text(truncateText(path.base(h.relPath) + ":" + str(h.line), 23), float(dockX + 30), float(y + 3), pal.textSecondary, "monoSm")
-            sc.addHit("openFile", h.relPath, dockX + 6, y - 2, dockW - 12, 22)
-            y += 22
-        }
+        paintWorkspaceSearchDock(sc, app, pal, dockX, y, dockW, topY + bodyH - 8)
     }
     return dockX + dockW + 8
 }
 
 func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, topY: int, bodyH: int) -> int {
     if !app.layout.rightDockOpen { return 8 }
-    dockW = 340
+    dockW = clamp(app.layout.rightDockWidth, 220, 520)
     x = w - dockW - 8
     # Single clean flat rounded dock surface — zero "box inside box inside box" card clutter!
     sc.surface(float(x), float(topY), float(dockW), float(bodyH), 10.0, pal.bgSubtle)
@@ -436,6 +416,10 @@ func paintStatusBar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, h: 
     sc.text(truncateText(tel, max(16, (w - cx - 340) / 7)), float(cx + 15), float(sy + 7), pal.textSecondary, "monoSm")
 
     buf = app.activeBuffer()
-    right = "Ln " + str(buf.cursorLine) + ", Col " + str(buf.cursorCol) + "   UTF-8   " + app.activeLanguage().toUpper() + "   " + app.theme.name
+    curInfo = "Ln " + str(buf.cursorLine) + ", Col " + str(buf.cursorCol)
+    if buf.hasMultiCursor() {
+        curInfo = curInfo + " (" + str(buf.cursorCount()) + " cursors)"
+    }
+    right = curInfo + "   UTF-8   " + app.activeLanguage().toUpper() + "   " + app.theme.name
     sc.text(right, float(w - len(right) * 7 - 16), float(sy + 7), pal.textSecondary, "monoSm")
 }

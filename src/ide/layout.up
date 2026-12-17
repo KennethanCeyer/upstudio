@@ -40,11 +40,19 @@ class IdeLayout {
     splitMode: str
     leftDockOpen: bool
     leftDockPanel: str
+    leftDockWidth: int
     rightDockOpen: bool
     rightDockPanel: str
+    rightDockWidth: int
     bottomDockOpen: bool
     bottomDockPanel: str
+    bottomDockHeight: int
+    draggingSplitter: str
     paletteOpen: bool
+    navPopupOpen: bool
+    navPopupMode: str
+    navPopupQuery: str
+    navSelectedIdx: int
     findBarOpen: bool
     findQuery: str
     findCaseSensitive: bool
@@ -76,11 +84,19 @@ class IdeLayout {
         this.splitMode = "single"
         this.leftDockOpen = true
         this.leftDockPanel = "project"
+        this.leftDockWidth = 240
         this.rightDockOpen = true
         this.rightDockPanel = "agent"
+        this.rightDockWidth = 340
         this.bottomDockOpen = true
         this.bottomDockPanel = "debug"
+        this.bottomDockHeight = 224
+        this.draggingSplitter = ""
         this.paletteOpen = false
+        this.navPopupOpen = false
+        this.navPopupMode = ""
+        this.navPopupQuery = ""
+        this.navSelectedIdx = 0
         this.findBarOpen = false
         this.findQuery = ""
         this.findCaseSensitive = false
@@ -160,6 +176,43 @@ class IdeLayout {
         this.commands.push(PaletteCommand("tab.closeUnmodified", "Tabs: Close Unmodified Tabs", "", "Tabs"))
         this.commands.push(PaletteCommand("tab.closeAll", "Tabs: Close All Editor Tabs", "", "Tabs"))
         this.commands.push(PaletteCommand("tab.togglePinActive", "Tabs: Pin / Unpin Active Tab", "", "Tabs"))
+        this.commands.push(PaletteCommand("nav.gotoLine", "Go to Line…", "Cmd+G", "Navigate"))
+        this.commands.push(PaletteCommand("nav.fileSymbols", "Go to Symbol in File…", "Cmd+Shift+O", "Navigate"))
+        this.commands.push(PaletteCommand("nav.workspaceSymbols", "Go to Symbol in Workspace…", "Cmd+T", "Navigate"))
+        this.commands.push(PaletteCommand("nav.recentFiles", "Open Recent Files…", "Cmd+E", "Navigate"))
+        this.commands.push(PaletteCommand("edit.selectNextOccurrence", "Multi-Cursor: Select Next Occurrence", "Cmd+D", "Edit"))
+        this.commands.push(PaletteCommand("edit.foldAll", "Editor: Fold All Code Regions", "", "Edit"))
+        this.commands.push(PaletteCommand("edit.unfoldAll", "Editor: Unfold All Code Regions", "", "Edit"))
+        this.commands.push(PaletteCommand("git.stageAll", "Git: Stage All Changes", "", "Git"))
+        this.commands.push(PaletteCommand("git.commit", "Git: Commit Staged Changes", "", "Git"))
+        this.commands.push(PaletteCommand("git.stashPush", "Git: Stash Changes", "", "Git"))
+        this.commands.push(PaletteCommand("git.stashPop", "Git: Pop Latest Stash", "", "Git"))
+        this.commands.push(PaletteCommand("git.toggleBlame", "Git: Toggle Inline Blame", "", "Git"))
+        this.commands.push(PaletteCommand("tests.runAll", "Tests: Run All with Coverage", "", "Tests"))
+        this.commands.push(PaletteCommand("tests.rerunFailed", "Tests: Re-run Failed Tests", "", "Tests"))
+        this.commands.push(PaletteCommand("tests.toggleCoverage", "Tests: Toggle Coverage Gutter", "", "Tests"))
+        this.commands.push(PaletteCommand("session.save", "Session: Save Workspace Layout", "", "Session"))
+    }
+
+    func openNavPopup(mode: str) -> nil {
+        this.navPopupOpen = true
+        this.navPopupMode = mode
+        this.navPopupQuery = ""
+        this.navSelectedIdx = 0
+        this.paletteOpen = false
+        this.settingsOpen = false
+        this.openMenuId = ""
+        this.contextMenuOpen = false
+        this.refactorPopupOpen = false
+        this.refactorPreviewOpen = false
+        this.quickFixOpen = false
+    }
+
+    func closeNavPopup() -> nil {
+        this.navPopupOpen = false
+        this.navPopupMode = ""
+        this.navPopupQuery = ""
+        this.navSelectedIdx = 0
     }
 
     func openContextMenu(kind: str, targetIdx: int, px: int, py: int) -> nil {

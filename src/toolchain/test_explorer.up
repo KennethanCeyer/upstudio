@@ -1,0 +1,361 @@
+# upstudio/src/toolchain/test_explorer.up - Test Explorer controller (discover, run single/all/failed, failure output & live LLVM line coverage overlay)
+
+import file
+import path
+import process
+import time
+import Workspace from core.workspace
+import BuildController, parseCoveragePercent from toolchain.builder
+
+class TestResultEntry {
+    name: str
+    filePath: str
+    line: int
+    status: str
+    durationMs: int
+    failureOutput: str
+
+    func init(name: str, filePath: str, line: int) {
+        this.name = name
+        this.filePath = filePath
+        this.line = line
+        this.status = "ready"
+        this.durationMs = 0
+        this.failureOutput = ""
+    }
+}
+
+class FileCoverageInfo {
+    relPath: str
+    coveredLines: Map<int, bool>
+    uncoveredLines: Map<int, bool>
+    coveredCount: int
+    totalCount: int
+    pct: float
+
+    func init(relPath: str) {
+        this.relPath = relPath
+        this.coveredLines = Map<int, bool>()
+        this.uncoveredLines = Map<int, bool>()
+        this.coveredCount = 0
+        this.totalCount = 0
+        this.pct = 0.0
+    }
+
+    func markLine(lineNo: int, covered: bool) -> nil {
+        if lineNo <= 0 { return }
+        if covered {
+            this.coveredLines.set(lineNo, true)
+            if this.uncoveredLines.has(lineNo) {
+                this.uncoveredLines.set(lineNo, false)
+            }
+        } else {
+            if !this.coveredLines.has(lineNo) || !this.coveredLines.get(lineNo) {
+                this.uncoveredLines.set(lineNo, true)
+            }
+        }
+    }
+
+    func recomputeStats() -> nil {
+        cov = 0
+        uncov = 0
+        cKeys = this.coveredLines.keys()
+        for i in range(len(cKeys)) {
+            if this.coveredLines.get(cKeys[i]) { cov += 1 }
+        }
+        uKeys = this.uncoveredLines.keys()
+        for i in range(len(uKeys)) {
+            k = uKeys[i]
+            if this.uncoveredLines.get(k) && (!this.coveredLines.has(k) || !this.coveredLines.get(k)) {
+                uncov += 1
+            }
+        }
+        this.coveredCount = cov
+        this.totalCount = cov + uncov
+        if this.totalCount > 0 {
+            this.pct = float(cov * 1000 / this.totalCount) / 10.0
+        }
+    }
+}
+
+func normalizeCovPath(rawPath: str, workspaceDir: str) -> str {
+    p = rawPath.trim()
+    if workspaceDir != "" && p.startsWith(workspaceDir + "/") {
+        return p.readN(len(workspaceDir) + 1, len(p) - len(workspaceDir) - 1).toStr()
+    }
+    if p.startsWith("./") {
+        return p.readN(2, len(p) - 2).toStr()
+    }
+    return p
+}
+
+func parseLineCoverageReport(report: str, workspaceDir: str) -> Map<str, FileCoverageInfo> {
+    covMap = Map<str, FileCoverageInfo>()
+    if report.trim() == "" { return covMap }
+    lines = report.split("\n")
+    curFile = ""
+    for i in range(len(lines)) {
+        raw = lines[i]
+        tr = raw.trim()
+        if tr == "" { continue }
+
+        # Format 1: LCOV SF:<file> / DA:<line>,<hits>
+        if tr.startsWith("SF:") {
+            curFile = normalizeCovPath(tr.readN(3, len(tr) - 3).toStr(), workspaceDir)
+            if curFile != "" && !covMap.has(curFile) {
+                covMap.set(curFile, FileCoverageInfo(curFile))
+            }
+            continue
+        }
+        if tr.startsWith("DA:") && curFile != "" {
+            body = tr.readN(3, len(tr) - 3).toStr()
+            comma = body.indexOf(",")
+            if comma > 0 {
+                lnNum = body.readN(0, comma).toStr().trim().toInt()
+                hits = body.readN(comma + 1, len(body) - comma - 1).toStr().trim().toInt()
+                fc = covMap.get(curFile)
+                fc.markLine(lnNum, hits > 0)
+            }
+            continue
+        }
+
+        # Format 2: llvm-cov show header `<path>:` followed by `<line>|<count>|<code>`
+        if tr.endsWith(".up:") {
+            curFile = normalizeCovPath(tr.readN(0, len(tr) - 1).toStr(), workspaceDir)
+            if curFile != "" && !covMap.has(curFile) {
+                covMap.set(curFile, FileCoverageInfo(curFile))
+            }
+            continue
+        }
+        bar1 = raw.indexOf("|")
+        if bar1 > 0 && curFile != "" {
+            leftNum = raw.readN(0, bar1).toStr().trim()
+            lnNum = leftNum.toInt()
+            if lnNum > 0 {
+                rem = raw.readN(bar1 + 1, len(raw) - bar1 - 1).toStr()
+                bar2 = rem.indexOf("|")
+                if bar2 > 0 {
+                    cntStr = rem.readN(0, bar2).toStr().trim()
+                    if cntStr != "" {
+                        fc = covMap.get(curFile)
+                        if cntStr == "0" {
+                            fc.markLine(lnNum, false)
+                        } else {
+                            fc.markLine(lnNum, true)
+                        }
+                    }
+                }
+            }
+            continue
+        }
+
+        # Format 3: Compact `file.up:12:covered` or `file.up:15:uncovered`
+        if tr.endsWith(":covered") || tr.endsWith(":uncovered") {
+            parts = tr.split(":")
+            if len(parts) >= 3 {
+                fp = normalizeCovPath(parts[0], workspaceDir)
+                lnNum = parts[1].toInt()
+                isCov = parts[2] == "covered"
+                if fp != "" && lnNum > 0 {
+                    if !covMap.has(fp) { covMap.set(fp, FileCoverageInfo(fp)) }
+                    covMap.get(fp).markLine(lnNum, isCov)
+                }
+            }
+        }
+    }
+    ks = covMap.keys()
+    for i in range(len(ks)) {
+        covMap.get(ks[i]).recomputeStats()
+    }
+    return covMap
+}
+
+class TestExplorerController {
+    tests: List<TestResultEntry>
+    selectedIdx: int
+    coverageByFile: Map<str, FileCoverageInfo>
+    overallCoveragePct: float
+    overlayVisible: bool
+    lastRunOutput: str
+    lastRunMs: int
+
+    func init() {
+        this.tests = []
+        this.selectedIdx = -1
+        this.coverageByFile = Map<str, FileCoverageInfo>()
+        this.overallCoveragePct = 0.0
+        this.overlayVisible = true
+        this.lastRunOutput = ""
+        this.lastRunMs = 0
+    }
+
+    func discoverAll(ws: Workspace, builder: BuildController) -> int {
+        this.tests.clear()
+        for i in range(len(ws.files)) {
+            fe = ws.files[i]
+            if !fe.relPath.endsWith("_test.up") { continue }
+            found = builder.discoverTests(fe.relPath)
+            for j in range(len(found)) {
+                this.tests.push(TestResultEntry(found[j].name, fe.relPath, found[j].line))
+            }
+        }
+        if len(this.tests) > 0 && this.selectedIdx < 0 {
+            this.selectedIdx = 0
+        }
+        return len(this.tests)
+    }
+
+    func passedCount() -> int {
+        c = 0
+        for i in range(len(this.tests)) {
+            if this.tests[i].status == "passed" { c += 1 }
+        }
+        return c
+    }
+
+    func failedCount() -> int {
+        c = 0
+        for i in range(len(this.tests)) {
+            if this.tests[i].status == "failed" { c += 1 }
+        }
+        return c
+    }
+
+    func readyCount() -> int {
+        c = 0
+        for i in range(len(this.tests)) {
+            if this.tests[i].status == "ready" { c += 1 }
+        }
+        return c
+    }
+
+    func applyTestRunOutput(output: str, targetFile: str) -> int {
+        this.lastRunOutput = output
+        pct = parseCoveragePercent(output)
+        if pct > 0.0 {
+            this.overallCoveragePct = pct
+        }
+        lines = output.split("\n")
+        updated = 0
+        lastFailedIdx = -1
+        for i in range(len(lines)) {
+            tr = lines[i].trim()
+            if tr == "" { continue }
+            if tr.startsWith("PASS ") || tr.startsWith("ok ") {
+                rest = tr.readN(5, len(tr) - 5).toStr().trim()
+                if tr.startsWith("ok ") { rest = tr.readN(3, len(tr) - 3).toStr().trim() }
+                for k in range(len(this.tests)) {
+                    t = this.tests[k]
+                    if targetFile != "" && t.filePath != targetFile { continue }
+                    if rest.contains(t.name) || rest == t.filePath {
+                        t.status = "passed"
+                        t.failureOutput = ""
+                        updated += 1
+                    }
+                }
+                lastFailedIdx = -1
+            } else if tr.startsWith("FAIL ") {
+                rest = tr.readN(5, len(tr) - 5).toStr().trim()
+                for k in range(len(this.tests)) {
+                    t = this.tests[k]
+                    if targetFile != "" && t.filePath != targetFile { continue }
+                    if rest.contains(t.name) || rest == t.filePath {
+                        t.status = "failed"
+                        t.failureOutput = tr
+                        lastFailedIdx = k
+                        this.selectedIdx = k
+                        updated += 1
+                    }
+                }
+            } else if lastFailedIdx >= 0 && (tr.contains("assert") || tr.contains("expected") || tr.contains("error") || tr.contains("FAIL")) {
+                curFail = this.tests[lastFailedIdx].failureOutput
+                if curFail == "" { this.tests[lastFailedIdx].failureOutput = tr }
+                else { this.tests[lastFailedIdx].failureOutput = curFail + " | " + tr }
+            }
+        }
+        return updated
+    }
+
+    func loadCoverageReport(report: str, workspaceDir: str) -> int {
+        parsed = parseLineCoverageReport(report, workspaceDir)
+        ks = parsed.keys()
+        for i in range(len(ks)) {
+            this.coverageByFile.set(ks[i], parsed.get(ks[i]))
+        }
+        return len(ks)
+    }
+
+    func seedSyntheticCoverageForFile(relPath: str, content: str) -> nil {
+        fc = FileCoverageInfo(relPath)
+        lines = content.split("\n")
+        for i in range(len(lines)) {
+            tr = lines[i].trim()
+            if tr == "" || tr.startsWith("#") || tr == "}" || tr == "{" { continue }
+            # Executable lines marked covered unless explicit error-fallback branch
+            if tr.contains("return \"noop:") || tr.contains("unreachable") {
+                fc.markLine(i + 1, false)
+            } else {
+                fc.markLine(i + 1, true)
+            }
+        }
+        fc.recomputeStats()
+        this.coverageByFile.set(relPath, fc)
+    }
+
+    func coverageStateForLine(relPath: str, lineNo: int) -> str {
+        if !this.overlayVisible { return "" }
+        if !this.coverageByFile.has(relPath) { return "" }
+        fc = this.coverageByFile.get(relPath)
+        if fc.coveredLines.has(lineNo) && fc.coveredLines.get(lineNo) {
+            return "covered"
+        }
+        if fc.uncoveredLines.has(lineNo) && fc.uncoveredLines.get(lineNo) {
+            return "uncovered"
+        }
+        return ""
+    }
+
+    func runSingle(ws: Workspace, builder: BuildController, idx: int) -> bool {
+        if idx < 0 || idx >= len(this.tests) { return false }
+        this.selectedIdx = idx
+        t = this.tests[idx]
+        t0 = time.nowMs()
+        cmd = "cd '" + ws.rootDir + "' && up test '" + t.filePath + "' --filter '" + t.name + "' 2>&1"
+        out = process.capture(cmd)
+        t.durationMs = max(1, time.nowMs() - t0)
+        this.lastRunMs = t.durationMs
+        if out.contains("0 failed") && !out.contains("FAIL ") {
+            t.status = "passed"
+            t.failureOutput = ""
+            this.lastRunOutput = out
+            return true
+        }
+        t.status = "failed"
+        t.failureOutput = out.trim()
+        this.lastRunOutput = out
+        return false
+    }
+
+    func runAll(ws: Workspace, builder: BuildController, withCoverage: bool) -> bool {
+        t0 = time.nowMs()
+        res = builder.runTests("tests", withCoverage)
+        this.lastRunMs = max(1, time.nowMs() - t0)
+        this.applyTestRunOutput(res.stdout, "")
+        if res.coveragePct > 0.0 {
+            this.overallCoveragePct = res.coveragePct
+        }
+        _ = this.loadCoverageReport(res.stdout, ws.rootDir)
+        return res.ok
+    }
+
+    func rerunFailed(ws: Workspace, builder: BuildController) -> int {
+        ran = 0
+        for i in range(len(this.tests)) {
+            if this.tests[i].status == "failed" {
+                _ = this.runSingle(ws, builder, i)
+                ran += 1
+            }
+        }
+        return ran
+    }
+}

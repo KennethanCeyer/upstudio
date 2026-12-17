@@ -1,0 +1,235 @@
+# upstudio/src/ide/git_ui.up - Full interactive Git Source Control dock (Changes/Branches/History/Stash/Blame) & Side-by-Side Diff Viewer
+
+import path
+import UpStudioApp from ide.studio_app
+import IdeScene, IdePalette, truncateText, padLineNum from ide.scene_types
+
+func paintGitSourceControlDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, dockX: int, yStart: int, dockW: int, maxBottom: int) -> nil {
+    y = yStart
+    # Header row: current branch + Blame & Refresh monochrome actions
+    sc.icon("git", float(dockX + 12), float(y + 3), 13.0, pal.textPrimary)
+    br = app.git.activeBranch
+    if br == "" { br = app.workspace.gitBranch }
+    if br == "" { br = "main" }
+    sc.text(truncateText(br, 13), float(dockX + 29), float(y + 3), pal.textPrimary, "monoBold")
+
+    bBg = pal.bgElevated
+    if app.gitBlameVisible { bBg = pal.bgActive }
+    sc.surface(float(dockX + dockW - 86), float(y), 52.0, 20.0, 5.0, bBg)
+    sc.text("Blame", float(dockX + dockW - 76), float(y + 4), pal.textPrimary, "monoSm")
+    sc.addHit("action", "git.toggleBlame", dockX + dockW - 86, y, 52, 20)
+
+    sc.surface(float(dockX + dockW - 30), float(y), 20.0, 20.0, 5.0, pal.bgElevated)
+    sc.icon("refresh", float(dockX + dockW - 25), float(y + 4), 11.0, pal.textSecondary)
+    sc.addHit("action", "git.refresh", dockX + dockW - 30, y, 20, 20)
+    y += 28
+
+    # Sub-tabs: Changes | Branches | History
+    tabs = ["changes", "branches", "history"]
+    tLabels = ["Changes", "Branches", "History"]
+    tw = (dockW - 20) / 3
+    for i in range(len(tabs)) {
+        tx = dockX + 10 + i * tw
+        act = app.git.activeSubTab == tabs[i]
+        fg = pal.textMuted
+        if act {
+            fg = pal.textPrimary
+            sc.surface(float(tx), float(y), float(tw - 2), 22.0, 6.0, pal.bgActive)
+        }
+        sc.text(tLabels[i], float(tx + 8), float(y + 5), fg, "monoSm")
+        sc.addHit("action", "git.subTab:" + tabs[i], tx, y, tw - 2, 22)
+    }
+    y += 30
+
+    if app.git.activeSubTab == "changes" {
+        # Commit message input + Commit / Stash controls
+        cBg = pal.bgCanvas
+        sc.surface(float(dockX + 10), float(y), float(dockW - 20), 26.0, 6.0, cBg)
+        msg = app.git.commitMessageDraft
+        mCol = pal.textPrimary
+        if msg == "" {
+            msg = "Commit message…"
+            mCol = pal.textMuted
+        }
+        sc.text(truncateText(msg, max(12, (dockW - 36) / 7)), float(dockX + 18), float(y + 7), mCol, "uiSm")
+        sc.addHit("action", "git.focus:commit", dockX + 10, y, dockW - 20, 26)
+        y += 32
+
+        btnW = (dockW - 28) / 3
+        sc.surface(float(dockX + 10), float(y), float(btnW), 22.0, 5.0, pal.bgActive)
+        sc.text("Commit", float(dockX + 18), float(y + 5), pal.textPrimary, "monoSm")
+        sc.addHit("action", "git.commit", dockX + 10, y, btnW, 22)
+
+        sc.surface(float(dockX + 14 + btnW), float(y), float(btnW), 22.0, 5.0, pal.bgElevated)
+        sc.text("Stash", float(dockX + 24 + btnW), float(y + 5), pal.textSecondary, "monoSm")
+        sc.addHit("action", "git.stashPush", dockX + 14 + btnW, y, btnW, 22)
+
+        sc.surface(float(dockX + 18 + btnW * 2), float(y), float(dockW - 28 - btnW * 2), 22.0, 5.0, pal.bgElevated)
+        sc.text("Pop", float(dockX + 30 + btnW * 2), float(y + 5), pal.textSecondary, "monoSm")
+        sc.addHit("action", "git.stashPop", dockX + 18 + btnW * 2, y, dockW - 28 - btnW * 2, 22)
+        y += 30
+
+        staged = app.git.stagedEntries()
+        unstaged = app.git.unstagedEntries()
+
+        # Staged section
+        sc.text("STAGED (" + str(len(staged)) + ")", float(dockX + 12), float(y), pal.textMuted, "monoSm")
+        if len(staged) > 0 {
+            sc.text("- All", float(dockX + dockW - 44), float(y), pal.textSecondary, "monoSm")
+            sc.addHit("action", "git.unstageAll", dockX + dockW - 50, y - 2, 42, 16)
+        }
+        y += 18
+        for i in range(min(len(staged), 5)) {
+            if y + 22 > maxBottom - 40 { break }
+            e = staged[i]
+            sc.text(e.indexCode, float(dockX + 12), float(y + 2), pal.diffAdd, "monoBold")
+            sc.text(truncateText(path.base(e.relPath), 15), float(dockX + 28), float(y + 2), pal.textPrimary, "uiSm")
+            sc.addHit("action", "git.openStagedDiff:" + e.relPath, dockX + 10, y, dockW - 56, 20)
+            sc.icon("diff", float(dockX + dockW - 44), float(y + 4), 11.0, pal.textMuted)
+            sc.addHit("action", "git.openStagedDiff:" + e.relPath, dockX + dockW - 48, y, 18, 20)
+            sc.icon("subtract", float(dockX + dockW - 24), float(y + 4), 11.0, pal.textSecondary)
+            sc.addHit("action", "git.unstage:" + e.relPath, dockX + dockW - 28, y, 20, 20)
+            y += 22
+        }
+
+        # Changes (Unstaged & Untracked) section
+        y += 6
+        sc.text("CHANGES (" + str(len(unstaged)) + ")", float(dockX + 12), float(y), pal.textMuted, "monoSm")
+        if len(unstaged) > 0 {
+            sc.text("+ All", float(dockX + dockW - 44), float(y), pal.textSecondary, "monoSm")
+            sc.addHit("action", "git.stageAll", dockX + dockW - 50, y - 2, 42, 16)
+        }
+        y += 18
+        if len(staged) == 0 && len(unstaged) == 0 {
+            sc.icon("check-circle", float(dockX + 12), float(y + 2), 13.0, pal.textSecondary)
+            sc.text("Working tree clean", float(dockX + 30), float(y + 2), pal.textSecondary, "uiSm")
+            y += 24
+        } else {
+            for i in range(min(len(unstaged), 7)) {
+                if y + 22 > maxBottom - 26 { break }
+                e = unstaged[i]
+                sc.text(e.badgeCode(), float(dockX + 12), float(y + 2), pal.warnYellow, "monoBold")
+                sc.text(truncateText(path.base(e.relPath), 15), float(dockX + 28), float(y + 2), pal.textSecondary, "uiSm")
+                sc.addHit("action", "git.openDiff:" + e.relPath, dockX + 10, y, dockW - 56, 20)
+                sc.icon("diff", float(dockX + dockW - 44), float(y + 4), 11.0, pal.textMuted)
+                sc.addHit("action", "git.openDiff:" + e.relPath, dockX + dockW - 48, y, 18, 20)
+                sc.icon("add", float(dockX + dockW - 24), float(y + 4), 11.0, pal.textPrimary)
+                sc.addHit("action", "git.stage:" + e.relPath, dockX + dockW - 28, y, 20, 20)
+                y += 22
+            }
+        }
+        if len(app.git.stashes) > 0 && y + 24 < maxBottom {
+            y += 6
+            sc.icon("archive", float(dockX + 12), float(y + 2), 11.0, pal.textMuted)
+            sc.text("STASHES (" + str(len(app.git.stashes)) + ")", float(dockX + 27), float(y + 1), pal.textMuted, "monoSm")
+        }
+    } else if app.git.activeSubTab == "branches" {
+        # Create branch input + button
+        sc.surface(float(dockX + 10), float(y), float(dockW - 72), 24.0, 6.0, pal.bgCanvas)
+        bDraft = app.git.newBranchDraft
+        bCol = pal.textPrimary
+        if bDraft == "" { bDraft = "new-branch…"; bCol = pal.textMuted }
+        sc.text(truncateText(bDraft, 16), float(dockX + 17), float(y + 6), bCol, "monoSm")
+        sc.addHit("action", "git.focus:branch", dockX + 10, y, dockW - 72, 24)
+
+        sc.surface(float(dockX + dockW - 58), float(y), 48.0, 24.0, 6.0, pal.bgActive)
+        sc.text("+ New", float(dockX + dockW - 51), float(y + 6), pal.textPrimary, "monoSm")
+        sc.addHit("action", "git.branchCreate", dockX + dockW - 58, y, 48, 24)
+        y += 32
+
+        for i in range(min(len(app.git.branches), 12)) {
+            if y + 24 > maxBottom { break }
+            b = app.git.branches[i]
+            if b.current {
+                sc.surface(float(dockX + 8), float(y), float(dockW - 16), 22.0, 6.0, pal.bgActive)
+            }
+            icCol = pal.textMuted
+            if b.current { icCol = pal.textPrimary }
+            sc.icon("git", float(dockX + 14), float(y + 5), 12.0, icCol)
+            sc.text(truncateText(b.name, 20), float(dockX + 32), float(y + 5), pal.textPrimary, "monoSm")
+            sc.addHit("action", "git.branchSwitch:" + b.name, dockX + 8, y, dockW - 16, 22)
+            y += 25
+        }
+    } else {
+        # Commit History log
+        sc.text("COMMIT HISTORY (" + str(len(app.git.commits)) + ")", float(dockX + 12), float(y), pal.textMuted, "monoSm")
+        y += 20
+        for i in range(min(len(app.git.commits), 10)) {
+            if y + 34 > maxBottom { break }
+            c = app.git.commits[i]
+            sc.icon("git-commit", float(dockX + 12), float(y + 3), 12.0, pal.textMuted)
+            sc.text(c.shortHash, float(dockX + 28), float(y + 2), pal.textPrimary, "monoBold")
+            sc.text(c.date, float(dockX + dockW - 76), float(y + 2), pal.textMuted, "monoSm")
+            sc.text(truncateText(c.subject, max(16, (dockW - 34) / 7)), float(dockX + 14), float(y + 16), pal.textSecondary, "uiSm")
+            sc.line(float(dockX + 12), float(y + 32), float(dockX + dockW - 12), float(y + 32), pal.borderHairline, 0.6)
+            y += 36
+        }
+    }
+}
+
+func paintSideBySideDiffPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
+    # Header toolbar for Side-by-Side Diff Viewer
+    sc.surface(float(x + 10), float(y + 6), float(w - 20), 28.0, 7.0, pal.bgSubtle)
+    sc.icon("diff", float(x + 18), float(y + 13), 13.0, pal.textPrimary)
+    modeLbl = "Working Tree"
+    if app.git.diffStaged { modeLbl = "Staged Index" }
+    hdr = "Side-by-Side Diff · " + app.git.diffRelPath + " (" + modeLbl + " · " + str(len(app.git.diffRows)) + " rows)"
+    sc.text(truncateText(hdr, max(20, (w - 190) / 7)), float(x + 36), float(y + 13), pal.textPrimary, "monoSm")
+
+    # Stage / Unstage Hunk #0 button
+    hAct = "git.stageHunk:0"
+    hLbl = "Stage Hunk"
+    if app.git.diffStaged {
+        hAct = "git.unstageHunk:0"
+        hLbl = "Unstage Hunk"
+    }
+    sc.surface(float(x + w - 118), float(y + 9), 100.0, 22.0, 5.0, pal.bgActive)
+    sc.text(hLbl, float(x + w - 108), float(y + 14), pal.textPrimary, "monoSm")
+    sc.addHit("action", hAct, x + w - 118, y + 9, 100, 22)
+
+    bodyY = y + 40
+    bodyH = max(40, h - 46)
+    halfW = (w - 24) / 2
+    rightX = x + 12 + halfW + 4
+
+    # Column captions
+    sc.text("ORIGINAL (HEAD)", float(x + 18), float(bodyY), pal.textMuted, "monoSm")
+    sc.text("MODIFIED", float(rightX + 8), float(bodyY), pal.textMuted, "monoSm")
+    sc.line(float(x + 12 + halfW + 1), float(bodyY), float(x + 12 + halfW + 1), float(y + h - 8), pal.borderHairline, 1.0)
+
+    ry = bodyY + 18
+    maxRows = max(1, (bodyH - 22) / 19)
+    maxCh = max(12, (halfW - 46) / 8)
+    if len(app.git.diffRows) == 0 {
+        sc.text("No diff hunks for this file.", float(x + 20), float(ry + 8), pal.textMuted, "uiSm")
+        return
+    }
+    for i in range(min(len(app.git.diffRows), maxRows)) {
+        row = app.git.diffRows[i]
+        if row.leftKind == "hunk" {
+            sc.roundRect(float(x + 12), float(ry - 1), float(w - 24), 18.0, 4.0, pal.bgElevated, 0.9)
+            sc.text(truncateText(row.leftText, max(20, (w - 150) / 7)), float(x + 18), float(ry + 2), pal.textSecondary, "monoSm")
+            actH = "git.stageHunk:" + str(row.hunkIdx)
+            if app.git.diffStaged { actH = "git.unstageHunk:" + str(row.hunkIdx) }
+            sc.text("[Hunk #" + str(row.hunkIdx) + "]", float(x + w - 88), float(ry + 2), pal.textPrimary, "monoSm")
+            sc.addHit("action", actH, x + w - 92, ry - 1, 78, 18)
+            ry += 19
+            continue
+        }
+        if row.leftKind == "removed" {
+            sc.roundRect(float(x + 12), float(ry - 1), float(halfW - 2), 18.0, 3.0, pal.diffDel, 0.16)
+        }
+        if row.rightKind == "added" {
+            sc.roundRect(float(rightX), float(ry - 1), float(halfW - 2), 18.0, 3.0, pal.diffAdd, 0.16)
+        }
+        if row.leftLine > 0 {
+            sc.text(padLineNum(row.leftLine), float(x + 14), float(ry + 1), pal.textMuted, "monoSm")
+            sc.text(truncateText(row.leftText, maxCh), float(x + 50), float(ry + 1), pal.textPrimary, "monoSm")
+        }
+        if row.rightLine > 0 {
+            sc.text(padLineNum(row.rightLine), float(rightX + 4), float(ry + 1), pal.textMuted, "monoSm")
+            sc.text(truncateText(row.rightText, maxCh), float(rightX + 40), float(ry + 1), pal.textPrimary, "monoSm")
+        }
+        ry += 19
+    }
+}

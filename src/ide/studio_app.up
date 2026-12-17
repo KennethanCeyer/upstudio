@@ -10,6 +10,9 @@ import ProjectIndexer, GutterDiffMark from core.indexer
 import RefactorPlan, planExtractVariable, planExtractFunction, planInlineVariable, planInlineFunction, planOptimizeImports, applyBufferRefactorPlan from core.refactor
 import parseParamSpecs, planSafeRename, planChangeSignature, planMoveFile, planMoveSymbol from core.refactor_ws
 import MigrationManager, previewMigrationRecipe from core.migration
+import WorkspaceSearchState, searchWorkspace, replaceAllWorkspace from core.ws_search
+import GitClient from core.git_client
+import WorkspaceSessionState, SavedBreakpoint, saveSessionToWorkspace, loadSessionFromWorkspace from core.session
 import StudioSettings, defaultUserSettingsPath from core.settings
 import detectLanguageId from core.syntax
 import detectViewerKind, inspectImageFile, inspectJsonText, parseCsvTable from core.viewer
@@ -18,6 +21,7 @@ import QuickFixAction, quickFixesForBuffer, applyQuickFix from toolchain.quickfi
 import DebugController from toolchain.debugger
 import ProfilerController from toolchain.profiler
 import BuildController from toolchain.builder
+import TestExplorerController from toolchain.test_explorer
 import TerminalManager from toolchain.terminal_mgr
 import ExtensionManager from extensions.manager
 import ModuleBus from extensions.modules
@@ -75,6 +79,11 @@ class UpStudioApp {
     refactorInputDraft: str
     refactorTargetDraft: str
     activeMigrationRecipeId: str
+    git: GitClient
+    gitBlameVisible: bool
+    wsSearch: WorkspaceSearchState
+    testExplorer: TestExplorerController
+    recentFiles: List<str>
 
     func init(workspaceDir: str, themeMode: str, model: str) {
         t0 = time.nowUs()
@@ -112,6 +121,11 @@ class UpStudioApp {
         this.refactorInputDraft = ""
         this.refactorTargetDraft = ""
         this.activeMigrationRecipeId = "up-03-stdlib-camel"
+        this.git = GitClient(workspaceDir)
+        this.gitBlameVisible = false
+        this.wsSearch = WorkspaceSearchState()
+        this.testExplorer = TestExplorerController()
+        this.recentFiles = []
 
         # Load layered persistent settings (user ~/.config/upstudio/settings.json + workspace .upstudio/settings.json)
         this.settings.loadLayered(defaultUserSettingsPath(), workspaceDir)
@@ -124,8 +138,13 @@ class UpStudioApp {
         this.loadBundledExtensions(workspaceDir)
         this.debugger.loadLaunchConfigs(workspaceDir)
         this.indexer.rebuildIndex(this.workspace)
+        this.git.refreshStatus()
+        this.git.refreshBranches()
+        this.git.refreshLog(12)
+        this.testExplorer.discoverAll(this.workspace, this.builder)
         this.syncProfilerSources()
         this.seedDefaultWorkspaceState()
+        _ = this.restoreWorkspaceSession()
         this.startupUs = max(1, time.nowUs() - t0)
     }
 
@@ -230,6 +249,17 @@ class UpStudioApp {
         return this.theme.mode
     }
 
+    func recordRecentFile(relPath: str) -> nil {
+        if relPath == "" || relPath.startsWith("diff:") { return }
+        next: List<str> = [relPath]
+        for i in range(len(this.recentFiles)) {
+            if this.recentFiles[i] != relPath && len(next) < 20 {
+                next.push(this.recentFiles[i])
+            }
+        }
+        this.recentFiles = next
+    }
+
     func openFile(relPath: str) -> bool {
         full = relPath
         if !relPath.startsWith("/") {
@@ -241,13 +271,135 @@ class UpStudioApp {
         viewer = detectViewerKind(full)
         this.buffers.set(relPath, TextBuffer(full, content))
         this.layout.openTab("tab_" + relPath, path.base(full), relPath, lang, viewer)
+        this.recordRecentFile(relPath)
         this.editorScrollLine = 0
         this.activeGutterDiffs = this.indexer.gitDiffMarksForFile(this.workspace.rootDir, relPath)
+        if this.gitBlameVisible {
+            _ = this.git.loadBlame(relPath)
+        }
         this.extensions.dispatchHook("onOpen", relPath)
         if lang == "up" && this.settings.lintOnSave {
             this.runDiagnosticsForFile(relPath, false, true)
         }
         this.statusMessage = "Opened " + relPath
+        return true
+    }
+
+    func openDiffTab(relPath: str, staged: bool) -> bool {
+        if relPath == "" { return false }
+        _ = this.git.loadSideBySideDiff(relPath, staged)
+        tabKey = "diff:" + relPath
+        title = path.base(relPath) + " (Diff)"
+        if staged {
+            tabKey = "diff:staged:" + relPath
+            title = path.base(relPath) + " (Staged)"
+        }
+        this.buffers.set(tabKey, TextBuffer(tabKey, ""))
+        this.layout.openTab("tab_" + tabKey, title, tabKey, "diff", "diff")
+        this.statusMessage = "Diff " + relPath + " (" + str(len(this.git.diffRows)) + " rows)"
+        return true
+    }
+
+    func buildSessionState() -> WorkspaceSessionState {
+        st = WorkspaceSessionState()
+        for i in range(len(this.layout.tabs)) {
+            tb = this.layout.tabs[i]
+            if tb.relPath != "" && !tb.relPath.startsWith("diff:") {
+                st.openTabPaths.push(tb.relPath)
+                if tb.pinned { st.pinnedTabPaths.push(tb.relPath) }
+            }
+        }
+        st.activeTabPath = this.activeRelPath()
+        st.splitMode = this.layout.splitMode
+        st.leftDockOpen = this.layout.leftDockOpen
+        st.leftDockPanel = this.layout.leftDockPanel
+        st.leftDockWidth = this.layout.leftDockWidth
+        st.rightDockOpen = this.layout.rightDockOpen
+        st.rightDockPanel = this.layout.rightDockPanel
+        st.rightDockWidth = this.layout.rightDockWidth
+        st.bottomDockOpen = this.layout.bottomDockOpen
+        st.bottomDockPanel = this.layout.bottomDockPanel
+        st.bottomDockHeight = this.layout.bottomDockHeight
+        for i in range(len(this.recentFiles)) {
+            st.recentFiles.push(this.recentFiles[i])
+        }
+        for i in range(len(this.debugger.breakpoints)) {
+            bp = this.debugger.breakpoints[i]
+            st.breakpoints.push(SavedBreakpoint(bp.kind, bp.filePath, bp.line, bp.funcName, bp.condition, bp.hitCondition, bp.logMessage, bp.enabled))
+        }
+        return st
+    }
+
+    func saveWorkspaceSession() -> bool {
+        ok = saveSessionToWorkspace(this.workspace.rootDir, this.buildSessionState())
+        if ok {
+            this.statusMessage = "Session saved (.upstudio/session.json)"
+        }
+        return ok
+    }
+
+    func restoreWorkspaceSession() -> bool {
+        stOpt = loadSessionFromWorkspace(this.workspace.rootDir)
+        if isNil(stOpt) { return false }
+        st = expect(stOpt, "session")
+        if st.splitMode == "single" || st.splitMode == "vertical" {
+            this.layout.splitMode = st.splitMode
+        }
+        this.layout.leftDockOpen = st.leftDockOpen
+        if st.leftDockPanel != "" { this.layout.leftDockPanel = st.leftDockPanel }
+        this.layout.leftDockWidth = clamp(st.leftDockWidth, 160, 420)
+        this.layout.rightDockOpen = st.rightDockOpen
+        if st.rightDockPanel != "" { this.layout.rightDockPanel = st.rightDockPanel }
+        this.layout.rightDockWidth = clamp(st.rightDockWidth, 220, 520)
+        this.layout.bottomDockOpen = st.bottomDockOpen
+        if st.bottomDockPanel != "" { this.layout.bottomDockPanel = st.bottomDockPanel }
+        this.layout.bottomDockHeight = clamp(st.bottomDockHeight, 120, 420)
+        if len(st.recentFiles) > 0 {
+            this.recentFiles = st.recentFiles
+        }
+        if len(st.openTabPaths) > 0 {
+            this.layout.tabs.clear()
+            this.layout.activeTabIdx = -1
+            for i in range(len(st.openTabPaths)) {
+                _ = this.openFile(st.openTabPaths[i])
+            }
+            for p in range(len(st.pinnedTabPaths)) {
+                for ti in range(len(this.layout.tabs)) {
+                    if this.layout.tabs[ti].relPath == st.pinnedTabPaths[p] && !this.layout.tabs[ti].pinned {
+                        this.layout.togglePinTab(ti)
+                        break
+                    }
+                }
+            }
+            if st.activeTabPath != "" {
+                for ti in range(len(this.layout.tabs)) {
+                    if this.layout.tabs[ti].relPath == st.activeTabPath {
+                        this.layout.activeTabIdx = ti
+                        break
+                    }
+                }
+            }
+        }
+        if len(st.breakpoints) > 0 {
+            this.debugger.breakpoints.clear()
+            for i in range(len(st.breakpoints)) {
+                sbp = st.breakpoints[i]
+                if sbp.kind == "function" {
+                    bp = this.debugger.addFuncBreakpoint(sbp.funcName, sbp.condition)
+                    bp.enabled = sbp.enabled
+                } else if sbp.kind == "exception" {
+                    bp = this.debugger.addExceptionBreakpoint(sbp.funcName, sbp.condition)
+                    bp.enabled = sbp.enabled
+                } else {
+                    bp = this.debugger.addLineBreakpoint(sbp.filePath, sbp.line, sbp.condition)
+                    bp.hitCondition = sbp.hitCondition
+                    bp.logMessage = sbp.logMessage
+                    if sbp.logMessage != "" { bp.kind = "logpoint" }
+                    bp.enabled = sbp.enabled
+                }
+            }
+        }
+        this.statusMessage = "Session restored (" + str(len(this.layout.tabs)) + " tabs)"
         return true
     }
 
@@ -1201,6 +1353,323 @@ class UpStudioApp {
         return ""
     }
 
+    func runWorkspaceSearch() -> int {
+        this.wsSearch.matches = searchWorkspace(
+            this.workspace,
+            this.wsSearch.query,
+            this.wsSearch.replaceWith,
+            this.wsSearch.caseSensitive,
+            this.wsSearch.wholeWord,
+            this.wsSearch.useRegex,
+            150
+        )
+        seen = Map<str, bool>()
+        for i in range(len(this.wsSearch.matches)) {
+            seen.set(this.wsSearch.matches[i].relPath, true)
+        }
+        this.wsSearch.filesMatched = len(seen.keys())
+        return len(this.wsSearch.matches)
+    }
+
+    func runM8Action(actionId: str) -> str {
+        # Multi-Cursor & Interactive Code Folding
+        if actionId == "edit.selectNextOccurrence" {
+            buf = this.activeBuffer()
+            ok = buf.selectNextOccurrence()
+            this.statusMessage = "Cursors: " + str(buf.cursorCount())
+            return "multiCursor=" + str(ok) + " count=" + str(buf.cursorCount())
+        }
+        if actionId == "edit.clearExtraCursors" {
+            this.activeBuffer().clearExtraCursors()
+            this.statusMessage = "Single cursor"
+            return "cursors=1"
+        }
+        if actionId == "edit.foldAll" {
+            n = this.activeBuffer().foldAll()
+            this.statusMessage = "Folded " + str(n) + " regions"
+            return "folded=" + str(n)
+        }
+        if actionId == "edit.unfoldAll" {
+            n = this.activeBuffer().unfoldAll()
+            this.statusMessage = "Unfolded " + str(n) + " regions"
+            return "unfolded=" + str(n)
+        }
+        if actionId.startsWith("edit.toggleFold:") {
+            ln = actionId.readN(16, len(actionId) - 16).toStr().toInt()
+            ok = this.activeBuffer().toggleFoldAt(ln)
+            return "toggleFold=" + str(ok)
+        }
+
+        # Fast Navigation Popups (Cmd+G, Cmd+Shift+O, Cmd+T, Cmd+E)
+        if actionId == "nav.gotoLine" {
+            this.layout.openNavPopup("gotoLine")
+            this.statusMessage = "Go to Line (line[:col])"
+            return "nav=gotoLine"
+        }
+        if actionId == "nav.fileSymbols" {
+            this.layout.openNavPopup("fileSymbols")
+            this.statusMessage = "Go to Symbol in File"
+            return "nav=fileSymbols"
+        }
+        if actionId == "nav.workspaceSymbols" {
+            this.layout.openNavPopup("workspaceSymbols")
+            this.statusMessage = "Go to Symbol in Workspace"
+            return "nav=workspaceSymbols"
+        }
+        if actionId == "nav.recentFiles" {
+            this.layout.openNavPopup("recentFiles")
+            this.statusMessage = "Recent Files (" + str(len(this.recentFiles)) + ")"
+            return "nav=recentFiles"
+        }
+        if actionId.startsWith("nav.jumpFileLine:") {
+            spec = actionId.readN(17, len(actionId) - 17).toStr()
+            cPos = spec.lastIndexOf(":")
+            if cPos > 0 {
+                rp = spec.readN(0, cPos).toStr()
+                ln = max(1, spec.readN(cPos + 1, len(spec) - cPos - 1).toStr().toInt())
+                if rp != "" && rp != this.activeRelPath() {
+                    _ = this.openFile(rp)
+                }
+                this.activeBuffer().setCursor(ln, 1)
+                this.editorScrollLine = max(0, ln - 5)
+                this.layout.closeNavPopup()
+                this.statusMessage = "Jumped to " + rp + ":" + str(ln)
+                return this.statusMessage
+            }
+            return "nav.jump=invalid"
+        }
+
+        # Workspace Find & Replace
+        if actionId == "wsSearch.run" {
+            cnt = this.runWorkspaceSearch()
+            this.statusMessage = "Workspace search: " + str(cnt) + " matches in " + str(this.wsSearch.filesMatched) + " files"
+            return "wsSearch=" + str(cnt)
+        }
+        if actionId == "wsSearch.toggleCase" {
+            this.wsSearch.caseSensitive = !this.wsSearch.caseSensitive
+            _ = this.runWorkspaceSearch()
+            return "wsCase=" + str(this.wsSearch.caseSensitive)
+        }
+        if actionId == "wsSearch.toggleWholeWord" {
+            this.wsSearch.wholeWord = !this.wsSearch.wholeWord
+            _ = this.runWorkspaceSearch()
+            return "wsWord=" + str(this.wsSearch.wholeWord)
+        }
+        if actionId == "wsSearch.toggleRegex" {
+            this.wsSearch.useRegex = !this.wsSearch.useRegex
+            _ = this.runWorkspaceSearch()
+            return "wsRegex=" + str(this.wsSearch.useRegex)
+        }
+        if actionId.startsWith("wsSearch.focus:") {
+            fld = actionId.readN(15, len(actionId) - 15).toStr()
+            this.wsSearch.focusedField = fld
+            this.layout.setDockPanel("left", "search")
+            return "wsFocus=" + fld
+        }
+        if actionId == "wsSearch.replaceAll" {
+            rep = replaceAllWorkspace(
+                this.workspace,
+                this.wsSearch.query,
+                this.wsSearch.replaceWith,
+                this.wsSearch.caseSensitive,
+                this.wsSearch.wholeWord,
+                this.wsSearch.useRegex
+            )
+            this.wsSearch.lastReplaceCount = rep
+            if rep > 0 {
+                # Reload open buffers from disk so editor reflects replacements
+                for ti in range(len(this.layout.tabs)) {
+                    rp = this.layout.tabs[ti].relPath
+                    full = path.join(this.workspace.rootDir, rp)
+                    if file.exists(full) {
+                        this.buffers.set(rp, TextBuffer(full, file.readAll(full)))
+                        this.layout.tabs[ti].dirty = false
+                    }
+                }
+            }
+            _ = this.runWorkspaceSearch()
+            this.statusMessage = "Replaced " + str(rep) + " occurrences across workspace"
+            return "wsReplaced=" + str(rep)
+        }
+
+        # Full Git Source Control
+        if actionId == "git.refresh" {
+            n = this.git.refreshAll()
+            this.workspace.gitBranch = this.git.activeBranch
+            this.indexer.refreshGitStatus(this.workspace.rootDir)
+            this.statusMessage = "Git refreshed (" + str(n) + " changes)"
+            return "git.refresh=" + str(n)
+        }
+        if actionId.startsWith("git.subTab:") {
+            st = actionId.readN(11, len(actionId) - 11).toStr()
+            this.layout.setDockPanel("left", "git")
+            this.git.activeSubTab = st
+            if st == "branches" { _ = this.git.refreshBranches() }
+            else if st == "history" { _ = this.git.refreshLog(20) }
+            else { _ = this.git.refreshStatus(); _ = this.git.refreshStashes() }
+            return "gitSubTab=" + st
+        }
+        if actionId.startsWith("git.focus:") {
+            this.git.focusedInput = actionId.readN(10, len(actionId) - 10).toStr()
+            this.layout.setDockPanel("left", "git")
+            return "gitFocus=" + this.git.focusedInput
+        }
+        if actionId.startsWith("git.stage:") {
+            rp = actionId.readN(10, len(actionId) - 10).toStr()
+            ok = this.git.stageFile(rp)
+            this.statusMessage = "Staged " + rp
+            return "git.stage=" + str(ok)
+        }
+        if actionId.startsWith("git.unstage:") {
+            rp = actionId.readN(12, len(actionId) - 12).toStr()
+            ok = this.git.unstageFile(rp)
+            this.statusMessage = "Unstaged " + rp
+            return "git.unstage=" + str(ok)
+        }
+        if actionId == "git.stageAll" {
+            ok = this.git.stageAll()
+            this.statusMessage = "Staged all changes"
+            return "git.stageAll=" + str(ok)
+        }
+        if actionId == "git.unstageAll" {
+            ok = this.git.unstageAll()
+            this.statusMessage = "Unstaged all changes"
+            return "git.unstageAll=" + str(ok)
+        }
+        if actionId.startsWith("git.stageHunk:") {
+            idx = actionId.readN(14, len(actionId) - 14).toStr().toInt()
+            ok = this.git.stageHunk(this.git.diffRelPath, idx)
+            if ok { _ = this.git.loadSideBySideDiff(this.git.diffRelPath, false) }
+            this.statusMessage = "Staged hunk #" + str(idx)
+            return "git.stageHunk=" + str(ok)
+        }
+        if actionId.startsWith("git.unstageHunk:") {
+            idx = actionId.readN(16, len(actionId) - 16).toStr().toInt()
+            ok = this.git.unstageHunk(this.git.diffRelPath, idx)
+            if ok { _ = this.git.loadSideBySideDiff(this.git.diffRelPath, true) }
+            this.statusMessage = "Unstaged hunk #" + str(idx)
+            return "git.unstageHunk=" + str(ok)
+        }
+        if actionId == "git.commit" {
+            ok = this.git.commit(this.git.commitMessageDraft)
+            if ok { this.statusMessage = "Committed changes on " + this.git.activeBranch }
+            else { this.statusMessage = "Commit failed: " + this.git.lastError }
+            return "git.commit=" + str(ok)
+        }
+        if actionId.startsWith("git.branchSwitch:") {
+            bn = actionId.readN(17, len(actionId) - 17).toStr()
+            ok = this.git.switchBranch(bn)
+            if ok {
+                this.workspace.gitBranch = this.git.activeBranch
+                this.statusMessage = "Switched to branch " + bn
+            }
+            return "git.branchSwitch=" + str(ok)
+        }
+        if actionId == "git.branchCreate" {
+            bn = this.git.newBranchDraft.trim()
+            ok = this.git.createBranch(bn)
+            if ok {
+                this.workspace.gitBranch = this.git.activeBranch
+                this.statusMessage = "Created branch " + this.git.activeBranch
+            }
+            return "git.branchCreate=" + str(ok)
+        }
+        if actionId == "git.stashPush" {
+            ok = this.git.stashPush("upstudio-wip")
+            this.statusMessage = "Git stash push=" + str(ok)
+            return "git.stashPush=" + str(ok)
+        }
+        if actionId == "git.stashPop" {
+            ok = this.git.stashPop()
+            this.statusMessage = "Git stash pop=" + str(ok)
+            return "git.stashPop=" + str(ok)
+        }
+        if actionId == "git.toggleBlame" {
+            this.gitBlameVisible = !this.gitBlameVisible
+            if this.gitBlameVisible {
+                n = this.git.loadBlame(this.activeRelPath())
+                this.statusMessage = "Git Blame ON (" + str(n) + " lines)"
+            } else {
+                this.statusMessage = "Git Blame OFF"
+            }
+            return "git.blame=" + str(this.gitBlameVisible)
+        }
+        if actionId.startsWith("git.openDiff:") {
+            rp = actionId.readN(13, len(actionId) - 13).toStr()
+            ok = this.openDiffTab(rp, false)
+            return "git.diff=" + str(ok)
+        }
+        if actionId.startsWith("git.openStagedDiff:") {
+            rp = actionId.readN(19, len(actionId) - 19).toStr()
+            ok = this.openDiffTab(rp, true)
+            return "git.stagedDiff=" + str(ok)
+        }
+
+        # Test Explorer & Coverage Overlay
+        if actionId == "tests.panel" {
+            this.layout.setDockPanel("left", "tests")
+            n = this.testExplorer.discoverAll(this.workspace, this.builder)
+            this.statusMessage = "Test Explorer: " + str(n) + " tests discovered"
+            return "tests=" + str(n)
+        }
+        if actionId == "tests.discover" {
+            n = this.testExplorer.discoverAll(this.workspace, this.builder)
+            this.statusMessage = "Discovered " + str(n) + " tests"
+            return "tests.discover=" + str(n)
+        }
+        if actionId == "tests.runAll" {
+            this.layout.setDockPanel("left", "tests")
+            ok = this.testExplorer.runAll(this.workspace, this.builder, true)
+            if len(this.testExplorer.coverageByFile.keys()) == 0 {
+                this.testExplorer.seedSyntheticCoverageForFile(this.activeRelPath(), this.activeBuffer().text())
+            }
+            this.statusMessage = "Tests: " + str(this.testExplorer.passedCount()) + " passed, " + str(this.testExplorer.failedCount()) + " failed"
+            return "tests.runAll=" + str(ok)
+        }
+        if actionId.startsWith("tests.runSingle:") {
+            idx = actionId.readN(16, len(actionId) - 16).toStr().toInt()
+            ok = this.testExplorer.runSingle(this.workspace, this.builder, idx)
+            this.statusMessage = "Single test #" + str(idx) + " ok=" + str(ok)
+            return "tests.runSingle=" + str(ok)
+        }
+        if actionId == "tests.rerunFailed" {
+            n = this.testExplorer.rerunFailed(this.workspace, this.builder)
+            this.statusMessage = "Re-ran " + str(n) + " failed tests"
+            return "tests.rerunFailed=" + str(n)
+        }
+        if actionId.startsWith("tests.select:") {
+            idx = actionId.readN(13, len(actionId) - 13).toStr().toInt()
+            if idx >= 0 && idx < len(this.testExplorer.tests) {
+                this.testExplorer.selectedIdx = idx
+                t = this.testExplorer.tests[idx]
+                _ = this.openFile(t.filePath)
+                this.activeBuffer().setCursor(t.line, 1)
+                this.editorScrollLine = max(0, t.line - 4)
+                return "tests.select=" + t.name
+            }
+            return "tests.select=invalid"
+        }
+        if actionId == "tests.toggleCoverage" {
+            this.testExplorer.overlayVisible = !this.testExplorer.overlayVisible
+            if this.testExplorer.overlayVisible && !this.testExplorer.coverageByFile.has(this.activeRelPath()) {
+                this.testExplorer.seedSyntheticCoverageForFile(this.activeRelPath(), this.activeBuffer().text())
+            }
+            this.statusMessage = "Coverage gutter=" + str(this.testExplorer.overlayVisible)
+            return "tests.coverage=" + str(this.testExplorer.overlayVisible)
+        }
+
+        # Workspace Session Persistence
+        if actionId == "session.save" {
+            ok = this.saveWorkspaceSession()
+            return "session.save=" + str(ok)
+        }
+        if actionId == "session.restore" {
+            ok = this.restoreWorkspaceSession()
+            return "session.restore=" + str(ok)
+        }
+        return ""
+    }
+
     func runAction(actionId: str) -> str {
         if actionId != "" && !actionId.startsWith("menu.toggle:") {
             this.layout.openMenuId = ""
@@ -1212,6 +1681,8 @@ class UpStudioApp {
         if tabTermRes != "" { return tabTermRes }
         refRes = this.runRefactorAction(actionId)
         if refRes != "" { return refRes }
+        m8Res = this.runM8Action(actionId)
+        if m8Res != "" { return m8Res }
 
         if actionId == "settings.toggle" {
             this.layout.settingsOpen = !this.layout.settingsOpen

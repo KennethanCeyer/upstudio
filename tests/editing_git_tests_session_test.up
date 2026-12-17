@@ -1,0 +1,547 @@
+# upstudio/tests/editing_git_tests_session_test.up - Comprehensive tests for M8/9: Multi-cursor, folding, workspace Find&Replace, fast nav, full Git, Test Explorer + coverage & resizable session persistence
+
+import file
+import path
+import process
+import TextBuffer from core.buffer
+import Workspace from core.workspace
+import searchWorkspace, replaceAllWorkspace, findSpansInLine from core.ws_search
+import GitClient, buildSideBySideRows, extractSingleHunkPatch, parseBlamePorcelain from core.git_client
+import WorkspaceSessionState, SavedBreakpoint, serializeSessionJson, parseSessionJson, saveSessionToWorkspace, loadSessionFromWorkspace from core.session
+import BuildController from toolchain.builder
+import TestExplorerController, parseLineCoverageReport from toolchain.test_explorer
+import UpStudioApp from ide.studio_app
+import buildIdeScene, handleIdeClick, handleIdeClickWithMods, handleIdeKeyFull, dispatchIdeMouseWithMods, dispatchMacMouseWithMods, updateSplitterDrag, endSplitterDrag from ide.ide_scene
+
+func makeM8TempDir(tag: str) -> str {
+    dir = "/tmp/upstudio_m8_" + tag
+    if file.exists(dir) {
+        _ = process.capture("rm -rf '" + dir + "'")
+    }
+    file.mkdirAll(dir)
+    return dir
+}
+
+test "multi-cursor editing: Cmd+D select next, Alt+Click, simultaneous edit & grouped Undo" {
+    src = "alpha = 10\nbeta = alpha + alpha\nreturn alpha\n"
+    buf = TextBuffer("sample.up", src)
+    buf.setCursor(1, 2)
+    assertEq(buf.cursorCount(), 1)
+
+    # First selectNextOccurrence selects word under cursor ("alpha")
+    assertTrue(buf.selectNextOccurrence())
+    assertEq(buf.selectedText(), "alpha")
+    assertEq(buf.cursorCount(), 1)
+
+    # Next two selectNextOccurrence calls add extra cursors on line 2 (both occurrences)
+    assertTrue(buf.selectNextOccurrence())
+    assertEq(buf.cursorCount(), 2)
+    assertTrue(buf.selectNextOccurrence())
+    assertEq(buf.cursorCount(), 3)
+    assertTrue(buf.selectNextOccurrence())
+    assertEq(buf.cursorCount(), 4)
+    assertTrue(buf.hasMultiCursor())
+
+    # Typing simultaneously replaces all 4 occurrences (including two on the SAME line!)
+    assertTrue(buf.insertText("gamma"))
+    assertEq(buf.lineAt(1), "gamma = 10")
+    assertEq(buf.lineAt(2), "beta = gamma + gamma")
+    assertEq(buf.lineAt(3), "return gamma")
+
+    # Simultaneous typing again verifies same-line column deltas were shifted accurately
+    assertTrue(buf.insertText("2"))
+    assertEq(buf.lineAt(1), "gamma2 = 10")
+    assertEq(buf.lineAt(2), "beta = gamma2 + gamma2")
+    assertEq(buf.lineAt(3), "return gamma2")
+
+    # Backspace across all 4 cursors simultaneously
+    assertTrue(buf.backspace())
+    assertEq(buf.lineAt(1), "gamma = 10")
+    assertEq(buf.lineAt(2), "beta = gamma + gamma")
+
+    # Single-step grouped Undo reverts multi-cursor backspace, then typing, then replacement
+    assertTrue(buf.undo())
+    assertEq(buf.lineAt(2), "beta = gamma2 + gamma2")
+    assertTrue(buf.undo())
+    assertEq(buf.lineAt(2), "beta = gamma + gamma")
+    assertTrue(buf.undo())
+    assertEq(buf.lineAt(1), "alpha = 10")
+    assertEq(buf.lineAt(2), "beta = alpha + alpha")
+    assertEq(buf.lineAt(3), "return alpha")
+
+    # Explicit Alt+Click addCursor + deleteForwardMulti
+    buf.clearExtraCursors()
+    buf.clearSelection()
+    buf.setCursor(1, 1)
+    assertTrue(buf.addCursor(2, 1))
+    assertFalse(buf.addCursor(2, 1))
+    assertEq(buf.cursorCount(), 2)
+    assertTrue(buf.deleteForward())
+    assertEq(buf.lineAt(1), "lpha = 10")
+    assertEq(buf.lineAt(2), "eta = alpha + alpha")
+    assertTrue(buf.undo())
+    assertEq(buf.lineAt(1), "alpha = 10")
+}
+
+test "interactive code folding collapses/expands real FoldRegions & renders summary pill" {
+    dir = makeM8TempDir("fold")
+    file.writeAll(path.join(dir, "upkg.toml"), "name = \"foldproj\"\nversion = \"0.1.0\"\n")
+    code = "func outer() -> int {\n    x = 1\n    y = 2\n    return x + y\n}\nfunc second() -> int {\n    return 9\n}\n"
+    file.writeAll(path.join(dir, "main.up"), code)
+
+    app = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    assertTrue(app.openFile("main.up"))
+    buf = app.activeBuffer()
+    folds = buf.detectFolds()
+    assertEq(len(folds), 2)
+    assertEq(len(buf.visibleLineNumbers()), buf.lineCount())
+
+    # Toggle fold on line 1 via UI click on fold chevron hitbox
+    sc1 = buildIdeScene(app, 1280, 800)
+    foldHitIdx = -1
+    for i in range(len(sc1.hits)) {
+        if sc1.hits[i].id == "toggleFold" && sc1.hits[i].arg == "1" {
+            foldHitIdx = i
+            break
+        }
+    }
+    assertTrue(foldHitIdx >= 0)
+    fh = sc1.hits[foldHitIdx]
+    assertTrue(handleIdeClick(app, sc1, fh.x + 2, fh.y + 2))
+    assertTrue(buf.isFoldCollapsed(1))
+    assertTrue(buf.isLineHiddenByFold(2))
+    assertTrue(buf.isLineHiddenByFold(5))
+    assertFalse(buf.isLineHiddenByFold(6))
+
+    # Render folded scene and verify "... 4 lines" summary pill is painted
+    sc2 = buildIdeScene(app, 1280, 800)
+    foundSummary = false
+    for i in range(len(sc2.cmds)) {
+        if sc2.cmds[i].kind == "text" && sc2.cmds[i].text.contains("... 4 lines") {
+            foundSummary = true
+        }
+    }
+    assertTrue(foundSummary)
+
+    # Fold All & Unfold All via actions
+    assertTrue(app.runAction("edit.foldAll").contains("folded=2"))
+    assertTrue(buf.isFoldCollapsed(6))
+    assertTrue(app.runAction("edit.unfoldAll").contains("unfolded=2"))
+    assertFalse(buf.isFoldCollapsed(1))
+    assertFalse(buf.isFoldCollapsed(6))
+    _ = process.capture("rm -rf '" + dir + "'")
+}
+
+test "workspace Find & Replace: regex, case-sensitive, whole-word, preview & Replace All" {
+    dir = makeM8TempDir("wssearch")
+    file.writeAll(path.join(dir, "upkg.toml"), "name = \"wsproj\"\nversion = \"0.1.0\"\n")
+    file.writeAll(path.join(dir, "a.up"), "val1 = 100\nVAL1 = 200\nval12 = 300\nfoo_bar = 4\n")
+    file.writeAll(path.join(dir, "b.up"), "total = val1 + 99\nitem_7 = 7\n")
+
+    ws = Workspace(dir)
+    # Whole-word + case-insensitive finds val1 and VAL1, NOT val12
+    wwHits = searchWorkspace(ws, "val1", "num1", false, true, false, 50)
+    assertEq(len(wwHits), 3)
+
+    # Case-sensitive + whole-word finds only lowercase val1 (2 hits)
+    csHits = searchWorkspace(ws, "val1", "num1", true, true, false, 50)
+    assertEq(len(csHits), 2)
+
+    # Regex engine: \d+, \w+, [a-z], alternation |, ^anchor, $anchor, ?, *, +
+    spDigits = findSpansInLine("item_7 = 42", "\\d+", false, false, true)
+    assertEq(len(spDigits), 2)
+    spAlt = findSpansInLine("foo_bar = 4", "^foo_\\w+|baz$", false, false, true)
+    assertEq(len(spAlt), 1)
+    spClass = findSpansInLine("abc9", "[a-z]+9?", false, false, true)
+    assertEq(len(spClass), 1)
+
+    # Replace All via UpStudioApp action updates files + open buffers cleanly
+    app = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    assertTrue(app.openFile("a.up"))
+    app.runAction("wsSearch.focus:query")
+    assertTrue(handleIdeKeyFull(app, "v", "v", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "a", "a", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "l", "l", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "1", "1", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    app.runAction("wsSearch.focus:replace")
+    assertTrue(handleIdeKeyFull(app, "n", "n", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "1", "1", false, false, false, false))
+    assertTrue(app.runAction("wsSearch.toggleCase").contains("true"))
+    assertTrue(app.runAction("wsSearch.toggleWholeWord").contains("true"))
+    sc = buildIdeScene(app, 1280, 800)
+    assertTrue(len(sc.cmds) > 50)
+
+    repRes = app.runAction("wsSearch.replaceAll")
+    assertEq(repRes, "wsReplaced=2")
+    assertTrue(file.readAll(path.join(dir, "a.up")).contains("n1 = 100"))
+    assertTrue(file.readAll(path.join(dir, "a.up")).contains("VAL1 = 200"))
+    assertTrue(file.readAll(path.join(dir, "a.up")).contains("val12 = 300"))
+    assertTrue(file.readAll(path.join(dir, "b.up")).contains("total = n1 + 99"))
+    assertTrue(app.activeBuffer().lineAt(1).contains("n1 = 100"))
+    _ = process.capture("rm -rf '" + dir + "'")
+}
+
+test "fast navigation popups: Cmd+G, Cmd+Shift+O, Cmd+T, Cmd+E & Alt+Click multi-cursor" {
+    dir = makeM8TempDir("nav")
+    file.writeAll(path.join(dir, "upkg.toml"), "name = \"navproj\"\nversion = \"0.1.0\"\n")
+    file.writeAll(path.join(dir, "alpha.up"), "class AlphaModel {\n    func compute() -> int {\n        return 1\n    }\n}\nfunc helperOne() -> int {\n    return 2\n}\n")
+    file.writeAll(path.join(dir, "beta.up"), "func betaRunner() -> int {\n    return 3\n}\n")
+
+    app = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    assertTrue(app.openFile("beta.up"))
+    assertTrue(app.openFile("alpha.up"))
+    assertEq(app.recentFiles[0], "alpha.up")
+    assertEq(app.recentFiles[1], "beta.up")
+
+    # Cmd+G -> Go to Line 6:5
+    assertTrue(handleIdeKeyFull(app, "g", "g", true, false, false, false))
+    assertTrue(app.layout.navPopupOpen)
+    assertEq(app.layout.navPopupMode, "gotoLine")
+    scNav1 = buildIdeScene(app, 1280, 800)
+    assertTrue(len(scNav1.cmds) > 60)
+    assertTrue(handleIdeKeyFull(app, "6", "6", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, ":", ":", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "5", "5", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    assertFalse(app.layout.navPopupOpen)
+    assertEq(app.activeBuffer().cursorLine, 6)
+    assertEq(app.activeBuffer().cursorCol, 5)
+
+    # Cmd+Shift+O -> Go to Symbol in File
+    assertTrue(handleIdeKeyFull(app, "o", "O", true, false, false, true))
+    assertEq(app.layout.navPopupMode, "fileSymbols")
+    assertTrue(handleIdeKeyFull(app, "c", "c", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "o", "o", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "m", "m", false, false, false, false))
+    scNav2 = buildIdeScene(app, 1280, 800)
+    assertTrue(len(scNav2.cmds) > 60)
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    assertEq(app.activeBuffer().cursorLine, 2)
+
+    # Cmd+T -> Go to Symbol in Workspace (jump to betaRunner in beta.up)
+    assertTrue(handleIdeKeyFull(app, "t", "t", true, false, false, false))
+    assertEq(app.layout.navPopupMode, "workspaceSymbols")
+    assertTrue(handleIdeKeyFull(app, "b", "b", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "e", "e", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "t", "t", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "a", "a", false, false, false, false))
+    scNav3 = buildIdeScene(app, 1280, 800)
+    assertTrue(len(scNav3.cmds) > 60)
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    assertEq(app.activeRelPath(), "beta.up")
+
+    # Cmd+E -> Recent Files (select alpha.up with Down + Enter)
+    assertTrue(handleIdeKeyFull(app, "e", "e", true, false, false, false))
+    assertEq(app.layout.navPopupMode, "recentFiles")
+    scNav4 = buildIdeScene(app, 1280, 800)
+    assertTrue(len(scNav4.cmds) > 60)
+    assertTrue(handleIdeKeyFull(app, "Down", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    assertEq(app.activeRelPath(), "alpha.up")
+
+    # Cmd+D & Alt+Click multi-cursor through IDE handlers
+    app.activeBuffer().setCursor(2, 10)
+    assertTrue(handleIdeKeyFull(app, "d", "d", true, false, false, false))
+    scEd = buildIdeScene(app, 1280, 800)
+    for i in range(len(scEd.hits)) {
+        if scEd.hits[i].id == "editorLine" && scEd.hits[i].arg == "6" {
+            assertTrue(dispatchIdeMouseWithMods(app, scEd, 1, scEd.hits[i].x + 24, scEd.hits[i].y + 4, true))
+            break
+        }
+    }
+    assertTrue(app.activeBuffer().hasMultiCursor())
+    scMulti = buildIdeScene(app, 1280, 800)
+    assertTrue(len(scMulti.cmds) > 60)
+    assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
+    assertFalse(app.activeBuffer().hasMultiCursor())
+    _ = process.capture("rm -rf '" + dir + "'")
+}
+
+test "full Git Source Control on real temp repo: stage/unstage file & hunk, commit, branches, stash, blame, log & side-by-side diff" {
+    dir = makeM8TempDir("gitrepo")
+    file.writeAll(path.join(dir, "upkg.toml"), "name = \"gitproj\"\nversion = \"0.1.0\"\n")
+    file.writeAll(path.join(dir, "app.up"), "line1 = 1\nline2 = 2\nline3 = 3\nline4 = 4\nline5 = 5\nline6 = 6\nline7 = 7\nline8 = 8\nline9 = 9\nline10 = 10\n")
+    _ = process.capture("git -C '" + dir + "' init -b main && git -C '" + dir + "' config user.email 'dev@up.test' && git -C '" + dir + "' config user.name 'UpDev' && git -C '" + dir + "' add -A && git -C '" + dir + "' commit -m 'initial commit'")
+
+    app = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    assertTrue(app.openFile("app.up"))
+    assertEq(app.git.activeBranch, "main")
+    assertTrue(len(app.git.commits) >= 1)
+
+    # Modify two separated lines so git produces 2 distinct hunks
+    file.writeAll(path.join(dir, "app.up"), "line1 = 100\nline2 = 2\nline3 = 3\nline4 = 4\nline5 = 5\nline6 = 6\nline7 = 7\nline8 = 8\nline9 = 9\nline10 = 1000\n")
+    assertTrue(app.runAction("git.refresh").contains("git.refresh=1"))
+    assertEq(len(app.git.unstagedEntries()), 1)
+
+    # Side-by-Side Diff Viewer & Stage Hunk #0 / Unstage Hunk #0
+    assertTrue(app.runAction("git.openDiff:app.up").contains("true"))
+    assertTrue(len(app.git.diffRows) > 2)
+    scDiff = buildIdeScene(app, 1280, 800)
+    assertTrue(len(scDiff.cmds) > 60)
+
+    assertTrue(app.runAction("git.stageHunk:0").contains("true"))
+    assertEq(len(app.git.stagedEntries()), 1)
+    assertEq(len(app.git.unstagedEntries()), 1)
+    assertTrue(app.runAction("git.openStagedDiff:app.up").contains("true"))
+    assertTrue(app.runAction("git.unstageHunk:0").contains("true"))
+    assertEq(len(app.git.stagedEntries()), 0)
+
+    # Stage file, unstage file, stageAll, commit
+    assertTrue(app.runAction("git.stage:app.up").contains("true"))
+    assertEq(len(app.git.stagedEntries()), 1)
+    assertTrue(app.runAction("git.unstage:app.up").contains("true"))
+    assertEq(len(app.git.stagedEntries()), 0)
+    assertTrue(app.runAction("git.stageAll").contains("true"))
+
+    app.runAction("git.subTab:changes")
+    app.runAction("git.focus:commit")
+    app.git.commitMessageDraft = "feat: update app values"
+    assertTrue(app.runAction("git.commit").contains("true"))
+    assertTrue(len(app.git.commits) >= 2)
+    assertEq(app.git.commits[0].subject, "feat: update app values")
+
+    # Branch create & switch
+    app.runAction("git.subTab:branches")
+    app.git.newBranchDraft = "feature-ui"
+    assertTrue(app.runAction("git.branchCreate").contains("true"))
+    assertEq(app.git.activeBranch, "feature-ui")
+    scBr = buildIdeScene(app, 1280, 800)
+    assertTrue(len(scBr.cmds) > 50)
+    assertTrue(app.runAction("git.branchSwitch:main").contains("true"))
+    assertEq(app.git.activeBranch, "main")
+
+    # Stash push & pop
+    file.writeAll(path.join(dir, "app.up"), "line1 = 999\nline2 = 2\n")
+    assertTrue(app.runAction("git.stashPush").contains("true"))
+    assertEq(len(app.git.stashes), 1)
+    assertTrue(app.runAction("git.stashPop").contains("true"))
+    assertTrue(file.readAll(path.join(dir, "app.up")).contains("999"))
+
+    # Inline Git Blame toggle & History sub-tab rendering
+    assertTrue(app.openFile("app.up"))
+    assertTrue(app.runAction("git.toggleBlame").contains("true"))
+    assertTrue(len(app.git.blameLines) > 0)
+    app.runAction("git.subTab:history")
+    scHist = buildIdeScene(app, 1280, 800)
+    assertTrue(len(scHist.cmds) > 50)
+
+    # Also test pure diff/hunk/blame parsers directly
+    rows = buildSideBySideRows("@@ -1,2 +1,2 @@\n-old\n+new\n same\n")
+    assertEq(len(rows), 3)
+    assertEq(rows[1].leftKind, "removed")
+    assertEq(rows[1].rightKind, "added")
+    hPatch = extractSingleHunkPatch("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n-a\n+b\n", 0)
+    assertTrue(hPatch.contains("+b"))
+    bl = parseBlamePorcelain("1234567890abcdef 1 1 1\nauthor Alice\nauthor-time 1700000000\nsummary init\n\tcode\n")
+    assertEq(len(bl), 1)
+    assertTrue(bl[0].annotation().contains("Alice"))
+    _ = process.capture("rm -rf '" + dir + "'")
+}
+
+test "Test Explorer & live LLVM line-coverage gutter overlay" {
+    dir = makeM8TempDir("testexp")
+    file.mkdirAll(path.join(dir, "tests"))
+    file.writeAll(path.join(dir, "upkg.toml"), "name = \"tproj\"\nversion = \"0.1.0\"\n")
+    file.writeAll(path.join(dir, "math.up"), "func add(a: int, b: int) -> int {\n    if a < 0 { return 0 }\n    return a + b\n}\n")
+    file.writeAll(path.join(dir, "tests/math_test.up"), "test \"adds positive\" {\n    assertEq(1 + 2, 3)\n}\ntest \"handles zero\" {\n    assertEq(0 + 0, 0)\n}\n")
+
+    app = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    assertTrue(app.openFile("math.up"))
+    assertTrue(app.runAction("tests.panel").contains("tests=2"))
+    assertEq(len(app.testExplorer.tests), 2)
+    assertEq(app.testExplorer.readyCount(), 2)
+
+    # Simulate test run output with 1 PASS + 1 FAIL + Total coverage
+    simOut = "PASS adds positive\nFAIL handles zero\n  assertEq failed: expected 1 got 0\nTotal: 96.4% (27/28 lines)\n"
+    updated = app.testExplorer.applyTestRunOutput(simOut, "")
+    assertEq(updated, 2)
+    assertEq(app.testExplorer.passedCount(), 1)
+    assertEq(app.testExplorer.failedCount(), 1)
+    assertTrue(app.testExplorer.overallCoveragePct > 96.0)
+
+    # Parse LCOV + llvm-cov show + compact coverage formats
+    lcov = "SF:" + path.join(dir, "math.up") + "\nDA:1,5\nDA:2,0\nDA:3,5\n"
+    llvmShow = "other.up:\n  1|   3|func ok() {}\n  2|   0|func dead() {}\n"
+    compact = "compact.up:4:covered\ncompact.up:5:uncovered\n"
+    covCount = app.testExplorer.loadCoverageReport(lcov + llvmShow + compact, dir)
+    assertEq(covCount, 3)
+    assertEq(app.testExplorer.coverageStateForLine("math.up", 1), "covered")
+    assertEq(app.testExplorer.coverageStateForLine("math.up", 2), "uncovered")
+    assertEq(app.testExplorer.coverageStateForLine("other.up", 1), "covered")
+    assertEq(app.testExplorer.coverageStateForLine("other.up", 2), "uncovered")
+    assertEq(app.testExplorer.coverageStateForLine("compact.up", 4), "covered")
+    assertEq(app.testExplorer.coverageStateForLine("compact.up", 5), "uncovered")
+
+    # Select test, render Test Explorer dock + editor coverage gutter bars, toggle coverage overlay
+    assertTrue(app.runAction("tests.select:1").contains("handles zero"))
+    assertTrue(app.openFile("math.up"))
+    scCov = buildIdeScene(app, 1280, 800)
+    assertTrue(len(scCov.cmds) > 80)
+    assertTrue(app.runAction("tests.toggleCoverage").contains("false"))
+    assertEq(app.testExplorer.coverageStateForLine("math.up", 1), "")
+    assertTrue(app.runAction("tests.toggleCoverage").contains("true"))
+
+    # Run real single test + re-run failed on temp project
+    assertTrue(app.runAction("tests.runSingle:0").contains("true"))
+    assertTrue(app.runAction("tests.rerunFailed").contains("tests.rerunFailed=1"))
+    assertEq(app.testExplorer.passedCount(), 2)
+    assertEq(app.testExplorer.failedCount(), 0)
+    _ = process.capture("rm -rf '" + dir + "'")
+}
+
+test "resizable dock splitters & full workspace session persistence (.upstudio/session.json)" {
+    dir = makeM8TempDir("session")
+    file.writeAll(path.join(dir, "upkg.toml"), "name = \"sesproj\"\nversion = \"0.1.0\"\n")
+    file.writeAll(path.join(dir, "one.up"), "func one() -> int {\n    return 1\n}\n")
+    file.writeAll(path.join(dir, "two.up"), "func two() -> int {\n    return 2\n}\n")
+
+    app1 = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    assertTrue(app1.openFile("one.up"))
+    assertTrue(app1.openFile("two.up"))
+    assertTrue(app1.layout.togglePinTab(0))
+    app1.layout.splitMode = "vertical"
+    app1.layout.leftDockPanel = "tests"
+    app1.layout.bottomDockPanel = "terminal"
+
+    # Drag left, right, and bottom splitters via scene hitboxes + macOS drag events
+    sc = buildIdeScene(app1, 1440, 900)
+    for i in range(len(sc.hits)) {
+        if sc.hits[i].id == "splitter" && sc.hits[i].arg == "left" {
+            assertTrue(dispatchMacMouseWithMods(app1, sc, 1, sc.hits[i].x + 2, sc.hits[i].y + 40, false))
+            assertEq(app1.layout.draggingSplitter, "left")
+            assertTrue(dispatchMacMouseWithMods(app1, sc, 6, 360, 200, false))
+            assertTrue(dispatchMacMouseWithMods(app1, sc, 2, 360, 200, false))
+            break
+        }
+    }
+    assertEq(app1.layout.leftDockWidth, 300)
+    app1.layout.draggingSplitter = "right"
+    assertTrue(updateSplitterDrag(app1, 1020, 200, 1440, 900))
+    assertTrue(endSplitterDrag(app1))
+    assertTrue(app1.layout.rightDockWidth >= 380)
+    app1.layout.draggingSplitter = "bottom"
+    assertTrue(updateSplitterDrag(app1, 600, 560, 1440, 900))
+    assertTrue(endSplitterDrag(app1))
+    assertTrue(app1.layout.bottomDockHeight >= 280)
+
+    # Add line, conditional, logpoint, function & exception breakpoints
+    bp1 = app1.debugger.addLineBreakpoint("one.up", 2, "x > 0")
+    bp1.hitCondition = ">= 2"
+    bp2 = app1.debugger.addLineBreakpoint("two.up", 2, "")
+    bp2.logMessage = "two={x}"
+    _ = app1.debugger.addFuncBreakpoint("one", "")
+    _ = app1.debugger.addExceptionBreakpoint("uncaught", "")
+
+    # Save session to .upstudio/session.json and verify reload in a brand-new UpStudioApp instance
+    assertEq(app1.runAction("session.save"), "session.save=true")
+    assertTrue(file.exists(path.join(dir, ".upstudio/session.json")))
+
+    app2 = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    assertEq(app2.layout.splitMode, "vertical")
+    assertEq(app2.layout.leftDockPanel, "tests")
+    assertEq(app2.layout.bottomDockPanel, "terminal")
+    assertEq(app2.layout.leftDockWidth, 300)
+    assertEq(app2.layout.rightDockWidth, app1.layout.rightDockWidth)
+    assertEq(app2.layout.bottomDockHeight, app1.layout.bottomDockHeight)
+    assertEq(app2.activeRelPath(), "two.up")
+    assertTrue(len(app2.layout.tabs) >= 2)
+    assertTrue(app2.layout.tabs[0].pinned)
+    assertTrue(len(app2.debugger.breakpoints) >= 4)
+
+    # Direct serialize/parse roundtrip check
+    st = WorkspaceSessionState()
+    st.activeTabPath = "one.up"
+    st.breakpoints.push(SavedBreakpoint("line", "one.up", 2, "", "a == 1", "", "", true))
+    parsed = parseSessionJson(serializeSessionJson(st))
+    assertEq(parsed.activeTabPath, "one.up")
+    assertEq(len(parsed.breakpoints), 1)
+    assertTrue(saveSessionToWorkspace(dir, st))
+    loadedOpt = loadSessionFromWorkspace(dir)
+    assertFalse(isNil(loadedOpt))
+    _ = process.capture("rm -rf '" + dir + "'")
+}
+
+test "M8 edge cases: multi-line selection replace, nav/search/git keyboard edits, staged+stash UI & test runAll" {
+    # Multi-line selection replace, backspace & deleteForward with selection
+    buf = TextBuffer("edge.up", "first line\nsecond line\nthird line\n")
+    buf.setSelection(1, 7, 2, 7)
+    assertTrue(buf.insertText("REPL"))
+    assertEq(buf.lineAt(1), "first REPL line")
+    buf.setSelection(1, 7, 1, 11)
+    assertTrue(buf.backspace())
+    assertEq(buf.lineAt(1), "first  line")
+    buf.setSelection(1, 6, 1, 7)
+    assertTrue(buf.deleteForward())
+    assertEq(buf.lineAt(1), "first line")
+
+    # Regex edge cases: negated class [^0-9], \s, escaped literal \., *, +, empty branch
+    assertEq(len(findSpansInLine("a.b  9", "[^0-9]\\.[a-z]\\s+", true, false, true)), 1)
+    assertEq(len(findSpansInLine("abbb", "ab*", false, false, true)), 1)
+    assertEq(len(findSpansInLine("hello", "", false, false, false)), 0)
+
+    dir = makeM8TempDir("edge")
+    file.mkdirAll(path.join(dir, "tests"))
+    file.writeAll(path.join(dir, "upkg.toml"), "name = \"edgeproj\"\nversion = \"0.1.0\"\n")
+    file.writeAll(path.join(dir, "main.up"), "func run() -> int {\n    return 1\n}\n")
+    file.writeAll(path.join(dir, "tests/ok_test.up"), "test \"ok\" {\n    assertEq(1, 1)\n}\n")
+    _ = process.capture("git -C '" + dir + "' init -b main && git -C '" + dir + "' config user.email 'e@up.test' && git -C '" + dir + "' config user.name 'Edge' && git -C '" + dir + "' add -A && git -C '" + dir + "' commit -m 'init'")
+
+    app = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    assertTrue(app.openFile("main.up"))
+
+    # Empty diff pane render + staged + unstaged + stash visible in git Changes dock
+    assertTrue(app.runAction("git.openDiff:main.up").contains("true"))
+    scEmptyDiff = buildIdeScene(app, 1280, 800)
+    assertTrue(len(scEmptyDiff.cmds) > 40)
+    assertTrue(app.openFile("main.up"))
+
+    file.writeAll(path.join(dir, "main.up"), "func run() -> int {\n    return 2\n}\n")
+    _ = app.git.stashPush("wip-1")
+    file.writeAll(path.join(dir, "main.up"), "func run() -> int {\n    return 3\n}\n")
+    file.writeAll(path.join(dir, "extra.up"), "x = 1\n")
+    _ = app.git.stageFile("main.up")
+    _ = app.git.refreshAll()
+    app.runAction("git.subTab:changes")
+    scGitBoth = buildIdeScene(app, 1280, 800)
+    assertTrue(len(scGitBoth.cmds) > 60)
+
+    # Git commit & branch keyboard drafts + BackSpace + Return + Escape
+    app.runAction("git.focus:commit")
+    assertTrue(handleIdeKeyFull(app, "a", "a", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "x", "x", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    app.runAction("git.focus:branch")
+    assertTrue(handleIdeKeyFull(app, "b", "b", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
+    assertEq(app.git.focusedInput, "")
+
+    # wsSearch keyboard BackSpace + Escape + toggleRegex
+    app.runAction("wsSearch.focus:query")
+    assertTrue(handleIdeKeyFull(app, "q", "q", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    app.runAction("wsSearch.focus:replace")
+    assertTrue(handleIdeKeyFull(app, "r", "r", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
+    assertTrue(app.runAction("wsSearch.toggleRegex").contains("true"))
+
+    # Nav popup Up/BackSpace/Escape + Cmd+Shift+T theme toggle
+    assertTrue(handleIdeKeyFull(app, "o", "O", true, false, false, true))
+    assertTrue(handleIdeKeyFull(app, "r", "r", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "Up", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
+    assertFalse(app.layout.navPopupOpen)
+    assertTrue(handleIdeKeyFull(app, "t", "T", true, false, false, true))
+
+    # Test explorer discover, runAll & synthetic coverage seed
+    assertTrue(app.runAction("tests.discover").contains("tests.discover=1"))
+    assertTrue(app.runAction("tests.runAll").contains("true"))
+    assertEq(app.runAction("edit.clearExtraCursors"), "cursors=1")
+    assertEq(app.runAction("edit.toggleFold:1"), "toggleFold=true")
+    assertEq(app.runAction("session.restore"), "session.restore=false")
+    _ = process.capture("rm -rf '" + dir + "'")
+}
