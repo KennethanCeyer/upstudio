@@ -14,6 +14,7 @@ on:
 permissions:
   contents: write
   id-token: write
+  attestations: write
 
 jobs:
   build-binaries:
@@ -337,9 +338,13 @@ jobs:
           name: staging-windows
           path: staging
 
-      - name: Embed icon/manifest & package Windows .zip + WiX v4 .msi installer
+      - name: Embed icon/manifest & package Windows .zip, branded WiX v4 .msi, and Store .msix
         shell: pwsh
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
         run: |
+          $ErrorActionPreference = "Stop"
           $Tag = "${{ needs.build-binaries.outputs.tag }}"
           $Ver = "${{ needs.build-binaries.outputs.version }}"
           New-Item -ItemType Directory -Path out -Force | Out-Null
@@ -351,6 +356,15 @@ jobs:
           & $Exe --version
           & $Exe --no-gui
           & $Exe --native-test
+
+          $SignTool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          $PfxPath = "$env:TEMP\upstudio-codesign.pfx"
+          $CanSign = $false
+          if ($env:WINDOWS_CERT_PFX_BASE64 -and $env:WINDOWS_CERT_PASSWORD -and $SignTool) {
+            [IO.File]::WriteAllBytes($PfxPath, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+            $CanSign = $true
+            & $SignTool.FullName sign /f $PfxPath /p $env:WINDOWS_CERT_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 $Exe
+          }
 
           $ZipStage = "zip-stage"
           New-Item -ItemType Directory -Path "$ZipStage\bin" -Force | Out-Null
@@ -364,37 +378,152 @@ jobs:
           $env:PATH = "$env:USERPROFILE\.dotnet\tools;$env:PATH"
           wix extension add -g WixToolset.UI.wixext/4.0.5
 
-          @"
-          <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
-            <Package Name="UpStudio" Manufacturer="KennethanCeyer" Version="$Ver" UpgradeCode="B74A51D2-9C4E-42B7-9F1B-6A38E2C81901" Scope="perUser">
-              <MajorUpgrade DowngradeErrorMessage="A newer version of UpStudio is already installed." />
-              <MediaTemplate EmbedCab="yes" />
-              <Icon Id="UpStudioIcon" SourceFile="packaging\windows\upstudio.ico" />
-              <Property Id="ARPPRODUCTICON" Value="UpStudioIcon" />
-              <ui:WixUI Id="WixUI_Minimal" />
-              <StandardDirectory Id="LocalAppDataFolder">
-                <Directory Id="INSTALLFOLDER" Name="UpStudio">
-                  <Directory Id="BINDIR" Name="bin" />
-                </Directory>
-              </StandardDirectory>
-              <Feature Id="MainFeature" Title="UpStudio IDE" Level="1">
-                <Component Id="UpStudioExe" Directory="BINDIR" Guid="C81B62E3-1D5F-43C8-8E2C-7B49F3D92A02">
-                  <File Id="upstudio_exe" Source="staging\bin\upstudio.exe" KeyPath="yes" />
-                  <Environment Id="PATH" Name="PATH" Value="[BINDIR]" Permanent="no" Part="last" Action="set" System="no" />
-                </Component>
-              </Feature>
-            </Package>
-          </Wix>
-          "@ | Set-Content -Encoding UTF8 upstudio.wxs
+          $ExtDirs = New-Object System.Collections.Generic.List[string]
+          $ExtComps = New-Object System.Collections.Generic.List[string]
+          if (Test-Path "staging\extensions") {
+            Get-ChildItem -Path "staging\extensions" -Directory | ForEach-Object {
+              $dName = $_.Name
+              $dId = "EXT_" + ($dName -replace '[^A-Za-z0-9_]', '_')
+              $ExtDirs.Add("          <Directory Id=`"$dId`" Name=`"$dName`" />")
+              Get-ChildItem -Path $_.FullName -File | ForEach-Object {
+                $fId = $dId + "_" + ($_.Name -replace '[^A-Za-z0-9_]', '_')
+                $ExtComps.Add("      <Component Id=`"Comp_$fId`" Directory=`"$dId`"><File Id=`"$fId`" Source=`"staging\extensions\$dName\$($_.Name)`" KeyPath=`"yes`" /></Component>")
+              }
+            }
+          }
+          $ExtDirsXml = $ExtDirs -join "`n"
+          $ExtCompsXml = $ExtComps -join "`n"
 
+          $Wxs = @(
+            '<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">',
+            "  <Package Name=`"UpStudio`" Manufacturer=`"Up Language`" Version=`"$Ver`" UpgradeCode=`"B74A51D2-9C4E-42B7-9F1B-6A38E2C81901`" Scope=`"perMachine`">",
+            '    <MajorUpgrade DowngradeErrorMessage="A newer version of UpStudio is already installed." />',
+            '    <MediaTemplate EmbedCab="yes" />',
+            '    <Icon Id="UpStudioIcon" SourceFile="packaging\windows\upstudio.ico" />',
+            '    <Property Id="ARPPRODUCTICON" Value="UpStudioIcon" />',
+            '    <Property Id="ARPURLINFOABOUT" Value="https://upstudio.uplang.dev" />',
+            '    <WixVariable Id="WixUIBannerBmp" Value="packaging\windows\banner.bmp" />',
+            '    <WixVariable Id="WixUIDialogBmp" Value="packaging\windows\dialog.bmp" />',
+            '    <WixVariable Id="WixUILicenseRtf" Value="packaging\windows\License.rtf" />',
+            '    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />',
+            '    <StandardDirectory Id="ProgramFiles64Folder">',
+            '      <Directory Id="INSTALLFOLDER" Name="UpStudio">',
+            '        <Directory Id="BINDIR" Name="bin" />',
+            '        <Directory Id="EXTDIR" Name="extensions">',
+            $ExtDirsXml,
+            '        </Directory>',
+            '      </Directory>',
+            '    </StandardDirectory>',
+            '    <StandardDirectory Id="ProgramMenuFolder">',
+            '      <Directory Id="AppMenuFolder" Name="UpStudio" />',
+            '    </StandardDirectory>',
+            '    <ComponentGroup Id="UpStudioFiles">',
+            '      <Component Id="UpStudioExe" Directory="BINDIR" Guid="C81B62E3-1D5F-43C8-8E2C-7B49F3D92A02">',
+            '        <File Id="upstudio_exe" Source="staging\bin\upstudio.exe" KeyPath="yes" />',
+            '        <Environment Id="PATH" Name="PATH" Value="[BINDIR]" Permanent="no" Part="last" Action="set" System="yes" />',
+            '      </Component>',
+            '      <Component Id="StartMenuShortcutComp" Directory="AppMenuFolder" Guid="D92C73F4-2E60-44D9-9F3D-8C50F4E03B13">',
+            '        <Shortcut Id="UpStudioStartShortcut" Name="UpStudio" Description="Native IDE for the up programming language" Target="[BINDIR]upstudio.exe" WorkingDirectory="INSTALLFOLDER" Icon="UpStudioIcon" />',
+            '        <RemoveFolder Id="RemoveAppMenuFolder" Directory="AppMenuFolder" On="uninstall" />',
+            '        <RegistryValue Root="HKCU" Key="Software\UpLanguage\UpStudio" Name="installed" Type="integer" Value="1" KeyPath="yes" />',
+            '      </Component>',
+            $ExtCompsXml,
+            '    </ComponentGroup>',
+            '    <Feature Id="MainFeature" Title="UpStudio IDE" Level="1">',
+            '      <ComponentGroupRef Id="UpStudioFiles" />',
+            '    </Feature>',
+            '  </Package>',
+            '</Wix>'
+          ) -join "`n"
+
+          Set-Content -Encoding UTF8 -Path upstudio.wxs -Value $Wxs
           wix build -ext WixToolset.UI.wixext -arch x64 -o "out\UpStudio-$Tag-windows-x86_64.msi" upstudio.wxs
           Copy-Item "out\UpStudio-$Tag-windows-x86_64.msi" "out\UpStudio-windows-x86_64.msi" -Force
+
+          # Build Microsoft Store MSIX package
+          $BaseVer = ($Ver -replace '-.*$', '')
+          $Parts = $BaseVer.Split('.')
+          while ($Parts.Count -lt 3) { $Parts += '0' }
+          $MsixVer = "$($Parts[0]).$($Parts[1]).$($Parts[2]).0"
+
+          $MsixStage = "msix-stage"
+          New-Item -ItemType Directory -Path "$MsixStage\bin", "$MsixStage\extensions", "$MsixStage\Assets" -Force | Out-Null
+          Copy-Item "staging\bin\upstudio.exe" "$MsixStage\bin\upstudio.exe" -Force
+          if (Test-Path "staging\extensions") {
+            Copy-Item "staging\extensions\*" "$MsixStage\extensions\" -Recurse -Force
+          }
+          Copy-Item "packaging\windows\msix\Assets\*" "$MsixStage\Assets\" -Force
+
+          $Manifest = (Get-Content "packaging\windows\msix\AppxManifest.xml.template" -Raw).Replace("__MSIX_VERSION__", $MsixVer)
+          Set-Content -Path "$MsixStage\AppxManifest.xml" -Value $Manifest -Encoding UTF8
+
+          $MakeAppx = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\makeappx.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $MakeAppx) { throw "makeappx.exe not found in Windows Kits" }
+          & $MakeAppx.FullName pack /v /o /d $MsixStage /p "out\UpStudio-$Tag-windows-x86_64.msix"
+          if ($LASTEXITCODE -ne 0) { throw "makeappx pack failed with exit code $LASTEXITCODE" }
+          Copy-Item "out\UpStudio-$Tag-windows-x86_64.msix" "out\UpStudio-windows-x86_64.msix" -Force
+
+          if ($CanSign) {
+            & $SignTool.FullName sign /f $PfxPath /p $env:WINDOWS_CERT_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 "out\UpStudio-$Tag-windows-x86_64.msi"
+            & $SignTool.FullName sign /f $PfxPath /p $env:WINDOWS_CERT_PASSWORD /fd sha256 /tr http://timestamp.digicert.com /td sha256 "out\UpStudio-$Tag-windows-x86_64.msix"
+            Copy-Item "out\UpStudio-$Tag-windows-x86_64.msi" "out\UpStudio-windows-x86_64.msi" -Force
+            Copy-Item "out\UpStudio-$Tag-windows-x86_64.msix" "out\UpStudio-windows-x86_64.msix" -Force
+            Remove-Item $PfxPath -Force -ErrorAction SilentlyContinue
+          }
+
+          $MsiPath = (Resolve-Path "out\UpStudio-$Tag-windows-x86_64.msi").Path
+          $p2 = Start-Process msiexec.exe -ArgumentList "/i `"$MsiPath`" /qn /l*v msi_test.log" -Wait -PassThru
+          if ($p2.ExitCode -ne 0) {
+            Get-Content msi_test.log | Select-Object -Last 60
+            throw "msiexec silent install failed with exit code $($p2.ExitCode)"
+          }
+          & "C:\Program Files\UpStudio\bin\upstudio.exe" --version
+          & "C:\Program Files\UpStudio\bin\upstudio.exe" --no-gui
           Get-ChildItem out\
 
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
           path: out/*
+
+  publish-microsoft-store:
+    needs: [build-binaries, package-windows-msi]
+    runs-on: windows-latest
+    steps:
+      - name: Download Windows MSIX artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: store-artifacts
+
+      - name: Setup Microsoft Store Developer CLI
+        uses: microsoft/microsoft-store-apppublisher@v1.4
+
+      - name: Publish MSIX to Microsoft Store (when Entra ID secrets are configured)
+        shell: pwsh
+        env:
+          AZURE_AD_TENANT_ID: ${{ secrets.AZURE_AD_TENANT_ID }}
+          AZURE_AD_APPLICATION_CLIENT_ID: ${{ secrets.AZURE_AD_APPLICATION_CLIENT_ID }}
+          AZURE_AD_APPLICATION_SECRET: ${{ secrets.AZURE_AD_APPLICATION_SECRET }}
+          MSSTORE_SELLER_ID: ${{ secrets.MSSTORE_SELLER_ID }}
+          MSSTORE_PRODUCT_ID: "9NVC83Q2G4NH"
+        run: |
+          $ErrorActionPreference = "Stop"
+          if (-not $env:AZURE_AD_TENANT_ID -or -not $env:AZURE_AD_APPLICATION_CLIENT_ID -or -not $env:AZURE_AD_APPLICATION_SECRET -or -not $env:MSSTORE_SELLER_ID) {
+            Write-Host "Microsoft Store Entra ID secrets are not configured yet; skipping automated Store submission."
+            exit 0
+          }
+          $SellerId = $env:MSSTORE_SELLER_ID
+          $Msix = Get-ChildItem "store-artifacts\UpStudio-v*.msix" | Select-Object -First 1
+          if (-not $Msix) { $Msix = Get-ChildItem "store-artifacts\*.msix" | Select-Object -First 1 }
+          if (-not $Msix) { throw "No .msix package found in store-artifacts" }
+
+          msstore reconfigure `
+            --tenantId $env:AZURE_AD_TENANT_ID `
+            --sellerId $SellerId `
+            --clientId $env:AZURE_AD_APPLICATION_CLIENT_ID `
+            --clientSecret $env:AZURE_AD_APPLICATION_SECRET
+          msstore publish $Msix.FullName -id $env:MSSTORE_PRODUCT_ID
 
   publish-release:
     needs: [build-binaries, package-macos-dmg, package-windows-msi]
