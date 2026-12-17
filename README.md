@@ -22,7 +22,7 @@
   <img src="./docs/assets/workflow_light.webp#gh-light-mode-only" width="900" alt="UpStudio desktop IDE preview" />
 </p>
 
-UpStudio compiles directly to native machine code via LLVM 18 without bundling Electron, Chromium, or a JVM. The macOS release archive is 645 KB (Linux `-O3` binary: 2.52 MB), and it integrates directly with the `up` toolchain (`up lsp`, `udb`, `up profile`, `up trace`, and `up test`).
+UpStudio compiles directly to native machine code via LLVM 18 without bundling Electron, Chromium, or a JVM. The macOS Apple Silicon `.dmg` is 2.5 MB (portable `.tar.gz`: 2.0 MB, Linux `-O3` binary: 3.3 MB), and it integrates directly with the `up` toolchain (`up lsp`, `up lint`, `udb`, `up profile`, `up trace`, and `up test`).
 
 ## Install
 
@@ -44,8 +44,8 @@ irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 |
 
 | Platform | Package | Size | Download |
 | --- | --- | ---: | --- |
-| macOS Apple Silicon (`arm64`) | Disk Image (`.dmg` · `UpStudio.app`) | 1.3 MB | [UpStudio-v0.2.0-darwin-arm64.dmg](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.dmg) |
-| macOS Apple Silicon (`arm64`) | Portable Bundle (`.tar.gz`) | 645 KB | [UpStudio-v0.2.0-darwin-arm64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.tar.gz) |
+| macOS Apple Silicon (`arm64`) | Disk Image (`.dmg` · `UpStudio.app`) | 2.5 MB | [UpStudio-v0.2.0-darwin-arm64.dmg](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.dmg) |
+| macOS Apple Silicon (`arm64`) | Portable Bundle (`.tar.gz`) | 2.0 MB | [UpStudio-v0.2.0-darwin-arm64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.tar.gz) |
 | macOS Intel (`x86_64`) | `UpStudio.app` + CLI (`.tar.gz`) | 643 KB | [UpStudio-v0.2.0-darwin-x86_64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-x86_64.tar.gz) |
 | Linux `x86_64` | Debian / Ubuntu (`.deb`) | 671 KB | [upstudio-v0.2.0-linux-x86_64.deb](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.deb) |
 | Linux `aarch64` | Debian / Ubuntu (`.deb`) | 603 KB | [upstudio-v0.2.0-linux-aarch64.deb](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-aarch64.deb) |

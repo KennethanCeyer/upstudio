@@ -110,7 +110,7 @@ export func HomePage({ theme, onNavigate }) {
             </section>
 
             <section className="kpi-strip" aria-label="Key metrics">
-                <div className="kpi-item"><div className="kpi-label">macOS .dmg</div><div className="kpi-val tnum">1.3 MB</div></div>
+                <div className="kpi-item"><div className="kpi-label">macOS .dmg</div><div className="kpi-val tnum">2.5 MB</div></div>
                 <div className="kpi-item"><div className="kpi-label">Live up lsp</div><div className="kpi-val tnum">70.7 ms</div></div>
                 <div className="kpi-item"><div className="kpi-label">Remix Icons</div><div className="kpi-val tnum">78</div></div>
                 <div className="kpi-item"><div className="kpi-label">Syntax Languages</div><div className="kpi-val tnum">21</div></div>

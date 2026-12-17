@@ -11,11 +11,11 @@ export const INSTALLER_PACKAGES = [
         recommended: true,
         label: "macOS Apple Silicon",
         format: "Disk Image (.dmg · UpStudio.app)",
-        size: "1.3 MB",
+        size: "2.5 MB",
         icon: "ri-apple-fill",
         file: "UpStudio-v0.2.0-darwin-arm64.dmg",
         url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.dmg",
-        sha256: "45c2dd35b7faeb5258f877a58d7dfd3309e81792fdc200ca47e8030bdbfc7172",
+        sha256: "4230c0f2b96d1583bc5c0a349c334d712a5ad5bb76883116d8722afe4ad1d067",
         cmd: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh"
     },
     {
@@ -25,11 +25,11 @@ export const INSTALLER_PACKAGES = [
         recommended: false,
         label: "macOS Apple Silicon (Archive)",
         format: "Portable Bundle (.tar.gz)",
-        size: "645 KB",
+        size: "2.0 MB",
         icon: "ri-apple-fill",
         file: "UpStudio-v0.2.0-darwin-arm64.tar.gz",
         url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.tar.gz",
-        sha256: "efd86e75aefb0dad0ccb0d7086dfe937a3c557015501b6ffe4d91a3314490926",
+        sha256: "290cf3b2143cdf679120c36e83f311e6e72cc2734c06669901f44790eaf64628",
         cmd: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh"
     },
     {
@@ -134,7 +134,7 @@ export const DOC_CHAPTERS = [
         imageBase: "ide_editor",
         code: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh\nupstudio .\nupstudio --index UpStudioApp\nupstudio --lsp src/main.up\nupstudio --debug src/main.up main",
         sections: [
-            { heading: "Single Native Desktop Executable", body: "UpStudio compiles with up and LLVM into a 1.3 MB macOS Apple Silicon .dmg (2.52 MB Linux -O3 binary) with authentic Remix Icons, UpLight color themes, native Cocoa/CoreText Retina rendering on macOS, GTK3/Cairo on Linux, and zero Electron or JVM overhead." },
+            { heading: "Single Native Desktop Executable", body: "UpStudio compiles with up and LLVM into a 2.5 MB macOS Apple Silicon .dmg (3.3 MB Linux -O3 binary) with 78 authentic Remix Icons, UpLight color themes, native Cocoa/CoreText Retina rendering on macOS, GTK3/Cairo on Linux, and zero Electron or JVM overhead." },
             { heading: "Instant Project Indexing", body: "Opening any workspace parses upkg.toml, indexes classes, methods, functions, and enums across the project in milliseconds, tracks Git gutter diff markers, and loads 6 built-in productivity tools." }
         ]
     },
