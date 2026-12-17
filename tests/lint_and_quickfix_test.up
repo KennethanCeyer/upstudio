@@ -212,7 +212,7 @@ test "live up lint check problems dock filtering quickfix popover and shortcuts"
     badFile = path.join(ws, "src/bad.up")
     file.writeAll(badFile, "func BadName(x: int) {\n    if x == 1 {\n        print(x)\n    }\n}\n")
 
-    app = UpStudioApp(ws, "dark", "gemini-2.5-flash")
+    app = UpStudioApp(ws, "dark", "gemini-4.0-neon")
     # Auto-lint on openFile discovers real `up lint` warning
     assertTrue(app.openFile("src/bad.up"))
     assertGe(len(app.lsp.diagnostics), 1)
@@ -437,7 +437,7 @@ test "F8/Shift+F8 problem navigation, multi-diag [1/N] stepper, lintDirtyBuffer,
     file.writeAll(fileA, "func main() -> int {\n    var x = 1  \n    return x\n}\n")
     file.writeAll(fileB, "func helper(s: str) -> str {\n    return s.slice(0, 3)\n}\n")
 
-    app = UpStudioApp(ws, "dark", "gemini-2.5-flash")
+    app = UpStudioApp(ws, "dark", "gemini-4.0-neon")
     app.settings.lintOnOpen = false
     assertTrue(app.openFile("src/alpha.up"))
 

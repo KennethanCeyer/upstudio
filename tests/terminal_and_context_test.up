@@ -116,7 +116,7 @@ test "multi-tab terminal lifecycle, profiles, history, split, pin and bulk close
 }
 
 test "editor tab management, pinned protection, split right, copy path and reveal in explorer" {
-    app = UpStudioApp(".", "dark", "gemini-2.5-flash")
+    app = UpStudioApp(".", "dark", "gemini-4.0-neon")
     app.openVirtualBuffer("src/a.up", "a.up", "func a() -> nil {}\n")
     app.openVirtualBuffer("src/b.up", "b.up", "func b() -> nil {}\n")
     app.openVirtualBuffer("src/c.up", "c.up", "func c() -> nil {}\n")
@@ -183,7 +183,7 @@ test "right-click context menus for editor and terminal tabs with macOS and Linu
         assertTrue(remixClassName(newIcons[i]).startsWith("ri-"))
     }
 
-    app = UpStudioApp(".", "dark", "gemini-2.5-flash")
+    app = UpStudioApp(".", "dark", "gemini-4.0-neon")
     app.openVirtualBuffer("src/one.up", "one.up", "func one() -> nil {}\n")
     app.openVirtualBuffer("src/two.up", "two.up", "func two() -> nil {}\n")
     app.openVirtualBuffer("src/three.up", "three.up", "func three() -> nil {}\n")

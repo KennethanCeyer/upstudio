@@ -28,7 +28,7 @@ test "official Remix send-plane-2 & arrow-up icons and frameless icon-only Send 
     file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"agui\"\nversion = \"0.1.0\"\n")
     file.writeAll(path.join(dir, "src/main.up"), "func main() {\n    print(\"ok\")\n}\n")
 
-    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
     assertTrue(app.openFile("src/main.up"))
     app.layout.rightDockOpen = true
     app.agentPromptInput = ""
@@ -150,7 +150,7 @@ test "Agent composer UTF-8 typing, arrows, Delete, Shift+Enter newline, Cmd+V pa
     file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"agkey\"\nversion = \"0.1.0\"\n")
     file.writeAll(path.join(dir, "src/main.up"), "func main() {}\n")
 
-    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
     assertTrue(app.openFile("src/main.up"))
     assertEq(app.runAction("agent.focus"), "agent.composer.focused")
     assertTrue(app.layout.rightDockOpen)
@@ -223,7 +223,7 @@ test "Agent send executes AgentHarness tool loop, slash commands, and async job 
     file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"agsend\"\nversion = \"0.1.0\"\n")
     file.writeAll(path.join(dir, "src/main.up"), "func greet() -> str {\n    return \"hi\"\n}\n")
 
-    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
     assertTrue(app.openFile("src/main.up"))
     assertEq(app.runAction("agent.focus"), "agent.composer.focused")
 
@@ -233,9 +233,9 @@ test "Agent send executes AgentHarness tool loop, slash commands, and async job 
     assertEq(len(app.agentTranscript), baseLen)
 
     # Multi-step AgentHarness execution via Enter key (tool call -> read -> assistant reply)
-    rTool = LlmResponse(true, "", "tool-calls", usageZero(), "", "gemini-2.5-flash")
+    rTool = LlmResponse(true, "", "tool-calls", usageZero(), "", "gemini-4.0-neon")
     rTool.addCall(ToolCall("c1", "read", "{\"path\":\"src/main.up\"}", ""))
-    rFinal = LlmResponse(true, "greet() returns \"hi\" cleanly.", "stop", usageZero(), "", "gemini-2.5-flash")
+    rFinal = LlmResponse(true, "greet() returns \"hi\" cleanly.", "stop", usageZero(), "", "gemini-4.0-neon")
     app.agent.provider.queueMockResponse(rTool)
     app.agent.provider.queueMockResponse(rFinal)
 
@@ -253,7 +253,7 @@ test "Agent send executes AgentHarness tool loop, slash commands, and async job 
     assertEq(app.agentTranscript[lastIdx - 2].role, "user")
 
     # Error path through AgentHarness
-    rErr = LlmResponse(false, "", "error", usageZero(), "quota exceeded", "gemini-2.5-flash")
+    rErr = LlmResponse(false, "", "error", usageZero(), "quota exceeded", "gemini-4.0-neon")
     app.agent.provider.queueMockResponse(rErr)
     app.agentPromptInput = "trigger error"
     assertEq(app.runAction("agent.send"), "agent.error")
@@ -284,15 +284,15 @@ test "Agent send executes AgentHarness tool loop, slash commands, and async job 
     ses = AgentSession("ses_9", "demo", "build", dir)
     ses.appendMessage("tool", "ok 0 errors", "c1", "lsp_check")
     lr = LoopResult(true, "ses_9", "build", "All checks passed.", "stop", 2, 1, 0, usageZero(), "")
-    rawJson = buildAgentJobJson(lr, ses, "gemini-2.5-flash", 0)
-    parsed = parseAgentJobJson("debug preamble\n" + rawJson, "gemini-2.5-flash", "build")
+    rawJson = buildAgentJobJson(lr, ses, "gemini-4.0-neon", 0)
+    parsed = parseAgentJobJson("debug preamble\n" + rawJson, "gemini-4.0-neon", "build")
     assertTrue(parsed.ok)
     assertEq(parsed.sessionId, "ses_9")
     assertEq(len(parsed.tools), 1)
     assertEq(parsed.tools[0].name, "lsp_check")
     assertEq(parsed.finalText, "All checks passed.")
 
-    badParsed = parseAgentJobJson("not json output", "gemini-2.5-flash", "build")
+    badParsed = parseAgentJobJson("not json output", "gemini-4.0-neon", "build")
     assertFalse(badParsed.ok)
     assertTrue(badParsed.error.contains("not json"))
 
@@ -309,7 +309,7 @@ test "Agent send executes AgentHarness tool loop, slash commands, and async job 
     app.agentComposer.jobStartMs = time.nowMs()
     app.agentComposer.jobProfile = "build"
     app.agentTranscript.push(AgentTranscriptItem("user", "Prompt", "check everything"))
-    app.agentTranscript.push(AgentTranscriptItem("thinking", "gemini-2.5-flash (build)", "Thinking..."))
+    app.agentTranscript.push(AgentTranscriptItem("thinking", "gemini-4.0-neon (build)", "Thinking..."))
 
     # Busy guard while running + thinking scene renders cleanly
     app.agentPromptInput = "second prompt"
@@ -341,6 +341,6 @@ test "Agent send executes AgentHarness tool loop, slash commands, and async job 
     assertTrue(app.agentTranscript[len(app.agentTranscript) - 1].body.contains("timed out"))
 
     # startBackgroundAgentJob rejects missing executable
-    assertFalse(startBackgroundAgentJob(app.agentComposer, "", dir, "build", "gemini-2.5-flash", "hi"))
-    assertTrue(isNil(pollBackgroundAgentJob(app.agentComposer, 1000, "gemini-2.5-flash")))
+    assertFalse(startBackgroundAgentJob(app.agentComposer, "", dir, "build", "gemini-4.0-neon", "hi"))
+    assertTrue(isNil(pollBackgroundAgentJob(app.agentComposer, 1000, "gemini-4.0-neon")))
 }

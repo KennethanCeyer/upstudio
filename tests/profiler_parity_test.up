@@ -202,7 +202,7 @@ test "profiler UI sub-views, interactive actions, keyboard filter, source jump, 
     file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"profui\"\nversion = \"0.1.0\"\n")
     file.writeAll(path.join(dir, "src/main.up"), "func helper(n: int) -> int {\n    s = 0\n    for i in range(n) { s += i }\n    return s\n}\nfunc main() {\n    print(helper(10))\n}\n")
 
-    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
     assertTrue(app.openFile("src/main.up"))
     app.layout.setDockPanel("bottom", "profile")
 

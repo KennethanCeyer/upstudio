@@ -6,7 +6,7 @@
 <h1 align="center">UpStudio</h1>
 
 <p align="center">
-  Native desktop IDE for the <a href="https://uplang.dev">up</a> programming language, built with native OS UI (Cocoa on macOS, GTK3 on Linux), live code intelligence, an interactive debugger, CPU flamegraphs, and a built-in AI coding assistant.
+  Native desktop IDE for the <a href="https://uplang.dev">up</a> programming language, built with native OS UI (Cocoa on macOS, Win32 on Windows, GTK3 on Linux), live code intelligence, an interactive debugger, CPU flamegraphs, and a built-in AI coding assistant.
 </p>
 
 <p align="center">
@@ -44,19 +44,21 @@ irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 |
 
 | Platform | Package | Size | Download |
 | --- | --- | ---: | --- |
-| macOS Apple Silicon (`arm64`) | Disk Image (`.dmg` · `UpStudio.app`) | 2.5 MB | [UpStudio-v0.2.0-darwin-arm64.dmg](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.dmg) |
-| macOS Apple Silicon (`arm64`) | Portable Bundle (`.tar.gz`) | 2.0 MB | [UpStudio-v0.2.0-darwin-arm64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.tar.gz) |
-| macOS Intel (`x86_64`) | `UpStudio.app` + CLI (`.tar.gz`) | 643 KB | [UpStudio-v0.2.0-darwin-x86_64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-x86_64.tar.gz) |
-| Linux `x86_64` | Debian / Ubuntu (`.deb`) | 671 KB | [upstudio-v0.2.0-linux-x86_64.deb](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.deb) |
-| Linux `aarch64` | Debian / Ubuntu (`.deb`) | 603 KB | [upstudio-v0.2.0-linux-aarch64.deb](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-aarch64.deb) |
-| Windows `x86_64` | Portable Bundle (`.zip` · WiX `.msi` ready) | 773 KB | [upstudio-v0.2.0-windows-x86_64.zip](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-windows-x86_64.zip) |
-| Checksums | SHA-256 Manifest | 1.4 KB | [SHA256SUMS.txt](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/SHA256SUMS.txt) |
+| macOS Apple Silicon (`arm64`) | Disk Image (`.dmg`, `UpStudio.app`) | 2.6 MB | [UpStudio-v0.2.0-darwin-arm64.dmg](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.dmg) |
+| macOS Apple Silicon (`arm64`) | Portable Bundle (`.tar.gz`) | 1.0 MB | [UpStudio-v0.2.0-darwin-arm64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.tar.gz) |
+| macOS Intel (`x86_64`) | Disk Image (`.dmg`, `UpStudio.app`) | 2.8 MB | [UpStudio-v0.2.0-darwin-x86_64.dmg](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-x86_64.dmg) |
+| macOS Intel (`x86_64`) | Portable Bundle (`.tar.gz`) | 1.1 MB | [UpStudio-v0.2.0-darwin-x86_64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-x86_64.tar.gz) |
+| Linux `x86_64` | Debian / Ubuntu (`.deb`) | 1.4 MB | [upstudio-v0.2.0-linux-x86_64.deb](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.deb) |
+| Linux `aarch64` | Debian / Ubuntu (`.deb`) | 1.3 MB | [upstudio-v0.2.0-linux-aarch64.deb](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-aarch64.deb) |
+| Windows `x86_64` | Setup Installer (`.msi`) | 2.1 MB | [UpStudio-v0.2.0-windows-x86_64.msi](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-windows-x86_64.msi) |
+| Windows `x86_64` | Portable Bundle (`.zip`) | 1.8 MB | [upstudio-v0.2.0-windows-x86_64.zip](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-windows-x86_64.zip) |
+| Checksums | SHA-256 Manifest | 2.2 KB | [SHA256SUMS.txt](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/SHA256SUMS.txt) |
 
 ### Step-by-Step Platform Setup
 
 - **macOS (`.dmg`):** Download `UpStudio-v0.2.0-darwin-arm64.dmg` → mount in Finder → drag `UpStudio.app` into `/Applications` → run `Install UpStudio CLI.command` inside the DMG (or clear quarantine with `/usr/bin/xattr -dr com.apple.quarantine ~/Downloads/UpStudio-v0.2.0-darwin-arm64.dmg`).
 - **Linux (`.deb` / `.tar.gz`):** Download `upstudio-v0.2.0-linux-x86_64.deb` → verify `sha256sum` → install with `sudo apt install ./upstudio-v0.2.0-linux-x86_64.deb` → launch `upstudio .`.
-- **Windows (`.zip` / PowerShell / `.msi`):** Run `irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex` (auto-registers `PATH`), extract `.zip`, or run the WiX v4 `.msi` Setup Wizard.
+- **Windows (`.msi` / `.zip` / PowerShell):** Download `UpStudio-v0.2.0-windows-x86_64.msi` and run the Setup Wizard (registers `upstudio` on `PATH` and adds a Start Menu shortcut), run `irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex`, or extract the portable `.zip`.
 - **Remote SSH:** Run `upstudio ssh dev@your-server:/srv/project` or open the **Remote SSH** panel (`ri-server-line`) to auto-discover `~/.ssh/config`, probe remote `up` toolchains, and forward ports.
 
 ## Quick Start
@@ -88,7 +90,7 @@ upstudio --profile examples/fib.up            # measure runtime latency and gene
 
 ## What Is Included
 
-- **Native Desktop Interface & Persistent Settings:** Renders directly through Cocoa/CoreText on macOS (including native `NSMenu`) and GTK3/Cairo on Linux with a neutral monochrome Top Application Menu Bar (`File`..`Help`), 78 authentic Remix Icons, UpLight 4-theme suite, 7-category persistent Settings (`.upstudio/settings.json`), resizable dock splitters, and `.upstudio/session.json` layout persistence.
+- **Native Desktop Interface & Persistent Settings:** Renders directly through Cocoa/CoreText on macOS (including native `NSMenu`), Win32/DWM/GDI+ on Windows, and GTK3/Cairo on Linux with a neutral monochrome Top Application Menu Bar (`File`..`Help`), 78 authentic Remix Icons, UpLight 4-theme suite, 7-category persistent Settings (`.upstudio/settings.json`), resizable dock splitters, and `.upstudio/session.json` layout persistence.
 - **Commercial Editing, Navigation & Refactoring:** Multi-cursor editing (`Cmd+D`, `Alt+Click`), interactive code folding, workspace regex Find & Replace, fast navigation popups (`Cmd+G`, `Cmd+Shift+O`, `Cmd+T`, `Cmd+E`), JetBrains-grade automated refactorings (`Extract Variable/Constant/Function/Method`, `Inline`, `Safe Rename`, `Change Signature`, `Move File/Symbol`, `Optimize Imports`), and a declarative Migration Refactor engine with SHA-256 atomic rollback.
 - **Live `up lint`, Diagnostics & Quick Fix (`Alt+Enter` / `Cmd+.`):** Unifies `up lsp`, `up check`, and `up lint` into inline editor squiggles, gutter severity indicators, a filterable Problems dock, and automated single-Undo Quick Fix transformations.
 - **Conditional Debugger & Data-Driven Profiler:** Conditional, hit-count, logpoint, function, and exception breakpoints with expandable `VariableNode` trees, call-stack frame switching, Debug Console REPL, and DataTips; paired with an interactive CPU Flamegraph, Top-Down/Bottom-Up Call Tree, Hotspots with baseline regression %, Heap Snapshot A-vs-B leak diff, and real OS CPU/RSS telemetry.
@@ -97,7 +99,7 @@ upstudio --profile examples/fib.up            # measure runtime latency and gene
 
 ## Benchmarks
 
-Measured head-to-head by [benchmarks/run_benchmarks.up](./benchmarks/run_benchmarks.up) (1 warmup + median of 5 runs on Linux `x86_64` `Intel(R) Xeon(R) CPU @ 2.20GHz`, headless mode; [benchmarks/results.json](./benchmarks/results.json) and [methodology](./benchmarks/README.md)) against real installed upstream releases of Neovim, Helix, and VS Code on the same `.up` workspace and `up lsp` server. Isolated ephemeral GCP `n2-standard-8` (`gui-xvfb`) runs will refresh these numbers automatically once `BENCH_PRIVATE_REPO_TOKEN` (`hst_81bfb38e5517`) is configured on `KennethanCeyer/up`.
+Measured head-to-head by [benchmarks/run_benchmarks.up](./benchmarks/run_benchmarks.up) (1 warmup + median of 5 runs on Linux `x86_64` `Intel(R) Xeon(R) CPU @ 2.20GHz`, headless mode; [benchmarks/results.json](./benchmarks/results.json) and [methodology](./benchmarks/README.md)) against real installed upstream releases of Neovim, Helix, and VS Code on the same `.up` workspace and `up lsp` server.
 
 ![UpStudio vs Installed IDE Peers](./docs/assets/bench_ide_dark.svg#gh-dark-mode-only)
 ![UpStudio vs Installed IDE Peers](./docs/assets/bench_ide_light.svg#gh-light-mode-only)

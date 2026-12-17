@@ -246,7 +246,7 @@ test "debugger UI rendering, distinct breakpoint badges, breakpoint editor popov
     file.writeAll(path.join(tmpDir, "up.json"), "{\"name\":\"dbg-ui\",\"version\":\"0.1.0\",\"entry\":\"src/main.up\"}\n")
     file.writeAll(path.join(tmpDir, "src/main.up"), "func main() {\n    startupUs = 8240\n    workspaceDir = \"repos/upstudio\"\n    print(startupUs)\n}\n")
 
-    app = UpStudioApp(tmpDir, "dark", "gemini-2.5-flash")
+    app = UpStudioApp(tmpDir, "dark", "gemini-4.0-neon")
     assertTrue(app.openFile("src/main.up"))
     assertTrue(app.runAction("debug.start").contains("paused"))
     assertTrue(app.runAction("debug.addFuncBp").contains("Function breakpoint"))

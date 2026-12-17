@@ -187,7 +187,7 @@ class StudioSettings {
         this.sshForwardAgent = false
         this.sshAutoProbe = true
 
-        this.agentModel = "gemini-2.5-flash"
+        this.agentModel = "gemini-4.0-neon"
         this.agentDefaultProfile = "build"
         this.agentAutoApproveRead = true
         this.agentMaxContextFiles = 16
@@ -592,9 +592,9 @@ class StudioSettings {
             return "sshAutoProbe=" + str(this.sshAutoProbe)
         }
         if actionId == "settings.agentModel.cycle" {
-            if this.agentModel == "gemini-2.5-flash" { this.agentModel = "gemini-2.5-pro" }
-            else if this.agentModel == "gemini-2.5-pro" { this.agentModel = "gemini-4-neon" }
-            else { this.agentModel = "gemini-2.5-flash" }
+            if this.agentModel == "gemini-4.0-neon" { this.agentModel = "gemini-4.0-pro" }
+            else if this.agentModel == "gemini-4.0-pro" { this.agentModel = "gemini-4.0-flash" }
+            else { this.agentModel = "gemini-4.0-neon" }
             return "agentModel=" + this.agentModel
         }
         if actionId == "settings.agentProfile.cycle" {

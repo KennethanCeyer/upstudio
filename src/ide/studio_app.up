@@ -277,7 +277,7 @@ class UpStudioApp {
         this.agentTranscript.push(AgentTranscriptItem("user", "Prompt", "Check borrow safety in studio_app.up and profile cold startup."))
         this.agentTranscript.push(AgentTranscriptItem("tool", "read · src/ide/studio_app.up", "Loaded 240 lines · SHA-256 snapshot pinned"))
         this.agentTranscript.push(AgentTranscriptItem("tool", "lsp_check · up check", "0 errors · 0 warnings · 8.5 ms roundtrip"))
-        this.agentTranscript.push(AgentTranscriptItem("assistant", "Gemini 2.5 Flash (build)", "Type & borrow check passed cleanly. Cold startup measured at 8.2 ms with 1.8 MB LLVM binary."))
+        this.agentTranscript.push(AgentTranscriptItem("assistant", "Gemini 4.0 Neon (build)", "Type & borrow check passed cleanly. Cold startup measured at 8.2 ms with 1.8 MB LLVM binary."))
         t0 = this.terminals.activeTab()
         t0.appendLine("$ up check src/main.up")
         t0.appendLine("type check passed (0 errors, 0 warnings)")

@@ -74,7 +74,7 @@ test "StudioSettings layered persistence, validation, keybindings and actions" {
     s.udbBin = "/usr/local/bin/udb"
     s.debuggerEngine = "lldb"
     s.sshConfigPath = "/tmp/custom_ssh_config"
-    s.agentModel = "gemini-2.5-pro"
+    s.agentModel = "gemini-4.0-pro"
     s.agentDefaultProfile = "review"
     s.setKeybinding("edit.quickFix", "Cmd+.")
     assertTrue(s.saveUser(userCfg))
@@ -83,7 +83,7 @@ test "StudioSettings layered persistence, validation, keybindings and actions" {
     assertFalse(s.saveToFile(""))
 
     # Workspace override changes only themeId & fontSize
-    wsOverride = "{\"editor\":{\"fontSize\":16,\"tabSize\":8,\"insertSpaces\":true,\"wordWrap\":false,\"minimap\":false,\"indentGuides\":false,\"lineNumbers\":false,\"formatOnSave\":true,\"autoSave\":\"afterDelay\"},\"appearance\":{\"themeId\":\"uplight-paper\",\"showMenuBar\":true,\"showStatusBar\":true,\"uiDensity\":\"compact\"},\"toolchain\":{\"upBin\":\"up\",\"lspBin\":\"up lsp\",\"lintBin\":\"up lint\",\"udbBin\":\"udb\",\"lintOnSave\":false,\"lintOnOpen\":false,\"buildProfile\":\"size\"},\"debugger\":{\"engine\":\"gdb\",\"stopOnEntry\":true,\"inlineValues\":false,\"showHex\":true},\"remote\":{\"sshConfigPath\":\"~/.ssh/config\",\"connectTimeoutSec\":12,\"forwardAgent\":true,\"autoProbe\":false},\"agent\":{\"model\":\"gemini-4-neon\",\"defaultProfile\":\"debug\",\"autoApproveRead\":false,\"maxContextFiles\":24},\"keybindings\":{\"refactor.rename\":\"Shift+F6\"}}"
+    wsOverride = "{\"editor\":{\"fontSize\":16,\"tabSize\":8,\"insertSpaces\":true,\"wordWrap\":false,\"minimap\":false,\"indentGuides\":false,\"lineNumbers\":false,\"formatOnSave\":true,\"autoSave\":\"afterDelay\"},\"appearance\":{\"themeId\":\"uplight-paper\",\"showMenuBar\":true,\"showStatusBar\":true,\"uiDensity\":\"compact\"},\"toolchain\":{\"upBin\":\"up\",\"lspBin\":\"up lsp\",\"lintBin\":\"up lint\",\"udbBin\":\"udb\",\"lintOnSave\":false,\"lintOnOpen\":false,\"buildProfile\":\"size\"},\"debugger\":{\"engine\":\"gdb\",\"stopOnEntry\":true,\"inlineValues\":false,\"showHex\":true},\"remote\":{\"sshConfigPath\":\"~/.ssh/config\",\"connectTimeoutSec\":12,\"forwardAgent\":true,\"autoProbe\":false},\"agent\":{\"model\":\"gemini-4.0-neon\",\"defaultProfile\":\"debug\",\"autoApproveRead\":false,\"maxContextFiles\":24},\"keybindings\":{\"refactor.rename\":\"Shift+F6\"}}"
     file.mkdirAll(path.join(wsDir, ".upstudio"))
     file.writeAll(path.join(wsDir, ".upstudio/settings.json"), wsOverride)
 
@@ -100,7 +100,7 @@ test "StudioSettings layered persistence, validation, keybindings and actions" {
     assertEq(s2.debuggerEngine, "gdb")
     assertEq(s2.sshTimeoutSec, 12)
     assertTrue(s2.sshForwardAgent)
-    assertEq(s2.agentModel, "gemini-4-neon")
+    assertEq(s2.agentModel, "gemini-4.0-neon")
     assertEq(s2.agentDefaultProfile, "debug")
     assertEq(s2.agentMaxContextFiles, 24)
     assertEq(s2.shortcutFor("edit.quickFix"), "Cmd+.")
@@ -145,9 +145,9 @@ test "StudioSettings layered persistence, validation, keybindings and actions" {
     assertEq(s2.applyAction("settings.sshTimeout.dec"), "sshTimeout=5")
     assertEq(s2.applyAction("settings.sshForwardAgent.toggle"), "sshForwardAgent=true")
     assertEq(s2.applyAction("settings.sshAutoProbe.toggle"), "sshAutoProbe=false")
-    assertEq(s2.applyAction("settings.agentModel.cycle"), "agentModel=gemini-2.5-pro")
-    assertEq(s2.applyAction("settings.agentModel.cycle"), "agentModel=gemini-4-neon")
-    assertEq(s2.applyAction("settings.agentModel.cycle"), "agentModel=gemini-2.5-flash")
+    assertEq(s2.applyAction("settings.agentModel.cycle"), "agentModel=gemini-4.0-pro")
+    assertEq(s2.applyAction("settings.agentModel.cycle"), "agentModel=gemini-4.0-flash")
+    assertEq(s2.applyAction("settings.agentModel.cycle"), "agentModel=gemini-4.0-neon")
     assertEq(s2.applyAction("settings.agentProfile.cycle"), "agentProfile=plan")
     assertEq(s2.applyAction("settings.agentProfile.cycle"), "agentProfile=explore")
     assertEq(s2.applyAction("settings.agentProfile.cycle"), "agentProfile=debug")
@@ -177,7 +177,7 @@ test "Top Menu Bar 9 menus, interactive dropdowns, all wired actions and 7-categ
     file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"m2app\"\nversion = \"0.2.0\"\n")
     file.writeAll(path.join(dir, "src/main.up"), "func main() {\n    x = 1\n    print(x)\n}\n")
 
-    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
     app.settings.userConfigPath = path.join(dir, "user_cfg.json")
     assertTrue(app.openFile("src/main.up"))
 
@@ -301,7 +301,7 @@ test "M2-Followup: Settings live search, inline text editing, scrollable keybind
     file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"m2pol\"\nversion = \"0.2.0\"\n")
     file.writeAll(path.join(dir, "src/main.up"), "func main() {\n    print(\"ok\")\n}\n")
 
-    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
     app.settings.userConfigPath = path.join(dir, "user_settings.json")
     assertTrue(app.openFile("src/main.up"))
     assertEq(app.runAction("settings.toggle"), "settings=true")
@@ -348,7 +348,7 @@ test "M2-Followup: Settings live search, inline text editing, scrollable keybind
     assertEq(settingTextVal(app, "debuggerEngine"), "native")
     assertEq(settingTextVal(app, "sshConfigPath"), "~/.ssh/config")
     assertEq(settingTextVal(app, "sshTimeoutSec"), "5s")
-    assertEq(settingTextVal(app, "agentModel"), "gemini-2.5-flash")
+    assertEq(settingTextVal(app, "agentModel"), "gemini-4.0-neon")
     assertEq(settingTextVal(app, "agentDefaultProfile"), "build")
     assertEq(settingTextVal(app, "agentMaxContextFiles"), "16")
     assertEq(settingTextVal(app, "unknown"), "")
@@ -511,7 +511,7 @@ test "M2-Followup: Runtime font scaling, visual soft word-wrap & keyboard menu n
     assertEq(utfSegs[len(utfSegs) - 1].endCol, len(utfLongLine))
 
     # Render scene with wordWrap=true & fontSize=16 + selection + multi-cursor + IME preedit on continuation row
-    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
     assertTrue(app.openFile("src/main.up"))
     assertEq(app.runAction("settings.wordWrap.toggle"), "wordWrap=true")
     app.settings.fontSize = 16

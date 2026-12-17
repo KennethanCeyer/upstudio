@@ -334,7 +334,7 @@ test "IDE Refactor This popup (Ctrl+T / Cmd+Shift+R), Diff Preview modal, Quick 
     src = "import time\nimport file\n\nfunc doubleVal(n: int) -> int {\n    return n * 2\n}\n\nfunc compute(a: int) -> int {\n    val = a + 5\n    out = doubleVal(val)\n    return out + a\n}\n"
     file.writeAll(path.join(dir, "src/main.up"), src)
 
-    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
     assertTrue(app.openFile("src/main.up"))
 
     # 1. Contextual Quick Fix refactor suggestions (selection -> Extract Variable & Extract Function; decl -> Inline Variable; func -> Inline Function)

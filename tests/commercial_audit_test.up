@@ -125,7 +125,7 @@ test "M9 commercial audit: all 6 showcase views in dark & light pass icon, bound
     file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"auditapp\"\nversion = \"0.2.0\"\n")
     file.writeAll(path.join(dir, "src/main.up"), "func main() {\n    print(\"hello\")\n}\n")
 
-    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
     scenarios = ["editor", "debug", "profile", "viewers", "agent", "palette"]
     modes = ["dark", "light"]
 
@@ -146,7 +146,7 @@ test "M9 commercial audit: menu bar, 7 settings categories, quickfix, context me
     file.writeAll(path.join(dir, "src/app.up"), "import unused_mod\n\nfunc compute(a: int, b: int) -> int {\n    val = a + b\n    return val\n}\n")
     file.writeAll(path.join(dir, "tests/app_test.up"), "test \"compute\" {\n    assertEq(1 + 1, 2)\n}\n")
 
-    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
     assertTrue(app.openFile("src/app.up"))
 
     # 1. Top Menu Bar dropdowns (all 9 top menus)

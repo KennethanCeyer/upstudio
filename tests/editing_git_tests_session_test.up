@@ -97,7 +97,7 @@ test "interactive code folding collapses/expands real FoldRegions & renders summ
     code = "func outer() -> int {\n    x = 1\n    y = 2\n    return x + y\n}\nfunc second() -> int {\n    return 9\n}\n"
     file.writeAll(path.join(dir, "main.up"), code)
 
-    app = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "dark", "gemini-4.0-neon")
     assertTrue(app.openFile("main.up"))
     buf = app.activeBuffer()
     folds = buf.detectFolds()
@@ -164,7 +164,7 @@ test "workspace Find & Replace: regex, case-sensitive, whole-word, preview & Rep
     assertEq(len(spClass), 1)
 
     # Replace All via UpStudioApp action updates files + open buffers cleanly
-    app = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "dark", "gemini-4.0-neon")
     assertTrue(app.openFile("a.up"))
     app.runAction("wsSearch.focus:query")
     assertTrue(handleIdeKeyFull(app, "v", "v", false, false, false, false))
@@ -196,7 +196,7 @@ test "fast navigation popups: Cmd+G, Cmd+Shift+O, Cmd+T, Cmd+E & Alt+Click multi
     file.writeAll(path.join(dir, "alpha.up"), "class AlphaModel {\n    func compute() -> int {\n        return 1\n    }\n}\nfunc helperOne() -> int {\n    return 2\n}\n")
     file.writeAll(path.join(dir, "beta.up"), "func betaRunner() -> int {\n    return 3\n}\n")
 
-    app = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "dark", "gemini-4.0-neon")
     assertTrue(app.openFile("beta.up"))
     assertTrue(app.openFile("alpha.up"))
     assertEq(app.recentFiles[0], "alpha.up")
@@ -272,7 +272,7 @@ test "full Git Source Control on real temp repo: stage/unstage file & hunk, comm
     file.writeAll(path.join(dir, "app.up"), "line1 = 1\nline2 = 2\nline3 = 3\nline4 = 4\nline5 = 5\nline6 = 6\nline7 = 7\nline8 = 8\nline9 = 9\nline10 = 10\n")
     _ = process.capture("git -C \"" + dir + "\" init -b main && git -C \"" + dir + "\" config user.email \"dev@up.test\" && git -C \"" + dir + "\" config user.name \"UpDev\" && git -C \"" + dir + "\" add -A && git -C \"" + dir + "\" commit -m \"initial commit\"")
 
-    app = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "dark", "gemini-4.0-neon")
     assertTrue(app.openFile("app.up"))
     assertEq(app.git.activeBranch, "main")
     assertTrue(len(app.git.commits) >= 1)
@@ -354,7 +354,7 @@ test "Test Explorer & live LLVM line-coverage gutter overlay" {
     file.writeAll(path.join(dir, "math.up"), "func add(a: int, b: int) -> int {\n    if a < 0 { return 0 }\n    return a + b\n}\n")
     file.writeAll(path.join(dir, "tests/math_test.up"), "test \"adds positive\" {\n    assertEq(1 + 2, 3)\n}\ntest \"handles zero\" {\n    assertEq(0 + 0, 0)\n}\n")
 
-    app = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "dark", "gemini-4.0-neon")
     assertTrue(app.openFile("math.up"))
     assertTrue(app.runAction("tests.panel").contains("tests=2"))
     assertEq(len(app.testExplorer.tests), 2)
@@ -404,7 +404,7 @@ test "resizable dock splitters & full workspace session persistence (.upstudio/s
     file.writeAll(path.join(dir, "one.up"), "func one() -> int {\n    return 1\n}\n")
     file.writeAll(path.join(dir, "two.up"), "func two() -> int {\n    return 2\n}\n")
 
-    app1 = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    app1 = UpStudioApp(dir, "dark", "gemini-4.0-neon")
     assertTrue(app1.openFile("one.up"))
     assertTrue(app1.openFile("two.up"))
     assertTrue(app1.layout.togglePinTab(0))
@@ -445,7 +445,7 @@ test "resizable dock splitters & full workspace session persistence (.upstudio/s
     assertEq(app1.runAction("session.save"), "session.save=true")
     assertTrue(file.exists(path.join(dir, ".upstudio/session.json")))
 
-    app2 = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    app2 = UpStudioApp(dir, "dark", "gemini-4.0-neon")
     assertEq(app2.layout.splitMode, "vertical")
     assertEq(app2.layout.leftDockPanel, "tests")
     assertEq(app2.layout.bottomDockPanel, "terminal")
@@ -495,7 +495,7 @@ test "M8 edge cases: multi-line selection replace, nav/search/git keyboard edits
     file.writeAll(path.join(dir, "tests/ok_test.up"), "test \"ok\" {\n    assertEq(1, 1)\n}\n")
     _ = process.capture("git -C \"" + dir + "\" init -b main && git -C \"" + dir + "\" config user.email \"e@up.test\" && git -C \"" + dir + "\" config user.name \"Edge\" && git -C \"" + dir + "\" add -A && git -C \"" + dir + "\" commit -m \"init\"")
 
-    app = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "dark", "gemini-4.0-neon")
     assertTrue(app.openFile("main.up"))
 
     # Empty diff pane render + staged + unstaged + stash visible in git Changes dock

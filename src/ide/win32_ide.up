@@ -1,0 +1,704 @@
+# upstudio/src/ide/win32_ide.up - Native Win32 + DWM + GDI/GDI+ + IMM32 desktop IDE window for Windows
+
+import c
+import UpStudioApp from ide.studio_app
+import IdeScene, DrawCmd from ide.scene_types
+import remixIconPolys from ide.remix_paths
+import buildIdeScene, handleIdeKeyFull, dispatchIdeMouseWithMods, updateSplitterDrag, endSplitterDrag, updateIdeHover from ide.ide_scene
+import encodeUtf8Cp from upkit.native.term_state
+import winDetachConsoleIfGui from upkit.native.pty_native
+import WinPoint, WinRect, WinWndClassExW, WinMsg, WinPaintStruct, WinGdiplusStartupInput, WinCompositionForm, rgbToCref, rgbToArgb, wGetModuleHandleW, wGlobalAlloc, wGlobalLock, wGlobalUnlock, wGlobalFree, wRegisterClassExW, wCreateWindowExW, wDestroyWindow, wShowWindow, wUpdateWindow, wGetClientRect, wInvalidateRect, wBeginPaint, wEndPaint, wDefWindowProcW, wGetMessageW, wTranslateMessage, wDispatchMessageW, wPostQuitMessage, wSetTimer, wKillTimer, wLoadCursorW, wGetKeyState, wFillRect, wOpenClipboard, wCloseClipboard, wEmptyClipboard, wGetClipboardData, wSetClipboardData, wIsClipboardFormatAvailable, wSetProcessDpiAware, wCreateCompatibleDC, wDeleteDC, wCreateCompatibleBitmap, wSelectObject, wDeleteObject, wGetStockObject, wCreatePen, wMoveToEx, wLineTo, wRectangle, wRoundRect, wBitBlt, wSetBkMode, wSetTextColor, wTextOutW, wCreateFontW, wDwmSetWinAttr, wImmGetContext, wImmReleaseContext, wImmGetCompStrW, wImmSetCompWin, wGdipStartup, wGdipCreateFromHDC, wGdipDeleteGraphics, wGdipSetSmoothingMode, wGdipCreateSolidFill, wGdipDeleteBrush, wGdipFillRect, wGdipFillEllipse, wSetDCBrushColor, wSetDCPenColor from upkit.native.win32_api
+
+@c.extern(lib = "gdi32.dll", sym = "BeginPath")
+func wIdeBeginPath(hdc: Ptr) -> int32
+
+@c.extern(lib = "gdi32.dll", sym = "EndPath")
+func wIdeEndPath(hdc: Ptr) -> int32
+
+@c.extern(lib = "gdi32.dll", sym = "CloseFigure")
+func wIdeCloseFigure(hdc: Ptr) -> int32
+
+@c.extern(lib = "gdi32.dll", sym = "FillPath")
+func wIdeFillPath(hdc: Ptr) -> int32
+
+@c.extern(lib = "gdi32.dll", sym = "SetPolyFillMode")
+func wIdeSetPolyFillMode(hdc: Ptr, mode: int32) -> int32
+
+@c.extern(lib = "kernel32.dll", sym = "lstrlenW")
+func wIdeStrLenW(p: Ptr) -> int32
+
+func winIdeLogoPointsX() -> List<float> {
+    return [
+        80.0, 69.5, 73.8, 69.9, 50.8, 19.5, 2.8, 24.5, 48.1, 71.1,
+        79.0, 86.0, 88.9, 111.9, 135.5, 157.2, 140.5, 109.2, 90.1, 86.2, 90.5
+    ]
+}
+
+func winIdeLogoPointsY() -> List<float> {
+    return [
+        110.2, 102.3, 85.3, 70.5, 77.6, 54.0, 1.8, 28.2, 41.6, 56.2,
+        42.8, 46.8, 56.2, 41.6, 28.2, 1.8, 54.0, 77.6, 70.5, 85.3, 102.3
+    ]
+}
+
+func winIdeDecodeUtf16(p: Ptr, wcharCount: int) -> str {
+    if p.isNull() || wcharCount <= 0 { return "" }
+    sb = StrBuf()
+    i = 0
+    while i < wcharCount {
+        u = int(p.readU16(i * 2))
+        if u == 0 { break }
+        if u >= 0xD800 && u <= 0xDBFF && i + 1 < wcharCount {
+            lo = int(p.readU16((i + 1) * 2))
+            if lo >= 0xDC00 && lo <= 0xDFFF {
+                cp = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00)
+                sb.append(encodeUtf8Cp(cp))
+                i += 2
+                continue
+            }
+        }
+        sb.append(encodeUtf8Cp(u))
+        i += 1
+    }
+    return sb.toStr()
+}
+
+func winIdeClipboardGet(hwnd: Ptr) -> str {
+    if wIsClipboardFormatAvailable(13) == 0 { return "" }
+    if wOpenClipboard(hwnd) == 0 { return "" }
+    res = ""
+    hMem = wGetClipboardData(13)
+    if !hMem.isNull() {
+        p = wGlobalLock(hMem)
+        if !p.isNull() {
+            n = int(wIdeStrLenW(p))
+            res = winIdeDecodeUtf16(p, n)
+            wGlobalUnlock(hMem)
+        }
+    }
+    wCloseClipboard()
+    return res
+}
+
+func winIdeClipboardSet(hwnd: Ptr, text: str) -> nil {
+    if text == "" { return }
+    if wOpenClipboard(hwnd) == 0 { return }
+    wEmptyClipboard()
+    u16 = c.utf16(text)
+    wCount = int(wIdeStrLenW(u16.ptr()))
+    bytes = (wCount + 1) * 2
+    hMem = wGlobalAlloc(0x0002, bytes)
+    if !hMem.isNull() {
+        dst = wGlobalLock(hMem)
+        if !dst.isNull() {
+            for i in range(wCount + 1) {
+                dst.writeU16(i * 2, u16.ptr().readU16(i * 2))
+            }
+            wGlobalUnlock(hMem)
+            wSetClipboardData(13, hMem)
+        } else {
+            wGlobalFree(hMem)
+        }
+    }
+    wCloseClipboard()
+}
+
+class WinIdeFonts {
+    fontMono: Ptr
+    fontMonoBold: Ptr
+    fontMonoSm: Ptr
+    fontUi: Ptr
+    fontUiBold: Ptr
+    fontUiSm: Ptr
+    monoSize: int
+
+    func init() {
+        this.fontMono = c.null()
+        this.fontMonoBold = c.null()
+        this.fontMonoSm = c.null()
+        this.monoSize = 0
+        this.fontUi = this.makeFont("Segoe UI", 15, 400)
+        this.fontUiBold = this.makeFont("Segoe UI", 15, 600)
+        this.fontUiSm = this.makeFont("Segoe UI", 13, 400)
+        _ = this.syncMonoFontSize(13)
+    }
+
+    func makeFont(face: str, pxH: int, weight: int) -> Ptr {
+        wf = c.utf16(face)
+        return wCreateFontW(0 - pxH, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, wf.ptr())
+    }
+
+    func syncMonoFontSize(sz: int) -> bool {
+        clamped = clamp(sz, 10, 24)
+        if this.monoSize == clamped && !this.fontMono.isNull() { return false }
+        if !this.fontMono.isNull() { wDeleteObject(this.fontMono) }
+        if !this.fontMonoBold.isNull() { wDeleteObject(this.fontMonoBold) }
+        if !this.fontMonoSm.isNull() { wDeleteObject(this.fontMonoSm) }
+        this.monoSize = clamped
+        pxH = clamped + 3
+        smH = max(11, clamped + 1)
+        this.fontMono = this.makeFont("Consolas", pxH, 400)
+        this.fontMonoBold = this.makeFont("Consolas", pxH, 700)
+        this.fontMonoSm = this.makeFont("Consolas", smH, 400)
+        return true
+    }
+
+    func fontFor(kind: str) -> Ptr {
+        if kind == "monoBold" { return this.fontMonoBold }
+        if kind == "monoSm" { return this.fontMonoSm }
+        if kind == "ui" { return this.fontUi }
+        if kind == "uiBold" { return this.fontUiBold }
+        if kind == "uiSm" { return this.fontUiSm }
+        return this.fontMono
+    }
+
+    func cleanup() -> nil {
+        if !this.fontMono.isNull() { wDeleteObject(this.fontMono) }
+        if !this.fontMonoBold.isNull() { wDeleteObject(this.fontMonoBold) }
+        if !this.fontMonoSm.isNull() { wDeleteObject(this.fontMonoSm) }
+        if !this.fontUi.isNull() { wDeleteObject(this.fontUi) }
+        if !this.fontUiBold.isNull() { wDeleteObject(this.fontUiBold) }
+        if !this.fontUiSm.isNull() { wDeleteObject(this.fontUiSm) }
+    }
+}
+
+class WinStudioGuiCtx {
+    app: UpStudioApp
+    fonts: WinIdeFonts
+    lastScene: IdeScene
+    hwnd: Ptr
+    gdipStarted: bool
+    lastDarkTheme: bool
+    autoCloseMs: int
+
+    func init(app: UpStudioApp, autoCloseMs: int) {
+        this.app = app
+        this.fonts = WinIdeFonts()
+        this.lastScene = IdeScene(1440, 900)
+        this.hwnd = c.null()
+        this.gdipStarted = false
+        this.lastDarkTheme = app.theme.mode == "dark"
+        this.autoCloseMs = autoCloseMs
+        if c.hasLib("gdiplus.dll") {
+            inp = WinGdiplusStartupInput()
+            inp.gdiplusVersion = 1
+            tokBox = c.alloc(8)
+            if wGdipStartup(tokBox.ptr(), inp.cPtr(), c.null()) == 0 {
+                this.gdipStarted = true
+            }
+        }
+    }
+
+    func syncDwmTheme() -> nil {
+        if this.hwnd.isNull() { return }
+        isDark = this.app.theme.mode == "dark"
+        darkVal = c.alloc(4)
+        if isDark { darkVal.writeI32(0, 1) } else { darkVal.writeI32(0, 0) }
+        _ = wDwmSetWinAttr(this.hwnd, 20, darkVal.ptr(), 4)
+        this.lastDarkTheme = isDark
+    }
+
+    func cleanup() -> nil {
+        this.fonts.cleanup()
+    }
+}
+
+func winDrawVectorIcon(hdc: Ptr, name: str, x: float, y: float, sz: float, col: int) -> nil {
+    data = remixIconPolys(name)
+    if data == "" { data = remixIconPolys("code") }
+    if data == "" { return }
+    scale = sz / 240.0
+    dcBrush = wGetStockObject(18)
+    nullPen = wGetStockObject(8)
+    oldB = wSelectObject(hdc, dcBrush)
+    oldP = wSelectObject(hdc, nullPen)
+    wSetDCBrushColor(hdc, rgbToCref(col))
+    wIdeSetPolyFillMode(hdc, 2)
+    wIdeBeginPath(hdc)
+
+    subpaths = data.split(";")
+    for s in range(len(subpaths)) {
+        sp = subpaths[s]
+        if sp == "" { continue }
+        pts = sp.split(" ")
+        started = false
+        for p in range(len(pts)) {
+            tok = pts[p]
+            comma = tok.indexOf(",")
+            if comma <= 0 { continue }
+            ix = tok.readN(0, comma).toStr().toInt()
+            iy = tok.readN(comma + 1, len(tok) - comma - 1).toStr().toInt()
+            px = int(x + float(ix) * scale + 0.5)
+            py = int(y + float(iy) * scale + 0.5)
+            if !started {
+                wMoveToEx(hdc, px, py, c.null())
+                started = true
+            } else {
+                wLineTo(hdc, px, py)
+            }
+        }
+        if started {
+            wIdeCloseFigure(hdc)
+        }
+    }
+    wIdeEndPath(hdc)
+    wIdeFillPath(hdc)
+    wSelectObject(hdc, oldB)
+    wSelectObject(hdc, oldP)
+}
+
+func paintSceneWin32(hdc: Ptr, fonts: WinIdeFonts, sc: IdeScene, gdipStarted: bool) -> nil {
+    _ = fonts.syncMonoFontSize(sc.monoFontSize)
+    dcBrush = wGetStockObject(18)
+    dcPen = wGetStockObject(19)
+    nullBrush = wGetStockObject(5)
+    nullPen = wGetStockObject(8)
+
+    gBox = c.alloc(8)
+    g = c.null()
+    if gdipStarted {
+        if wGdipCreateFromHDC(hdc, gBox.ptr()) == 0 {
+            g = gBox.readPtr(0)
+            if !g.isNull() {
+                wGdipSetSmoothingMode(g, 4)
+            }
+        }
+    }
+
+    xs = winIdeLogoPointsX()
+    ys = winIdeLogoPointsY()
+    wSetBkMode(hdc, 1)
+    rcBox = WinRect()
+
+    for i in range(len(sc.cmds)) {
+        cmd = sc.cmds[i]
+        if cmd.kind == "rect" {
+            if cmd.alpha < 0.99 && !g.isNull() {
+                aByte = clamp(int(cmd.alpha * 255.0 + 0.5), 0, 255)
+                bBox = c.alloc(8)
+                if wGdipCreateSolidFill(rgbToArgb(cmd.color, aByte), bBox.ptr()) == 0 {
+                    gb = bBox.readPtr(0)
+                    wGdipFillRect(g, gb, cmd.x, cmd.y, cmd.w, cmd.h)
+                    wGdipDeleteBrush(gb)
+                }
+            } else {
+                rcBox.left = int(cmd.x + 0.5)
+                rcBox.top = int(cmd.y + 0.5)
+                rcBox.right = int(cmd.x + cmd.w + 0.5)
+                rcBox.bottom = int(cmd.y + cmd.h + 0.5)
+                wSetDCBrushColor(hdc, rgbToCref(cmd.color))
+                wFillRect(hdc, rcBox.cPtr(), dcBrush)
+            }
+        } else if cmd.kind == "roundRect" {
+            if cmd.alpha < 0.99 && !g.isNull() {
+                aByte = clamp(int(cmd.alpha * 255.0 + 0.5), 0, 255)
+                bBox = c.alloc(8)
+                if wGdipCreateSolidFill(rgbToArgb(cmd.color, aByte), bBox.ptr()) == 0 {
+                    gb = bBox.readPtr(0)
+                    wGdipFillRect(g, gb, cmd.x, cmd.y, cmd.w, cmd.h)
+                    wGdipDeleteBrush(gb)
+                }
+            } else {
+                oldB = wSelectObject(hdc, dcBrush)
+                oldP = wSelectObject(hdc, nullPen)
+                wSetDCBrushColor(hdc, rgbToCref(cmd.color))
+                diam = max(2, int(cmd.r * 2.0 + 0.5))
+                wRoundRect(hdc, int(cmd.x + 0.5), int(cmd.y + 0.5), int(cmd.x + cmd.w + 1.0), int(cmd.y + cmd.h + 1.0), diam, diam)
+                wSelectObject(hdc, oldB)
+                wSelectObject(hdc, oldP)
+            }
+        } else if cmd.kind == "strokeRoundRect" {
+            oldB = wSelectObject(hdc, nullBrush)
+            oldP = wSelectObject(hdc, dcPen)
+            wSetDCPenColor(hdc, rgbToCref(cmd.color))
+            diam = max(2, int(cmd.r * 2.0 + 0.5))
+            wRoundRect(hdc, int(cmd.x + 0.5), int(cmd.y + 0.5), int(cmd.x + cmd.w + 0.5), int(cmd.y + cmd.h + 0.5), diam, diam)
+            wSelectObject(hdc, oldB)
+            wSelectObject(hdc, oldP)
+        } else if cmd.kind == "strokeRect" {
+            oldB = wSelectObject(hdc, nullBrush)
+            oldP = wSelectObject(hdc, dcPen)
+            wSetDCPenColor(hdc, rgbToCref(cmd.color))
+            wRectangle(hdc, int(cmd.x + 0.5), int(cmd.y + 0.5), int(cmd.x + cmd.w + 0.5), int(cmd.y + cmd.h + 0.5))
+            wSelectObject(hdc, oldB)
+            wSelectObject(hdc, oldP)
+        } else if cmd.kind == "line" {
+            lw = max(1, int(cmd.r + 0.5))
+            pen = wCreatePen(0, lw, rgbToCref(cmd.color))
+            oldP = wSelectObject(hdc, pen)
+            wMoveToEx(hdc, int(cmd.x + 0.5), int(cmd.y + 0.5), c.null())
+            wLineTo(hdc, int(cmd.w + 0.5), int(cmd.h + 0.5))
+            wSelectObject(hdc, oldP)
+            wDeleteObject(pen)
+        } else if cmd.kind == "circle" {
+            if !g.isNull() {
+                aByte = clamp(int(cmd.alpha * 255.0 + 0.5), 0, 255)
+                bBox = c.alloc(8)
+                if wGdipCreateSolidFill(rgbToArgb(cmd.color, aByte), bBox.ptr()) == 0 {
+                    gb = bBox.readPtr(0)
+                    wGdipFillEllipse(g, gb, cmd.x - cmd.r, cmd.y - cmd.r, cmd.r * 2.0, cmd.r * 2.0)
+                    wGdipDeleteBrush(gb)
+                }
+            }
+        } else if cmd.kind == "upLogo" {
+            oldB = wSelectObject(hdc, dcBrush)
+            oldP = wSelectObject(hdc, nullPen)
+            wSetDCBrushColor(hdc, rgbToCref(cmd.color))
+            wIdeBeginPath(hdc)
+            for p in range(len(xs)) {
+                px = int(cmd.x + (xs[p] / 160.0) * cmd.w + 0.5)
+                py = int(cmd.y + (ys[p] / 112.0) * cmd.h + 0.5)
+                if p == 0 { wMoveToEx(hdc, px, py, c.null()) }
+                else { wLineTo(hdc, px, py) }
+            }
+            wIdeCloseFigure(hdc)
+            wIdeEndPath(hdc)
+            wIdeFillPath(hdc)
+            wSelectObject(hdc, oldB)
+            wSelectObject(hdc, oldP)
+        } else if cmd.kind == "icon" {
+            winDrawVectorIcon(hdc, cmd.text, cmd.x, cmd.y, cmd.w, cmd.color)
+        } else if cmd.kind == "area" || cmd.kind == "polyline" {
+            pts = cmd.text.split(" ")
+            if len(pts) >= 2 {
+                if cmd.kind == "area" {
+                    oldB = wSelectObject(hdc, dcBrush)
+                    oldP = wSelectObject(hdc, nullPen)
+                    wSetDCBrushColor(hdc, rgbToCref(cmd.color))
+                    wIdeBeginPath(hdc)
+                    started = false
+                    for p in range(len(pts)) {
+                        tk = pts[p]
+                        cm = tk.indexOf(",")
+                        if cm <= 0 { continue }
+                        px = int(float(tk.readN(0, cm).toStr().toInt()) * 0.1 + 0.5)
+                        py = int(float(tk.readN(cm + 1, len(tk) - cm - 1).toStr().toInt()) * 0.1 + 0.5)
+                        if !started { wMoveToEx(hdc, px, py, c.null()); started = true }
+                        else { wLineTo(hdc, px, py) }
+                    }
+                    if started {
+                        wIdeCloseFigure(hdc)
+                        wIdeEndPath(hdc)
+                        wIdeFillPath(hdc)
+                    }
+                    wSelectObject(hdc, oldB)
+                    wSelectObject(hdc, oldP)
+                } else {
+                    lw = max(1, int(cmd.r + 0.5))
+                    pen = wCreatePen(0, lw, rgbToCref(cmd.color))
+                    oldP = wSelectObject(hdc, pen)
+                    started = false
+                    for p in range(len(pts)) {
+                        tk = pts[p]
+                        cm = tk.indexOf(",")
+                        if cm <= 0 { continue }
+                        px = int(float(tk.readN(0, cm).toStr().toInt()) * 0.1 + 0.5)
+                        py = int(float(tk.readN(cm + 1, len(tk) - cm - 1).toStr().toInt()) * 0.1 + 0.5)
+                        if !started { wMoveToEx(hdc, px, py, c.null()); started = true }
+                        else { wLineTo(hdc, px, py) }
+                    }
+                    wSelectObject(hdc, oldP)
+                    wDeleteObject(pen)
+                }
+            }
+        } else if cmd.kind == "text" {
+            if cmd.text != "" {
+                oldF = wSelectObject(hdc, fonts.fontFor(cmd.fontKind))
+                wSetTextColor(hdc, rgbToCref(cmd.color))
+                u16 = c.utf16(cmd.text)
+                wLen = int(wIdeStrLenW(u16.ptr()))
+                if wLen > 0 {
+                    wTextOutW(hdc, int(cmd.x + 0.5), int(cmd.y - 1.0 + 0.5), u16.ptr(), wLen)
+                }
+                wSelectObject(hdc, oldF)
+            }
+        }
+    }
+
+    if !g.isNull() {
+        wGdipDeleteGraphics(g)
+    }
+}
+
+func winIdeSyncImePos(ctx: WinStudioGuiCtx) -> nil {
+    if ctx.hwnd.isNull() { return }
+    himc = wImmGetContext(ctx.hwnd)
+    if himc.isNull() { return }
+    # COMPOSITIONFORM: dwStyle (u32 @ 0), ptCurrentPos.x (i32 @ 4), ptCurrentPos.y (i32 @ 8), rcArea (16 bytes @ 12)
+    cf = c.alloc(32)
+    cf.writeI32(0, 2)
+    cf.writeI32(4, int(ctx.app.imeCaretX))
+    cf.writeI32(8, int(ctx.app.imeCaretY))
+    wImmSetCompWin(himc, cf.ptr())
+    wImmReleaseContext(ctx.hwnd, himc)
+}
+
+func winIdeExtractLoWordSigned(lp: int64) -> int {
+    v = int(lp & 0xFFFF)
+    if v >= 32768 { return v - 65536 }
+    return v
+}
+
+func winIdeExtractHiWordSigned(lp: int64) -> int {
+    v = int((lp >> 16) & 0xFFFF)
+    if v >= 32768 { return v - 65536 }
+    return v
+}
+
+@c.callback
+func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
+    m = int(msg)
+    if m == 0x0002 {
+        wPostQuitMessage(0)
+        return 0
+    }
+    gPtr = c.getGlobal(2)
+    if gPtr.isNull() {
+        return wDefWindowProcW(hwnd, msg, wp, lp)
+    }
+    ctx = c.fromHandle<WinStudioGuiCtx>(gPtr)
+
+    if m == 0x0014 {
+        return 1
+    }
+    if m == 0x0005 {
+        wInvalidateRect(hwnd, c.null(), 0)
+        return 0
+    }
+    if m == 0x0113 {
+        tid = int(wp)
+        if tid == 2 {
+            wDestroyWindow(hwnd)
+            return 0
+        }
+        if ctx.app.pollAgentJob() {
+            wInvalidateRect(hwnd, c.null(), 0)
+        }
+        return 0
+    }
+    if m == 0x000F {
+        ps = WinPaintStruct()
+        hdc = wBeginPaint(hwnd, ps.cPtr())
+        rc = WinRect()
+        wGetClientRect(hwnd, rc.cPtr())
+        w = max(640, int(rc.right - rc.left))
+        h = max(420, int(rc.bottom - rc.top))
+
+        _ = ctx.app.pollAgentJob()
+        isDark = ctx.app.theme.mode == "dark"
+        if isDark != ctx.lastDarkTheme {
+            ctx.syncDwmTheme()
+        }
+        ctx.lastScene = buildIdeScene(ctx.app, w, h)
+
+        memDc = wCreateCompatibleDC(hdc)
+        memBmp = wCreateCompatibleBitmap(hdc, w, h)
+        oldBmp = wSelectObject(memDc, memBmp)
+        paintSceneWin32(memDc, ctx.fonts, ctx.lastScene, ctx.gdipStarted)
+        wBitBlt(hdc, 0, 0, w, h, memDc, 0, 0, 0x00CC0020)
+        wSelectObject(memDc, oldBmp)
+        wDeleteObject(memBmp)
+        wDeleteDC(memDc)
+        wEndPaint(hwnd, ps.cPtr())
+        return 0
+    }
+    if m == 0x0201 || m == 0x0204 {
+        btn = 1
+        if m == 0x0204 { btn = 3 }
+        px = winIdeExtractLoWordSigned(lp)
+        py = winIdeExtractHiWordSigned(lp)
+        altMod = (int(wGetKeyState(0x12)) & 0x8000) != 0
+        if dispatchIdeMouseWithMods(ctx.app, ctx.lastScene, btn, px, py, altMod) {
+            winIdeSyncImePos(ctx)
+            wInvalidateRect(hwnd, c.null(), 0)
+        }
+        return 0
+    }
+    if m == 0x0202 {
+        if endSplitterDrag(ctx.app) {
+            wInvalidateRect(hwnd, c.null(), 0)
+        }
+        return 0
+    }
+    if m == 0x0200 {
+        px = winIdeExtractLoWordSigned(lp)
+        py = winIdeExtractHiWordSigned(lp)
+        if ctx.app.layout.draggingSplitter == "" {
+            if updateIdeHover(ctx.app, ctx.lastScene, px, py) {
+                wInvalidateRect(hwnd, c.null(), 0)
+            }
+        } else {
+            if updateSplitterDrag(ctx.app, px, py, ctx.lastScene.winW, ctx.lastScene.winH) {
+                wInvalidateRect(hwnd, c.null(), 0)
+            }
+        }
+        return 0
+    }
+    if m == 0x020A {
+        delta = winIdeExtractHiWordSigned(wp)
+        step = 2
+        if delta > 0 { step = -2 }
+        if ctx.app.layout.settingsOpen && ctx.app.layout.settingsCategory == "keybindings" {
+            ctx.app.layout.settingsKeybindScroll = max(0, ctx.app.layout.settingsKeybindScroll + step)
+        } else {
+            ctx.app.editorScrollLine = clamp(ctx.app.editorScrollLine + step, 0, max(0, ctx.app.activeBuffer().lineCount() - 1))
+        }
+        wInvalidateRect(hwnd, c.null(), 0)
+        return 0
+    }
+    if m == 0x010D {
+        ctx.app.imeComposing = true
+        winIdeSyncImePos(ctx)
+        wInvalidateRect(hwnd, c.null(), 0)
+        return wDefWindowProcW(hwnd, msg, wp, lp)
+    }
+    if m == 0x010F {
+        himc = wImmGetContext(hwnd)
+        if !himc.isNull() {
+            if (int(lp) & 0x0800) != 0 {
+                sz = int(wImmGetCompStrW(himc, 0x0800, c.null(), 0))
+                if sz > 0 {
+                    buf = c.alloc(sz + 2)
+                    _ = wImmGetCompStrW(himc, 0x0800, buf.ptr(), sz)
+                    committed = winIdeDecodeUtf16(buf.ptr(), sz / 2)
+                    if committed != "" {
+                        _ = ctx.app.routeImeCommit(committed)
+                    }
+                }
+                ctx.app.clearImeState()
+                wImmReleaseContext(hwnd, himc)
+                winIdeSyncImePos(ctx)
+                wInvalidateRect(hwnd, c.null(), 0)
+                return 0
+            }
+            if (int(lp) & 0x0008) != 0 {
+                sz = int(wImmGetCompStrW(himc, 0x0008, c.null(), 0))
+                if sz > 0 {
+                    buf = c.alloc(sz + 2)
+                    _ = wImmGetCompStrW(himc, 0x0008, buf.ptr(), sz)
+                    pre = winIdeDecodeUtf16(buf.ptr(), sz / 2)
+                    ctx.app.setImePreedit(pre, pre != "")
+                } else {
+                    ctx.app.clearImeState()
+                }
+                wImmReleaseContext(hwnd, himc)
+                winIdeSyncImePos(ctx)
+                wInvalidateRect(hwnd, c.null(), 0)
+                return 0
+            }
+            wImmReleaseContext(hwnd, himc)
+        }
+        return wDefWindowProcW(hwnd, msg, wp, lp)
+    }
+    if m == 0x010E {
+        ctx.app.clearImeState()
+        wInvalidateRect(hwnd, c.null(), 0)
+        return wDefWindowProcW(hwnd, msg, wp, lp)
+    }
+    if m == 0x0100 {
+        vk = int(wp)
+        ctrlMod = (int(wGetKeyState(0x11)) & 0x8000) != 0
+        altMod = (int(wGetKeyState(0x12)) & 0x8000) != 0
+        shiftMod = (int(wGetKeyState(0x10)) & 0x8000) != 0
+        kn = ""
+        if vk == 0x1B { kn = "Escape" }
+        else if vk == 0x0D { kn = "Return" }
+        else if vk == 0x08 { kn = "BackSpace" }
+        else if vk == 0x2E { kn = "Delete" }
+        else if vk == 0x09 { kn = "Tab" }
+        else if vk == 0x24 { kn = "Home" }
+        else if vk == 0x23 { kn = "End" }
+        else if vk == 0x71 { kn = "F2" }
+        else if vk == 0x77 { kn = "F8" }
+        else if vk == 0x79 { kn = "F10" }
+        else if vk == 0x7A { kn = "F11" }
+        else if vk == 0x26 { kn = "Up" }
+        else if vk == 0x28 { kn = "Down" }
+        else if vk == 0x25 { kn = "Left" }
+        else if vk == 0x27 { kn = "Right" }
+        else if ctrlMod && vk >= 0x41 && vk <= 0x5A {
+            kn = encodeUtf8Cp(vk + 32)
+        }
+        if kn != "" {
+            if ctrlMod && kn == "v" {
+                clip = winIdeClipboardGet(hwnd)
+                if clip != "" { ctx.app.lastClipboardText = clip }
+            }
+            if handleIdeKeyFull(ctx.app, kn, "", ctrlMod, altMod, ctrlMod, shiftMod) {
+                if ctrlMod && (kn == "c" || kn == "x") && ctx.app.lastClipboardText != "" {
+                    winIdeClipboardSet(hwnd, ctx.app.lastClipboardText)
+                }
+                winIdeSyncImePos(ctx)
+                wInvalidateRect(hwnd, c.null(), 0)
+                return 0
+            }
+        }
+        return wDefWindowProcW(hwnd, msg, wp, lp)
+    }
+    if m == 0x0102 {
+        cp = int(wp)
+        ctrlMod = (int(wGetKeyState(0x11)) & 0x8000) != 0
+        altMod = (int(wGetKeyState(0x12)) & 0x8000) != 0
+        shiftMod = (int(wGetKeyState(0x10)) & 0x8000) != 0
+        if !ctrlMod && cp >= 32 {
+            ch = encodeUtf8Cp(cp)
+            if handleIdeKeyFull(ctx.app, ch, ch, false, altMod, false, shiftMod) {
+                winIdeSyncImePos(ctx)
+                wInvalidateRect(hwnd, c.null(), 0)
+                return 0
+            }
+        }
+        return 0
+    }
+    return wDefWindowProcW(hwnd, msg, wp, lp)
+}
+
+func runWin32DesktopIde(app: UpStudioApp, title: str, winW: int, winH: int, autoCloseMs: int) -> int {
+    _ = wSetProcessDpiAware(-4)
+    winDetachConsoleIfGui()
+    hInst = wGetModuleHandleW(c.null())
+    clsName = c.utf16("UpStudioNativeWndClass")
+    titleW = c.utf16(title)
+
+    ctx = WinStudioGuiCtx(app, autoCloseMs)
+    c.setGlobal(2, c.handleOf(ctx))
+
+    wc = WinWndClassExW()
+    wc.cbSize = 80
+    wc.style = 3
+    wc.lpfnWndProc = c.fnPtr(winStudioWndProc)
+    wc.hInstance = hInst
+    wc.hCursor = wLoadCursorW(c.null(), c.ptr(32512))
+    wc.hbrBackground = c.null()
+    wc.lpszClassName = clsName.ptr()
+    _ = wRegisterClassExW(wc.cPtr())
+
+    hwnd = wCreateWindowExW(0, clsName.ptr(), titleW.ptr(), 0x00CF0000, -2147483648, -2147483648, winW, winH, c.null(), c.null(), hInst, c.null())
+    if hwnd.isNull() {
+        c.setGlobal(2, c.null())
+        ctx.cleanup()
+        return -1
+    }
+
+    ctx.hwnd = hwnd
+    ctx.syncDwmTheme()
+
+    wShowWindow(hwnd, 5)
+    wUpdateWindow(hwnd)
+    _ = wSetTimer(hwnd, 1, 120, c.null())
+    if autoCloseMs > 0 {
+        _ = wSetTimer(hwnd, 2, autoCloseMs, c.null())
+    }
+
+    msg = WinMsg()
+    while wGetMessageW(msg.cPtr(), c.null(), 0, 0) > 0 {
+        wTranslateMessage(msg.cPtr())
+        wDispatchMessageW(msg.cPtr())
+    }
+
+    _ = wKillTimer(hwnd, 1)
+    if autoCloseMs > 0 { _ = wKillTimer(hwnd, 2) }
+    c.setGlobal(2, c.null())
+    ctx.cleanup()
+    return 0
+}

@@ -245,9 +245,9 @@ test "tool registry operations and safety" {
 }
 
 test "provider gemini request builder parser and session persistence" {
-    assertGt(estimateCostUsd("gemini-2.5-pro", 1000, 500), 0.0)
-    assertGt(estimateCostUsd("gemini-2.5-flash-lite", 1000, 500), 0.0)
-    assertGt(estimateCostUsd("gemini-2.5-flash", 1000, 500), 0.0)
+    assertGt(estimateCostUsd("gemini-4.0-pro", 1000, 500), 0.0)
+    assertGt(estimateCostUsd("gemini-4.0-neon-lite", 1000, 500), 0.0)
+    assertGt(estimateCostUsd("gemini-4.0-neon", 1000, 500), 0.0)
 
     msgs: List<AgentMessage> = []
     msgs.push(AgentMessage("m1", "user", "hello", "", "", 1))
@@ -262,25 +262,25 @@ test "provider gemini request builder parser and session persistence" {
     assertTrue(reqJson.contains("functionResponse"))
 
     okRaw = "{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[{\"text\":\"Done\"},{\"functionCall\":{\"name\":\"read\",\"args\":{\"path\":\"a.up\"}}}]}}],\"usageMetadata\":{\"promptTokenCount\":12,\"candidatesTokenCount\":8,\"cachedContentTokenCount\":2}}"
-    parsed = parseGeminiResponseJson(okRaw, "gemini-2.5-flash")
+    parsed = parseGeminiResponseJson(okRaw, "gemini-4.0-neon")
     assertTrue(parsed.ok)
     assertEq(parsed.text, "Done")
     assertEq(parsed.finishReason, "tool-calls")
     assertEq(len(parsed.toolCalls), 1)
     assertEq(parsed.usage.inputTokens, 12)
 
-    errParsed = parseGeminiResponseJson("{\"error\":{\"message\":\"quota\"}}", "gemini-2.5-flash")
+    errParsed = parseGeminiResponseJson("{\"error\":{\"message\":\"quota\"}}", "gemini-4.0-neon")
     assertFalse(errParsed.ok)
     assertEq(errParsed.error, "quota")
-    badParsed = parseGeminiResponseJson("not json", "gemini-2.5-flash")
+    badParsed = parseGeminiResponseJson("not json", "gemini-4.0-neon")
     assertFalse(badParsed.ok)
-    maxTokParsed = parseGeminiResponseJson("{\"candidates\":[{\"finishReason\":\"MAX_TOKENS\",\"content\":{\"parts\":[{\"text\":\"cut\"}]}}]}", "gemini-2.5-flash")
+    maxTokParsed = parseGeminiResponseJson("{\"candidates\":[{\"finishReason\":\"MAX_TOKENS\",\"content\":{\"parts\":[{\"text\":\"cut\"}]}}]}", "gemini-4.0-neon")
     assertEq(maxTokParsed.finishReason, "length")
-    safetyParsed = parseGeminiResponseJson("{\"candidates\":[{\"finishReason\":\"SAFETY\",\"content\":{\"parts\":[]}}]}", "gemini-2.5-flash")
+    safetyParsed = parseGeminiResponseJson("{\"candidates\":[{\"finishReason\":\"SAFETY\",\"content\":{\"parts\":[]}}]}", "gemini-4.0-neon")
     assertEq(safetyParsed.finishReason, "safety")
 
     prov = defaultGeminiProvider("")
-    assertEq(prov.model, "gemini-2.5-flash")
+    assertEq(prov.model, "gemini-4.0-neon")
     provOther = LlmProvider("unknown", "m", "UPSTUDIO_NONEXISTENT_KEY_XYZ", "https://example.invalid")
     assertEq(provOther.resolveApiKey(), "")
     noKey = provOther.generate("sys", msgs, "", 0.1)
@@ -311,7 +311,7 @@ test "agent harness full multi-step loop doom-loop and readonly plan mode" {
     skPath = path.join(dir, "SKILL.md")
     file.writeAll(skPath, "---\nname: ide\ndescription: IDE rules\n---\nUse Remix Icons.")
 
-    h = AgentHarness(dir, "gemini-2.5-flash", "auto")
+    h = AgentHarness(dir, "gemini-4.0-neon", "auto")
     assertEq(len(h.listProfileIds()), 5)
     assertEq(h.getProfile("unknown").id, "build")
     h.registerPluginHook("tool.execute.before")
@@ -319,9 +319,9 @@ test "agent harness full multi-step loop doom-loop and readonly plan mode" {
     assertFalse(h.loadSkill(path.join(dir, "no_skill.md")))
 
     # Step 1: tool call write; Step 2: final answer
-    r1 = LlmResponse(true, "Creating file", "tool-calls", UsageStats(40, 20, 0, 0, 60, 0.0001), "", "gemini-2.5-flash")
+    r1 = LlmResponse(true, "Creating file", "tool-calls", UsageStats(40, 20, 0, 0, 60, 0.0001), "", "gemini-4.0-neon")
     r1.addCall(ToolCall("call_1", "write", "{\"path\":\"app.up\",\"content\":\"func main() { print(7) }\\n\"}", ""))
-    r2 = LlmResponse(true, "Created app.up successfully.", "stop", UsageStats(50, 15, 0, 0, 65, 0.0001), "", "gemini-2.5-flash")
+    r2 = LlmResponse(true, "Created app.up successfully.", "stop", UsageStats(50, 15, 0, 0, 65, 0.0001), "", "gemini-4.0-neon")
     h.provider.queueMockResponse(r1)
     h.provider.queueMockResponse(r2)
 
@@ -332,9 +332,9 @@ test "agent harness full multi-step loop doom-loop and readonly plan mode" {
     assertTrue(file.exists(path.join(dir, "app.up")))
 
     # Plan mode (readonly) denies write
-    rRo1 = LlmResponse(true, "try write", "tool-calls", usageZero(), "", "gemini-2.5-flash")
+    rRo1 = LlmResponse(true, "try write", "tool-calls", usageZero(), "", "gemini-4.0-neon")
     rRo1.addCall(ToolCall("call_ro", "write", "{\"path\":\"blocked.up\",\"content\":\"x\"}", ""))
-    rRo2 = LlmResponse(true, "Cannot write in plan mode.", "stop", usageZero(), "", "gemini-2.5-flash")
+    rRo2 = LlmResponse(true, "Cannot write in plan mode.", "stop", usageZero(), "", "gemini-4.0-neon")
     h.provider.queueMockResponse(rRo1)
     h.provider.queueMockResponse(rRo2)
     resRo = h.runPrompt(res.sessionId, "plan", "Plan only")
@@ -343,7 +343,7 @@ test "agent harness full multi-step loop doom-loop and readonly plan mode" {
 
     # Doom-loop detection
     for k in range(3) {
-        rd = LlmResponse(true, "loop", "tool-calls", usageZero(), "", "gemini-2.5-flash")
+        rd = LlmResponse(true, "loop", "tool-calls", usageZero(), "", "gemini-4.0-neon")
         rd.addCall(ToolCall("dl_" + str(k), "list", "{\"path\":\"\"}", ""))
         h.provider.queueMockResponse(rd)
     }
@@ -352,7 +352,7 @@ test "agent harness full multi-step loop doom-loop and readonly plan mode" {
     assertEq(resDoom.finishReason, "doom-loop")
 
     # Provider error propagation
-    h.provider.queueMockResponse(LlmResponse(false, "", "error", usageZero(), "upstream 503", "gemini-2.5-flash"))
+    h.provider.queueMockResponse(LlmResponse(false, "", "error", usageZero(), "upstream 503", "gemini-4.0-neon"))
     resErr = h.runPrompt("", "debug", "Fail")
     assertFalse(resErr.ok)
     assertEq(resErr.error, "upstream 503")
@@ -362,7 +362,7 @@ test "agent harness full multi-step loop doom-loop and readonly plan mode" {
     for m in range(8) {
         sesSmall.appendMessage("user", "context padding ".repeat(15), "", "")
     }
-    h.provider.queueMockResponse(LlmResponse(true, "s1", "tool-calls", usageZero(), "", "gemini-2.5-flash"))
+    h.provider.queueMockResponse(LlmResponse(true, "s1", "tool-calls", usageZero(), "", "gemini-4.0-neon"))
     h.provider.mockResponses[len(h.provider.mockResponses) - 1].addCall(ToolCall("ms1", "list", "{\"path\":\"\"}", ""))
     cfg = LoopConfig(1, 30, 2, 5)
     resMax = runAgentLoop(sesSmall, h.getProfile("build"), h.provider, h.tools, h.bus, "sys", cfg)

@@ -110,7 +110,7 @@ test "flat minimal-border icon-first IDE scene, JetBrains/VS Code components & s
     file.writeAll(path.join(dir, "pic.svg"), "<svg viewBox=\"0 0 160 112\"></svg>")
     file.writeAll(path.join(dir, "extensions/up-fmt/extension.json"), "{\"id\":\"upstudio.up-fmt\",\"name\":\"Up Formatter\",\"version\":\"0.1.0\",\"entry\":\"main.up\",\"hooks\":[\"onOpen\"]}")
 
-    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
     assertEq(app.extensions.count(), 1)
     assertEq(app.activeLanguage(), "up")
     assertEq(app.inspectActiveViewer(), "code")
@@ -137,7 +137,7 @@ test "flat minimal-border icon-first IDE scene, JetBrains/VS Code components & s
     assertTrue(app.inspectActiveViewer().contains("SVG 160x112"))
 
     # Integrated OpenCode agent harness run
-    r1 = LlmResponse(true, "Checked project.", "stop", usageZero(), "", "gemini-2.5-flash")
+    r1 = LlmResponse(true, "Checked project.", "stop", usageZero(), "", "gemini-4.0-neon")
     app.agent.provider.queueMockResponse(r1)
     agentRes = app.agent.runPrompt("", "build", "Summarize workspace")
     assertTrue(agentRes.ok)

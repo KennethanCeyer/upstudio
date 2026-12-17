@@ -189,7 +189,7 @@ function ideMainBody(t) {
   <text x="836" y="62" class="sans" font-size="12.5" font-weight="600" fill="${t.ink}">Agent Harness</text>
   <text x="1104" y="62" class="mono" font-size="10.5" fill="${t.muted}" text-anchor="end">build</text>
   <line x1="820" y1="74.5" x2="1119" y2="74.5" stroke="${t.border}" stroke-width="1"/>
-  <text x="836" y="96" class="mono" font-size="10.5" fill="${t.muted}">MODEL  gemini-2.5-flash</text>
+  <text x="836" y="96" class="mono" font-size="10.5" fill="${t.muted}">MODEL  gemini-4.0-neon</text>
   <rect x="836" y="110" width="268" height="58" rx="6" fill="${t.elevated}"/>
   <text x="848" y="130" class="sans" font-size="11.5" fill="${t.ink}">Optimize lspUnframeResponses for</text>
   <text x="848" y="148" class="sans" font-size="11.5" fill="${t.ink}">both CRLF and LF headers and test.</text>

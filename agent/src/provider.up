@@ -218,6 +218,6 @@ class LlmProvider {
 
 func defaultGeminiProvider(model: str) -> LlmProvider {
     m = model
-    if m == "" { m = "gemini-2.5-flash" }
+    if m == "" { m = "gemini-4.0-neon" }
     return LlmProvider("gemini", m, "GEMINI_API_KEY", "https://generativelanguage.googleapis.com")
 }

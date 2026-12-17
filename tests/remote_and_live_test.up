@@ -99,7 +99,7 @@ test "live debugger inline values, trace timeline, and real-time profiler area/p
     file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"liveproj\"\nversion = \"0.1.0\"\n")
     file.writeAll(path.join(dir, "src/main.up"), "func main() {\n    x = 1\n    y = 2\n    z = x + y\n    print(z)\n}\n")
 
-    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
     assertTrue(app.openFile("src/main.up"))
 
     # Connect SSH remote host and verify remote dock + status bar pill
