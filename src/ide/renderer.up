@@ -1,4 +1,4 @@
-# upstudio/src/ide/renderer.up - Flat monochrome IDE HTML renderer + automated design-style auditor
+# upstudio/src/ide/renderer.up - Flat minimal-border UpLight IDE HTML renderer + automated design-style auditor
 
 import StudioTheme, upLogoSvgPath from ide.theme
 import IdeLayout from ide.layout
@@ -31,29 +31,27 @@ func renderIdeDocument(
     sb.append("<!doctype html><html lang=\"en\" data-theme=\"" + theme.mode + "\"><head><meta charset=\"utf-8\"/>")
     sb.append("<title>" + projectName + " - UpStudio</title>")
     sb.append("<style>" + theme.cssVariables())
-    sb.append("*{box-sizing:border-box;margin:0;padding:0}body{background:var(--bg-canvas);color:var(--text-primary);font-family:var(--font-sans);font-size:13px;display:flex;flex-direction:column;height:100vh;overflow:hidden}")
-    sb.append(".topbar{height:40px;background:var(--bg-canvas);display:flex;align-items:center;justify-content:space-between;padding:0 14px}")
+    sb.append("*{box-sizing:border-box;margin:0;padding:0}body{background:var(--bg-chrome);color:var(--text-primary);font-family:var(--font-sans);font-size:13px;display:flex;flex-direction:column;height:100vh;overflow:hidden}")
+    sb.append(".topbar{height:40px;background:var(--bg-chrome);display:flex;align-items:center;justify-content:space-between;padding:0 14px}")
     sb.append(".brand{display:flex;align-items:center;gap:8px;font-weight:600;letter-spacing:-0.01em}")
-    sb.append(".shell{flex:1;display:flex;min-height:0;gap:6px;padding:0 6px 6px}.rail{width:44px;background:var(--bg-subtle);border:1px solid var(--border-subtle);border-radius:var(--radius-md);display:flex;flex-direction:column;align-items:center;padding:8px 0;gap:8px}")
-    sb.append(".sidebar{width:236px;background:var(--bg-subtle);border:1px solid var(--border-subtle);border-radius:var(--radius-md);padding:10px;overflow:auto}")
-    sb.append(".center{flex:1;display:flex;flex-direction:column;min-width:0;gap:6px}.tabs{height:36px;display:flex;align-items:center;gap:4px;padding:4px 8px;background:var(--bg-subtle);border:1px solid var(--border-subtle);border-radius:var(--radius-md)}")
-    sb.append(".tab{padding:0 10px;height:26px;border-radius:var(--radius-xs);display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary)}.tab.active{background:var(--bg-elevated);color:var(--text-primary)}")
-    sb.append(".editor{flex:1;background:var(--bg-subtle);border:1px solid var(--border-subtle);border-radius:var(--radius-md);font-family:var(--font-mono);font-size:12.5px;line-height:1.65;overflow:auto;padding:10px 0;font-feature-settings:\"tnum\"}")
+    sb.append(".shell{flex:1;display:flex;min-height:0;gap:8px;padding:0 8px 8px}.rail{width:44px;background:var(--bg-subtle);border-radius:var(--radius-md);display:flex;flex-direction:column;align-items:center;padding:8px 0;gap:8px}")
+    sb.append(".sidebar{width:236px;background:var(--bg-subtle);border-radius:var(--radius-md);padding:10px;overflow:auto}")
+    sb.append(".center{flex:1;display:flex;flex-direction:column;min-width:0;gap:8px}.tabs{height:36px;display:flex;align-items:center;gap:4px;padding:4px 8px;background:var(--bg-subtle);border-radius:var(--radius-md)}")
+    sb.append(".tab{padding:0 10px;height:26px;border-radius:var(--radius-xs);display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-secondary)}.tab.active{background:var(--bg-canvas);color:var(--text-primary)}")
+    sb.append(".editor{flex:1;background:var(--bg-canvas);border-radius:var(--radius-md);font-family:var(--font-mono);font-size:12.5px;line-height:1.65;overflow:auto;padding:10px 0;font-feature-settings:\"tnum\"}")
     sb.append(".code-row{display:flex;padding:0 12px}.gutter{width:48px;color:var(--text-muted);text-align:right;padding-right:12px;user-select:none;display:flex;justify-content:flex-end;gap:6px}")
     sb.append(".bp-dot{width:8px;height:8px;border-radius:50%;background:var(--danger-text);margin-top:6px}")
-    sb.append(".dock-right{width:300px;background:var(--bg-subtle);border:1px solid var(--border-subtle);border-radius:var(--radius-md);padding:12px;display:flex;flex-direction:column;gap:8px}")
-    sb.append(".dock-bottom{height:150px;background:var(--bg-subtle);border:1px solid var(--border-subtle);border-radius:var(--radius-md);padding:10px 12px;font-family:var(--font-mono);font-size:12px;font-feature-settings:\"tnum\"}")
-    sb.append(".statusbar{height:26px;background:var(--bg-canvas);display:flex;align-items:center;justify-content:space-between;padding:0 14px;font-family:var(--font-mono);font-size:11px;color:var(--text-secondary);font-feature-settings:\"tnum\"}")
-    sb.append(".tok-keyword{font-weight:600;color:var(--text-primary)}.tok-comment{color:var(--text-muted)}.tok-string,.tok-number{color:var(--text-secondary)}")
+    sb.append(".dock-right{width:300px;background:var(--bg-subtle);border-radius:var(--radius-md);padding:12px;display:flex;flex-direction:column;gap:8px}")
+    sb.append(".dock-bottom{height:150px;background:var(--bg-subtle);border-radius:var(--radius-md);padding:10px 12px;font-family:var(--font-mono);font-size:12px;font-feature-settings:\"tnum\"}")
+    sb.append(".statusbar{height:26px;background:var(--bg-chrome);display:flex;align-items:center;justify-content:space-between;padding:0 14px;font-family:var(--font-mono);font-size:11px;color:var(--text-secondary);font-feature-settings:\"tnum\"}")
+    sb.append(".tok-keyword{font-weight:500;color:var(--syn-keyword)}.tok-type{color:var(--syn-type)}.tok-func{color:var(--syn-func)}.tok-string{color:var(--syn-string)}.tok-number,.tok-const{color:var(--syn-number)}.tok-key{color:var(--syn-property)}.tok-decorator{color:var(--syn-decorator)}.tok-comment{color:var(--syn-comment);font-style:italic}")
     sb.append("</style></head><body>")
 
-    # Top bar with EXACT up logo
     sb.append("<header class=\"topbar\"><div class=\"brand\">")
     sb.append("<svg viewBox=\"0 0 160 112\" width=\"22\" height=\"16\" fill=\"none\" aria-label=\"up logo\"><path fill=\"currentColor\" d=\"" + upLogoSvgPath() + "\"/></svg>")
     sb.append("<span>UpStudio</span><span style=\"color:var(--text-secondary);font-weight:400\">" + projectName + "</span></div>")
     sb.append("<div style=\"display:flex;gap:12px;color:var(--text-secondary)\"><i class=\"ri-play-line\"></i><i class=\"ri-bug-line\"></i><i class=\"ri-pulse-line\"></i><i class=\"ri-terminal-box-line\"></i></div></header>")
 
-    # Workspace shell
     sb.append("<main class=\"shell\">")
     sb.append("<nav class=\"rail\"><i class=\"ri-folder-3-line\"></i><i class=\"ri-search-line\"></i><i class=\"ri-git-branch-line\"></i><i class=\"ri-bug-line\"></i><i class=\"ri-puzzle-line\"></i></nav>")
     if layout.leftDockOpen {
@@ -101,10 +99,9 @@ func renderIdeDocument(
     }
     sb.append("</main>")
 
-    # Status bar
     br = gitBranch
     if br == "" { br = "main" }
-    sb.append("<footer class=\"statusbar\"><span><i class=\"ri-git-branch-line\"></i> " + br + "  LSP ready</span>")
+    sb.append("<footer class=\"statusbar\"><span><i class=\"ri-git-branch-line\"></i> " + br + "  " + theme.name + "  LSP ready</span>")
     sb.append("<span>Ln " + str(activeBuf.cursorLine) + ", Col " + str(activeBuf.cursorCol) + "  " + activeLang + "  modules:" + str(moduleCount) + "</span></footer>")
     sb.append("</body></html>")
     return sb.str()
@@ -121,7 +118,6 @@ func auditDesignCompliance(html: str) -> List<str> {
     if !html.contains("data-theme=\"dark\"") && !html.contains("data-theme=\"light\"") {
         issues.push("missing adaptive data-theme attribute")
     }
-    # Verify zero 4-byte UTF-8 emojis (0xF0 prefix)
     n = len(html)
     for i in range(n) {
         if html.byteAt(i) == 240 {

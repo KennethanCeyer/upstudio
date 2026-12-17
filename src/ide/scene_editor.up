@@ -1,0 +1,340 @@
+# upstudio/src/ide/scene_editor.up - JetBrains/VS Code editor pane (minimap, overview ruler, indent guides, folding, inline find, autocomplete, real split view & rich viewers)
+
+import TextBuffer from core.buffer
+import UpStudioApp from ide.studio_app
+import IdeScene, IdePalette, truncateText, padLineNum from ide.scene_types
+import tokenizeLine from core.syntax
+import parseCsvTable, inspectJsonText, inspectImageFile from core.viewer
+
+func paintMinimap(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: TextBuffer, lang: str, relPath: str, mx: int, my: int, mw: int, mh: int, startLn: int, visLines: int) -> nil {
+    # Subtle tonal minimap rail + active viewport thumb
+    sc.surface(float(mx), float(my + 4), float(mw - 4), float(mh - 8), 6.0, pal.bgSubtle)
+    total = max(1, buf.lineCount())
+    thumbTop = my + 8 + (startLn * (mh - 20)) / max(total, visLines)
+    thumbH = clamp((visLines * (mh - 20)) / max(total, visLines), 28, mh - 20)
+    sc.roundRect(float(mx + 2), float(thumbTop), float(mw - 10), float(thumbH), 4.0, pal.bgActive, 0.55)
+
+    maxMini = min(buf.lineCount(), max(1, (mh - 16) / 4))
+    for ln in range(1, maxMini + 1) {
+        src = buf.lineAt(ln)
+        if src.trim() == "" { continue }
+        ly = float(my + 8 + (ln - 1) * 4)
+        toks = tokenizeLine(src, lang)
+        for t in range(min(len(toks), 5)) {
+            tk = toks[t]
+            bx = float(mx + 5) + float(tk.start) * 0.9
+            bw = clamp(float(tk.length) * 0.9, 3.0, 18.0)
+            if bx + bw < float(mx + mw - 10) {
+                sc.roundRect(bx, ly, bw, 2.0, 1.0, pal.colorForToken(tk.kind), 0.72)
+            }
+        }
+        # Overview ruler ticks on far-right 4px strip
+        if app.debugger.hasBreakpointAt(relPath, ln) {
+            sc.roundRect(float(mx + mw - 8), ly - 1.0, 4.0, 4.0, 2.0, pal.bpRed, 1.0)
+        }
+    }
+}
+
+func paintInlineFindBar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, edX: int, edY: int, edW: int) -> nil {
+    if !app.layout.findBarOpen { return }
+    bw = min(332, edW - 24)
+    bx = edX + edW - bw - 14
+    by = edY + 8
+    sc.popover(float(bx), float(by), float(bw), 34.0, 8.0, pal.bgElevated, pal.borderFocus)
+    sc.icon("search", float(bx + 10), float(by + 10), 13.0, pal.textMuted)
+    q = app.layout.findQuery
+    if q == "" { q = "Find in file…" }
+    qCol = pal.textPrimary
+    if app.layout.findQuery == "" { qCol = pal.textMuted }
+    sc.text(truncateText(q, 18), float(bx + 28), float(by + 10), qCol, "monoSm")
+
+    matches = app.findMatchCount()
+    sc.text(str(matches) + " hits", float(bx + bw - 134), float(by + 10), pal.accent, "monoSm")
+
+    # Case & Regex icon pills + Close
+    cBg = pal.bgSubtle
+    if app.layout.findCaseSensitive { cBg = pal.accentSoft }
+    sc.surface(float(bx + bw - 82), float(by + 6), 22.0, 22.0, 5.0, cBg)
+    sc.text("Aa", float(bx + bw - 78), float(by + 10), pal.textPrimary, "monoSm")
+    sc.addHit("action", "find.case", bx + bw - 82, by + 6, 22, 22)
+
+    rBg = pal.bgSubtle
+    if app.layout.findRegex { rBg = pal.accentSoft }
+    sc.surface(float(bx + bw - 56), float(by + 6), 22.0, 22.0, 5.0, rBg)
+    sc.text(".*", float(bx + bw - 52), float(by + 10), pal.textPrimary, "monoSm")
+    sc.addHit("action", "find.regex", bx + bw - 56, by + 6, 22, 22)
+
+    sc.icon("close", float(bx + bw - 24), float(by + 11), 11.0, pal.textMuted)
+    sc.addHit("action", "find.toggle", bx + bw - 30, by + 6, 24, 22)
+}
+
+func paintAutocompletePopup(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int) -> nil {
+    if !app.layout.completionOpen { return }
+    pw = 296
+    ph = 128
+    sc.popover(float(x), float(y), float(pw), float(ph), 9.0, pal.bgSubtle, pal.borderFocus)
+    items = ["openFile(relPath: str) -> bool", "setThemeId(id: str) -> str", "probeLiveServer(...) -> LspStatus", "toggleLineBreakpoint(path, ln)"]
+    kinds = ["fn", "fn", "mt", "mt"]
+    cols = [pal.tokFn, pal.tokFn, pal.tokType, pal.tokKeyword]
+    ry = y + 8
+    for i in range(len(items)) {
+        if i == 0 {
+            sc.surface(float(x + 6), float(ry), float(pw - 12), 26.0, 6.0, pal.bgActive)
+        }
+        sc.surface(float(x + 12), float(ry + 4), 22.0, 18.0, 4.0, pal.bgElevated)
+        sc.text(kinds[i], float(x + 16), float(ry + 7), cols[i], "monoSm")
+        sc.text(truncateText(items[i], 30), float(x + 42), float(ry + 7), pal.textPrimary, "monoSm")
+        ry += 28
+    }
+}
+
+func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: TextBuffer, lang: str, relPath: str, isPrimary: bool, x: int, y: int, w: int, h: int) -> nil {
+    gutterW = 66
+    miniW = 0
+    if isPrimary && app.layout.minimapVisible && w >= 420 {
+        miniW = 68
+    }
+    codeW = w - gutterW - miniW - 14
+    lineH = 20
+
+    visLines = max(1, (h - 14) / lineH)
+    startLn = 0
+    if isPrimary {
+        startLn = clamp(app.editorScrollLine, 0, max(0, buf.lineCount() - 1))
+    }
+    maxChars = max(16, codeW / 8)
+    caretPx = x + gutterW + 12
+    caretPy = y + 28
+
+    for row in range(visLines) {
+        lineNo = startLn + row + 1
+        if lineNo > buf.lineCount() { break }
+        ry = y + 8 + row * lineH
+        srcLine = buf.lineAt(lineNo)
+
+        # Active line or paused debugger highlight
+        if isPrimary && app.debugger.state == "paused" && app.debugger.currentLine == lineNo {
+            sc.roundRect(float(x + 8), float(ry - 2), float(w - miniW - 16), float(lineH), 5.0, pal.debugLineBg, 1.0)
+            sc.roundRect(float(x + 8), float(ry - 1), 3.0, float(lineH - 2), 1.5, pal.bpRed, 1.0)
+        } else if isPrimary && buf.cursorLine == lineNo {
+            sc.roundRect(float(x + 8), float(ry - 2), float(w - miniW - 16), float(lineH), 5.0, pal.bgElevated, 0.78)
+        } else if isPrimary && app.layout.findBarOpen && app.layout.findQuery != "" && srcLine.toLower().contains(app.layout.findQuery.toLower()) {
+            sc.roundRect(float(x + gutterW + 6), float(ry - 2), float(codeW), float(lineH), 4.0, pal.accentSoft, 0.72)
+        }
+
+        # Breakpoint red dot in gutter
+        if app.debugger.hasBreakpointAt(relPath, lineNo) {
+            sc.circle(float(x + 16), float(ry + 8), 4.2, pal.bpRed, 1.0)
+        }
+        if isPrimary {
+            sc.addHit("toggleBp", str(lineNo), x, ry - 2, 24, lineH)
+        }
+
+        # Line number
+        lnCol = pal.textMuted
+        if isPrimary && buf.cursorLine == lineNo { lnCol = pal.textPrimary }
+        sc.text(padLineNum(lineNo), float(x + 24), float(ry + 2), lnCol, "monoSm")
+
+        # Code folding chevron on class/func declarations
+        trimmed = srcLine.trim()
+        if trimmed.startsWith("class ") || trimmed.startsWith("func ") {
+            sc.icon("chevron-down", float(x + 51), float(ry + 4), 9.0, pal.textMuted)
+        }
+
+        # Git diff bar in gutter
+        if isPrimary {
+            for d in range(len(app.activeGutterDiffs)) {
+                if app.activeGutterDiffs[d].line == lineNo {
+                    dCol = pal.diffAdd
+                    if app.activeGutterDiffs[d].kind == "deleted" { dCol = pal.diffDel }
+                    sc.roundRect(float(x + gutterW - 3), float(ry - 1), 2.5, float(lineH - 2), 1.2, dCol, 1.0)
+                }
+            }
+        }
+
+        # Subtle vertical indent guides
+        if app.layout.indentGuidesVisible {
+            lead = 0
+            while lead < len(srcLine) && srcLine.byteAt(lead) == 32 { lead += 1 }
+            levels = lead / 4
+            for lv in range(1, min(levels + 1, 5)) {
+                gx = float(x + gutterW + 10 + (lv - 1) * 32)
+                sc.line(gx, float(ry - 2), gx, float(ry + lineH - 2), pal.borderHairline, 1.0)
+            }
+        }
+
+        # Vivid UpLight syntax tokens
+        toks = tokenizeLine(srcLine, lang)
+        for t in range(len(toks)) {
+            tk = toks[t]
+            if tk.start >= maxChars { break }
+            avail = maxChars - tk.start
+            takeLen = tk.length
+            if takeLen > avail { takeLen = avail }
+            if takeLen <= 0 { continue }
+            piece = srcLine.readN(tk.start, takeLen).toStr()
+            if piece.trim() != "" {
+                fk = "mono"
+                if tk.kind == "keyword" { fk = "monoBold" }
+                sc.text(piece, float(x + gutterW + 10 + tk.start * 8), float(ry + 2), pal.colorForToken(tk.kind), fk)
+            }
+        }
+
+        # Crisp accent caret
+        if isPrimary && buf.cursorLine == lineNo {
+            cx = x + gutterW + 10 + (buf.cursorCol - 1) * 8
+            if cx < x + w - miniW - 10 {
+                sc.roundRect(float(cx), float(ry), 2.0, 16.0, 1.0, pal.accent, 1.0)
+                caretPx = cx
+                caretPy = ry + 22
+            }
+        }
+        if isPrimary {
+            sc.addHit("editorLine", str(lineNo), x + gutterW, ry - 2, w - gutterW - miniW, lineH)
+        }
+    }
+
+    if miniW > 0 {
+        paintMinimap(sc, app, pal, buf, lang, relPath, x + w - miniW, y, miniW, h, startLn, visLines)
+    }
+    if isPrimary {
+        paintInlineFindBar(sc, app, pal, x, y, w - miniW)
+        if app.layout.completionOpen {
+            popX = clamp(caretPx, x + gutterW, x + w - miniW - 310)
+            popY = clamp(caretPy, y + 12, y + h - 136)
+            paintAutocompletePopup(sc, app, pal, popX, popY)
+        }
+    }
+}
+
+func paintCsvViewerPane(sc: IdeScene, pal: IdePalette, buf: TextBuffer, x: int, y: int, w: int, h: int) -> nil {
+    tbl = parseCsvTable(buf.text(), ",")
+    cols = max(1, min(tbl.colCount(), 6))
+    colW = max(84, (w - 28) / cols)
+
+    sc.surface(float(x + 10), float(y + 6), float(w - 20), 26.0, 6.0, pal.bgSubtle)
+    for c in range(min(len(tbl.headers), cols)) {
+        sc.text(truncateText(tbl.headers[c], colW / 8), float(x + 18 + c * colW), float(y + 12), pal.tokType, "monoBold")
+    }
+
+    ry = y + 36
+    maxRows = max(1, (h - 76) / 24)
+    for r in range(min(tbl.rowCount(), maxRows)) {
+        if r % 2 == 1 {
+            sc.roundRect(float(x + 10), float(ry), float(w - 20), 22.0, 5.0, pal.bgSubtle, 0.72)
+        }
+        row = tbl.rows[r]
+        for c in range(min(len(row), cols)) {
+            col = pal.textSecondary
+            if c == 0 { col = pal.textPrimary }
+            sc.text(truncateText(row[c], colW / 8), float(x + 18 + c * colW), float(ry + 4), col, "monoSm")
+        }
+        ry += 24
+    }
+
+    sy = y + h - 34
+    sc.surface(float(x + 10), float(sy), float(w - 20), 24.0, 6.0, pal.bgSubtle)
+    statTxt = "CSV Grid · " + str(tbl.rowCount()) + " rows x " + str(tbl.colCount()) + " cols"
+    if tbl.colCount() > 1 { statTxt = statTxt + " · " + tbl.columnSummary(1) }
+    sc.text(truncateText(statTxt, max(20, (w - 32) / 7)), float(x + 18), float(sy + 6), pal.diffAdd, "monoSm")
+}
+
+func paintJsonViewerPane(sc: IdeScene, pal: IdePalette, buf: TextBuffer, x: int, y: int, w: int, h: int) -> nil {
+    vr = inspectJsonText(buf.text())
+    sc.surface(float(x + 10), float(y + 6), float(w - 20), 26.0, 6.0, pal.bgSubtle)
+    hdr = "JSON Inspector · valid=" + str(vr.valid) + " · root=" + vr.rootKind + " · keys=" + str(vr.keyCount)
+    sc.text(truncateText(hdr, max(20, (w - 32) / 7)), float(x + 18), float(y + 12), pal.diffAdd, "monoSm")
+
+    lines = vr.formatted.split("\n")
+    if !vr.valid { lines = buf.lines }
+    ry = y + 38
+    maxRows = max(1, (h - 48) / 20)
+    maxChars = max(16, (w - 64) / 8)
+    for i in range(min(len(lines), maxRows)) {
+        sc.text(padLineNum(i + 1), float(x + 14), float(ry), pal.textMuted, "monoSm")
+        toks = tokenizeLine(lines[i], "json")
+        for t in range(len(toks)) {
+            tk = toks[t]
+            if tk.start >= maxChars { break }
+            takeLen = min(tk.length, maxChars - tk.start)
+            piece = lines[i].readN(tk.start, takeLen).toStr()
+            if piece.trim() != "" {
+                sc.text(piece, float(x + 54 + tk.start * 8), float(ry), pal.colorForToken(tk.kind), "mono")
+            }
+        }
+        ry += 20
+    }
+}
+
+func paintImageViewerPane(sc: IdeScene, pal: IdePalette, buf: TextBuffer, x: int, y: int, w: int, h: int) -> nil {
+    meta = inspectImageFile(buf.filePath)
+    sc.surface(float(x + 10), float(y + 6), float(w - 20), 26.0, 6.0, pal.bgSubtle)
+    sc.text("Image Viewer · " + meta.summary + " · 100%", float(x + 18), float(y + 12), pal.textPrimary, "monoSm")
+    stageW = min(w - 80, 420)
+    stageH = min(h - 80, 250)
+    sx = x + (w - stageW) / 2
+    sy = y + 36 + (h - 36 - stageH) / 2
+    sc.surface(float(sx), float(sy), float(stageW), float(stageH), 10.0, pal.bgSubtle)
+    sc.upLogo(float(sx + stageW / 2 - 72), float(sy + stageH / 2 - 48), 144.0, 96.0, pal.textPrimary)
+}
+
+func paintPaneByKind(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: TextBuffer, lang: str, relPath: str, vk: str, isPrimary: bool, x: int, y: int, w: int, h: int) -> nil {
+    if vk == "csv" { paintCsvViewerPane(sc, pal, buf, x, y, w, h) }
+    else if vk == "json" { paintJsonViewerPane(sc, pal, buf, x, y, w, h) }
+    else if vk == "image" { paintImageViewerPane(sc, pal, buf, x, y, w, h) }
+    else { paintCodeBufferPane(sc, app, pal, buf, lang, relPath, isPrimary, x, y, w, h) }
+}
+
+func paintCenterWorkspace(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
+    # Clean flat rounded editor canvas (ZERO outer border clutter!)
+    sc.surface(float(x), float(y), float(w), float(h), 10.0, pal.bgCanvas)
+
+    # Tonal Editor Tab Strip (36px)
+    sc.roundRect(float(x), float(y), float(w), 36.0, 10.0, pal.bgSubtle, 1.0)
+    sc.fillRect(float(x), float(y + 26), float(w), 10.0, pal.bgSubtle, 1.0)
+    tx = x + 8
+    for i in range(len(app.layout.tabs)) {
+        tab = app.layout.tabs[i]
+        tw = clamp(len(tab.title) * 8 + 46, 114, 210)
+        if tx + tw > x + w - 8 { break }
+        active = i == app.layout.activeTabIdx
+        if active {
+            sc.surface(float(tx), float(y + 6), float(tw), 24.0, 6.0, pal.bgCanvas)
+        }
+        sc.circle(float(tx + 12), float(y + 18), 3.2, pal.colorForFileLang(tab.langId, tab.viewerKind), 0.95)
+        tCol = pal.textMuted
+        if active { tCol = pal.textPrimary }
+        lbl = tab.title
+        if tab.dirty { lbl = lbl + " •" }
+        sc.text(truncateText(lbl, (tw - 36) / 8), float(tx + 21), float(y + 11), tCol, "uiSm")
+        sc.icon("close", float(tx + tw - 17), float(y + 13), 8.5, pal.textMuted)
+        sc.addHit("selectTab", str(i), tx, y + 6, tw - 22, 24)
+        sc.addHit("closeTab", str(i), tx + tw - 22, y + 6, 22, 24)
+        tx += tw + 4
+    }
+
+    # Clean Breadcrumb Bar with active symbol context (24px)
+    by = y + 38
+    syms = app.indexer.fileOutline(app.activeRelPath())
+    symTail = ""
+    if len(syms) > 0 { symTail = "  ›  " + syms[0].name }
+    crumb = app.workspace.manifest.name + "  ›  " + app.activeRelPath().replace("/", "  ›  ") + symTail
+    sc.text(truncateText(crumb, max(20, (w - 170) / 7)), float(x + 14), float(by + 4), pal.textMuted, "monoSm")
+    sc.circle(float(x + w - 122), float(by + 10), 3.2, pal.diffAdd, 1.0)
+    sc.text("LSP Ready · 0E", float(x + w - 112), float(by + 4), pal.textSecondary, "monoSm")
+
+    edY = by + 22
+    edH = max(80, h - 62)
+
+    if app.layout.splitMode == "vertical" && w >= 520 {
+        halfW = (w - 6) / 2
+        paintPaneByKind(sc, app, pal, app.activeBuffer(), app.activeLanguage(), app.activeRelPath(), app.activeViewerKind(), true, x, edY, halfW, edH)
+        sc.line(float(x + halfW + 3), float(edY + 4), float(x + halfW + 3), float(edY + edH - 8), pal.borderHairline, 1.0)
+        secIdx = app.secondaryTabIdx()
+        secRel = app.activeRelPath()
+        if secIdx >= 0 && secIdx < len(app.layout.tabs) { secRel = app.layout.tabs[secIdx].relPath }
+        paintPaneByKind(sc, app, pal, app.secondaryBuffer(), app.secondaryLanguage(), secRel, app.secondaryViewerKind(), false, x + halfW + 6, edY, w - halfW - 6, edH)
+    } else {
+        paintPaneByKind(sc, app, pal, app.activeBuffer(), app.activeLanguage(), app.activeRelPath(), app.activeViewerKind(), true, x, edY, w, edH)
+    }
+}

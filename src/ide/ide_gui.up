@@ -7,7 +7,9 @@ import time
 import platformCurrentOs from upkit.platform.platform
 import writeRgbaPng from upkit.native.term_state
 import UpStudioApp, AgentTranscriptItem from ide.studio_app
-import IdeScene, DrawCmd, buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
+import IdeScene, DrawCmd from ide.scene_types
+import buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
+import drawVectorIconMac, drawVectorIconCairo from ide.ide_icons
 import macLoadFrameworks, macCls, macSel, macNsStr, macStrFromNs, macCfStr, macResolveCtAttrKey, macResolveCfCallbacks, macInvokeWindowInit, macInvokeGetRect, macInvokeGetPoint, macInvokeGetF64, macMsgPtr0, macMsgPtr1, macMsgPtr2, macMsgPtrNextEvent, macMsgVoid0, macMsgVoid1, macMsgVoidBool, macMsgVoidI64, macMsgBool0, macMsgU64, macMsgU16, macCfRelease, macCfDictCreateMutable, macCfDictSetValue, macCfAttrStrCreate, macCgColorSpaceRgb, macCgColorSpaceRelease, macCgColorCreate, macCgColorRelease, macCgBitmapCreate, macCgBitmapCreateImage, macCgImageRelease, macCgContextRelease, macCgSave, macCgRestore, macCgScale, macCgSetLineWidth, macCgBeginPath, macCgMoveTo, macCgLineTo, macCgAddArc, macCgClosePath, macCgFillPath, macCgStrokePath, macCgSetTextPos, macCgSetAntialias, macCgSetAllowsFontSmooth, macCgSetShouldSmoothFonts, macCtFontCreate, macCtLineCreate, macCtLineDraw, macSetHexFill, macSetHexStroke, macFillRectTd, macStrokeRectTd, macFillRoundRectTd from upkit.native.macos_api
 import lxGtkInitCheck, lxGtkEventsPending, lxGtkMainIterDo, lxGtkWindowNew, lxGtkWindowSetTitle, lxGtkWindowSetDefSize, lxGtkDrawingAreaNew, lxGtkContainerAdd, lxGtkSetCanFocus, lxGtkGrabFocus, lxGtkAddEvents, lxGtkQueueDraw, lxGtkShowAll, lxGtkAllocW, lxGtkAllocH, lxGSignalConnect, lxGObjectUnref, lxGdkKeyvalToUnicode, lxCairoImgSurfCreate, lxCairoCreate, lxCairoDestroy, lxCairoSurfDestroy, lxCairoSurfWritePng, lxCairoSetHex, lxCairoRect, lxCairoFill, lxCairoStroke, lxCairoLineWidth, lxCairoMoveTo, lxCairoLineTo, lxCairoNewPath, lxCairoClosePath, lxCairoArc, lxCairoSave, lxCairoRestore, lxCairoScale, lxPangoCreateLayout, lxPangoShowLayout, lxPangoSetText, lxPangoSetFontDesc, lxPangoFontFromStr, lxPangoFontFree from upkit.native.linux_api
 
@@ -223,6 +225,8 @@ class MacIdeCtx {
                 }
                 macCgClosePath(cg)
                 macCgFillPath(cg)
+            } else if cmd.kind == "icon" {
+                drawVectorIconMac(cg, winH, cmd.text, cmd.x, cmd.y, cmd.w, cmd.color)
             } else if cmd.kind == "text" {
                 this.drawTextTd(cg, winH, cmd.text, cmd.x, cmd.y, cmd.color, cmd.fontKind)
             }
@@ -461,6 +465,8 @@ func paintSceneCairo(cr: Ptr, fonts: LinuxIdeFonts, sc: IdeScene, scale: float) 
             }
             lxCairoClosePath(cr)
             lxCairoFill(cr)
+        } else if cmd.kind == "icon" {
+            drawVectorIconCairo(cr, cmd.text, cmd.x, cmd.y, cmd.w, cmd.color)
         } else if cmd.kind == "text" {
             lxCairoSetHex(cr, cmd.color, 1.0)
             lxPangoSetFontDesc(lay, fonts.fontFor(cmd.fontKind))
@@ -575,10 +581,16 @@ func setupCaptureScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
     if scenario == "editor" {
         app.layout.setDockPanel("left", "project")
         app.layout.setDockPanel("bottom", "problems")
-        app.statusMessage = "LSP Ready · 21 languages · 6 modules"
+        app.layout.findBarOpen = true
+        app.layout.findQuery = "LspClient"
+        app.layout.completionOpen = true
+        app.layout.minimapVisible = true
+        app.statusMessage = "UpLight · LSP Ready · 21 languages"
     } else if scenario == "debug" {
-        app.layout.setDockPanel("left", "outline")
+        app.layout.setDockPanel("left", "debug")
         app.layout.setDockPanel("bottom", "debug")
+        app.layout.findBarOpen = false
+        app.layout.completionOpen = false
         app.debugger.state = "paused"
         app.debugger.currentLine = 19
         app.activeBuffer().setCursor(19, 9)
@@ -586,16 +598,23 @@ func setupCaptureScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
     } else if scenario == "profile" {
         app.layout.setDockPanel("left", "modules")
         app.layout.setDockPanel("bottom", "profile")
+        app.layout.findBarOpen = false
+        app.layout.completionOpen = false
         app.statusMessage = "Profiled 3 runs · mean 8.2ms · Peak RSS 18.4MB"
     } else if scenario == "viewers" {
         app.layout.activeTabIdx = 1
+        app.splitSecondaryPath = "extensions/up-fmt/extension.json"
         app.layout.splitMode = "vertical"
+        app.layout.findBarOpen = false
+        app.layout.completionOpen = false
         app.layout.setDockPanel("left", "project")
         app.layout.setDockPanel("bottom", "terminal")
         app.statusMessage = "CSV Grid + JSON Inspector Split View"
     } else if scenario == "agent" {
         app.layout.setDockPanel("left", "git")
         app.layout.setDockPanel("bottom", "terminal")
+        app.layout.findBarOpen = false
+        app.layout.completionOpen = false
         app.agentProfile = "build"
         app.agentTranscript.clear()
         app.agentTranscript.push(AgentTranscriptItem("user", "Prompt · @studio_app.up", "Add safe symbol rename and verify 95%+ LLVM coverage."))
@@ -607,6 +626,8 @@ func setupCaptureScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
     } else if scenario == "palette" {
         app.layout.setDockPanel("left", "project")
         app.layout.setDockPanel("bottom", "problems")
+        app.layout.findBarOpen = false
+        app.layout.completionOpen = false
         app.layout.paletteOpen = true
         app.paletteQuery = ""
         app.statusMessage = "Search Everywhere (Cmd+K)"

@@ -1,7 +1,10 @@
-# upstudio/src/ide/theme.up - Flat monochrome Light/Dark design tokens (design-style + up philosophy)
+# upstudio/src/ide/theme.up - UpLight standard color theme tokens for UpStudio IDE (flat tonal surfaces + vivid WCAG AA+ syntax)
 
 class StudioTheme {
+    id: str
+    name: str
     mode: str
+    bgChrome: str
     bgCanvas: str
     bgSubtle: str
     bgElevated: str
@@ -12,11 +15,45 @@ class StudioTheme {
     textMuted: str
     accentInk: str
     dangerText: str
+    synKeyword: str
+    synType: str
+    synFunc: str
+    synString: str
+    synNumber: str
+    synProperty: str
+    synDecorator: str
+    synComment: str
     fontSans: str
     fontMono: str
 
-    func init(mode: str, bgCanvas: str, bgSubtle: str, bgElevated: str, bgActive: str, borderSubtle: str, textPrimary: str, textSecondary: str, textMuted: str, accentInk: str, dangerText: str) {
+    func init(
+        id: str,
+        name: str,
+        mode: str,
+        bgChrome: str,
+        bgCanvas: str,
+        bgSubtle: str,
+        bgElevated: str,
+        bgActive: str,
+        borderSubtle: str,
+        textPrimary: str,
+        textSecondary: str,
+        textMuted: str,
+        accentInk: str,
+        dangerText: str,
+        synKeyword: str,
+        synType: str,
+        synFunc: str,
+        synString: str,
+        synNumber: str,
+        synProperty: str,
+        synDecorator: str,
+        synComment: str
+    ) {
+        this.id = id
+        this.name = name
         this.mode = mode
+        this.bgChrome = bgChrome
         this.bgCanvas = bgCanvas
         this.bgSubtle = bgSubtle
         this.bgElevated = bgElevated
@@ -27,12 +64,21 @@ class StudioTheme {
         this.textMuted = textMuted
         this.accentInk = accentInk
         this.dangerText = dangerText
+        this.synKeyword = synKeyword
+        this.synType = synType
+        this.synFunc = synFunc
+        this.synString = synString
+        this.synNumber = synNumber
+        this.synProperty = synProperty
+        this.synDecorator = synDecorator
+        this.synComment = synComment
         this.fontSans = "'Gilroy', 'Plus Jakarta Sans', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif"
         this.fontMono = "'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace"
     }
 
     func cssVariables() -> str {
         return ":root[data-theme=\"" + this.mode + "\"] {" +
+            "--bg-chrome:" + this.bgChrome + ";" +
             "--bg-canvas:" + this.bgCanvas + ";" +
             "--bg-subtle:" + this.bgSubtle + ";" +
             "--bg-elevated:" + this.bgElevated + ";" +
@@ -43,6 +89,14 @@ class StudioTheme {
             "--text-muted:" + this.textMuted + ";" +
             "--accent-ink:" + this.accentInk + ";" +
             "--danger-text:" + this.dangerText + ";" +
+            "--syn-keyword:" + this.synKeyword + ";" +
+            "--syn-type:" + this.synType + ";" +
+            "--syn-func:" + this.synFunc + ";" +
+            "--syn-string:" + this.synString + ";" +
+            "--syn-number:" + this.synNumber + ";" +
+            "--syn-property:" + this.synProperty + ";" +
+            "--syn-decorator:" + this.synDecorator + ";" +
+            "--syn-comment:" + this.synComment + ";" +
             "--radius-xs:6px;--radius-sm:8px;--radius-md:12px;--radius-lg:16px;--radius-pill:9999px;" +
             "--font-sans:" + this.fontSans + ";" +
             "--font-mono:" + this.fontMono + ";" +
@@ -52,39 +106,54 @@ class StudioTheme {
 
 func studioDarkTheme() -> StudioTheme {
     return StudioTheme(
-        "dark",
-        "#000000",
-        "#111111",
-        "#1A1A1A",
-        "#262626",
-        "#262626",
-        "#FFFFFF",
-        "#A1A1AA",
-        "#71717A",
-        "#FFFFFF",
-        "#E5A0A0"
+        "uplight-dark", "UpLight Dark", "dark",
+        "#0C0D10", "#111318", "#151820", "#1C202B", "#252B39", "#1F2430",
+        "#ECEFF4", "#9BA4B5", "#5D677A", "#60A5FA", "#F87171",
+        "#C084FC", "#38BDF8", "#60A5FA", "#4ADE80", "#FB923C", "#2DD4BF", "#F472B6", "#64748B"
     )
 }
 
 func studioLightTheme() -> StudioTheme {
     return StudioTheme(
-        "light",
-        "#FFFFFF",
-        "#FAFAFA",
-        "#F4F4F5",
-        "#EAEAEA",
-        "#EAEAEA",
-        "#101216",
-        "#52525B",
-        "#A1A1AA",
-        "#101216",
-        "#B91C1C"
+        "uplight-light", "UpLight Light", "light",
+        "#F2F4F7", "#FFFFFF", "#F7F8FA", "#ECEFF4", "#E2E6EE", "#E5E8EF",
+        "#12161F", "#525C6E", "#8A94A6", "#2563EB", "#DC2626",
+        "#7C3AED", "#0369A1", "#1D4ED8", "#15803D", "#C2410C", "#0F766E", "#BE185D", "#7A869A"
     )
 }
 
-func themeByMode(mode: str) -> StudioTheme {
-    if mode == "light" { return studioLightTheme() }
+func studioDuskTheme() -> StudioTheme {
+    return StudioTheme(
+        "uplight-dusk", "UpLight Dusk", "dark",
+        "#11131C", "#161925", "#1B1F2E", "#23283B", "#2D344C", "#262C40",
+        "#ECEFF4", "#9BA4B5", "#6B7694", "#7DD3FC", "#F87171",
+        "#D8B4FE", "#67E8F9", "#7DD3FC", "#6EE7B7", "#FDBA74", "#5EEAD4", "#F9A8D4", "#7A86A6"
+    )
+}
+
+func studioPaperTheme() -> StudioTheme {
+    return StudioTheme(
+        "uplight-paper", "UpLight Paper", "light",
+        "#F3F0EA", "#FAF8F5", "#F6F3EE", "#ECE7DF", "#E2DCD2", "#E6E0D6",
+        "#1C1917", "#57534E", "#8A8279", "#2563EB", "#DC2626",
+        "#7C3AED", "#0369A1", "#1D4ED8", "#15803D", "#C2410C", "#0F766E", "#BE185D", "#8A8279"
+    )
+}
+
+func themeById(id: str) -> StudioTheme {
+    low = id.trim().toLower()
+    if low == "light" || low == "uplight-light" { return studioLightTheme() }
+    if low == "dusk" || low == "uplight-dusk" { return studioDuskTheme() }
+    if low == "paper" || low == "uplight-paper" { return studioPaperTheme() }
     return studioDarkTheme()
+}
+
+func themeByMode(mode: str) -> StudioTheme {
+    return themeById(mode)
+}
+
+func supportedThemeIds() -> List<str> {
+    return ["uplight-dark", "uplight-light", "uplight-dusk", "uplight-paper"]
 }
 
 func upLogoSvgPath() -> str {

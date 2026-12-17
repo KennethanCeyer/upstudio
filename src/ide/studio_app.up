@@ -1,4 +1,4 @@
-# upstudio/src/ide/studio_app.up - Unified UpStudio IDE controller integrating indexer, toolchain, viewers, modules & agent
+# upstudio/src/ide/studio_app.up - Unified UpStudio IDE controller integrating indexer, toolchain, viewers, modules, UpLight themes & agent
 
 import file
 import path
@@ -15,7 +15,7 @@ import ProfilerController from toolchain.profiler
 import BuildController from toolchain.builder
 import ExtensionManager from extensions.manager
 import ModuleBus from extensions.modules
-import StudioTheme, themeByMode from ide.theme
+import StudioTheme, themeByMode, themeById from ide.theme
 import IdeLayout from ide.layout
 import renderIdeDocument, auditDesignCompliance from ide.renderer
 import AgentHarness from upstudio_agent.harness
@@ -117,13 +117,19 @@ class UpStudioApp {
         return loaded
     }
 
+    func setThemeId(id: str) -> str {
+        this.theme = themeById(id)
+        this.statusMessage = "Theme: " + this.theme.name
+        return this.theme.id
+    }
+
     func toggleTheme() -> str {
         if this.theme.mode == "dark" {
-            this.theme = themeByMode("light")
+            this.theme = themeById("uplight-light")
         } else {
-            this.theme = themeByMode("dark")
+            this.theme = themeById("uplight-dark")
         }
-        this.statusMessage = "Theme switched to " + this.theme.mode
+        this.statusMessage = "Theme: " + this.theme.name
         return this.theme.mode
     }
 
@@ -171,6 +177,49 @@ class UpStudioApp {
         return TextBuffer("untitled.up", "# UpStudio ready\nfunc main() {\n    print(\"upstudio\")\n}\n")
     }
 
+    func secondaryTabIdx() -> int {
+        if len(this.layout.tabs) <= 1 { return this.layout.activeTabIdx }
+        if this.splitSecondaryPath != "" {
+            for i in range(len(this.layout.tabs)) {
+                if this.layout.tabs[i].relPath == this.splitSecondaryPath { return i }
+            }
+        }
+        return (this.layout.activeTabIdx + 1) % len(this.layout.tabs)
+    }
+
+    func secondaryBuffer() -> TextBuffer {
+        idx = this.secondaryTabIdx()
+        if idx >= 0 && idx < len(this.layout.tabs) {
+            rp = this.layout.tabs[idx].relPath
+            if this.buffers.has(rp) { return this.buffers.get(rp) }
+        }
+        return this.activeBuffer()
+    }
+
+    func secondaryViewerKind() -> str {
+        idx = this.secondaryTabIdx()
+        if idx >= 0 && idx < len(this.layout.tabs) {
+            return this.layout.tabs[idx].viewerKind
+        }
+        return "code"
+    }
+
+    func secondaryLanguage() -> str {
+        idx = this.secondaryTabIdx()
+        if idx >= 0 && idx < len(this.layout.tabs) {
+            return this.layout.tabs[idx].langId
+        }
+        return "up"
+    }
+
+    func secondaryTitle() -> str {
+        idx = this.secondaryTabIdx()
+        if idx >= 0 && idx < len(this.layout.tabs) {
+            return this.layout.tabs[idx].title
+        }
+        return "untitled.up"
+    }
+
     func activeLanguage() -> str {
         if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
             return this.layout.tabs[this.layout.activeTabIdx].langId
@@ -183,6 +232,23 @@ class UpStudioApp {
             return this.layout.tabs[this.layout.activeTabIdx].viewerKind
         }
         return "code"
+    }
+
+    func findMatchCount() -> int {
+        q = this.layout.findQuery
+        if q == "" { return 0 }
+        buf = this.activeBuffer()
+        count = 0
+        qLow = q.toLower()
+        for ln in range(1, buf.lineCount() + 1) {
+            txt = buf.lineAt(ln)
+            if this.layout.findCaseSensitive {
+                if txt.contains(q) { count += 1 }
+            } else {
+                if txt.toLower().contains(qLow) { count += 1 }
+            }
+        }
+        return count
     }
 
     func saveActiveBuffer() -> bool {
@@ -200,6 +266,10 @@ class UpStudioApp {
         if actionId == "theme.toggle" {
             return this.toggleTheme()
         }
+        if actionId.startsWith("theme.set:") {
+            tid = actionId.readN(10, len(actionId) - 10).toStr()
+            return this.setThemeId(tid)
+        }
         if actionId == "split.vertical" {
             m = this.layout.toggleSplit()
             this.statusMessage = "Split: " + m
@@ -207,7 +277,37 @@ class UpStudioApp {
         }
         if actionId == "palette.toggle" {
             this.layout.paletteOpen = !this.layout.paletteOpen
+            this.layout.settingsOpen = false
             return "palette=" + str(this.layout.paletteOpen)
+        }
+        if actionId == "settings.toggle" {
+            this.layout.settingsOpen = !this.layout.settingsOpen
+            this.layout.paletteOpen = false
+            return "settings=" + str(this.layout.settingsOpen)
+        }
+        if actionId == "find.toggle" {
+            this.layout.findBarOpen = !this.layout.findBarOpen
+            return "find=" + str(this.layout.findBarOpen)
+        }
+        if actionId == "find.case" {
+            this.layout.findCaseSensitive = !this.layout.findCaseSensitive
+            return "case=" + str(this.layout.findCaseSensitive)
+        }
+        if actionId == "find.regex" {
+            this.layout.findRegex = !this.layout.findRegex
+            return "regex=" + str(this.layout.findRegex)
+        }
+        if actionId == "completion.toggle" {
+            this.layout.completionOpen = !this.layout.completionOpen
+            return "completion=" + str(this.layout.completionOpen)
+        }
+        if actionId == "minimap.toggle" {
+            this.layout.minimapVisible = !this.layout.minimapVisible
+            return "minimap=" + str(this.layout.minimapVisible)
+        }
+        if actionId == "guides.toggle" {
+            this.layout.indentGuidesVisible = !this.layout.indentGuidesVisible
+            return "guides=" + str(this.layout.indentGuidesVisible)
         }
         if actionId == "dock.left" {
             this.layout.leftDockOpen = !this.layout.leftDockOpen
@@ -225,6 +325,16 @@ class UpStudioApp {
             buf = this.activeBuffer()
             added = this.debugger.toggleLineBreakpoint(this.activeRelPath(), buf.cursorLine)
             this.statusMessage = "Breakpoint line " + str(buf.cursorLine) + " active=" + str(added)
+            return this.statusMessage
+        }
+        if actionId == "debug.stepOver" {
+            this.debugger.currentLine += 1
+            this.statusMessage = "Stepped to line " + str(this.debugger.currentLine)
+            return this.statusMessage
+        }
+        if actionId == "debug.stop" {
+            this.debugger.state = "idle"
+            this.statusMessage = "Debugger stopped"
             return this.statusMessage
         }
         if actionId == "build.check" {
@@ -255,7 +365,7 @@ class UpStudioApp {
         }
         if actionId == "profile.run" {
             this.layout.setDockPanel("bottom", "profile")
-            this.statusMessage = "Profiler view ready"
+            this.statusMessage = "Profiler flamegraph ready"
             return this.statusMessage
         }
         if actionId == "format.active" {

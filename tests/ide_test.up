@@ -1,14 +1,15 @@
-# upstudio/tests/ide_test.up - End-to-end tests for theme, layout, renderer, design compliance, and UpStudioApp
+# upstudio/tests/ide_test.up - End-to-end tests for UpLight themes, flat icon-first layout, JetBrains/VS Code components, design audit, and UpStudioApp
 
 import os
 import file
 import path
-import studioDarkTheme, studioLightTheme, themeByMode, upLogoSvgPath from ide.theme
+import studioDarkTheme, studioLightTheme, studioDuskTheme, studioPaperTheme, themeByMode, themeById, supportedThemeIds, upLogoSvgPath from ide.theme
 import IdeLayout from ide.layout
 import iconClassForViewer, renderIdeDocument, auditDesignCompliance from ide.renderer
 import UpStudioApp from ide.studio_app
+import IdePalette from ide.scene_types
 import buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
-import LlmResponse, ToolCall, usageZero from upstudio_agent.types
+import LlmResponse, usageZero from upstudio_agent.types
 
 func mkIdeTmp(tag: str) -> str {
     d = path.join(file.tempDir(), "upstudio_ide_test_" + tag + "_" + str(os.pid()))
@@ -16,15 +17,42 @@ func mkIdeTmp(tag: str) -> str {
     return d
 }
 
-test "theme tokens exact up logo and layout docking" {
+test "UpLight theme tokens exact up logo and layout docking" {
     dark = studioDarkTheme()
     light = studioLightTheme()
-    assertEq(dark.bgCanvas, "#000000")
+    dusk = studioDuskTheme()
+    paper = studioPaperTheme()
+    assertEq(dark.id, "uplight-dark")
+    assertEq(dark.bgCanvas, "#111318")
+    assertEq(dark.synKeyword, "#C084FC")
+    assertEq(light.id, "uplight-light")
     assertEq(light.bgCanvas, "#FFFFFF")
+    assertEq(light.synKeyword, "#7C3AED")
+    assertEq(dusk.id, "uplight-dusk")
+    assertEq(paper.id, "uplight-paper")
     assertEq(themeByMode("light").mode, "light")
-    assertEq(themeByMode("dark").mode, "dark")
-    assertTrue(dark.cssVariables().contains("--bg-canvas:#000000"))
+    assertEq(themeById("uplight-dusk").id, "uplight-dusk")
+    assertEq(themeById("uplight-paper").id, "uplight-paper")
+    assertEq(len(supportedThemeIds()), 4)
+    assertTrue(dark.cssVariables().contains("--bg-canvas:#111318"))
+    assertTrue(dark.cssVariables().contains("--syn-keyword:#C084FC"))
     assertTrue(upLogoSvgPath().startsWith("M80.00 110.20"))
+
+    # Verify all 4 IdePalette variants resolve distinct syntax colors
+    for tid in supportedThemeIds() {
+        p = IdePalette(tid)
+        assertTrue(p.colorForToken("keyword") != p.colorForToken("string"))
+        assertTrue(p.colorForToken("type") != p.colorForToken("number"))
+        assertTrue(p.colorForToken("key") != p.colorForToken("decorator"))
+        assertTrue(p.colorForToken("func") != p.colorForToken("comment"))
+        assertTrue(p.colorForToken("operator") != p.colorForToken("ident"))
+        assertGt(p.colorForFileLang("up", "code"), 0)
+        assertGt(p.colorForFileLang("csv", "csv"), 0)
+        assertGt(p.colorForFileLang("json", "json"), 0)
+        assertGt(p.colorForFileLang("svg", "image"), 0)
+        assertGt(p.colorForFileLang("markdown", "text"), 0)
+        assertGt(p.colorForFileLang("text", "text"), 0)
+    }
 
     lay = IdeLayout()
     idx1 = lay.openTab("t1", "main.up", "src/main.up", "up", "code")
@@ -38,14 +66,14 @@ test "theme tokens exact up logo and layout docking" {
     assertEq(lay.toggleSplit(), "vertical")
     assertEq(lay.toggleSplit(), "single")
     assertGt(len(lay.searchCommands("debug")), 0)
-    assertGe(len(lay.searchCommands("")), 8)
+    assertGe(len(lay.searchCommands("")), 12)
     assertTrue(lay.closeTab(1))
     assertTrue(lay.closeTab(0))
     assertFalse(lay.closeTab(5))
     assertEq(lay.activeTabIdx, -1)
 }
 
-test "renderer icons design audit negative checks and studio app end to end" {
+test "flat minimal-border icon-first IDE scene, JetBrains/VS Code components & studio app end to end" {
     assertEq(iconClassForViewer("image"), "ri-image-line")
     assertEq(iconClassForViewer("json"), "ri-braces-line")
     assertEq(iconClassForViewer("csv"), "ri-table-line")
@@ -60,13 +88,13 @@ test "renderer icons design audit negative checks and studio app end to end" {
     file.mkdirAll(path.join(dir, "src"))
     file.mkdirAll(path.join(dir, "extensions/up-fmt"))
     file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"ideproj\"\nversion = \"0.1.0\"\n")
-    file.writeAll(path.join(dir, "src/main.up"), "func main() {\n    print(\"hello\")\n}\n")
+    file.writeAll(path.join(dir, "src/main.up"), "class Demo {\n    func run() {\n        print(\"hello\")\n    }\n}\n")
     file.writeAll(path.join(dir, "data.json"), "{\"ok\":true}\n")
     file.writeAll(path.join(dir, "table.csv"), "a,b\n1,2\n")
     file.writeAll(path.join(dir, "pic.svg"), "<svg viewBox=\"0 0 160 112\"></svg>")
     file.writeAll(path.join(dir, "extensions/up-fmt/extension.json"), "{\"id\":\"upstudio.up-fmt\",\"name\":\"Up Formatter\",\"version\":\"0.1.0\",\"entry\":\"main.up\",\"hooks\":[\"onOpen\"]}")
 
-    app = UpStudioApp(dir, "dark", "gemini-2.5-flash")
+    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
     assertEq(app.extensions.count(), 1)
     assertEq(app.activeLanguage(), "up")
     assertEq(app.inspectActiveViewer(), "code")
@@ -81,7 +109,9 @@ test "renderer icons design audit negative checks and studio app end to end" {
     assertEq(app.toggleTheme(), "light")
     lightIssues = app.auditDesign()
     assertEq(len(lightIssues), 0)
-    assertEq(app.toggleTheme(), "dark")
+    assertEq(app.setThemeId("uplight-dusk"), "uplight-dusk")
+    assertEq(app.setThemeId("uplight-paper"), "uplight-paper")
+    assertEq(app.setThemeId("uplight-dark"), "uplight-dark")
 
     assertTrue(app.openFile("data.json"))
     assertTrue(app.inspectActiveViewer().contains("JSON"))
@@ -90,17 +120,33 @@ test "renderer icons design audit negative checks and studio app end to end" {
     assertTrue(app.openFile("pic.svg"))
     assertTrue(app.inspectActiveViewer().contains("SVG 160x112"))
 
-    # Integrated migrated OpenCode agent harness run inside UpStudioApp
+    # Integrated OpenCode agent harness run
     r1 = LlmResponse(true, "Checked project.", "stop", usageZero(), "", "gemini-2.5-flash")
     app.agent.provider.queueMockResponse(r1)
     agentRes = app.agent.runPrompt("", "build", "Summarize workspace")
     assertTrue(agentRes.ok)
     assertEq(agentRes.finalText, "Checked project.")
 
-    # Actions, save, virtual buffer & native IDE scene rendering + hit-testing + keyboard
+    # Exercise JetBrains / VS Code actions & overlays
     assertTrue(app.openFile("src/main.up"))
     assertTrue(app.saveActiveBuffer())
+    assertTrue(app.runAction("find.toggle").contains("true"))
+    app.layout.findQuery = "Demo"
+    assertEq(app.findMatchCount(), 1)
+    assertTrue(app.runAction("find.case").contains("true"))
+    assertEq(app.findMatchCount(), 1)
+    assertTrue(app.runAction("find.regex").contains("true"))
+    assertTrue(app.runAction("completion.toggle").contains("true"))
+    assertTrue(app.runAction("minimap.toggle").contains("false"))
+    assertTrue(app.runAction("minimap.toggle").contains("true"))
+    assertTrue(app.runAction("guides.toggle").contains("false"))
+    assertTrue(app.runAction("guides.toggle").contains("true"))
+    assertTrue(app.runAction("settings.toggle").contains("true"))
+    assertEq(app.runAction("theme.set:uplight-light"), "uplight-light")
+    assertEq(app.runAction("theme.set:uplight-dark"), "uplight-dark")
+    assertTrue(app.runAction("settings.toggle").contains("false"))
     assertTrue(app.runAction("split.vertical").contains("vertical"))
+    assertTrue(app.secondaryTitle() != "")
     assertTrue(app.runAction("split.vertical").contains("single"))
     assertTrue(app.runAction("palette.toggle").contains("true"))
     assertTrue(app.runAction("dock.left").contains("false"))
@@ -113,12 +159,18 @@ test "renderer icons design audit negative checks and studio app end to end" {
     assertTrue(app.runAction("build.check").contains("ok="))
     assertTrue(app.runAction("build.run").contains("Build"))
     assertTrue(app.runAction("debug.start").contains("paused"))
+    assertTrue(app.runAction("debug.stepOver").contains("Stepped"))
+    assertTrue(app.runAction("debug.stop").contains("stopped"))
     assertTrue(app.runAction("profile.run").contains("Profiler"))
     assertTrue(app.runAction("format.active").contains("Formatted"))
     assertTrue(app.runAction("unknown.act").contains("noop"))
 
-    # Render all panels/viewers in both dark & light themes
-    panels = ["project", "outline", "search", "git", "modules"]
+    # Verify flat borderless tonal design + native vector icons across all 6 left panels & 4 bottom docks
+    app.layout.findBarOpen = false
+    app.layout.completionOpen = false
+    app.layout.paletteOpen = false
+    app.layout.settingsOpen = false
+    panels = ["project", "search", "git", "debug", "outline", "modules"]
     bottoms = ["problems", "debug", "profile", "terminal"]
     for i in range(len(panels)) {
         app.layout.setDockPanel("left", panels[i])
@@ -126,19 +178,33 @@ test "renderer icons design audit negative checks and studio app end to end" {
         sc = buildIdeScene(app, 1440, 900)
         assertGt(len(sc.cmds), 80)
         assertGt(len(sc.hits), 15)
-        roundPanels = 0
+        iconCount = 0
         sharpStrokes = 0
+        borderBoxes = 0
         for ci in range(len(sc.cmds)) {
-            if sc.cmds[ci].kind == "strokeRoundRect" { roundPanels += 1 }
+            if sc.cmds[ci].kind == "icon" { iconCount += 1 }
             if sc.cmds[ci].kind == "strokeRect" { sharpStrokes += 1 }
+            if sc.cmds[ci].kind == "strokeRoundRect" { borderBoxes += 1 }
         }
-        assertGt(roundPanels, 5)
+        assertGt(iconCount, 12)
         assertEq(sharpStrokes, 0)
+        # Zero cluttered outer borders in normal workspace mode!
+        assertEq(borderBoxes, 0)
     }
+
+    # Exercise floating popovers (Find Bar, Autocomplete, Command Palette, Settings Modal)
+    app.layout.findBarOpen = true
+    app.layout.completionOpen = true
+    assertGt(len(buildIdeScene(app, 1440, 900).cmds), 100)
+    app.layout.findBarOpen = false
+    app.layout.completionOpen = false
+    app.layout.settingsOpen = true
+    assertGt(len(buildIdeScene(app, 1440, 900).cmds), 100)
+    app.layout.settingsOpen = false
     app.layout.paletteOpen = true
     scPal = buildIdeScene(app, 1440, 900)
     assertTrue(handleIdeClick(app, scPal, 720, 18))
-    # Exercise all hit-box types directly (leftPanel, bottomPanel, selectTab, toggleBp, editorLine, agentProfile, paletteRun, closeTab)
+
     app.layout.paletteOpen = false
     scFull = buildIdeScene(app, 1440, 900)
     for hi in range(len(scFull.hits)) {
@@ -149,6 +215,11 @@ test "renderer icons design audit negative checks and studio app end to end" {
     }
     assertTrue(handleIdeKey(app, "k", "k", true))
     assertTrue(handleIdeKey(app, "Escape", "", false))
+    assertTrue(handleIdeKey(app, "f", "f", true))
+    assertTrue(handleIdeKey(app, "Escape", "", false))
+    assertTrue(handleIdeKey(app, ",", ",", true))
+    assertTrue(handleIdeKey(app, "Escape", "", false))
+    assertTrue(handleIdeKey(app, "m", "m", true))
     assertTrue(handleIdeKey(app, "Down", "", false))
     assertTrue(handleIdeKey(app, "Up", "", false))
     assertTrue(handleIdeKey(app, "Right", "", false))
@@ -164,14 +235,13 @@ test "renderer icons design audit negative checks and studio app end to end" {
     assertTrue(handleIdeKey(app, "j", "j", true))
     assertTrue(handleIdeKey(app, "i", "i", true))
 
-    # Specialized viewers in IdeScene (CSV, JSON, Image, Split)
+    # Dual-buffer Split Editor & Specialized Viewers (CSV, JSON, Image)
     app.openVirtualBuffer("v.csv", "v.csv", "a,b\n1,2\n3,4\n")
-    assertGt(len(buildIdeScene(app, 1440, 900).cmds), 40)
+    app.openVirtualBuffer("v.json", "v.json", "{\"k\":1}")
+    app.layout.activeTabIdx = len(app.layout.tabs) - 2
     app.layout.splitMode = "vertical"
     assertGt(len(buildIdeScene(app, 1440, 900).cmds), 60)
     app.layout.splitMode = "single"
-    app.openVirtualBuffer("v.json", "v.json", "{\"k\":1}")
-    assertGt(len(buildIdeScene(app, 1440, 900).cmds), 40)
     app.openVirtualBuffer("v.svg", "v.svg", "<svg viewBox=\"0 0 160 112\"></svg>")
     assertGt(len(buildIdeScene(app, 1440, 900).cmds), 40)
 }

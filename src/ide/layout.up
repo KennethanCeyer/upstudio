@@ -1,4 +1,4 @@
-# upstudio/src/ide/layout.up - Seamless JetBrains-inspired docking layout, tabs, splits & command palette
+# upstudio/src/ide/layout.up - Seamless JetBrains/VS Code docking layout, tabs, splits, find bar, minimap, settings & command palette
 
 class EditorTab {
     id: str
@@ -45,6 +45,14 @@ class IdeLayout {
     bottomDockOpen: bool
     bottomDockPanel: str
     paletteOpen: bool
+    findBarOpen: bool
+    findQuery: str
+    findCaseSensitive: bool
+    findRegex: bool
+    completionOpen: bool
+    settingsOpen: bool
+    minimapVisible: bool
+    indentGuidesVisible: bool
     commands: List<PaletteCommand>
 
     func init() {
@@ -58,21 +66,33 @@ class IdeLayout {
         this.bottomDockOpen = true
         this.bottomDockPanel = "debug"
         this.paletteOpen = false
+        this.findBarOpen = false
+        this.findQuery = ""
+        this.findCaseSensitive = false
+        this.findRegex = false
+        this.completionOpen = false
+        this.settingsOpen = false
+        this.minimapVisible = true
+        this.indentGuidesVisible = true
         this.commands = []
         this.registerDefaultCommands()
     }
 
     func registerDefaultCommands() -> nil {
-        this.commands.push(PaletteCommand("file.find", "Go to File", "Cmd+Shift+O", "Navigate"))
+        this.commands.push(PaletteCommand("file.find", "Go to File", "Cmd+P", "Navigate"))
         this.commands.push(PaletteCommand("symbol.find", "Go to Symbol", "Cmd+O", "Navigate"))
-        this.commands.push(PaletteCommand("build.run", "Build Project", "Cmd+F9", "Build"))
-        this.commands.push(PaletteCommand("debug.start", "Debug File", "Ctrl+D", "Debug"))
+        this.commands.push(PaletteCommand("find.toggle", "Find & Replace in File", "Cmd+F", "Edit"))
+        this.commands.push(PaletteCommand("completion.toggle", "Trigger Autocomplete", "Ctrl+Space", "Edit"))
+        this.commands.push(PaletteCommand("build.run", "Build Project (-O3)", "Cmd+F9", "Build"))
+        this.commands.push(PaletteCommand("debug.start", "Start Native Debugger", "Ctrl+D", "Debug"))
         this.commands.push(PaletteCommand("debug.toggleBp", "Toggle Breakpoint", "Cmd+F8", "Debug"))
-        this.commands.push(PaletteCommand("profile.run", "Profile File", "Cmd+Shift+P", "Profile"))
-        this.commands.push(PaletteCommand("agent.focus", "Focus Agent", "Cmd+I", "Agent"))
-        this.commands.push(PaletteCommand("theme.toggle", "Toggle Theme", "Cmd+Shift+T", "View"))
-        this.commands.push(PaletteCommand("split.vertical", "Split Right", "Cmd+\\", "View"))
-        this.commands.push(PaletteCommand("modules.list", "Modules", "Cmd+Shift+M", "Modules"))
+        this.commands.push(PaletteCommand("profile.run", "Profile & Flamegraph", "Cmd+Shift+P", "Profile"))
+        this.commands.push(PaletteCommand("agent.focus", "Focus AI Agent", "Cmd+I", "Agent"))
+        this.commands.push(PaletteCommand("theme.toggle", "Switch UpLight Theme", "Cmd+Shift+T", "Theme"))
+        this.commands.push(PaletteCommand("minimap.toggle", "Toggle Editor Minimap", "Cmd+M", "View"))
+        this.commands.push(PaletteCommand("split.vertical", "Split Editor Right", "Cmd+\\", "View"))
+        this.commands.push(PaletteCommand("settings.toggle", "Open Settings & Themes", "Cmd+,", "Prefs"))
+        this.commands.push(PaletteCommand("modules.list", "Manage Extensions & Modules", "Cmd+Shift+M", "Modules"))
     }
 
     func openTab(id: str, title: str, relPath: str, langId: str, viewerKind: str) -> int {

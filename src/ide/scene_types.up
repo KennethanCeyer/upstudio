@@ -1,0 +1,347 @@
+# upstudio/src/ide/scene_types.up - Core native scene primitives and UpLight color palette
+
+class DrawCmd {
+    kind: str
+    x: float
+    y: float
+    w: float
+    h: float
+    r: float
+    color: int
+    alpha: float
+    text: str
+    fontKind: str
+
+    func init(kind: str, x: float, y: float, w: float, h: float, r: float, color: int, alpha: float, text: str, fontKind: str) {
+        this.kind = kind
+        this.x = x
+        this.y = y
+        this.w = w
+        this.h = h
+        this.r = r
+        this.color = color
+        this.alpha = alpha
+        this.text = text
+        this.fontKind = fontKind
+    }
+}
+
+class HitBox {
+    id: str
+    arg: str
+    x: int
+    y: int
+    w: int
+    h: int
+
+    func init(id: str, arg: str, x: int, y: int, w: int, h: int) {
+        this.id = id
+        this.arg = arg
+        this.x = x
+        this.y = y
+        this.w = w
+        this.h = h
+    }
+
+    func contains(px: int, py: int) -> bool {
+        return px >= this.x && px < this.x + this.w && py >= this.y && py < this.y + this.h
+    }
+}
+
+class IdePalette {
+    isDark: bool
+    bgChrome: int
+    bgCanvas: int
+    bgSubtle: int
+    bgElevated: int
+    bgActive: int
+    bgSelection: int
+    borderHairline: int
+    borderFocus: int
+    textPrimary: int
+    textSecondary: int
+    textMuted: int
+    accent: int
+    accentSoft: int
+    tokKeyword: int
+    tokType: int
+    tokString: int
+    tokNumber: int
+    tokProperty: int
+    tokDecorator: int
+    tokComment: int
+    tokFn: int
+    tokOp: int
+    bpRed: int
+    warnYellow: int
+    diffAdd: int
+    diffMod: int
+    diffDel: int
+    debugLineBg: int
+    flame0: int
+    flame1: int
+    flame2: int
+    flame3: int
+    flame4: int
+
+    func init(themeId: str) {
+        low = themeId.trim().toLower()
+        if low == "light" || low == "uplight-light" {
+            this.isDark = false
+            this.bgChrome = 0xF2F4F7
+            this.bgCanvas = 0xFFFFFF
+            this.bgSubtle = 0xF7F8FA
+            this.bgElevated = 0xECEFF4
+            this.bgActive = 0xE2E6EE
+            this.bgSelection = 0xD6E4FF
+            this.borderHairline = 0xE5E8EF
+            this.borderFocus = 0x94A3B8
+            this.textPrimary = 0x12161F
+            this.textSecondary = 0x525C6E
+            this.textMuted = 0x8A94A6
+            this.accent = 0x2563EB
+            this.accentSoft = 0xE8F0FE
+            this.tokKeyword = 0x7C3AED
+            this.tokType = 0x0369A1
+            this.tokString = 0x15803D
+            this.tokNumber = 0xC2410C
+            this.tokProperty = 0x0F766E
+            this.tokDecorator = 0xBE185D
+            this.tokComment = 0x7A869A
+            this.tokFn = 0x1D4ED8
+            this.tokOp = 0x64748B
+            this.bpRed = 0xDC2626
+            this.warnYellow = 0xB45309
+            this.diffAdd = 0x059669
+            this.diffMod = 0x2563EB
+            this.diffDel = 0xDC2626
+            this.debugLineBg = 0xFEE2E2
+            this.flame0 = 0xFECACA
+            this.flame1 = 0xFED7AA
+            this.flame2 = 0xDDD6FE
+            this.flame3 = 0xBAE6FD
+            this.flame4 = 0xBBF7D0
+        } else if low == "paper" || low == "uplight-paper" {
+            this.isDark = false
+            this.bgChrome = 0xF3F0EA
+            this.bgCanvas = 0xFAF8F5
+            this.bgSubtle = 0xF6F3EE
+            this.bgElevated = 0xECE7DF
+            this.bgActive = 0xE2DCD2
+            this.bgSelection = 0xDCE7F9
+            this.borderHairline = 0xE6E0D6
+            this.borderFocus = 0xA89F91
+            this.textPrimary = 0x1C1917
+            this.textSecondary = 0x57534E
+            this.textMuted = 0x8A8279
+            this.accent = 0x2563EB
+            this.accentSoft = 0xE8F0FE
+            this.tokKeyword = 0x7C3AED
+            this.tokType = 0x0369A1
+            this.tokString = 0x15803D
+            this.tokNumber = 0xC2410C
+            this.tokProperty = 0x0F766E
+            this.tokDecorator = 0xBE185D
+            this.tokComment = 0x8A8279
+            this.tokFn = 0x1D4ED8
+            this.tokOp = 0x64748B
+            this.bpRed = 0xDC2626
+            this.warnYellow = 0xB45309
+            this.diffAdd = 0x059669
+            this.diffMod = 0x2563EB
+            this.diffDel = 0xDC2626
+            this.debugLineBg = 0xFEE2E2
+            this.flame0 = 0xFECACA
+            this.flame1 = 0xFED7AA
+            this.flame2 = 0xDDD6FE
+            this.flame3 = 0xBAE6FD
+            this.flame4 = 0xBBF7D0
+        } else if low == "dusk" || low == "uplight-dusk" {
+            this.isDark = true
+            this.bgChrome = 0x11131C
+            this.bgCanvas = 0x161925
+            this.bgSubtle = 0x1B1F2E
+            this.bgElevated = 0x23283B
+            this.bgActive = 0x2D344C
+            this.bgSelection = 0x314166
+            this.borderHairline = 0x262C40
+            this.borderFocus = 0x4B587C
+            this.textPrimary = 0xECEFF4
+            this.textSecondary = 0x9BA4B5
+            this.textMuted = 0x6B7694
+            this.accent = 0x7DD3FC
+            this.accentSoft = 0x223352
+            this.tokKeyword = 0xD8B4FE
+            this.tokType = 0x67E8F9
+            this.tokString = 0x6EE7B7
+            this.tokNumber = 0xFDBA74
+            this.tokProperty = 0x5EEAD4
+            this.tokDecorator = 0xF9A8D4
+            this.tokComment = 0x7A86A6
+            this.tokFn = 0x7DD3FC
+            this.tokOp = 0x94A3B8
+            this.bpRed = 0xF87171
+            this.warnYellow = 0xFBBF24
+            this.diffAdd = 0x34D399
+            this.diffMod = 0x60A5FA
+            this.diffDel = 0xF87171
+            this.debugLineBg = 0x2D1E26
+            this.flame0 = 0x4C2229
+            this.flame1 = 0x472E1E
+            this.flame2 = 0x32254A
+            this.flame3 = 0x1B354D
+            this.flame4 = 0x1A3B32
+        } else {
+            # Default: UpLight Dark
+            this.isDark = true
+            this.bgChrome = 0x0C0D10
+            this.bgCanvas = 0x111318
+            this.bgSubtle = 0x151820
+            this.bgElevated = 0x1C202B
+            this.bgActive = 0x252B39
+            this.bgSelection = 0x26344E
+            this.borderHairline = 0x1F2430
+            this.borderFocus = 0x3B4760
+            this.textPrimary = 0xECEFF4
+            this.textSecondary = 0x9BA4B5
+            this.textMuted = 0x5D677A
+            this.accent = 0x60A5FA
+            this.accentSoft = 0x1D2C44
+            this.tokKeyword = 0xC084FC
+            this.tokType = 0x38BDF8
+            this.tokString = 0x4ADE80
+            this.tokNumber = 0xFB923C
+            this.tokProperty = 0x2DD4BF
+            this.tokDecorator = 0xF472B6
+            this.tokComment = 0x64748B
+            this.tokFn = 0x60A5FA
+            this.tokOp = 0x94A3B8
+            this.bpRed = 0xF87171
+            this.warnYellow = 0xFBBF24
+            this.diffAdd = 0x34D399
+            this.diffMod = 0x60A5FA
+            this.diffDel = 0xF87171
+            this.debugLineBg = 0x2A1A20
+            this.flame0 = 0x451F26
+            this.flame1 = 0x422B1B
+            this.flame2 = 0x2E2245
+            this.flame3 = 0x183148
+            this.flame4 = 0x17372E
+        }
+    }
+
+    func colorForToken(kind: str) -> int {
+        if kind == "keyword" { return this.tokKeyword }
+        if kind == "type" { return this.tokType }
+        if kind == "string" { return this.tokString }
+        if kind == "number" || kind == "const" { return this.tokNumber }
+        if kind == "key" || kind == "property" { return this.tokProperty }
+        if kind == "decorator" { return this.tokDecorator }
+        if kind == "comment" { return this.tokComment }
+        if kind == "func" { return this.tokFn }
+        if kind == "operator" || kind == "punct" { return this.tokOp }
+        return this.textPrimary
+    }
+
+    func colorForFileLang(langId: str, viewerKind: str) -> int {
+        if viewerKind == "csv" { return this.tokString }
+        if viewerKind == "json" { return this.tokNumber }
+        if viewerKind == "image" { return this.tokDecorator }
+        if langId == "up" || langId == "upx" { return this.accent }
+        if langId == "markdown" { return this.tokType }
+        return this.textSecondary
+    }
+}
+
+class IdeScene {
+    cmds: List<DrawCmd>
+    hits: List<HitBox>
+    winW: int
+    winH: int
+
+    func init(winW: int, winH: int) {
+        this.cmds = []
+        this.hits = []
+        this.winW = max(640, winW)
+        this.winH = max(420, winH)
+    }
+
+    func fillRect(x: float, y: float, w: float, h: float, col: int, alpha: float) -> nil {
+        if w <= 0.0 || h <= 0.0 { return }
+        this.cmds.push(DrawCmd("rect", x, y, w, h, 0.0, col, alpha, "", ""))
+    }
+
+    func roundRect(x: float, y: float, w: float, h: float, rad: float, col: int, alpha: float) -> nil {
+        if w <= 0.0 || h <= 0.0 { return }
+        this.cmds.push(DrawCmd("roundRect", x, y, w, h, rad, col, alpha, "", ""))
+    }
+
+    func strokeRoundRect(x: float, y: float, w: float, h: float, rad: float, col: int, alpha: float) -> nil {
+        if w <= 1.0 || h <= 1.0 { return }
+        this.cmds.push(DrawCmd("strokeRoundRect", x, y, w, h, rad, col, alpha, "", ""))
+    }
+
+    # Pure flat tonal surface (no cluttered outer borders!)
+    func surface(x: float, y: float, w: float, h: float, rad: float, fillCol: int) -> nil {
+        this.roundRect(x, y, w, h, rad, fillCol, 1.0)
+    }
+
+    # Floating popover/modal with gentle hairline stroke only where elevation overlaps content
+    func popover(x: float, y: float, w: float, h: float, rad: float, fillCol: int, borderCol: int) -> nil {
+        this.roundRect(x, y, w, h, rad, fillCol, 1.0)
+        this.strokeRoundRect(x, y, w, h, rad, borderCol, 0.85)
+    }
+
+    func line(x0: float, y0: float, x1: float, y1: float, col: int, thick: float) -> nil {
+        this.cmds.push(DrawCmd("line", x0, y0, x1, y1, thick, col, 1.0, "", ""))
+    }
+
+    func circle(cx: float, cy: float, rad: float, col: int, alpha: float) -> nil {
+        this.cmds.push(DrawCmd("circle", cx, cy, rad, rad, rad, col, alpha, "", ""))
+    }
+
+    func icon(name: str, x: float, y: float, sz: float, col: int) -> nil {
+        this.cmds.push(DrawCmd("icon", x, y, sz, sz, 1.5, col, 1.0, name, ""))
+    }
+
+    func text(s: str, x: float, y: float, col: int, fontKind: str) -> nil {
+        if s == "" { return }
+        this.cmds.push(DrawCmd("text", x, y, 0.0, 0.0, 0.0, col, 1.0, s, fontKind))
+    }
+
+    func upLogo(x: float, y: float, w: float, h: float, col: int) -> nil {
+        this.cmds.push(DrawCmd("upLogo", x, y, w, h, 0.0, col, 1.0, "", ""))
+    }
+
+    func addHit(id: str, arg: str, x: int, y: int, w: int, h: int) -> nil {
+        this.hits.push(HitBox(id, arg, x, y, w, h))
+    }
+
+    func hitTest(px: int, py: int) -> HitBox? {
+        i = len(this.hits) - 1
+        while i >= 0 {
+            if this.hits[i].contains(px, py) {
+                return this.hits[i]
+            }
+            i -= 1
+        }
+        return nil
+    }
+}
+
+func truncateText(s: str, maxChars: int) -> str {
+    if maxChars <= 2 || len(s) <= maxChars { return s }
+    cut = maxChars - 1
+    while cut > 0 && (s.byteAt(cut) & 192) == 128 {
+        cut -= 1
+    }
+    if cut <= 0 { return "" }
+    return s.readN(0, cut).toStr() + "..."
+}
+
+func padLineNum(n: int) -> str {
+    s = str(n)
+    if len(s) == 1 { return "  " + s }
+    if len(s) == 2 { return " " + s }
+    return s
+}
