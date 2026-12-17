@@ -40,129 +40,135 @@ export func HomePage({ theme, onNavigate }) {
         { icon: "ri-sparkling-2-line", title: "AI Coding Assistant & Rich Viewers", body: "Integrated OpenCode agent harness on Gemini API with 5 modes, SHA-256 rollback, 21 highlighted languages, and CSV/JSON/Image viewers." }
     ]
 
-    return <div className="page-wrap">
-        <section className="hero-split">
-            <div className="hero-left">
-                <p className="eyebrow tnum">UpStudio {RELEASE_TAG} | Native Desktop IDE</p>
-                <h1>The native desktop IDE for the up language.</h1>
-                <p className="hero-lead">
-                    Commercial-grade editing, Remote SSH workspaces, live up lsp diagnostics, real-time udb debugging with inline values, live CPU/RAM profiler charts, and an AI coding assistant in a single native binary.
-                </p>
+    return <div className="home-root">
+        <div className="page-wrap page-wrap-top">
+            <section className="hero-split">
+                <div className="hero-left">
+                    <p className="eyebrow tnum">UpStudio {RELEASE_TAG} | Native Desktop IDE</p>
+                    <h1>The native desktop IDE for the up language.</h1>
+                    <p className="hero-lead">
+                        Commercial-grade editing, Remote SSH workspaces, live up lsp diagnostics, real-time udb debugging with inline values, live CPU/RAM profiler charts, and an AI coding assistant in a single native binary.
+                    </p>
 
-                <div className="cta-row">
-                    <a href={activePkg.url} className="btn-primary">
-                        <i className={activePkg.icon} aria-hidden="true" />
-                        <span>Download for {activePkg.label} ({activePkg.size})</span>
-                    </a>
-                    <a href="/install" className="btn-secondary" onClick={(e) => { e.preventDefault(); onNavigate("/install") }}>
-                        <i className="ri-download-2-line" aria-hidden="true" />
-                        <span>Step-by-Step Guide</span>
-                    </a>
-                    <a href="/docs/ssh-remote" className="btn-secondary" onClick={(e) => { e.preventDefault(); onNavigate("/docs/ssh-remote") }}>
-                        <i className="ri-server-line" aria-hidden="true" />
-                        <span>Remote SSH</span>
-                    </a>
+                    <div className="cta-row">
+                        <a href={activePkg.url} className="btn-primary">
+                            <i className={activePkg.icon} aria-hidden="true" />
+                            <span>Download for {activePkg.label} ({activePkg.size})</span>
+                        </a>
+                        <a href="/install" className="btn-secondary" onClick={(e) => { e.preventDefault(); onNavigate("/install") }}>
+                            <i className="ri-download-2-line" aria-hidden="true" />
+                            <span>Step-by-Step Guide</span>
+                        </a>
+                        <a href="/docs/ssh-remote" className="btn-secondary" onClick={(e) => { e.preventDefault(); onNavigate("/docs/ssh-remote") }}>
+                            <i className="ri-server-line" aria-hidden="true" />
+                            <span>Remote SSH</span>
+                        </a>
+                    </div>
+
+                    <div className="install-cmd-bar">
+                        <code className="tnum">{SHELL_INSTALL_UNIX}</code>
+                        <button type="button" className="copy-btn" onClick={() => { copyCmd(SHELL_INSTALL_UNIX) }} aria-label="Copy install command">
+                            <i className={copied ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
+                        </button>
+                    </div>
                 </div>
 
-                <div className="install-cmd-bar">
-                    <code className="tnum">{SHELL_INSTALL_UNIX}</code>
-                    <button type="button" className="copy-btn" onClick={() => { copyCmd(SHELL_INSTALL_UNIX) }} aria-label="Copy install command">
-                        <i className={copied ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
-                    </button>
-                </div>
-            </div>
-
-            <aside className="download-card" aria-label="Installable Releases">
-                <div className="download-card-hdr">
-                    <span className="download-card-title">Direct Installers</span>
-                    <span className="version-pill tnum">{RELEASE_TAG}</span>
-                </div>
-                <div className="pkg-list">
-                    {HERO_PACKAGES.map((pkg) => (
-                        <div
-                            key={pkg.id}
-                            className={pkg.id === activePkg.id ? "pkg-row active" : "pkg-row"}
-                            onClick={() => { setSelectedPkgId(pkg.id) }}
-                        >
-                            <div className="pkg-info">
-                                <i className={pkg.icon} aria-hidden="true" />
-                                <div>
-                                    <div className="pkg-name">{pkg.label}</div>
-                                    <div className="pkg-fmt tnum">{pkg.format}</div>
+                <aside className="download-card" aria-label="Installable Releases">
+                    <div className="download-card-hdr">
+                        <span className="download-card-title">Direct Installers</span>
+                        <span className="version-pill tnum">{RELEASE_TAG}</span>
+                    </div>
+                    <div className="pkg-list">
+                        {HERO_PACKAGES.map((pkg) => (
+                            <div
+                                key={pkg.id}
+                                className={pkg.id === activePkg.id ? "pkg-row active" : "pkg-row"}
+                                onClick={() => { setSelectedPkgId(pkg.id) }}
+                            >
+                                <div className="pkg-info">
+                                    <i className={pkg.icon} aria-hidden="true" />
+                                    <div>
+                                        <div className="pkg-name">{pkg.label}</div>
+                                        <div className="pkg-fmt tnum">{pkg.format}</div>
+                                    </div>
                                 </div>
+                                <a href={pkg.url} className="pkg-dl tnum" onClick={(e) => { e.stopPropagation() }}>
+                                    <span>{pkg.size}</span>
+                                    <i className="ri-download-line" aria-hidden="true" />
+                                </a>
                             </div>
-                            <a href={pkg.url} className="pkg-dl tnum" onClick={(e) => { e.stopPropagation() }}>
-                                <span>{pkg.size}</span>
-                                <i className="ri-download-line" aria-hidden="true" />
-                            </a>
-                        </div>
+                        ))}
+                    </div>
+                    <div className="download-card-foot tnum">
+                        <a href="https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/SHA256SUMS.txt">SHA256SUMS.txt</a>
+                        <span>/</span>
+                        <a href="https://github.com/KennethanCeyer/upstudio/releases/tag/v0.2.0">Release Notes</a>
+                        <span>/</span>
+                        <a href="/install" onClick={(e) => { e.preventDefault(); onNavigate("/install") }}>All Platforms & SSH</a>
+                    </div>
+                </aside>
+            </section>
+
+            <section className="kpi-strip" aria-label="Key metrics">
+                <div className="kpi-item"><div className="kpi-label">macOS .dmg</div><div className="kpi-val tnum">1.3 MB</div></div>
+                <div className="kpi-item"><div className="kpi-label">Live up lsp</div><div className="kpi-val tnum">70.7 ms</div></div>
+                <div className="kpi-item"><div className="kpi-label">Remix Icons</div><div className="kpi-val tnum">40</div></div>
+                <div className="kpi-item"><div className="kpi-label">Syntax Languages</div><div className="kpi-val tnum">21</div></div>
+            </section>
+        </div>
+
+        <div className="showcase-band">
+            <MacShowcase theme={theme} />
+        </div>
+
+        <div className="page-wrap page-wrap-bottom">
+            <h2 className="section-title">Commercial IDE ergonomics with native speed</h2>
+            <p className="section-sub">Compiled ahead of time to native machine code with authentic Remix Icons, UpLight syntax colors, Remote SSH, and live debugging/profiling visualizations.</p>
+            <section className="grid-3">
+                {features.map((f) => (
+                    <article key={f.title} className="feature-tile">
+                        <i className={f.icon} aria-hidden="true" />
+                        <h3>{f.title}</h3>
+                        <p>{f.body}</p>
+                    </article>
+                ))}
+            </section>
+
+            <h2 className="section-title">What Is Included</h2>
+            <table className="data-table">
+                <thead>
+                    <tr><th>Area</th><th>Capabilities ({RELEASE_TAG})</th></tr>
+                </thead>
+                <tbody>
+                    {IDE_CAPABILITIES.map((c) => (
+                        <tr key={c.area}><td className="tnum">{c.area}</td><td>{c.feature}</td></tr>
                     ))}
-                </div>
-                <div className="download-card-foot tnum">
-                    <a href="https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/SHA256SUMS.txt">SHA256SUMS.txt</a>
-                    <span>/</span>
-                    <a href="https://github.com/KennethanCeyer/upstudio/releases/tag/v0.2.0">Release Notes</a>
-                    <span>/</span>
-                    <a href="/install" onClick={(e) => { e.preventDefault(); onNavigate("/install") }}>All Platforms & SSH</a>
-                </div>
-            </aside>
-        </section>
+                </tbody>
+            </table>
 
-        <section className="kpi-strip" aria-label="Key metrics">
-            <div className="kpi-item"><div className="kpi-label">macOS .dmg</div><div className="kpi-val tnum">1.3 MB</div></div>
-            <div className="kpi-item"><div className="kpi-label">Live up lsp</div><div className="kpi-val tnum">70.7 ms</div></div>
-            <div className="kpi-item"><div className="kpi-label">Remix Icons</div><div className="kpi-val tnum">40</div></div>
-            <div className="kpi-item"><div className="kpi-label">Syntax Languages</div><div className="kpi-val tnum">21</div></div>
-        </section>
+            <h2 className="section-title">6 Built-In Tools</h2>
+            <table className="data-table">
+                <thead>
+                    <tr><th>Tool</th><th>Category</th><th className="num">Latency</th><th>What it does</th></tr>
+                </thead>
+                <tbody>
+                    {BUILTIN_MODULES.map((m) => (
+                        <tr key={m.id}><td className="tnum">{m.id}</td><td>{m.kind}</td><td className="num">{m.latency}</td><td>{m.desc}</td></tr>
+                    ))}
+                </tbody>
+            </table>
 
-        <MacShowcase theme={theme} />
-
-        <h2 className="section-title">Commercial IDE ergonomics with native speed</h2>
-        <p className="section-sub">Compiled ahead of time to native machine code with authentic Remix Icons, UpLight syntax colors, Remote SSH, and live debugging/profiling visualizations.</p>
-        <section className="grid-3">
-            {features.map((f) => (
-                <article key={f.title} className="feature-tile">
-                    <i className={f.icon} aria-hidden="true" />
-                    <h3>{f.title}</h3>
-                    <p>{f.body}</p>
-                </article>
-            ))}
-        </section>
-
-        <h2 className="section-title">What Is Included</h2>
-        <table className="data-table">
-            <thead>
-                <tr><th>Area</th><th>Capabilities ({RELEASE_TAG})</th></tr>
-            </thead>
-            <tbody>
-                {IDE_CAPABILITIES.map((c) => (
-                    <tr key={c.area}><td className="tnum">{c.area}</td><td>{c.feature}</td></tr>
-                ))}
-            </tbody>
-        </table>
-
-        <h2 className="section-title">6 Built-In Tools</h2>
-        <table className="data-table">
-            <thead>
-                <tr><th>Tool</th><th>Category</th><th className="num">Latency</th><th>What it does</th></tr>
-            </thead>
-            <tbody>
-                {BUILTIN_MODULES.map((m) => (
-                    <tr key={m.id}><td className="tnum">{m.id}</td><td>{m.kind}</td><td className="num">{m.latency}</td><td>{m.desc}</td></tr>
-                ))}
-            </tbody>
-        </table>
-
-        <h2 className="section-title">Footprint and Speed vs Other IDEs</h2>
-        <table className="data-table">
-            <thead>
-                <tr><th>IDE</th><th>Runtime</th><th className="num">Install Size</th><th className="num">Cold Start</th><th className="num">LSP</th><th className="num">RSS</th></tr>
-            </thead>
-            <tbody>
-                {BENCHMARKS.map((b) => (
-                    <tr key={b.ide}><td>{b.ide}</td><td>{b.runtime}</td><td className="num">{b.size}</td><td className="num">{b.start}</td><td className="num">{b.lsp}</td><td className="num">{b.rss}</td></tr>
-                ))}
-            </tbody>
-        </table>
+            <h2 className="section-title">Footprint and Speed vs Other IDEs</h2>
+            <table className="data-table">
+                <thead>
+                    <tr><th>IDE</th><th>Runtime</th><th className="num">Install Size</th><th className="num">Cold Start</th><th className="num">LSP</th><th className="num">RSS</th></tr>
+                </thead>
+                <tbody>
+                    {BENCHMARKS.map((b) => (
+                        <tr key={b.ide}><td>{b.ide}</td><td>{b.runtime}</td><td className="num">{b.size}</td><td className="num">{b.start}</td><td className="num">{b.lsp}</td><td className="num">{b.rss}</td></tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
     </div>
 }
