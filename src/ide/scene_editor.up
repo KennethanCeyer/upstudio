@@ -3,8 +3,25 @@
 import TextBuffer from core.buffer
 import UpStudioApp from ide.studio_app
 import IdeScene, IdePalette, truncateText, padLineNum, iconForFile from ide.scene_types
+import paintQuickFixPopover from ide.quickfix_ui
 import tokenizeLine from core.syntax
 import parseCsvTable, inspectJsonText, inspectImageFile from core.viewer
+
+func buildSquigglePoints(startX: float, baseY: float, widthPx: float) -> str {
+    w = widthPx
+    if w < 12.0 { w = 12.0 }
+    steps = max(4, int(w / 4.0))
+    sb = StrBuf()
+    for i in range(steps + 1) {
+        px = startX + float(i) * 4.0
+        if px > startX + w { px = startX + w }
+        py = baseY
+        if i % 2 == 1 { py = baseY - 2.2 }
+        if i > 0 { sb.append(" ") }
+        sb.append(str(int(px * 10.0)) + "," + str(int(py * 10.0)))
+    }
+    return sb.str()
+}
 
 func paintMinimap(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: TextBuffer, lang: str, relPath: str, mx: int, my: int, mw: int, mh: int, startLn: int, visLines: int) -> nil {
     # Subtle tonal minimap rail + active viewport thumb
@@ -28,9 +45,16 @@ func paintMinimap(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: TextBuff
                 sc.roundRect(bx, ly, bw, 2.0, 1.0, pal.colorForToken(tk.kind), 0.72)
             }
         }
-        # Overview ruler ticks on far-right 4px strip
+        # Overview ruler ticks on far-right 4px strip (breakpoints + diagnostics)
         if app.debugger.hasBreakpointAt(relPath, ln) {
             sc.roundRect(float(mx + mw - 8), ly - 1.0, 4.0, 4.0, 2.0, pal.bpRed, 1.0)
+        } else {
+            mDiags = app.diagnosticsForLine(relPath, ln)
+            if len(mDiags) > 0 {
+                mCol = pal.warnYellow
+                if mDiags[0].severity == "error" { mCol = pal.bpRed }
+                sc.roundRect(float(mx + mw - 8), ly - 1.0, 4.0, 3.0, 1.5, mCol, 0.95)
+            }
         }
     }
 }
@@ -106,12 +130,15 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
     maxChars = max(16, codeW / 8)
     caretPx = x + gutterW + 12
     caretPy = y + 28
+    cursorFixes = app.activeQuickFixes()
+    cursorDiags = app.diagnosticsForLine(relPath, buf.cursorLine)
 
     for row in range(visLines) {
         lineNo = startLn + row + 1
         if lineNo > buf.lineCount() { break }
         ry = y + 8 + row * lineH
         srcLine = buf.lineAt(lineNo)
+        lineDiags = app.diagnosticsForLine(relPath, lineNo)
 
         # Active line or paused debugger highlight
         if isPrimary && app.debugger.state == "paused" && app.debugger.currentLine == lineNo {
@@ -123,11 +150,24 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
             sc.roundRect(float(x + gutterW + 6), float(ry - 2), float(codeW), float(lineH), 4.0, pal.accentSoft, 0.72)
         }
 
-        # Breakpoint red dot in gutter
+        # Gutter indicator: Breakpoint red dot, or Lightbulb Quick Fix icon on active cursor line, or Diagnostic severity badge
         if app.debugger.hasBreakpointAt(relPath, lineNo) {
             sc.circle(float(x + 16), float(ry + 8), 4.2, pal.bpRed, 1.0)
-        }
-        if isPrimary {
+            if isPrimary { sc.addHit("toggleBp", str(lineNo), x, ry - 2, 24, lineH) }
+        } else if isPrimary && buf.cursorLine == lineNo && len(cursorFixes) > 0 {
+            sc.icon("lightbulb", float(x + 10), float(ry + 2), 12.0, pal.warnYellow)
+            sc.addHit("action", "edit.quickFix", x + 4, ry - 2, 22, lineH)
+        } else if len(lineDiags) > 0 {
+            dSev = lineDiags[0].severity
+            if dSev == "error" {
+                sc.icon("error-circle", float(x + 10), float(ry + 2), 11.0, pal.bpRed)
+            } else if dSev == "warning" {
+                sc.icon("warn", float(x + 10), float(ry + 2), 11.0, pal.warnYellow)
+            } else {
+                sc.icon("info", float(x + 10), float(ry + 2), 11.0, pal.tokKeyword)
+            }
+            if isPrimary { sc.addHit("action", "edit.quickFix", x + 4, ry - 2, 22, lineH) }
+        } else if isPrimary {
             sc.addHit("toggleBp", str(lineNo), x, ry - 2, 24, lineH)
         }
 
@@ -184,6 +224,24 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
             }
         }
 
+        # Crisp inline diagnostic squiggle underline
+        if len(lineDiags) > 0 && srcLine.trim() != "" {
+            d0 = lineDiags[0]
+            sqCol = pal.warnYellow
+            if d0.severity == "error" { sqCol = pal.bpRed }
+            else if d0.severity == "info" { sqCol = pal.tokKeyword }
+            leadCh = 0
+            while leadCh < len(srcLine) && (srcLine.byteAt(leadCh) == 32 || srcLine.byteAt(leadCh) == 9) {
+                leadCh += 1
+            }
+            startCh = leadCh
+            if d0.col > 1 && d0.col - 1 < len(srcLine) { startCh = d0.col - 1 }
+            spanChars = clamp(len(srcLine.trimEnd()) - startCh, 4, max(4, maxChars - startCh))
+            sqX = float(x + gutterW + 10 + startCh * 8)
+            sqW = float(spanChars * 8)
+            sc.polyline(buildSquigglePoints(sqX, float(ry + lineH - 2), sqW), sqCol, 1.3)
+        }
+
         # Crisp accent caret
         if isPrimary && buf.cursorLine == lineNo {
             cx = x + gutterW + 10 + (buf.cursorCol - 1) * 8
@@ -217,11 +275,38 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
         paintMinimap(sc, app, pal, buf, lang, relPath, x + w - miniW, y, miniW, h, startLn, visLines)
     }
     if isPrimary {
+        # Active-line diagnostic detail bar (hover/cursor inspection + one-click Quick Fix)
+        if len(cursorDiags) > 0 && h >= 110 {
+            d0 = cursorDiags[0]
+            barW = max(220, w - miniW - 24)
+            barX = x + 12
+            barY = y + h - 34
+            sc.popover(float(barX), float(barY), float(barW), 26.0, 7.0, pal.bgSubtle, pal.borderFocus)
+            icNm = "warn"
+            icC = pal.warnYellow
+            if d0.severity == "error" { icNm = "error-circle"; icC = pal.bpRed }
+            else if d0.severity == "info" { icNm = "info"; icC = pal.tokKeyword }
+            sc.icon(icNm, float(barX + 9), float(barY + 7), 12.0, icC)
+            detail = "[" + d0.code + "] " + d0.message + "  (Ln " + str(d0.line) + ", Col " + str(d0.col) + ")"
+            reserveFix = 0
+            if len(cursorFixes) > 0 { reserveFix = 132 }
+            sc.text(truncateText(detail, max(16, (barW - 36 - reserveFix) / 7)), float(barX + 27), float(barY + 7), pal.textPrimary, "monoSm")
+            if len(cursorFixes) > 0 {
+                fxBtnX = barX + barW - 126
+                sc.surface(float(fxBtnX), float(barY + 3), 120.0, 20.0, 5.0, pal.bgActive)
+                sc.icon("lightbulb", float(fxBtnX + 7), float(barY + 7), 11.0, pal.warnYellow)
+                sc.text("Quick Fix (" + str(len(cursorFixes)) + ")", float(fxBtnX + 22), float(barY + 6), pal.textPrimary, "monoSm")
+                sc.addHit("action", "edit.quickFix", fxBtnX, barY + 2, 120, 22)
+            }
+        }
         paintInlineFindBar(sc, app, pal, x, y, w - miniW)
         if app.layout.completionOpen {
             popX = clamp(caretPx, x + gutterW, x + w - miniW - 310)
             popY = clamp(caretPy, y + 12, y + h - 136)
             paintAutocompletePopup(sc, app, pal, popX, popY)
+        }
+        if app.layout.quickFixOpen {
+            paintQuickFixPopover(sc, app, pal, caretPx, caretPy, sc.winW, sc.winH)
         }
     }
 }
@@ -336,16 +421,28 @@ func paintCenterWorkspace(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: in
         tx += tw + 4
     }
 
-    # Clean Breadcrumb Bar with monochrome Remix Icons (24px)
+    # Clean Breadcrumb Bar with monochrome Remix Icons + live diagnostic counter (24px)
     by = y + 38
     syms = app.indexer.fileOutline(app.activeRelPath())
     symTail = ""
     if len(syms) > 0 { symTail = "  /  " + syms[0].name }
     crumb = app.workspace.manifest.name + "  /  " + app.activeRelPath().replace("/", "  /  ") + symTail
     sc.icon("file-code", float(x + 12), float(by + 4), 11.0, pal.textMuted)
-    sc.text(truncateText(crumb, max(20, (w - 180) / 7)), float(x + 28), float(by + 4), pal.textMuted, "monoSm")
-    sc.icon("check-circle", float(x + w - 102), float(by + 4), 11.0, pal.textMuted)
-    sc.text("LSP Ready", float(x + w - 87), float(by + 4), pal.textSecondary, "monoSm")
+    sc.text(truncateText(crumb, max(20, (w - 200) / 7)), float(x + 28), float(by + 4), pal.textMuted, "monoSm")
+    eCnt = app.errorCount()
+    wCnt = app.warningCount()
+    if eCnt == 0 && wCnt == 0 {
+        sc.icon("check-circle", float(x + w - 102), float(by + 4), 11.0, pal.textMuted)
+        sc.text("LSP Ready", float(x + w - 87), float(by + 4), pal.textSecondary, "monoSm")
+    } else {
+        dLbl = str(eCnt) + "E · " + str(wCnt) + "W"
+        dIc = "warn"
+        dCol = pal.warnYellow
+        if eCnt > 0 { dIc = "error-circle"; dCol = pal.bpRed }
+        sc.icon(dIc, float(x + w - len(dLbl) * 7 - 28), float(by + 4), 11.0, dCol)
+        sc.text(dLbl, float(x + w - len(dLbl) * 7 - 12), float(by + 4), pal.textPrimary, "monoSm")
+        sc.addHit("bottomPanel", "problems", x + w - len(dLbl) * 7 - 32, by, len(dLbl) * 7 + 26, 20)
+    }
 
     edY = by + 22
     edH = max(80, h - 62)

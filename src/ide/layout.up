@@ -50,6 +50,9 @@ class IdeLayout {
     findCaseSensitive: bool
     findRegex: bool
     completionOpen: bool
+    quickFixOpen: bool
+    quickFixSelectedIdx: int
+    problemsFilter: str
     settingsOpen: bool
     settingsCategory: str
     settingsScope: str
@@ -75,6 +78,9 @@ class IdeLayout {
         this.findCaseSensitive = false
         this.findRegex = false
         this.completionOpen = false
+        this.quickFixOpen = false
+        this.quickFixSelectedIdx = 0
+        this.problemsFilter = "all"
         this.settingsOpen = false
         this.settingsCategory = "editor"
         this.settingsScope = "workspace"
@@ -91,6 +97,9 @@ class IdeLayout {
         this.commands.push(PaletteCommand("symbol.find", "Go to Symbol", "Cmd+O", "Navigate"))
         this.commands.push(PaletteCommand("find.toggle", "Find & Replace in File", "Cmd+F", "Edit"))
         this.commands.push(PaletteCommand("completion.toggle", "Trigger Autocomplete", "Ctrl+Space", "Edit"))
+        this.commands.push(PaletteCommand("edit.quickFix", "Quick Fix & Code Actions", "Alt+Enter", "Edit"))
+        this.commands.push(PaletteCommand("build.check", "Type & Borrow Check Active File", "Cmd+Shift+B", "Build"))
+        this.commands.push(PaletteCommand("build.lint", "Lint Workspace (up lint)", "Cmd+Shift+L", "Lint"))
         this.commands.push(PaletteCommand("build.run", "Build Project (-O3)", "Cmd+F9", "Build"))
         this.commands.push(PaletteCommand("debug.start", "Start Native Debugger", "Ctrl+D", "Debug"))
         this.commands.push(PaletteCommand("debug.toggleBp", "Toggle Breakpoint", "Cmd+F8", "Debug"))

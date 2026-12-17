@@ -47,6 +47,10 @@ ICONS = {
     "links": "ri-links-line",
     "cpu": "ri-cpu-line",
     "code": "ri-code-s-slash-line",
+    "lightbulb": "ri-lightbulb-line",
+    "error-circle": "ri-close-circle-line",
+    "info": "ri-information-line",
+    "wand": "ri-magic-line",
 }
 
 TOKEN_RE = re.compile(r"[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?")

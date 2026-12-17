@@ -1,4 +1,4 @@
-# upstudio/src/toolchain/builder.up - Build, check, test explorer, coverage parser & lint runner for `up` projects
+# upstudio/src/toolchain/builder.up - Build, check, test explorer, coverage parser & live lint runner for `up` projects
 
 import file
 import path
@@ -8,13 +8,19 @@ import time
 class BuildDiagnostic {
     filePath: str
     line: int
+    col: int
     severity: str
+    code: str
+    source: str
     message: str
 
-    func init(filePath: str, line: int, severity: str, message: str) {
+    func init(filePath: str, line: int, col: int, severity: str, code: str, source: str, message: str) {
         this.filePath = filePath
         this.line = line
+        this.col = col
         this.severity = severity
+        this.code = code
+        this.source = source
         this.message = message
     }
 }
@@ -59,16 +65,206 @@ class BuildResult {
     }
 }
 
+func isDigitsOnly(s: str) -> bool {
+    if len(s) == 0 { return false }
+    for i in range(len(s)) {
+        b = s.byteAt(i)
+        if b < 48 || b > 57 { return false }
+    }
+    return true
+}
+
+func findColonFrom(s: str, start: int) -> int {
+    n = len(s)
+    if start < 0 || start >= n { return -1 }
+    for i in range(start, n) {
+        if s.byteAt(i) == 58 { return i }
+    }
+    return -1
+}
+
+class ParsedLocation {
+    ok: bool
+    filePath: str
+    line: int
+    col: int
+    rest: str
+
+    func init(ok: bool, filePath: str, line: int, col: int, rest: str) {
+        this.ok = ok
+        this.filePath = filePath
+        this.line = line
+        this.col = col
+        this.rest = rest
+    }
+}
+
+# Parses `<file>:<line>:<col>: <rest>` or `<file>:<line>: <rest>` or `<file>:<line>:<col>` safely (including Windows C:\ paths)
+func parseFileLineColPrefix(s: str) -> ParsedLocation {
+    n = len(s)
+    searchStart = 0
+    # Skip Windows drive letter like C:\ or C:/
+    if n >= 3 && s.byteAt(1) == 58 && (s.byteAt(2) == 92 || s.byteAt(2) == 47) {
+        searchStart = 2
+    }
+    c1 = findColonFrom(s, searchStart)
+    if c1 <= 0 { return ParsedLocation(false, "", 0, 1, s) }
+    fp = s.readN(0, c1).toStr().trim()
+    if fp == "" || fp.contains(" ") { return ParsedLocation(false, "", 0, 1, s) }
+
+    rem1 = s.readN(c1 + 1, n - c1 - 1).toStr()
+    c2 = findColonFrom(rem1, 0)
+    if c2 < 0 {
+        # End-of-line `<file>:<line>`
+        lnStr = rem1.trim()
+        if isDigitsOnly(lnStr) {
+            return ParsedLocation(true, fp, lnStr.toInt(), 1, "")
+        }
+        return ParsedLocation(false, "", 0, 1, s)
+    }
+
+    lnStr = rem1.readN(0, c2).toStr().trim()
+    if !isDigitsOnly(lnStr) {
+        return ParsedLocation(false, "", 0, 1, s)
+    }
+    lnNum = lnStr.toInt()
+    rem2 = rem1.readN(c2 + 1, len(rem1) - c2 - 1).toStr()
+
+    # Check if next segment is column number: `<file>:<line>:<col>` or `<file>:<line>:<col>: <rest>`
+    c3 = findColonFrom(rem2, 0)
+    if c3 > 0 {
+        colCand = rem2.readN(0, c3).toStr().trim()
+        if isDigitsOnly(colCand) {
+            tail = rem2.readN(c3 + 1, len(rem2) - c3 - 1).toStr().trim()
+            return ParsedLocation(true, fp, lnNum, max(1, colCand.toInt()), tail)
+        }
+    } else if isDigitsOnly(rem2.trim()) {
+        return ParsedLocation(true, fp, lnNum, max(1, rem2.trim().toInt()), "")
+    }
+    return ParsedLocation(true, fp, lnNum, 1, rem2.trim())
+}
+
+func extractBracketCode(text: str) -> str {
+    lb = text.indexOf("[")
+    if lb < 0 { return "" }
+    rb = text.indexOf("]")
+    if rb <= lb + 1 { return "" }
+    return text.readN(lb + 1, rb - lb - 1).toStr().trim()
+}
+
+func stripBracketPrefix(text: str) -> str {
+    tr = text.trim()
+    if !tr.startsWith("[") { return tr }
+    rb = tr.indexOf("]")
+    if rb <= 0 || rb + 1 >= len(tr) { return tr }
+    return tr.readN(rb + 1, len(tr) - rb - 1).toStr().trim()
+}
+
 func parseDiagnostics(output: str) -> List<BuildDiagnostic> {
     diags: List<BuildDiagnostic> = []
     lines = output.split("\n")
     for i in range(len(lines)) {
         ln = lines[i].trim()
         if ln == "" { continue }
-        if ln.startsWith("error") || ln.contains("error[") {
-            diags.push(BuildDiagnostic("", 0, "error", ln))
-        } else if ln.startsWith("warning") || ln.contains("[naming/") || ln.contains("[perf/") || ln.contains("[style/") {
-            diags.push(BuildDiagnostic("", 0, "warning", ln))
+        if ln.startsWith("up lint:") || ln.startsWith("type check passed") { continue }
+
+        # Case 1: `--> file:line:col` location line attaching to preceding error/warning diagnostic
+        if ln.startsWith("--> ") {
+            if len(diags) > 0 {
+                locStr = ln.readN(4, len(ln) - 4).toStr().trim()
+                loc = parseFileLineColPrefix(locStr)
+                if loc.ok {
+                    prev = diags[len(diags) - 1]
+                    if prev.filePath == "" || prev.line == 0 {
+                        prev.filePath = loc.filePath
+                        prev.line = loc.line
+                        prev.col = loc.col
+                    }
+                }
+            }
+            continue
+        }
+
+        # Case 2: `<file>:<line>[:<col>]: [rule/code] message` or `<file>:<line>[:<col>]: severity: message`
+        loc = parseFileLineColPrefix(ln)
+        if loc.ok && loc.rest != "" {
+            rest = loc.rest
+            code = ""
+            sev = "warning"
+            src = "check"
+            msg = rest
+
+            if rest.startsWith("[") {
+                code = extractBracketCode(rest)
+                msg = stripBracketPrefix(rest)
+                src = "lint"
+                if code.startsWith("error/") || msg.toLower().startsWith("error:") {
+                    sev = "error"
+                } else if code.startsWith("info/") || code.startsWith("hint/") {
+                    sev = "info"
+                } else {
+                    sev = "warning"
+                }
+            } else if rest.startsWith("error") {
+                sev = "error"
+                code = extractBracketCode(rest)
+                colPos = rest.indexOf(":")
+                if colPos >= 0 && colPos + 1 < len(rest) {
+                    msg = rest.readN(colPos + 1, len(rest) - colPos - 1).toStr().trim()
+                }
+            } else if rest.startsWith("warning") {
+                sev = "warning"
+                code = extractBracketCode(rest)
+                if code.contains("/") { src = "lint" }
+                colPos = rest.indexOf(":")
+                if colPos >= 0 && colPos + 1 < len(rest) {
+                    msg = rest.readN(colPos + 1, len(rest) - colPos - 1).toStr().trim()
+                }
+            } else if rest.startsWith("info") || rest.startsWith("note") {
+                sev = "info"
+                code = extractBracketCode(rest)
+                colPos = rest.indexOf(":")
+                if colPos >= 0 && colPos + 1 < len(rest) {
+                    msg = rest.readN(colPos + 1, len(rest) - colPos - 1).toStr().trim()
+                }
+            } else {
+                continue
+            }
+            if code == "" { code = src }
+            diags.push(BuildDiagnostic(loc.filePath, loc.line, loc.col, sev, code, src, msg))
+            continue
+        }
+
+        # Case 3: Leading `error[CODE]: msg`, `warning[CODE]: msg`, `info[CODE]: msg`
+        if ln.startsWith("error[") || ln.startsWith("error:") {
+            code = extractBracketCode(ln)
+            if code == "" { code = "E_CHECK" }
+            msg = ln
+            colPos = ln.indexOf(":")
+            if colPos >= 0 && colPos + 1 < len(ln) {
+                msg = ln.readN(colPos + 1, len(ln) - colPos - 1).toStr().trim()
+            }
+            diags.push(BuildDiagnostic("", 0, 1, "error", code, "check", msg))
+        } else if ln.startsWith("warning[") || ln.startsWith("warning:") {
+            code = extractBracketCode(ln)
+            src = "check"
+            if code.contains("/") { src = "lint" }
+            if code == "" { code = "W_CHECK" }
+            msg = ln
+            colPos = ln.indexOf(":")
+            if colPos >= 0 && colPos + 1 < len(ln) {
+                msg = ln.readN(colPos + 1, len(ln) - colPos - 1).toStr().trim()
+            }
+            diags.push(BuildDiagnostic("", 0, 1, "warning", code, src, msg))
+        } else if ln.startsWith("info[") || ln.startsWith("info:") {
+            code = extractBracketCode(ln)
+            if code == "" { code = "I_INFO" }
+            msg = ln
+            colPos = ln.indexOf(":")
+            if colPos >= 0 && colPos + 1 < len(ln) {
+                msg = ln.readN(colPos + 1, len(ln) - colPos - 1).toStr().trim()
+            }
+            diags.push(BuildDiagnostic("", 0, 1, "info", code, "check", msg))
         }
     }
     return diags
@@ -130,17 +326,27 @@ class BuildController {
         return tests
     }
 
-    func checkFile(filePath: str) -> BuildResult {
+    func checkFileWithBin(upBin: str, filePath: str) -> BuildResult {
         t0 = time.nowMs()
-        cmd = "cd '" + this.workspaceDir + "' && up check '" + filePath + "' 2>&1"
+        bin = upBin.trim()
+        if bin == "" { bin = "up" }
+        cmd = "cd '" + this.workspaceDir + "' && " + bin + " check '" + filePath + "' 2>&1"
         out = process.capture(cmd)
         elapsed = max(1, time.nowMs() - t0)
         diags = parseDiagnostics(out)
+        for i in range(len(diags)) {
+            if diags[i].filePath == "" { diags[i].filePath = filePath }
+            if diags[i].source == "" { diags[i].source = "check" }
+        }
         ok = out.contains("type check passed") && len(diags) == 0
         res = BuildResult(ok, cmd, "check", "", out, elapsed)
         res.diagnostics = diags
         this.lastResult = res
         return res
+    }
+
+    func checkFile(filePath: str) -> BuildResult {
+        return this.checkFileWithBin("up", filePath)
     }
 
     func buildTarget(entryFile: str, outPath: str, profile: str) -> BuildResult {
@@ -182,15 +388,26 @@ class BuildController {
         return res
     }
 
-    func lintPaths(targetPath: str) -> BuildResult {
+    func lintPathsWithBin(lintCmd: str, targetPath: str) -> BuildResult {
         t0 = time.nowMs()
-        cmd = "cd '" + this.workspaceDir + "' && up lint '" + targetPath + "' 2>&1"
+        tool = lintCmd.trim()
+        if tool == "" { tool = "up lint" }
+        cmd = "cd '" + this.workspaceDir + "' && " + tool + " '" + targetPath + "' 2>&1"
         out = process.capture(cmd)
         elapsed = max(1, time.nowMs() - t0)
-        ok = out.contains("0 issues")
+        diags = parseDiagnostics(out)
+        for i in range(len(diags)) {
+            if diags[i].filePath == "" { diags[i].filePath = targetPath }
+            diags[i].source = "lint"
+        }
+        ok = out.contains("0 issues") && len(diags) == 0
         res = BuildResult(ok, cmd, "lint", "", out, elapsed)
-        res.diagnostics = parseDiagnostics(out)
+        res.diagnostics = diags
         this.lastResult = res
         return res
+    }
+
+    func lintPaths(targetPath: str) -> BuildResult {
+        return this.lintPathsWithBin("up lint", targetPath)
     }
 }

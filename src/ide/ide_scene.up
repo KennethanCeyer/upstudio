@@ -79,10 +79,11 @@ func buildIdeScene(app: UpStudioApp, winW: int, winH: int) -> IdeScene {
 func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
     hitOpt = sc.hitTest(px, py)
     if isNil(hitOpt) {
-        if app.layout.paletteOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.openMenuId != "" {
+        if app.layout.paletteOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.openMenuId != "" {
             app.layout.paletteOpen = false
             app.layout.settingsOpen = false
             app.layout.completionOpen = false
+            app.layout.quickFixOpen = false
             app.layout.openMenuId = ""
             return true
         }
@@ -144,6 +145,43 @@ func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
 }
 
 func handleIdeKey(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool) -> bool {
+    return handleIdeKeyWithMods(app, keyName, ch, cmdMod, false)
+}
+
+func handleIdeKeyWithMods(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, altMod: bool) -> bool {
+    # Quick Fix triggers: Alt+Enter and Cmd+.
+    if altMod && keyName == "Return" {
+        app.runAction("edit.quickFix")
+        return true
+    }
+    if cmdMod && (keyName == "." || ch == ".") {
+        app.runAction("edit.quickFix")
+        return true
+    }
+    if app.layout.quickFixOpen {
+        fixes = app.activeQuickFixes()
+        if keyName == "Escape" {
+            app.layout.quickFixOpen = false
+            return true
+        }
+        if keyName == "Down" && len(fixes) > 0 {
+            app.layout.quickFixSelectedIdx = (app.layout.quickFixSelectedIdx + 1) % len(fixes)
+            return true
+        }
+        if keyName == "Up" && len(fixes) > 0 {
+            app.layout.quickFixSelectedIdx = (app.layout.quickFixSelectedIdx - 1 + len(fixes)) % len(fixes)
+            return true
+        }
+        if keyName == "Return" && len(fixes) > 0 {
+            return app.applyQuickFixAt(app.layout.quickFixSelectedIdx)
+        }
+        if len(ch) == 1 && ch.byteAt(0) >= 49 && ch.byteAt(0) <= 57 {
+            idx = ch.byteAt(0) - 49
+            if idx < len(fixes) {
+                return app.applyQuickFixAt(idx)
+            }
+        }
+    }
     if cmdMod {
         low = keyName.toLower()
         customAct = app.settings.actionForCmdKey(low)
@@ -165,11 +203,12 @@ func handleIdeKey(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool) -> bool
         if low == "t" { app.runAction("theme.toggle"); return true }
     }
     if keyName == "Escape" {
-        if app.layout.paletteOpen || app.layout.findBarOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.openMenuId != "" {
+        if app.layout.paletteOpen || app.layout.findBarOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.openMenuId != "" {
             app.layout.paletteOpen = false
             app.layout.findBarOpen = false
             app.layout.settingsOpen = false
             app.layout.completionOpen = false
+            app.layout.quickFixOpen = false
             app.layout.openMenuId = ""
             return true
         }

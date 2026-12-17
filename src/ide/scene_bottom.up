@@ -198,6 +198,82 @@ func paintLiveProfilerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: i
     )
 }
 
+func paintProblemsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, cy: int, w: int, h: int) -> nil {
+    # Filter bar: All / Errors / Warnings / Lint
+    fIds = ["all", "error", "warning", "lint"]
+    fLbls = [
+        "All (" + str(len(app.lsp.diagnostics)) + ")",
+        "Errors (" + str(app.errorCount()) + ")",
+        "Warnings (" + str(app.warningCount()) + ")",
+        "Lint (" + str(app.lintCount()) + ")"
+    ]
+    fx = x + 12
+    for i in range(len(fIds)) {
+        act = app.layout.problemsFilter == fIds[i]
+        fw = len(fLbls[i]) * 7 + 18
+        bg = pal.bgElevated
+        fg = pal.textSecondary
+        if act {
+            bg = pal.bgActive
+            fg = pal.textPrimary
+        }
+        sc.surface(float(fx), float(cy - 2), float(fw), 22.0, 6.0, bg)
+        sc.text(fLbls[i], float(fx + 9), float(cy + 3), fg, "monoSm")
+        sc.addHit("action", "problems.filter:" + fIds[i], fx, cy - 2, fw, 22)
+        fx += fw + 6
+    }
+
+    probs = app.filteredProblems()
+    listY = cy + 28
+    if len(probs) == 0 {
+        sc.icon("check-circle", float(x + 14), float(listY + 2), 13.0, pal.diffAdd)
+        if len(app.lsp.diagnostics) == 0 {
+            sc.text("0 errors, 0 warnings — up check, up lint & up lsp passed cleanly.", float(x + 33), float(listY + 1), pal.textPrimary, "uiSm")
+        } else {
+            sc.text("No diagnostics match filter '" + app.layout.problemsFilter + "'.", float(x + 33), float(listY + 1), pal.textSecondary, "uiSm")
+        }
+        sc.text("Toolchain: " + app.settings.upBin + " · " + app.settings.lintBin + " · " + app.settings.lspBin + " · Indexed: " + str(len(app.indexer.symbols)), float(x + 33), float(listY + 25), pal.textMuted, "monoSm")
+        return
+    }
+
+    maxRows = max(1, (h - 32) / 24)
+    dy = listY
+    for i in range(min(len(probs), maxRows)) {
+        d = probs[i]
+        if i % 2 == 1 {
+            sc.roundRect(float(x + 10), float(dy - 2), float(w - 20), 22.0, 5.0, pal.bgElevated, 0.55)
+        }
+        ic = "warn"
+        icCol = pal.warnYellow
+        if d.severity == "error" { ic = "error-circle"; icCol = pal.bpRed }
+        else if d.severity == "info" { ic = "info"; icCol = pal.tokKeyword }
+        sc.icon(ic, float(x + 14), float(dy + 2), 12.0, icCol)
+
+        codeStr = "[" + d.code + "]"
+        sc.text(truncateText(codeStr, 22), float(x + 32), float(dy + 2), pal.textMuted, "monoSm")
+        codeW = min(len(codeStr), 22) * 7 + 10
+
+        locStr = path.base(d.filePath) + ":" + str(d.line) + ":" + str(d.col)
+        locW = len(locStr) * 7 + 12
+        fixBtnW = 80
+        msgX = x + 32 + codeW
+        msgAvail = max(60, w - (msgX - x) - locW - fixBtnW - 22)
+        sc.text(truncateText(d.message, max(10, msgAvail / 7)), float(msgX), float(dy + 2), pal.textPrimary, "monoSm")
+
+        locX = x + w - fixBtnW - locW - 14
+        sc.text(locStr, float(locX), float(dy + 2), pal.textSecondary, "monoSm")
+        sc.addHit("action", "problems.jump:" + str(i), x + 10, dy - 2, max(80, w - fixBtnW - 28), 22)
+
+        # One-click Quick Fix button
+        qfx = x + w - fixBtnW - 12
+        sc.surface(float(qfx), float(dy - 1), float(fixBtnW), 20.0, 5.0, pal.bgElevated)
+        sc.icon("lightbulb", float(qfx + 7), float(dy + 3), 11.0, pal.warnYellow)
+        sc.text("Fix", float(qfx + 22), float(dy + 2), pal.textPrimary, "monoSm")
+        sc.addHit("action", "problems.fix:" + str(i), qfx, dy - 1, fixBtnW, 20)
+        dy += 24
+    }
+}
+
 func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
     sc.surface(float(x), float(y), float(w), float(h), 10.0, pal.bgSubtle)
 
@@ -239,6 +315,11 @@ func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y:
         sc.circle(float(x + w - 102), float(y + 18), 3.0, pal.diffAdd, 1.0)
         sc.text("Live 2 Hz", float(x + w - 92), float(y + 11), pal.textPrimary, "monoSm")
         sc.addHit("action", "profile.liveTick", x + w - 114, y + 6, 102, 24)
+    } else if app.layout.bottomDockPanel == "problems" {
+        sc.surface(float(x + w - 126), float(y + 6), 114.0, 24.0, 6.0, pal.bgElevated)
+        sc.icon("check-circle", float(x + w - 118), float(y + 12), 11.0, pal.textPrimary)
+        sc.text("Lint Workspace", float(x + w - 102), float(y + 11), pal.textPrimary, "monoSm")
+        sc.addHit("action", "build.lint", x + w - 126, y + 6, 114, 24)
     }
 
     cy = y + 38
@@ -248,19 +329,7 @@ func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y:
     } else if app.layout.bottomDockPanel == "profile" {
         paintLiveProfilerPane(sc, app, pal, x, cy, w, bodyH)
     } else if app.layout.bottomDockPanel == "problems" {
-        if len(app.lsp.diagnostics) == 0 {
-            sc.icon("check-circle", float(x + 14), float(cy + 1), 13.0, pal.diffAdd)
-            sc.text("0 errors, 0 warnings — up check & up lint passed cleanly.", float(x + 33), float(cy), pal.textPrimary, "uiSm")
-            sc.text("LSP: up lsp (JSON-RPC 2.0) · Indexed symbols: " + str(len(app.indexer.symbols)) + " · Theme: " + app.theme.name, float(x + 33), float(cy + 24), pal.textSecondary, "monoSm")
-        } else {
-            dy = cy
-            for i in range(min(len(app.lsp.diagnostics), 6)) {
-                d = app.lsp.diagnostics[i]
-                sc.icon("warn", float(x + 14), float(dy + 1), 12.0, pal.bpRed)
-                sc.text(path.base(d.filePath) + ":" + str(d.line) + " " + d.message, float(x + 32), float(dy), pal.textPrimary, "monoSm")
-                dy += 22
-            }
-        }
+        paintProblemsPane(sc, app, pal, x, cy, w, bodyH)
     } else {
         ty = cy
         for i in range(min(len(app.terminalLines), 7)) {

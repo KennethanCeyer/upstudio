@@ -1,0 +1,302 @@
+# upstudio/tests/lint_and_quickfix_test.up - Comprehensive tests for live up lint/check diagnostics, Problems dock & Quick Fix engine
+
+import os
+import file
+import path
+import TextBuffer from core.buffer
+import parseDiagnostics, parseFileLineColPrefix, BuildController from toolchain.builder
+import LspDiagnostic, buildDiagsToLsp, mergeDiagnostics, normalizeDiagPath, isSameDiagFile from toolchain.lsp_client
+import toCamelCase, toPascalCase, extractQuotedIdent, containsWholeWord, qfReplaceWholeWord, extractImportedNames, isUnusedImportLine, simplifyRedundantCondition, convertVarStyle, organizeImportsText, quickFixesForBuffer, applyQuickFix from toolchain.quickfix
+import UpStudioApp from ide.studio_app
+import buildIdeScene, handleIdeClick, handleIdeKeyWithMods from ide.ide_scene
+
+func mkQfTmp(tag: str) -> str {
+    d = path.join(file.tempDir(), "upstudio_qf_test_" + tag + "_" + str(os.pid()))
+    file.mkdirAll(d)
+    return d
+}
+
+test "parseDiagnostics accurately parses up check up lint and windows paths" {
+    winLoc = parseFileLineColPrefix("C:\\repo\\src\\a.up:12:5: [naming/camel-case] bad")
+    assertTrue(winLoc.ok)
+    assertEq(winLoc.filePath, "C:\\repo\\src\\a.up")
+    assertEq(winLoc.line, 12)
+    assertEq(winLoc.col, 5)
+
+    sample = "error[E_TYPE_MISMATCH]: cannot assign str to int\n" +
+        "  --> /ws/src/app.up:14:9\n" +
+        "/ws/src/app.up:4: [naming/camel-case] function 'BadFunc' should use camelCase\n" +
+        "/ws/src/app.up:20:7: [perf/prefer-read-n] use readN instead of slice\n" +
+        "/ws/src/app.up:25: [info/hint] consider const\n" +
+        "/ws/src/other.up:3:2: error: unexpected token\n" +
+        "/ws/src/other.up:8: warning: unused local\n" +
+        "/ws/src/other.up:9: info: helpful note\n" +
+        "warning[W_DEAD]: unreachable code\n" +
+        "info[I_TIP]: inline candidate\n" +
+        "up lint: 2 file(s) checked, 3 issue(s)\n"
+    diags = parseDiagnostics(sample)
+    assertEq(len(diags), 9)
+
+    assertEq(diags[0].severity, "error")
+    assertEq(diags[0].code, "E_TYPE_MISMATCH")
+    assertEq(diags[0].filePath, "/ws/src/app.up")
+    assertEq(diags[0].line, 14)
+    assertEq(diags[0].col, 9)
+
+    assertEq(diags[1].severity, "warning")
+    assertEq(diags[1].source, "lint")
+    assertEq(diags[1].code, "naming/camel-case")
+    assertEq(diags[1].line, 4)
+
+    assertEq(diags[2].code, "perf/prefer-read-n")
+    assertEq(diags[2].col, 7)
+    assertEq(diags[3].severity, "info")
+    assertEq(diags[4].severity, "error")
+    assertEq(diags[5].severity, "warning")
+    assertEq(diags[6].severity, "info")
+
+    # Convert and merge diagnostics across lsp, check, and lint sources
+    lspDiags = buildDiagsToLsp(diags, "/ws")
+    assertEq(lspDiags[0].filePath, "src/app.up")
+    assertEq(normalizeDiagPath("./src/app.up", "/ws"), "src/app.up")
+    assertTrue(isSameDiagFile("/ws/src/app.up", "src/app.up", "/ws"))
+
+    fromLsp = [LspDiagnostic("src/app.up", 2, 1, "error", "lsp", "lsp parse error")]
+    merged = mergeDiagnostics(fromLsp, lspDiags, "lint", "src/app.up", "/ws")
+    assertGe(len(merged), 8)
+    # Errors sorted before warnings before info
+    assertEq(merged[0].severity, "error")
+    assertEq(merged[len(merged) - 1].severity, "info")
+
+    # Replacing only lint diagnostics for src/app.up preserves lsp and check diagnostics
+    replaced = mergeDiagnostics(merged, [], "lint", "src/app.up", "/ws")
+    hasLsp = false
+    hasCheck = false
+    hasAppLint = false
+    for i in range(len(replaced)) {
+        if replaced[i].source == "lsp" { hasLsp = true }
+        if replaced[i].source == "check" { hasCheck = true }
+        if replaced[i].source == "lint" && replaced[i].filePath == "src/app.up" { hasAppLint = true }
+    }
+    assertTrue(hasLsp)
+    assertTrue(hasCheck)
+    assertFalse(hasAppLint)
+}
+
+test "quickfix transformations apply cleanly with full TextBuffer undo and redo" {
+    assertEq(toCamelCase("BadName"), "badName")
+    assertEq(toCamelCase("my_long_var"), "myLongVar")
+    assertEq(toPascalCase("my_box"), "MyBox")
+    assertEq(toPascalCase("widget"), "Widget")
+    assertEq(extractQuotedIdent("function 'BadName' should use camelCase"), "BadName")
+    assertEq(extractQuotedIdent("variable `foo_bar` declared"), "foo_bar")
+    assertTrue(containsWholeWord("foo + bar", "foo"))
+    assertFalse(containsWholeWord("foobar", "foo"))
+    assertEq(qfReplaceWholeWord("BadName() + BadNameBox", "BadName", "badName"), "badName() + BadNameBox")
+    assertEq(len(extractImportedNames("import A, B from core.mod")), 2)
+    assertEq(extractImportedNames("import os as sys")[0], "sys")
+
+    # 1. Unused import + organize imports + undo
+    src1 = "import math\nimport os\nimport math\n\nfunc main() -> int {\n    return os.pid()\n}\n"
+    buf1 = TextBuffer("demo.up", src1)
+    assertTrue(isUnusedImportLine(buf1, 1))
+    assertFalse(isUnusedImportLine(buf1, 2))
+    fxs1 = quickFixesForBuffer(buf1, 1, [])
+    foundRemove = false
+    foundOrg = false
+    for i in range(len(fxs1)) {
+        if fxs1[i].id == "qf.removeUnusedImport" { foundRemove = true }
+        if fxs1[i].id == "qf.organizeImports" { foundOrg = true }
+    }
+    assertTrue(foundRemove)
+    assertTrue(foundOrg)
+    assertTrue(applyQuickFix(buf1, fxs1[0]))
+    assertFalse(buf1.lineAt(1) == "import math")
+    assertTrue(buf1.undo())
+    assertEq(buf1.text(), src1)
+    assertTrue(buf1.redo())
+    assertFalse(buf1.text() == src1)
+
+    # Organize imports atomically and undo in 1 step
+    bufOrg = TextBuffer("org.up", "# hdr\nimport z\nimport a\nimport a\nimport Foo from core.foo\n\nfunc main() {\n    print(a)\n}\n")
+    orgOut = organizeImportsText(bufOrg.text())
+    assertTrue(orgOut.contains("import a\nimport z\nimport Foo from core.foo"))
+    assertTrue(bufOrg.replaceAllText(orgOut))
+    assertTrue(bufOrg.undo())
+    assertTrue(bufOrg.text().contains("import z\nimport a\nimport a"))
+
+    # 2. Naming lint fix across call sites + explicit -> nil + trailing whitespace + undo
+    src2 = "func BadHelper(x: int) {  \n    return\n}\nfunc main() -> nil {\n    BadHelper(1)\n}\n"
+    buf2 = TextBuffer("n.up", src2)
+    diag2 = [LspDiagnostic("n.up", 1, 6, "warning", "naming/camel-case", "function 'BadHelper' should use camelCase")]
+    fxs2 = quickFixesForBuffer(buf2, 1, diag2)
+    assertGe(len(fxs2), 3)
+    # Apply naming rename (whole buffer atomic)
+    assertEq(fxs2[0].id, "qf.fixNaming")
+    assertTrue(applyQuickFix(buf2, fxs2[0]))
+    assertTrue(buf2.text().contains("func badHelper(x: int)"))
+    assertTrue(buf2.text().contains("badHelper(1)"))
+    assertTrue(buf2.undo())
+    assertEq(buf2.text(), src2)
+
+    # Apply trim whitespace and explicit -> nil
+    for i in range(len(fxs2)) {
+        if fxs2[i].id == "qf.trimWhitespace" {
+            assertTrue(applyQuickFix(buf2, fxs2[i]))
+            assertFalse(buf2.lineAt(1).endsWith(" "))
+            assertTrue(buf2.undo())
+        }
+        if fxs2[i].id == "qf.explicitNil" {
+            assertTrue(applyQuickFix(buf2, fxs2[i]))
+            assertTrue(buf2.lineAt(1).contains("-> nil {"))
+            assertTrue(buf2.undo())
+        }
+    }
+
+    # 3. Debug print, redundant condition, var/let style, up-fmt
+    assertEq(simplifyRedundantCondition("if flag == true && ready != false {"), "if flag && ready {")
+    assertEq(simplifyRedundantCondition("if ok == false || false {"), "if !ok {")
+    assertEq(simplifyRedundantCondition("if !!valid && true {"), "if valid {")
+    assertEq(convertVarStyle("    var count = 1"), "    count = 1")
+    assertEq(convertVarStyle("    let msg = \"hi\""), "    msg = \"hi\"")
+
+    buf3 = TextBuffer("s.up", "func f(ok: bool) -> nil {\n    var x = 1\n    if ok == true {\n        print(x)\n    }\n}\n")
+    fxVar = quickFixesForBuffer(buf3, 2, [])
+    assertEq(fxVar[0].id, "qf.convertVarStyle")
+    assertTrue(applyQuickFix(buf3, fxVar[0]))
+    assertEq(buf3.lineAt(2), "    x = 1")
+    assertTrue(buf3.undo())
+
+    fxCond = quickFixesForBuffer(buf3, 3, [])
+    assertEq(fxCond[0].id, "qf.simplifyCondition")
+    assertTrue(applyQuickFix(buf3, fxCond[0]))
+    assertEq(buf3.lineAt(3), "    if ok {")
+    assertTrue(buf3.undo())
+
+    # Static PascalCase class & snake_case variable detection + up-fmt fix
+    bufCls = TextBuffer("c.up", "class bad_widget {\n    my_val = 1\n}\n")
+    fxCls = quickFixesForBuffer(bufCls, 1, [])
+    assertEq(fxCls[0].id, "qf.fixNaming")
+    assertTrue(applyQuickFix(bufCls, fxCls[0]))
+    assertTrue(bufCls.lineAt(1).contains("class BadWidget"))
+    fxVarSnake = quickFixesForBuffer(bufCls, 2, [])
+    assertEq(fxVarSnake[0].id, "qf.fixNaming")
+    assertTrue(applyQuickFix(bufCls, fxVarSnake[0]))
+    assertTrue(bufCls.lineAt(2).contains("myVal = 1"))
+
+    bufFmt = TextBuffer("f.up", "func main() -> nil {\nprint(1)\n}\n")
+    fxFmt = quickFixesForBuffer(bufFmt, 2, [])
+    foundFmt = false
+    for i in range(len(fxFmt)) {
+        if fxFmt[i].id == "qf.formatUpFmt" {
+            foundFmt = true
+            assertTrue(applyQuickFix(bufFmt, fxFmt[i]))
+            assertTrue(bufFmt.lineAt(2).startsWith("    "))
+            assertTrue(bufFmt.undo())
+        }
+    }
+    assertTrue(foundFmt)
+
+    beforeCnt = buf3.lineCount()
+    fxPrint = quickFixesForBuffer(buf3, 4, [])
+    assertEq(fxPrint[0].id, "qf.removeDebugPrint")
+    assertTrue(applyQuickFix(buf3, fxPrint[0]))
+    assertEq(buf3.lineCount(), beforeCnt - 1)
+    assertTrue(buf3.undo())
+    assertEq(buf3.lineCount(), beforeCnt)
+}
+
+test "live up lint check problems dock filtering quickfix popover and shortcuts" {
+    ws = mkQfTmp("ws")
+    file.mkdirAll(path.join(ws, "src"))
+    badFile = path.join(ws, "src/bad.up")
+    file.writeAll(badFile, "func BadName(x: int) {\n    if x == 1 {\n        print(x)\n    }\n}\n")
+
+    app = UpStudioApp(ws, "dark", "gemini-2.5-flash")
+    # Auto-lint on openFile discovers real `up lint` warning
+    assertTrue(app.openFile("src/bad.up"))
+    assertGe(len(app.lsp.diagnostics), 1)
+    assertGe(app.warningCount(), 1)
+    assertGe(app.lintCount(), 1)
+
+    # Filter Problems dock: All, Errors, Warnings, Lint
+    assertEq(app.runAction("problems.filter:error"), "problems.filter=error")
+    assertEq(len(app.filteredProblems()), app.errorCount())
+    assertEq(app.runAction("problems.filter:lint"), "problems.filter=lint")
+    assertGe(len(app.filteredProblems()), 1)
+    assertEq(app.runAction("problems.filter:warning"), "problems.filter=warning")
+    assertGe(len(app.filteredProblems()), 1)
+    assertEq(app.runAction("problems.filter:all"), "problems.filter=all")
+
+    # Jump to diagnostic via Problems dock action
+    assertEq(app.runAction("problems.jump:0"), "problems.jump=true")
+    assertEq(app.activeBuffer().cursorLine, 1)
+
+    # Trigger Quick Fix via Alt+Enter and Cmd+.
+    assertTrue(handleIdeKeyWithMods(app, "Return", "", false, true))
+    assertTrue(app.layout.quickFixOpen)
+
+    # Render scene with squiggles, lightbulb gutter icon, detail bar, Quick Fix popover & Problems dock
+    sc = buildIdeScene(app, 1440, 900)
+    hasLightbulb = false
+    hasSquiggle = false
+    hasFixHit = false
+    hasFilterHit = false
+    for i in range(len(sc.cmds)) {
+        c = sc.cmds[i]
+        if c.kind == "icon" && c.text == "lightbulb" { hasLightbulb = true }
+        if c.kind == "polyline" { hasSquiggle = true }
+    }
+    for i in range(len(sc.hits)) {
+        h = sc.hits[i]
+        if h.id == "action" && h.arg == "quickfix.apply:0" { hasFixHit = true }
+        if h.id == "action" && h.arg == "problems.filter:lint" { hasFilterHit = true }
+    }
+    assertTrue(hasLightbulb)
+    assertTrue(hasSquiggle)
+    assertTrue(hasFixHit)
+    assertTrue(hasFilterHit)
+
+    # Navigate popover with Down/Up and apply via Return
+    assertTrue(handleIdeKeyWithMods(app, "Down", "", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "Up", "", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "Return", "", false, false))
+    assertFalse(app.layout.quickFixOpen)
+    assertTrue(app.activeBuffer().lineAt(1).contains("func badName"))
+
+    # Save with lintOnSave enabled runs live check + lint and clears naming warning
+    assertTrue(app.saveActiveBuffer())
+    assertEq(app.lintCount(), 0)
+
+    # Cmd+. toggle, number key quick-apply, problems.fix & Escape dismissal
+    app.lsp.diagnostics.push(LspDiagnostic("src/bad.up", 3, 5, "error", "E_DEMO", "demo error"))
+    app.lsp.diagnostics.push(LspDiagnostic("src/bad.up", 2, 5, "info", "I_DEMO", "demo info"))
+    app.activeBuffer().setCursor(3, 1)
+    assertEq(app.runAction("problems.fix:0"), "problems.fix=popover")
+    assertTrue(app.layout.quickFixOpen)
+    scErr = buildIdeScene(app, 1440, 900)
+    assertGt(len(scErr.cmds), 80)
+    assertTrue(handleIdeKeyWithMods(app, "1", "1", false, false))
+    assertFalse(app.layout.quickFixOpen)
+    assertEq(app.runAction("quickfix.close"), "quickfix=closed")
+
+    app.activeBuffer().setCursor(1, 1)
+    assertTrue(handleIdeKeyWithMods(app, ".", ".", true, false))
+    assertTrue(app.layout.quickFixOpen)
+    assertTrue(handleIdeKeyWithMods(app, "Escape", "", false, false))
+    assertFalse(app.layout.quickFixOpen)
+
+    # Workspace lint & optimizeImports actions
+    assertTrue(app.runAction("build.lint").startsWith("lint="))
+    assertEq(app.runAction("refactor.optimizeImports"), "refactor=optimizeImports")
+
+    # Click outside dismisses popover
+    app.activeBuffer().setCursor(1, 1)
+    assertTrue(handleIdeKeyWithMods(app, ".", ".", true, false))
+    assertTrue(app.layout.quickFixOpen)
+    sc2 = buildIdeScene(app, 1440, 900)
+    assertTrue(handleIdeClick(app, sc2, 1, 1))
+    assertFalse(app.layout.quickFixOpen)
+
+    file.remove(badFile)
+}

@@ -390,13 +390,19 @@ func paintStatusBar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, h: 
     sc.text(br, float(cx + 15), float(sy + 7), pal.textSecondary, "monoSm")
     cx += len(br) * 7 + 28
 
-    # Clean diagnostics indicator
-    diagCount = len(app.lsp.diagnostics)
-    dIconCol = pal.textMuted
-    if diagCount > 0 { dIconCol = pal.bpRed }
-    sc.icon("check-circle", float(cx), float(sy + 7), 11.0, dIconCol)
-    sc.text(str(diagCount), float(cx + 15), float(sy + 7), pal.textSecondary, "monoSm")
-    cx += 34
+    # Clean live diagnostics indicator (errors & warnings, clickable -> Problems dock)
+    errN = app.errorCount()
+    warnN = app.warningCount()
+    eCol = pal.textMuted
+    if errN > 0 { eCol = pal.bpRed }
+    wCol = pal.textMuted
+    if warnN > 0 { wCol = pal.warnYellow }
+    sc.icon("error-circle", float(cx), float(sy + 7), 11.0, eCol)
+    sc.text(str(errN), float(cx + 14), float(sy + 7), pal.textSecondary, "monoSm")
+    sc.icon("warn", float(cx + 30), float(sy + 7), 11.0, wCol)
+    sc.text(str(warnN), float(cx + 44), float(sy + 7), pal.textSecondary, "monoSm")
+    sc.addHit("bottomPanel", "problems", cx - 2, sy + 2, 60, 22)
+    cx += 64
 
     # Live telemetry mini indicator
     sc.icon("pulse", float(cx), float(sy + 7), 11.0, pal.textMuted)

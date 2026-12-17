@@ -7,12 +7,15 @@ import json
 import time
 import process
 
+import BuildDiagnostic from toolchain.builder
+
 class LspDiagnostic {
     filePath: str
     line: int
     col: int
     severity: str
     code: str
+    source: str
     message: str
 
     func init(filePath: str, line: int, col: int, severity: str, code: str, message: str) {
@@ -21,8 +24,111 @@ class LspDiagnostic {
         this.col = col
         this.severity = severity
         this.code = code
+        if code.contains("/") || code == "lint" {
+            this.source = "lint"
+        } else if code.startsWith("E_") || code.startsWith("W_") || code == "check" {
+            this.source = "check"
+        } else {
+            this.source = "lsp"
+        }
         this.message = message
     }
+}
+
+func normalizeDiagPath(filePath: str, workspaceRoot: str) -> str {
+    p = filePath.replace("\\", "/")
+    root = workspaceRoot.replace("\\", "/")
+    if root != "" && !root.endsWith("/") { root = root + "/" }
+    if root != "" && p.startsWith(root) {
+        return p.readN(len(root), len(p) - len(root)).toStr()
+    }
+    if p.startsWith("./") {
+        return p.readN(2, len(p) - 2).toStr()
+    }
+    return p
+}
+
+func isSameDiagFile(a: str, b: str, workspaceRoot: str) -> bool {
+    na = normalizeDiagPath(a, workspaceRoot)
+    nb = normalizeDiagPath(b, workspaceRoot)
+    if na == nb { return true }
+    if na != "" && nb != "" && (na.endsWith("/" + nb) || nb.endsWith("/" + na)) { return true }
+    return false
+}
+
+func diagSeverityRank(sev: str) -> int {
+    if sev == "error" { return 0 }
+    if sev == "warning" { return 1 }
+    return 2
+}
+
+func buildDiagsToLsp(buildDiags: List<BuildDiagnostic>, workspaceRoot: str) -> List<LspDiagnostic> {
+    out: List<LspDiagnostic> = []
+    for i in range(len(buildDiags)) {
+        bd = buildDiags[i]
+        rel = normalizeDiagPath(bd.filePath, workspaceRoot)
+        d = LspDiagnostic(rel, max(1, bd.line), max(1, bd.col), bd.severity, bd.code, bd.message)
+        if bd.source != "" { d.source = bd.source }
+        out.push(d)
+    }
+    return out
+}
+
+func mergeDiagnostics(existing: List<LspDiagnostic>, incoming: List<LspDiagnostic>, replaceSource: str, targetFile: str, workspaceRoot: str) -> List<LspDiagnostic> {
+    merged: List<LspDiagnostic> = []
+    seen = Map<str, bool>()
+
+    # Keep existing diagnostics that are not being replaced
+    for i in range(len(existing)) {
+        d = existing[i]
+        shouldDrop = false
+        if replaceSource != "" && d.source == replaceSource {
+            if targetFile == "" || isSameDiagFile(d.filePath, targetFile, workspaceRoot) {
+                shouldDrop = true
+            }
+        }
+        if shouldDrop { continue }
+        normPath = normalizeDiagPath(d.filePath, workspaceRoot)
+        key = normPath + ":" + str(d.line) + ":" + str(d.col) + ":" + d.code + ":" + d.message
+        if !seen.has(key) {
+            seen.set(key, true)
+            merged.push(d)
+        }
+    }
+
+    # Add incoming diagnostics with deduplication
+    for i in range(len(incoming)) {
+        d = incoming[i]
+        normPath = normalizeDiagPath(d.filePath, workspaceRoot)
+        d.filePath = normPath
+        key = normPath + ":" + str(d.line) + ":" + str(d.col) + ":" + d.code + ":" + d.message
+        if !seen.has(key) {
+            seen.set(key, true)
+            merged.push(d)
+        }
+    }
+
+    # Insertion sort by severity rank (error -> warning -> info), then file, then line
+    for i in range(1, len(merged)) {
+        cur = merged[i]
+        curRank = diagSeverityRank(cur.severity)
+        j = i - 1
+        while j >= 0 {
+            prev = merged[j]
+            prevRank = diagSeverityRank(prev.severity)
+            swap = false
+            if prevRank > curRank {
+                swap = true
+            } else if prevRank == curRank && prev.filePath == cur.filePath && prev.line > cur.line {
+                swap = true
+            }
+            if !swap { break }
+            merged[j + 1] = prev
+            j -= 1
+        }
+        merged[j + 1] = cur
+    }
+    return merged
 }
 
 class LspSymbol {

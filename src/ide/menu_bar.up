@@ -110,6 +110,7 @@ func buildIdeMenus(app: UpStudioApp) -> List<MenuGroup> {
 
     mRun = MenuGroup("run", "Run")
     mRun.add("Type & Borrow Check", "build.check", "Cmd+Shift+B", false)
+    mRun.add("Lint Workspace (up lint)", "build.lint", "Cmd+Shift+L", false)
     mRun.add("Build Project (-O3)", "build.run", scOr(app, "build.run", "Cmd+F9"), false)
     mRun.sep()
     mRun.add("Start Debugging (udb)", "debug.start", scOr(app, "debug.start", "Ctrl+D"), app.debugger.state == "paused")

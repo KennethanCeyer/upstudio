@@ -1,0 +1,587 @@
+# upstudio/src/toolchain/quickfix.up - Automated Quick Fix engine (Alt+Enter / Cmd+.) with full TextBuffer Undo support
+
+import TextBuffer, leadingSpaces, isWordByte from core.buffer
+import LspDiagnostic from toolchain.lsp_client
+import formatUpSource from extensions.modules
+
+class QuickFixAction {
+    id: str
+    title: str
+    kind: str
+    ruleCode: str
+    line: int
+    description: str
+    editKind: str
+    replacement: str
+    oldToken: str
+    newToken: str
+
+    func init(id: str, title: str, kind: str, ruleCode: str, line: int, description: str, editKind: str, replacement: str, oldToken: str, newToken: str) {
+        this.id = id
+        this.title = title
+        this.kind = kind
+        this.ruleCode = ruleCode
+        this.line = line
+        this.description = description
+        this.editKind = editKind
+        this.replacement = replacement
+        this.oldToken = oldToken
+        this.newToken = newToken
+    }
+}
+
+func isUpperAscii(b: int) -> bool {
+    return b >= 65 && b <= 90
+}
+
+func isLowerAscii(b: int) -> bool {
+    return b >= 97 && b <= 122
+}
+
+func toCamelCase(ident: str) -> str {
+    if len(ident) == 0 { return ident }
+    if ident.contains("_") {
+        parts = ident.split("_")
+        sb = StrBuf()
+        first = true
+        for i in range(len(parts)) {
+            p = parts[i]
+            if p == "" { continue }
+            low = p.toLower()
+            if first {
+                sb.append(low)
+                first = false
+            } else {
+                sb.append(low.readN(0, 1).toStr().toUpper())
+                if len(low) > 1 {
+                    sb.append(low.readN(1, len(low) - 1).toStr())
+                }
+            }
+        }
+        out = sb.str()
+        if out != "" { return out }
+    }
+    if isUpperAscii(ident.byteAt(0)) {
+        firstCh = ident.readN(0, 1).toStr().toLower()
+        if len(ident) == 1 { return firstCh }
+        return firstCh + ident.readN(1, len(ident) - 1).toStr()
+    }
+    return ident
+}
+
+func toPascalCase(ident: str) -> str {
+    if len(ident) == 0 { return ident }
+    if ident.contains("_") {
+        parts = ident.split("_")
+        sb = StrBuf()
+        for i in range(len(parts)) {
+            p = parts[i]
+            if p == "" { continue }
+            low = p.toLower()
+            sb.append(low.readN(0, 1).toStr().toUpper())
+            if len(low) > 1 {
+                sb.append(low.readN(1, len(low) - 1).toStr())
+            }
+        }
+        out = sb.str()
+        if out != "" { return out }
+    }
+    if isLowerAscii(ident.byteAt(0)) {
+        firstCh = ident.readN(0, 1).toStr().toUpper()
+        if len(ident) == 1 { return firstCh }
+        return firstCh + ident.readN(1, len(ident) - 1).toStr()
+    }
+    return ident
+}
+
+func extractQuotedIdent(msg: str) -> str {
+    q1 = msg.indexOf("'")
+    if q1 >= 0 && q1 + 1 < len(msg) {
+        rest = msg.readN(q1 + 1, len(msg) - q1 - 1).toStr()
+        q2 = rest.indexOf("'")
+        if q2 > 0 {
+            cand = rest.readN(0, q2).toStr()
+            dot = cand.indexOf(".")
+            if dot >= 0 && dot + 1 < len(cand) {
+                return cand.readN(dot + 1, len(cand) - dot - 1).toStr()
+            }
+            return cand
+        }
+    }
+    b1 = msg.indexOf("`")
+    if b1 >= 0 && b1 + 1 < len(msg) {
+        rest = msg.readN(b1 + 1, len(msg) - b1 - 1).toStr()
+        b2 = rest.indexOf("`")
+        if b2 > 0 { return rest.readN(0, b2).toStr() }
+    }
+    return ""
+}
+
+func containsWholeWord(text: str, word: str) -> bool {
+    if word == "" || len(text) < len(word) { return false }
+    n = len(text)
+    wLen = len(word)
+    pos = 0
+    while pos + wLen <= n {
+        sub = text.readN(pos, n - pos).toStr()
+        rel = sub.indexOf(word)
+        if rel < 0 { return false }
+        idx = pos + rel
+        leftOk = idx == 0 || !isWordByte(text.byteAt(idx - 1))
+        rightOk = (idx + wLen == n) || !isWordByte(text.byteAt(idx + wLen))
+        if leftOk && rightOk { return true }
+        pos = idx + 1
+    }
+    return false
+}
+
+func qfReplaceWholeWord(text: str, oldWord: str, newWord: str) -> str {
+    if oldWord == "" || oldWord == newWord { return text }
+    n = len(text)
+    wLen = len(oldWord)
+    sb = StrBuf()
+    pos = 0
+    while pos < n {
+        sub = text.readN(pos, n - pos).toStr()
+        rel = sub.indexOf(oldWord)
+        if rel < 0 {
+            sb.append(sub)
+            break
+        }
+        idx = pos + rel
+        leftOk = idx == 0 || !isWordByte(text.byteAt(idx - 1))
+        rightOk = (idx + wLen == n) || !isWordByte(text.byteAt(idx + wLen))
+        if leftOk && rightOk {
+            if rel > 0 { sb.append(text.readN(pos, rel).toStr()) }
+            sb.append(newWord)
+            pos = idx + wLen
+        } else {
+            sb.append(text.readN(pos, rel + 1).toStr())
+            pos = idx + 1
+        }
+    }
+    return sb.str()
+}
+
+func extractImportedNames(line: str) -> List<str> {
+    out: List<str> = []
+    tr = line.trim()
+    if !tr.startsWith("import ") { return out }
+    rest = tr.readN(7, len(tr) - 7).toStr().trim()
+    fromIdx = rest.indexOf(" from ")
+    if fromIdx > 0 {
+        spec = rest.readN(0, fromIdx).toStr()
+        parts = spec.split(",")
+        for i in range(len(parts)) {
+            nm = parts[i].trim()
+            if nm != "" { out.push(nm) }
+        }
+        return out
+    }
+    asIdx = rest.indexOf(" as ")
+    if asIdx > 0 && asIdx + 4 < len(rest) {
+        out.push(rest.readN(asIdx + 4, len(rest) - asIdx - 4).toStr().trim())
+        return out
+    }
+    # Plain `import foo` or `import a.b`
+    dot = rest.indexOf(".")
+    if dot >= 0 {
+        parts = rest.split(".")
+        out.push(parts[len(parts) - 1].trim())
+    } else if rest != "" {
+        out.push(rest)
+    }
+    return out
+}
+
+func isUnusedImportLine(buf: TextBuffer, lineNo: int) -> bool {
+    ln = buf.lineAt(lineNo)
+    names = extractImportedNames(ln)
+    if len(names) == 0 { return false }
+    for i in range(1, buf.lineCount() + 1) {
+        if i == lineNo { continue }
+        other = buf.lineAt(i)
+        tr = other.trim()
+        if tr == "" || tr.startsWith("#") || tr.startsWith("import ") { continue }
+        for k in range(len(names)) {
+            if containsWholeWord(other, names[k]) {
+                return false
+            }
+        }
+    }
+    return true
+}
+
+func simplifyRedundantCondition(line: str) -> str {
+    out = line
+    if out.contains(" == true") {
+        out = out.replace(" == true", "")
+    }
+    if out.contains(" != false") {
+        out = out.replace(" != false", "")
+    }
+    if out.contains(" && true") {
+        out = out.replace(" && true", "")
+    }
+    if out.contains(" || false") {
+        out = out.replace(" || false", "")
+    }
+    if out.contains(" == false") {
+        pos = out.indexOf(" == false")
+        if pos > 0 {
+            s = pos - 1
+            while s >= 0 && (isWordByte(out.byteAt(s)) || out.byteAt(s) == 46) {
+                s -= 1
+            }
+            exprStart = s + 1
+            if exprStart < pos {
+                pre = out.readN(0, exprStart).toStr()
+                expr = out.readN(exprStart, pos - exprStart).toStr()
+                post = out.readN(pos + 9, len(out) - pos - 9).toStr()
+                out = pre + "!" + expr + post
+            }
+        }
+    }
+    if out.contains("!!") {
+        out = out.replace("!!", "")
+    }
+    return out
+}
+
+func convertVarStyle(line: str) -> str {
+    ind = leadingSpaces(line)
+    rest = line.readN(len(ind), len(line) - len(ind)).toStr()
+    if rest.startsWith("var ") {
+        return ind + rest.readN(4, len(rest) - 4).toStr()
+    }
+    if rest.startsWith("let ") {
+        return ind + rest.readN(4, len(rest) - 4).toStr()
+    }
+    return line
+}
+
+func strGreater(a: str, b: str) -> bool {
+    na = len(a)
+    nb = len(b)
+    lim = min(na, nb)
+    for i in range(lim) {
+        ba = a.byteAt(i)
+        bb = b.byteAt(i)
+        if ba != bb { return ba > bb }
+    }
+    return na > nb
+}
+
+func sortStrList(items: List<str>) -> List<str> {
+    out: List<str> = []
+    for i in range(len(items)) { out.push(items[i]) }
+    for i in range(1, len(out)) {
+        key = out[i]
+        j = i - 1
+        while j >= 0 && strGreater(out[j], key) {
+            out[j + 1] = out[j]
+            j -= 1
+        }
+        out[j + 1] = key
+    }
+    return out
+}
+
+func organizeImportsText(source: str) -> str {
+    lines = source.split("\n")
+    headerComments: List<str> = []
+    plainImports: List<str> = []
+    fromImports: List<str> = []
+    bodyLines: List<str> = []
+    seen = Map<str, bool>()
+    inHeader = true
+
+    for i in range(len(lines)) {
+        ln = lines[i]
+        tr = ln.trim()
+        if inHeader && (tr == "" || tr.startsWith("#")) && len(plainImports) == 0 && len(fromImports) == 0 {
+            headerComments.push(ln)
+            continue
+        }
+        if tr.startsWith("import ") && inHeader {
+            if !seen.has(tr) {
+                seen.set(tr, true)
+                if tr.contains(" from ") {
+                    fromImports.push(tr)
+                } else {
+                    plainImports.push(tr)
+                }
+            }
+            continue
+        }
+        if inHeader && tr == "" && (len(plainImports) > 0 || len(fromImports) > 0) {
+            continue
+        }
+        inHeader = false
+        bodyLines.push(ln)
+    }
+
+    sortedPlain = sortStrList(plainImports)
+    sortedFrom = sortStrList(fromImports)
+    sb = StrBuf()
+    for i in range(len(headerComments)) {
+        sb.append(headerComments[i] + "\n")
+    }
+    for i in range(len(sortedPlain)) {
+        sb.append(sortedPlain[i] + "\n")
+    }
+    for i in range(len(sortedFrom)) {
+        sb.append(sortedFrom[i] + "\n")
+    }
+    if (len(sortedPlain) > 0 || len(sortedFrom) > 0) && len(bodyLines) > 0 {
+        sb.append("\n")
+    }
+    for i in range(len(bodyLines)) {
+        if i > 0 { sb.append("\n") }
+        sb.append(bodyLines[i])
+    }
+    return sb.str()
+}
+
+func detectNamingCandidate(line: str, lineDiags: List<LspDiagnostic>) -> List<str> {
+    # Returns [oldIdent, newIdent, ruleCode] or empty list
+    for i in range(len(lineDiags)) {
+        d = lineDiags[i]
+        if d.code == "naming/camel-case" {
+            ident = extractQuotedIdent(d.message)
+            if ident != "" {
+                fixed = toCamelCase(ident)
+                if fixed != ident { return [ident, fixed, "naming/camel-case"] }
+            }
+        } else if d.code == "naming/pascal-case" {
+            ident = extractQuotedIdent(d.message)
+            if ident != "" {
+                fixed = toPascalCase(ident)
+                if fixed != ident { return [ident, fixed, "naming/pascal-case"] }
+            }
+        }
+    }
+    tr = line.trim()
+    if tr.startsWith("func ") {
+        rest = tr.readN(5, len(tr) - 5).toStr()
+        p = rest.indexOf("(")
+        if p > 0 {
+            nm = rest.readN(0, p).toStr().trim()
+            if nm != "" && (isUpperAscii(nm.byteAt(0)) || nm.contains("_")) {
+                fixed = toCamelCase(nm)
+                if fixed != nm { return [nm, fixed, "naming/camel-case"] }
+            }
+        }
+    }
+    if tr.startsWith("class ") {
+        rest = tr.readN(6, len(tr) - 6).toStr()
+        sp = rest.indexOf(" ")
+        nm = rest
+        if sp > 0 { nm = rest.readN(0, sp).toStr() }
+        nm = nm.replace("{", "").trim()
+        if nm != "" && (isLowerAscii(nm.byteAt(0)) || nm.contains("_")) {
+            fixed = toPascalCase(nm)
+            if fixed != nm { return [nm, fixed, "naming/pascal-case"] }
+        }
+    }
+    eq = tr.indexOf(" = ")
+    if eq > 0 && !tr.startsWith("#") && !tr.startsWith("if ") && !tr.startsWith("return ") {
+        lhs = tr.readN(0, eq).toStr().trim()
+        colPos = lhs.indexOf(":")
+        if colPos > 0 { lhs = lhs.readN(0, colPos).toStr().trim() }
+        if !lhs.contains(" ") && !lhs.contains(".") && !lhs.contains("[") && lhs.contains("_") {
+            fixed = toCamelCase(lhs)
+            if fixed != lhs { return [lhs, fixed, "naming/camel-case"] }
+        }
+    }
+    return []
+}
+
+func quickFixesForBuffer(buf: TextBuffer, lineNo: int, lineDiags: List<LspDiagnostic>) -> List<QuickFixAction> {
+    fixes: List<QuickFixAction> = []
+    if lineNo < 1 || lineNo > buf.lineCount() { return fixes }
+    lineText = buf.lineAt(lineNo)
+    tr = lineText.trim()
+
+    # 1. Remove unused import
+    unusedByDiag = false
+    for i in range(len(lineDiags)) {
+        low = lineDiags[i].message.toLower()
+        if low.contains("unused") && low.contains("import") { unusedByDiag = true }
+    }
+    if unusedByDiag || isUnusedImportLine(buf, lineNo) {
+        fixes.push(QuickFixAction(
+            "qf.removeUnusedImport",
+            "Remove unused import '" + tr + "'",
+            "quickfix",
+            "style/unused-import",
+            lineNo,
+            "Deletes unused import statement",
+            "deleteLine",
+            "",
+            "",
+            ""
+        ))
+    }
+
+    # 2. Fix naming lint warnings (camelCase / PascalCase)
+    naming = detectNamingCandidate(lineText, lineDiags)
+    if len(naming) == 3 {
+        oldId = naming[0]
+        newId = naming[1]
+        rule = naming[2]
+        fixes.push(QuickFixAction(
+            "qf.fixNaming",
+            "Rename '" + oldId + "' to '" + newId + "'",
+            "quickfix",
+            rule,
+            lineNo,
+            "Applies " + rule + " across buffer",
+            "renameWord",
+            "",
+            oldId,
+            newId
+        ))
+    }
+
+    # 3. Trim trailing whitespace
+    if lineText.endsWith(" ") || lineText.endsWith("\t") {
+        fixes.push(QuickFixAction(
+            "qf.trimWhitespace",
+            "Trim trailing whitespace",
+            "quickfix",
+            "style/trailing-space",
+            lineNo,
+            "Removes trailing spaces/tabs on line " + str(lineNo),
+            "replaceLine",
+            lineText.trimEnd(),
+            "",
+            ""
+        ))
+    }
+
+    # 4. Add explicit `-> nil` return type
+    if tr.startsWith("func ") && !tr.startsWith("func init(") && !tr.contains("->") && tr.endsWith("{") {
+        fixed = lineText.replace("{", "-> nil {")
+        fixes.push(QuickFixAction(
+            "qf.explicitNil",
+            "Add explicit '-> nil' return type",
+            "refactor",
+            "style/return-type",
+            lineNo,
+            "Makes void return type explicit",
+            "replaceLine",
+            fixed,
+            "",
+            ""
+        ))
+    }
+
+    # 5. Remove debug print(...)
+    if tr.startsWith("print(") && tr.endsWith(")") {
+        fixes.push(QuickFixAction(
+            "qf.removeDebugPrint",
+            "Remove debug print(...) statement",
+            "quickfix",
+            "style/no-debug-print",
+            lineNo,
+            "Deletes debug print statement",
+            "deleteLine",
+            "",
+            "",
+            ""
+        ))
+    }
+
+    # 6. Simplify redundant boolean condition
+    simp = simplifyRedundantCondition(lineText)
+    if simp != lineText {
+        fixes.push(QuickFixAction(
+            "qf.simplifyCondition",
+            "Simplify redundant condition -> '" + simp.trim() + "'",
+            "quickfix",
+            "style/redundant-cond",
+            lineNo,
+            "Removes redundant boolean comparison",
+            "replaceLine",
+            simp,
+            "",
+            ""
+        ))
+    }
+
+    # 7. Convert `var` / `let` style to idiomatic `up`
+    conv = convertVarStyle(lineText)
+    if conv != lineText {
+        fixes.push(QuickFixAction(
+            "qf.convertVarStyle",
+            "Convert var/let to idiomatic up binding",
+            "quickfix",
+            "style/var-binding",
+            lineNo,
+            "Removes redundant var/let keyword",
+            "replaceLine",
+            conv,
+            "",
+            ""
+        ))
+    }
+
+    # 8. Organize & deduplicate imports (when on an import line and order/duplicates can improve)
+    if tr.startsWith("import ") {
+        org = organizeImportsText(buf.text())
+        if org != buf.text() {
+            fixes.push(QuickFixAction(
+                "qf.organizeImports",
+                "Organize & deduplicate imports",
+                "source",
+                "source/organize-imports",
+                lineNo,
+                "Groups, deduplicates, and sorts imports",
+                "replaceAll",
+                org,
+                "",
+                ""
+            ))
+        }
+    }
+
+    # 9. Format line / document via up-fmt
+    fmtDoc = formatUpSource(buf.text())
+    if fmtDoc != buf.text() {
+        fixes.push(QuickFixAction(
+            "qf.formatUpFmt",
+            "Auto-format document with up-fmt",
+            "source",
+            "style/format",
+            lineNo,
+            "Formats indentation and whitespace via up-fmt",
+            "replaceAll",
+            fmtDoc,
+            "",
+            ""
+        ))
+    }
+
+    return fixes
+}
+
+func applyQuickFix(buf: TextBuffer, fix: QuickFixAction) -> bool {
+    if fix.editKind == "replaceLine" {
+        return buf.replaceLine(fix.line, fix.replacement)
+    }
+    if fix.editKind == "deleteLine" {
+        if buf.lineCount() > 1 {
+            return buf.deleteLine(fix.line)
+        }
+        return buf.replaceLine(fix.line, "")
+    }
+    if fix.editKind == "renameWord" {
+        updated = qfReplaceWholeWord(buf.text(), fix.oldToken, fix.newToken)
+        return buf.replaceAllText(updated)
+    }
+    if fix.editKind == "replaceAll" {
+        return buf.replaceAllText(fix.replacement)
+    }
+    return false
+}

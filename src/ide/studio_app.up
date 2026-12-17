@@ -10,7 +10,8 @@ import ProjectIndexer, GutterDiffMark from core.indexer
 import StudioSettings, defaultUserSettingsPath from core.settings
 import detectLanguageId from core.syntax
 import detectViewerKind, inspectImageFile, inspectJsonText, parseCsvTable from core.viewer
-import LspClient from toolchain.lsp_client
+import LspClient, LspDiagnostic, buildDiagsToLsp, mergeDiagnostics, isSameDiagFile, normalizeDiagPath from toolchain.lsp_client
+import QuickFixAction, quickFixesForBuffer, applyQuickFix, organizeImportsText from toolchain.quickfix
 import DebugController from toolchain.debugger
 import ProfilerController from toolchain.profiler
 import BuildController from toolchain.builder
@@ -195,7 +196,154 @@ class UpStudioApp {
         this.editorScrollLine = 0
         this.activeGutterDiffs = this.indexer.gitDiffMarksForFile(this.workspace.rootDir, relPath)
         this.extensions.dispatchHook("onOpen", relPath)
+        if lang == "up" && this.settings.lintOnSave {
+            this.runDiagnosticsForFile(relPath, false, true)
+        }
         this.statusMessage = "Opened " + relPath
+        return true
+    }
+
+    func diagnosticsForFile(relPath: str) -> List<LspDiagnostic> {
+        out: List<LspDiagnostic> = []
+        for i in range(len(this.lsp.diagnostics)) {
+            d = this.lsp.diagnostics[i]
+            if isSameDiagFile(d.filePath, relPath, this.workspace.rootDir) {
+                out.push(d)
+            }
+        }
+        return out
+    }
+
+    func diagnosticsForLine(relPath: str, lineNo: int) -> List<LspDiagnostic> {
+        out: List<LspDiagnostic> = []
+        for i in range(len(this.lsp.diagnostics)) {
+            d = this.lsp.diagnostics[i]
+            if d.line == lineNo && isSameDiagFile(d.filePath, relPath, this.workspace.rootDir) {
+                out.push(d)
+            }
+        }
+        return out
+    }
+
+    func errorCount() -> int {
+        c = 0
+        for i in range(len(this.lsp.diagnostics)) {
+            if this.lsp.diagnostics[i].severity == "error" { c += 1 }
+        }
+        return c
+    }
+
+    func warningCount() -> int {
+        c = 0
+        for i in range(len(this.lsp.diagnostics)) {
+            if this.lsp.diagnostics[i].severity == "warning" { c += 1 }
+        }
+        return c
+    }
+
+    func lintCount() -> int {
+        c = 0
+        for i in range(len(this.lsp.diagnostics)) {
+            if this.lsp.diagnostics[i].source == "lint" { c += 1 }
+        }
+        return c
+    }
+
+    func filteredProblems() -> List<LspDiagnostic> {
+        flt = this.layout.problemsFilter
+        out: List<LspDiagnostic> = []
+        for i in range(len(this.lsp.diagnostics)) {
+            d = this.lsp.diagnostics[i]
+            if flt == "all" { out.push(d) }
+            else if flt == "error" && d.severity == "error" { out.push(d) }
+            else if flt == "warning" && d.severity == "warning" { out.push(d) }
+            else if flt == "lint" && d.source == "lint" { out.push(d) }
+        }
+        return out
+    }
+
+    func runDiagnosticsForFile(relPath: str, runCheck: bool, runLint: bool) -> int {
+        full = relPath
+        if !relPath.startsWith("/") {
+            full = path.join(this.workspace.rootDir, relPath)
+        }
+        if !file.exists(full) { return 0 }
+        normTarget = normalizeDiagPath(relPath, this.workspace.rootDir)
+        if runCheck {
+            chk = this.builder.checkFileWithBin(this.settings.upBin, relPath)
+            chkDiags = buildDiagsToLsp(chk.diagnostics, this.workspace.rootDir)
+            this.lsp.diagnostics = mergeDiagnostics(this.lsp.diagnostics, chkDiags, "check", normTarget, this.workspace.rootDir)
+        }
+        if runLint {
+            lnt = this.builder.lintPathsWithBin(this.settings.lintBin, relPath)
+            lntDiags = buildDiagsToLsp(lnt.diagnostics, this.workspace.rootDir)
+            this.lsp.diagnostics = mergeDiagnostics(this.lsp.diagnostics, lntDiags, "lint", normTarget, this.workspace.rootDir)
+        }
+        return len(this.diagnosticsForFile(normTarget))
+    }
+
+    func lintWorkspace() -> int {
+        target = "."
+        if file.exists(path.join(this.workspace.rootDir, "src")) {
+            target = "src"
+        }
+        res = this.builder.lintPathsWithBin(this.settings.lintBin, target)
+        lntDiags = buildDiagsToLsp(res.diagnostics, this.workspace.rootDir)
+        this.lsp.diagnostics = mergeDiagnostics(this.lsp.diagnostics, lntDiags, "lint", "", this.workspace.rootDir)
+        this.layout.setDockPanel("bottom", "problems")
+        this.terminalLines.push("$ " + this.settings.lintBin + " " + target + " -> " + str(len(lntDiags)) + " issue(s) (" + str(res.elapsedMs) + "ms)")
+        this.statusMessage = "Lint: " + str(len(lntDiags)) + " issue(s) (" + str(res.elapsedMs) + "ms)"
+        return len(lntDiags)
+    }
+
+    func activeQuickFixes() -> List<QuickFixAction> {
+        buf = this.activeBuffer()
+        lineDiags = this.diagnosticsForLine(this.activeRelPath(), buf.cursorLine)
+        return quickFixesForBuffer(buf, buf.cursorLine, lineDiags)
+    }
+
+    func applyQuickFixAt(idx: int) -> bool {
+        fixes = this.activeQuickFixes()
+        if idx < 0 || idx >= len(fixes) { return false }
+        fix = fixes[idx]
+        buf = this.activeBuffer()
+        ok = applyQuickFix(buf, fix)
+        this.layout.quickFixOpen = false
+        this.layout.quickFixSelectedIdx = 0
+        if ok {
+            if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
+                this.layout.tabs[this.layout.activeTabIdx].dirty = true
+            }
+            # Clear stale diagnostic for the fixed rule on that line
+            rp = this.activeRelPath()
+            kept: List<LspDiagnostic> = []
+            for i in range(len(this.lsp.diagnostics)) {
+                d = this.lsp.diagnostics[i]
+                sameLoc = d.line == fix.line && isSameDiagFile(d.filePath, rp, this.workspace.rootDir)
+                if sameLoc && (d.code == fix.ruleCode || fix.editKind == "deleteLine") {
+                    continue
+                }
+                kept.push(d)
+            }
+            this.lsp.diagnostics = kept
+            this.statusMessage = "Applied Quick Fix: " + fix.title
+        }
+        return ok
+    }
+
+    func jumpToDiagnostic(idx: int) -> bool {
+        probs = this.filteredProblems()
+        if idx < 0 || idx >= len(probs) { return false }
+        d = probs[idx]
+        if d.filePath != "" && !isSameDiagFile(d.filePath, this.activeRelPath(), this.workspace.rootDir) {
+            _ = this.openFile(d.filePath)
+        }
+        buf = this.activeBuffer()
+        ln = clamp(d.line, 1, max(1, buf.lineCount()))
+        col = max(1, d.col)
+        buf.setCursor(ln, col)
+        this.editorScrollLine = max(0, ln - 6)
+        this.statusMessage = path.base(d.filePath) + ":" + str(ln) + ":" + str(col) + " [" + d.code + "]"
         return true
     }
 
@@ -320,8 +468,9 @@ class UpStudioApp {
         if ok && this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
             this.layout.tabs[this.layout.activeTabIdx].dirty = false
             this.extensions.dispatchHook("onSave", buf.filePath)
-            if this.settings.lintOnSave {
-                this.statusMessage = "Saved & linted " + path.base(buf.filePath)
+            if this.settings.lintOnSave && this.activeLanguage() == "up" {
+                cnt = this.runDiagnosticsForFile(this.activeRelPath(), true, true)
+                this.statusMessage = "Saved & linted " + path.base(buf.filePath) + " (" + str(cnt) + " issue(s))"
             } else {
                 this.statusMessage = "Saved " + path.base(buf.filePath)
             }
@@ -413,9 +562,55 @@ class UpStudioApp {
             return "comment=" + str(ok)
         }
         if actionId == "edit.quickFix" {
-            this.layout.setDockPanel("bottom", "problems")
-            this.statusMessage = "Quick Fix: 0 diagnostics to apply"
+            fixes = this.activeQuickFixes()
+            if len(fixes) > 0 {
+                this.layout.quickFixOpen = !this.layout.quickFixOpen
+                this.layout.quickFixSelectedIdx = 0
+                this.layout.paletteOpen = false
+                this.layout.settingsOpen = false
+                this.layout.completionOpen = false
+                this.statusMessage = "Quick Fix: " + str(len(fixes)) + " action(s) available"
+            } else {
+                this.layout.quickFixOpen = false
+                this.layout.setDockPanel("bottom", "problems")
+                this.statusMessage = "Quick Fix: no code actions at line " + str(this.activeBuffer().cursorLine)
+            }
             return this.statusMessage
+        }
+        if actionId == "quickfix.close" {
+            this.layout.quickFixOpen = false
+            return "quickfix=closed"
+        }
+        if actionId.startsWith("quickfix.apply:") {
+            idx = actionId.readN(15, len(actionId) - 15).toStr().toInt()
+            ok = this.applyQuickFixAt(idx)
+            return "quickfix.apply=" + str(ok)
+        }
+        if actionId.startsWith("problems.filter:") {
+            flt = actionId.readN(16, len(actionId) - 16).toStr()
+            if flt == "all" || flt == "error" || flt == "warning" || flt == "lint" {
+                this.layout.problemsFilter = flt
+                this.layout.setDockPanel("bottom", "problems")
+            }
+            return "problems.filter=" + this.layout.problemsFilter
+        }
+        if actionId.startsWith("problems.jump:") {
+            idx = actionId.readN(14, len(actionId) - 14).toStr().toInt()
+            ok = this.jumpToDiagnostic(idx)
+            return "problems.jump=" + str(ok)
+        }
+        if actionId.startsWith("problems.fix:") {
+            idx = actionId.readN(13, len(actionId) - 13).toStr().toInt()
+            if this.jumpToDiagnostic(idx) {
+                fixes = this.activeQuickFixes()
+                if len(fixes) > 0 {
+                    this.layout.quickFixOpen = true
+                    this.layout.quickFixSelectedIdx = 0
+                    this.statusMessage = "Quick Fix ready (" + str(len(fixes)) + " action(s))"
+                    return "problems.fix=popover"
+                }
+            }
+            return "problems.fix=none"
         }
         if actionId == "selection.selectAll" {
             buf = this.activeBuffer()
@@ -485,6 +680,14 @@ class UpStudioApp {
             return "refactor=extractVar"
         }
         if actionId == "refactor.optimizeImports" {
+            buf = this.activeBuffer()
+            org = organizeImportsText(buf.text())
+            if org != buf.text() {
+                buf.replaceAllText(org)
+                if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
+                    this.layout.tabs[this.layout.activeTabIdx].dirty = true
+                }
+            }
             this.statusMessage = "Refactor: Imports optimized"
             return "refactor=optimizeImports"
         }
@@ -683,13 +886,17 @@ class UpStudioApp {
         if actionId == "build.check" {
             rp = this.activeRelPath()
             if file.exists(path.join(this.workspace.rootDir, rp)) {
-                res = this.builder.checkFile(rp)
+                cnt = this.runDiagnosticsForFile(rp, true, true)
                 this.layout.setDockPanel("bottom", "problems")
-                this.terminalLines.push("$ up check " + rp + " -> ok=" + str(res.ok) + " (" + str(res.elapsedMs) + "ms)")
-                this.statusMessage = "Check ok=" + str(res.ok) + " (" + str(res.elapsedMs) + "ms)"
+                this.terminalLines.push("$ " + this.settings.upBin + " check & lint " + rp + " -> ok=" + str(cnt == 0) + " (" + str(cnt) + " issue(s))")
+                this.statusMessage = "Check ok=" + str(cnt == 0) + " (" + str(cnt) + " issue(s))"
                 return this.statusMessage
             }
             return "no file"
+        }
+        if actionId == "build.lint" {
+            cnt = this.lintWorkspace()
+            return "lint=" + str(cnt)
         }
         if actionId == "build.run" {
             this.layout.setDockPanel("bottom", "terminal")

@@ -1,0 +1,53 @@
+# upstudio/src/ide/quickfix_ui.up - Floating monochrome Quick Fix popover (Alt+Enter / Cmd+.)
+
+import UpStudioApp from ide.studio_app
+import IdeScene, IdePalette, truncateText from ide.scene_types
+
+func paintQuickFixPopover(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, winW: int, winH: int) -> nil {
+    if !app.layout.quickFixOpen { return }
+    fixes = app.activeQuickFixes()
+    if len(fixes) == 0 { return }
+
+    showN = min(len(fixes), 7)
+    pw = 388
+    ph = 34 + showN * 28 + 10
+    px = clamp(x, 16, max(16, winW - pw - 16))
+    py = clamp(y, 70, max(70, winH - ph - 36))
+
+    sc.popover(float(px), float(py), float(pw), float(ph), 10.0, pal.bgSubtle, pal.borderFocus)
+
+    # Header bar
+    sc.icon("lightbulb", float(px + 12), float(py + 9), 13.0, pal.warnYellow)
+    sc.text("Quick Fix", float(px + 30), float(py + 9), pal.textPrimary, "uiBold")
+    hdrMeta = str(len(fixes)) + " actions · Alt+Enter / Cmd+."
+    sc.text(hdrMeta, float(px + pw - len(hdrMeta) * 7 - 12), float(py + 10), pal.textMuted, "monoSm")
+    sc.line(float(px + 10), float(py + 30), float(px + pw - 10), float(py + 30), pal.borderHairline, 0.8)
+
+    sel = clamp(app.layout.quickFixSelectedIdx, 0, showN - 1)
+    ry = py + 36
+    for i in range(showN) {
+        fx = fixes[i]
+        isSel = i == sel
+        if isSel {
+            sc.surface(float(px + 6), float(ry), float(pw - 12), 26.0, 6.0, pal.bgActive)
+        }
+        icName = "wand"
+        if fx.kind == "quickfix" { icName = "lightbulb" }
+        icCol = pal.textMuted
+        if isSel { icCol = pal.textPrimary }
+        sc.icon(icName, float(px + 14), float(ry + 7), 12.0, icCol)
+
+        # Number shortcut indicator
+        sc.text(str(i + 1), float(px + 31), float(ry + 7), pal.textMuted, "monoSm")
+
+        # Title + compact rule code tag
+        ruleTag = "[" + fx.ruleCode + "]"
+        maxTitleChars = max(14, (pw - 52 - len(ruleTag) * 7 - 14) / 7)
+        tCol = pal.textSecondary
+        if isSel { tCol = pal.textPrimary }
+        sc.text(truncateText(fx.title, maxTitleChars), float(px + 44), float(ry + 7), tCol, "uiSm")
+        sc.text(ruleTag, float(px + pw - len(ruleTag) * 7 - 12), float(ry + 7), pal.textMuted, "monoSm")
+        sc.addHit("action", "quickfix.apply:" + str(i), px + 6, ry, pw - 12, 26)
+        ry += 28
+    }
+}

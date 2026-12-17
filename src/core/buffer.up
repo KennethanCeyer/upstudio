@@ -469,6 +469,21 @@ class TextBuffer {
         return BracketMatch(false, 0, 0, 0, 0)
     }
 
+    func replaceAllText(newText: str) -> bool {
+        oldText = this.text()
+        if oldText == newText { return true }
+        this.lines = newText.split("\n")
+        if len(this.lines) == 0 {
+            this.lines.push("")
+        }
+        this.undoStack.push(EditOp("snapshot", 0, oldText, newText, this.cursorLine, this.cursorCol))
+        this.redoStack.clear()
+        this.setCursor(this.cursorLine, this.cursorCol)
+        this.dirty = true
+        this.version += 1
+        return true
+    }
+
     func undo() -> bool {
         if len(this.undoStack) == 0 { return false }
         op = this.undoStack.pop()
@@ -478,6 +493,9 @@ class TextBuffer {
             this.lines.remove(op.lineIdx)
         } else if op.kind == "delete" {
             this.lines.insert(op.lineIdx, op.beforeText)
+        } else if op.kind == "snapshot" {
+            this.lines = op.beforeText.split("\n")
+            if len(this.lines) == 0 { this.lines.push("") }
         }
         this.setCursor(op.cursorLine, op.cursorCol)
         this.redoStack.push(op)
@@ -497,6 +515,9 @@ class TextBuffer {
             this.lines.insert(op.lineIdx, op.afterText)
         } else if op.kind == "delete" {
             this.lines.remove(op.lineIdx)
+        } else if op.kind == "snapshot" {
+            this.lines = op.afterText.split("\n")
+            if len(this.lines) == 0 { this.lines.push("") }
         }
         this.undoStack.push(op)
         this.dirty = true
