@@ -1,0 +1,851 @@
+# upstudio/src/toolchain/debug_eval.up - Real debugger expression evaluator, structured VariableNode tree, hit-count evaluator & logpoint interpolator
+
+class VariableNode {
+    id: str
+    name: str
+    typeName: str
+    value: str
+    memoryTag: str
+    changed: bool
+    expanded: bool
+    children: List<VariableNode>
+
+    func init(id: str, name: str, typeName: str, value: str, memoryTag: str) {
+        this.id = id
+        this.name = name
+        this.typeName = typeName
+        this.value = value
+        this.memoryTag = memoryTag
+        this.changed = false
+        this.expanded = false
+        this.children = []
+    }
+
+    func addChild(child: VariableNode) -> VariableNode {
+        this.children.push(child)
+        return child
+    }
+
+    func hasChildren() -> bool {
+        return len(this.children) > 0
+    }
+
+    func findChild(childName: str) -> VariableNode? {
+        for i in range(len(this.children)) {
+            if this.children[i].name == childName {
+                return this.children[i]
+            }
+        }
+        return nil
+    }
+
+    func findById(targetId: str) -> VariableNode? {
+        if this.id == targetId { return this }
+        for i in range(len(this.children)) {
+            found = this.children[i].findById(targetId)
+            if !isNil(found) { return found }
+        }
+        return nil
+    }
+
+    func toggleExpand() -> bool {
+        if len(this.children) == 0 { return false }
+        this.expanded = !this.expanded
+        return this.expanded
+    }
+
+    func toLine() -> str {
+        if this.typeName != "" {
+            return this.name + " : " + this.typeName + " = " + this.value
+        }
+        return this.name + " = " + this.value
+    }
+}
+
+class FlatVarRow {
+    node: VariableNode
+    depth: int
+
+    func init(node: VariableNode, depth: int) {
+        this.node = node
+        this.depth = depth
+    }
+}
+
+func appendFlatVarRows(out: List<FlatVarRow>, node: VariableNode, depth: int) -> nil {
+    out.push(FlatVarRow(node, depth))
+    if node.expanded {
+        for i in range(len(node.children)) {
+            appendFlatVarRows(out, node.children[i], depth + 1)
+        }
+    }
+}
+
+func flattenVariableTree(roots: List<VariableNode>) -> List<FlatVarRow> {
+    out: List<FlatVarRow> = []
+    for i in range(len(roots)) {
+        appendFlatVarRows(out, roots[i], 0)
+    }
+    return out
+}
+
+func diffVariableTrees(prev: List<VariableNode>, next: List<VariableNode>) -> int {
+    changes = 0
+    for i in range(len(next)) {
+        n = next[i]
+        matched = false
+        for j in range(len(prev)) {
+            p = prev[j]
+            if p.name == n.name {
+                matched = true
+                n.expanded = p.expanded
+                if p.value != n.value {
+                    n.changed = true
+                    changes += 1
+                } else {
+                    n.changed = false
+                }
+                changes += diffVariableTrees(p.children, n.children)
+                break
+            }
+        }
+        if !matched {
+            n.changed = true
+            changes += 1
+        }
+    }
+    return changes
+}
+
+func stripQuotes(s: str) -> str {
+    t = s.trim()
+    if len(t) >= 2 {
+        a = t.byteAt(0)
+        b = t.byteAt(len(t) - 1)
+        if (a == 34 && b == 34) || (a == 39 && b == 39) {
+            return t.readN(1, len(t) - 2).toStr()
+        }
+    }
+    return t
+}
+
+func splitTopLevel(s: str, sepByte: int) -> List<str> {
+    out: List<str> = []
+    depth = 0
+    inQuote = 0
+    start = 0
+    for i in range(len(s)) {
+        ch = s.byteAt(i)
+        if inQuote != 0 {
+            if ch == inQuote && (i == 0 || s.byteAt(i - 1) != 92) {
+                inQuote = 0
+            }
+            continue
+        }
+        if ch == 34 || ch == 39 {
+            inQuote = ch
+        } else if ch == 40 || ch == 91 || ch == 123 {
+            depth += 1
+        } else if ch == 41 || ch == 93 || ch == 125 {
+            if depth > 0 { depth -= 1 }
+        } else if ch == sepByte && depth == 0 {
+            part = s.readN(start, i - start).toStr().trim()
+            if part != "" { out.push(part) }
+            start = i + 1
+        }
+    }
+    tail = s.readN(start, len(s) - start).toStr().trim()
+    if tail != "" { out.push(tail) }
+    return out
+}
+
+func inferValueType(raw: str) -> str {
+    t = raw.trim()
+    if t == "" { return "str" }
+    if t == "true" || t == "false" { return "bool" }
+    if t == "nil" || t == "null" { return "nil" }
+    if (t.startsWith("\"") && t.endsWith("\"")) || (t.startsWith("'") && t.endsWith("'")) { return "str" }
+    if t.startsWith("[") && t.endsWith("]") { return "List" }
+    if t.startsWith("{") && t.endsWith("}") { return "Map" }
+    hasDot = false
+    allNum = true
+    for i in range(len(t)) {
+        b = t.byteAt(i)
+        if i == 0 && b == 45 && len(t) > 1 { continue }
+        if b == 46 && !hasDot { hasDot = true; continue }
+        if b < 48 || b > 57 { allNum = false; break }
+    }
+    if allNum {
+        if hasDot { return "float" }
+        return "int"
+    }
+    return "object"
+}
+
+func parseStructuredChildren(parentId: str, rawVal: str) -> List<VariableNode> {
+    out: List<VariableNode> = []
+    t = rawVal.trim()
+    if len(t) < 2 { return out }
+    if t.startsWith("[") && t.endsWith("]") {
+        inner = t.readN(1, len(t) - 2).toStr().trim()
+        if inner == "" { return out }
+        parts = splitTopLevel(inner, 44)
+        for i in range(len(parts)) {
+            pv = parts[i]
+            cid = parentId + "[" + str(i) + "]"
+            cn = VariableNode(cid, "[" + str(i) + "]", inferValueType(pv), pv, "")
+            sub = parseStructuredChildren(cid, pv)
+            for k in range(len(sub)) { cn.addChild(sub[k]) }
+            out.push(cn)
+        }
+        return out
+    }
+    if t.startsWith("{") && t.endsWith("}") {
+        inner = t.readN(1, len(t) - 2).toStr().trim()
+        if inner == "" { return out }
+        parts = splitTopLevel(inner, 44)
+        for i in range(len(parts)) {
+            seg = parts[i]
+            colIdx = seg.indexOf(":")
+            eqIdx = seg.indexOf("=")
+            sepIdx = colIdx
+            if sepIdx < 0 || (eqIdx >= 0 && eqIdx < sepIdx) { sepIdx = eqIdx }
+            if sepIdx > 0 {
+                kName = stripQuotes(seg.readN(0, sepIdx).toStr().trim())
+                vStr = seg.readN(sepIdx + 1, len(seg) - sepIdx - 1).toStr().trim()
+                cid = parentId + "." + kName
+                cn = VariableNode(cid, kName, inferValueType(vStr), vStr, "")
+                sub = parseStructuredChildren(cid, vStr)
+                for k in range(len(sub)) { cn.addChild(sub[k]) }
+                out.push(cn)
+            }
+        }
+    }
+    return out
+}
+
+class EvalValue {
+    kind: str
+    intVal: int
+    floatVal: float
+    boolVal: bool
+    strVal: str
+    node: VariableNode?
+
+    func init(kind: str, intVal: int, floatVal: float, boolVal: bool, strVal: str) {
+        this.kind = kind
+        this.intVal = intVal
+        this.floatVal = floatVal
+        this.boolVal = boolVal
+        this.strVal = strVal
+        this.node = nil
+    }
+
+    func ok() -> bool {
+        return this.kind != "error"
+    }
+
+    func isNumber() -> bool {
+        return this.kind == "int" || this.kind == "float"
+    }
+
+    func asFloat() -> float {
+        if this.kind == "float" { return this.floatVal }
+        if this.kind == "int" { return float(this.intVal) }
+        return 0.0
+    }
+
+    func truthy() -> bool {
+        if this.kind == "bool" { return this.boolVal }
+        if this.kind == "int" { return this.intVal != 0 }
+        if this.kind == "float" { return this.floatVal != 0.0 }
+        if this.kind == "str" { return this.strVal != "" }
+        if this.kind == "node" { return true }
+        return false
+    }
+
+    func display() -> str {
+        if this.kind == "int" { return str(this.intVal) }
+        if this.kind == "float" { return str(this.floatVal) }
+        if this.kind == "bool" { return str(this.boolVal) }
+        if this.kind == "str" { return "\"" + this.strVal + "\"" }
+        if this.kind == "nil" { return "nil" }
+        if this.kind == "node" && !isNil(this.node) {
+            return expect(this.node, "var").value
+        }
+        return this.strVal
+    }
+
+    func plainText() -> str {
+        if this.kind == "str" { return this.strVal }
+        return this.display()
+    }
+}
+
+func evalIntVal(n: int) -> EvalValue { return EvalValue("int", n, float(n), n != 0, str(n)) }
+func evalFloatVal(f: float) -> EvalValue { return EvalValue("float", int(f), f, f != 0.0, str(f)) }
+func evalBoolVal(b: bool) -> EvalValue { return EvalValue("bool", 0, 0.0, b, str(b)) }
+func evalStrVal(s: str) -> EvalValue { return EvalValue("str", 0, 0.0, s != "", s) }
+func evalNilVal() -> EvalValue { return EvalValue("nil", 0, 0.0, false, "nil") }
+func evalErrVal(msg: str) -> EvalValue { return EvalValue("error", 0, 0.0, false, "error: " + msg) }
+
+func evalValueFromNode(n: VariableNode) -> EvalValue {
+    t = n.value.trim()
+    if len(n.children) > 0 {
+        v = EvalValue("node", 0, 0.0, true, t)
+        v.node = n
+        return v
+    }
+    inferred = inferValueType(t)
+    if inferred == "bool" {
+        v = evalBoolVal(t == "true")
+        v.node = n
+        return v
+    }
+    if inferred == "nil" {
+        v = evalNilVal()
+        v.node = n
+        return v
+    }
+    if inferred == "int" {
+        v = evalIntVal(t.toInt())
+        v.node = n
+        return v
+    }
+    if inferred == "float" {
+        v = evalFloatVal(t.toFloat())
+        v.node = n
+        return v
+    }
+    if inferred == "str" {
+        v = evalStrVal(stripQuotes(t))
+        v.node = n
+        return v
+    }
+    v = evalStrVal(t)
+    v.node = n
+    return v
+}
+
+class EvalTok {
+    kind: str
+    text: str
+
+    func init(kind: str, text: str) {
+        this.kind = kind
+        this.text = text
+    }
+}
+
+func evalIsIdentStart(b: int) -> bool {
+    return (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+func evalIsIdentCont(b: int) -> bool {
+    return evalIsIdentStart(b) || (b >= 48 && b <= 57)
+}
+
+func compareStrLex(a: str, b: str) -> int {
+    na = len(a)
+    nb = len(b)
+    lim = min(na, nb)
+    for i in range(lim) {
+        ba = a.byteAt(i)
+        bb = b.byteAt(i)
+        if ba < bb { return -1 }
+        if ba > bb { return 1 }
+    }
+    if na < nb { return -1 }
+    if na > nb { return 1 }
+    return 0
+}
+
+func tokenizeDebugExpr(src: str) -> List<EvalTok> {
+    toks: List<EvalTok> = []
+    i = 0
+    n = len(src)
+    while i < n {
+        b = src.byteAt(i)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            i += 1
+            continue
+        }
+        # String literal
+        if b == 34 || b == 39 {
+            q = b
+            i += 1
+            sb = StrBuf()
+            while i < n && src.byteAt(i) != q {
+                if src.byteAt(i) == 92 && i + 1 < n {
+                    i += 1
+                }
+                sb.append(src.readN(i, 1).toStr())
+                i += 1
+            }
+            if i < n { i += 1 }
+            toks.push(EvalTok("str", sb.str()))
+            continue
+        }
+        # Number literal
+        if b >= 48 && b <= 57 {
+            start = i
+            hasDot = false
+            while i < n {
+                c = src.byteAt(i)
+                if c >= 48 && c <= 57 { i += 1 }
+                else if c == 46 && !hasDot && i + 1 < n && src.byteAt(i + 1) >= 48 && src.byteAt(i + 1) <= 57 {
+                    hasDot = true
+                    i += 1
+                } else { break }
+            }
+            numTxt = src.readN(start, i - start).toStr()
+            if hasDot { toks.push(EvalTok("float", numTxt)) }
+            else { toks.push(EvalTok("int", numTxt)) }
+            continue
+        }
+        # Identifier / keyword
+        if evalIsIdentStart(b) {
+            start = i
+            while i < n && evalIsIdentCont(src.byteAt(i)) { i += 1 }
+            toks.push(EvalTok("ident", src.readN(start, i - start).toStr()))
+            continue
+        }
+        # Two-char operators
+        if i + 1 < n {
+            two = src.readN(i, 2).toStr()
+            if two == "==" || two == "!=" || two == "<=" || two == ">=" || two == "&&" || two == "||" {
+                toks.push(EvalTok("op", two))
+                i += 2
+                continue
+            }
+        }
+        # Single-char punctuation / operators
+        one = src.readN(i, 1).toStr()
+        toks.push(EvalTok("op", one))
+        i += 1
+    }
+    toks.push(EvalTok("eof", ""))
+    return toks
+}
+
+class DebugExprParser {
+    toks: List<EvalTok>
+    pos: int
+    vars: List<VariableNode>
+
+    func init(toks: List<EvalTok>, vars: List<VariableNode>) {
+        this.toks = toks
+        this.pos = 0
+        this.vars = vars
+    }
+
+    func cur() -> EvalTok {
+        if this.pos >= len(this.toks) { return EvalTok("eof", "") }
+        return this.toks[this.pos]
+    }
+
+    func advance() -> EvalTok {
+        t = this.cur()
+        if this.pos < len(this.toks) { this.pos += 1 }
+        return t
+    }
+
+    func matchOp(op: str) -> bool {
+        if this.cur().kind == "op" && this.cur().text == op {
+            this.pos += 1
+            return true
+        }
+        return false
+    }
+
+    func parseOr() -> EvalValue {
+        left = this.parseAnd()
+        if !left.ok() { return left }
+        while this.matchOp("||") {
+            right = this.parseAnd()
+            if !right.ok() { return right }
+            left = evalBoolVal(left.truthy() || right.truthy())
+        }
+        return left
+    }
+
+    func parseAnd() -> EvalValue {
+        left = this.parseEquality()
+        if !left.ok() { return left }
+        while this.matchOp("&&") {
+            right = this.parseEquality()
+            if !right.ok() { return right }
+            left = evalBoolVal(left.truthy() && right.truthy())
+        }
+        return left
+    }
+
+    func valuesEqual(a: EvalValue, b: EvalValue) -> bool {
+        if a.isNumber() && b.isNumber() {
+            return a.asFloat() == b.asFloat()
+        }
+        if a.kind == "bool" && b.kind == "bool" {
+            return a.boolVal == b.boolVal
+        }
+        if a.kind == "nil" && b.kind == "nil" {
+            return true
+        }
+        return a.plainText() == b.plainText()
+    }
+
+    func parseEquality() -> EvalValue {
+        left = this.parseCompare()
+        if !left.ok() { return left }
+        while this.cur().kind == "op" && (this.cur().text == "==" || this.cur().text == "!=") {
+            op = this.advance().text
+            right = this.parseCompare()
+            if !right.ok() { return right }
+            eq = this.valuesEqual(left, right)
+            if op == "==" { left = evalBoolVal(eq) }
+            else { left = evalBoolVal(!eq) }
+        }
+        return left
+    }
+
+    func parseCompare() -> EvalValue {
+        left = this.parseAdd()
+        if !left.ok() { return left }
+        while this.cur().kind == "op" && (this.cur().text == "<" || this.cur().text == "<=" || this.cur().text == ">" || this.cur().text == ">=") {
+            op = this.advance().text
+            right = this.parseAdd()
+            if !right.ok() { return right }
+            if left.isNumber() && right.isNumber() {
+                la = left.asFloat()
+                rb = right.asFloat()
+                if op == "<" { left = evalBoolVal(la < rb) }
+                else if op == "<=" { left = evalBoolVal(la <= rb) }
+                else if op == ">" { left = evalBoolVal(la > rb) }
+                else { left = evalBoolVal(la >= rb) }
+            } else {
+                cmp = compareStrLex(left.plainText(), right.plainText())
+                if op == "<" { left = evalBoolVal(cmp < 0) }
+                else if op == "<=" { left = evalBoolVal(cmp <= 0) }
+                else if op == ">" { left = evalBoolVal(cmp > 0) }
+                else { left = evalBoolVal(cmp >= 0) }
+            }
+        }
+        return left
+    }
+
+    func parseAdd() -> EvalValue {
+        left = this.parseMul()
+        if !left.ok() { return left }
+        while this.cur().kind == "op" && (this.cur().text == "+" || this.cur().text == "-") {
+            op = this.advance().text
+            right = this.parseMul()
+            if !right.ok() { return right }
+            if op == "+" {
+                if left.kind == "str" || right.kind == "str" {
+                    left = evalStrVal(left.plainText() + right.plainText())
+                } else if left.kind == "int" && right.kind == "int" {
+                    left = evalIntVal(left.intVal + right.intVal)
+                } else if left.isNumber() && right.isNumber() {
+                    left = evalFloatVal(left.asFloat() + right.asFloat())
+                } else {
+                    return evalErrVal("invalid '+' operands")
+                }
+            } else {
+                if left.kind == "int" && right.kind == "int" {
+                    left = evalIntVal(left.intVal - right.intVal)
+                } else if left.isNumber() && right.isNumber() {
+                    left = evalFloatVal(left.asFloat() - right.asFloat())
+                } else {
+                    return evalErrVal("invalid '-' operands")
+                }
+            }
+        }
+        return left
+    }
+
+    func parseMul() -> EvalValue {
+        left = this.parseUnary()
+        if !left.ok() { return left }
+        while this.cur().kind == "op" && (this.cur().text == "*" || this.cur().text == "/" || this.cur().text == "%") {
+            op = this.advance().text
+            right = this.parseUnary()
+            if !right.ok() { return right }
+            if !left.isNumber() || !right.isNumber() {
+                return evalErrVal("arithmetic requires numbers")
+            }
+            if op == "*" {
+                if left.kind == "int" && right.kind == "int" {
+                    left = evalIntVal(left.intVal * right.intVal)
+                } else {
+                    left = evalFloatVal(left.asFloat() * right.asFloat())
+                }
+            } else if op == "/" {
+                if right.asFloat() == 0.0 { return evalErrVal("division by zero") }
+                if left.kind == "int" && right.kind == "int" {
+                    left = evalIntVal(left.intVal / right.intVal)
+                } else {
+                    left = evalFloatVal(left.asFloat() / right.asFloat())
+                }
+            } else {
+                if right.intVal == 0 { return evalErrVal("modulo by zero") }
+                left = evalIntVal(left.intVal % right.intVal)
+            }
+        }
+        return left
+    }
+
+    func parseUnary() -> EvalValue {
+        if this.matchOp("!") {
+            v = this.parseUnary()
+            if !v.ok() { return v }
+            return evalBoolVal(!v.truthy())
+        }
+        if this.matchOp("-") {
+            v = this.parseUnary()
+            if !v.ok() { return v }
+            if v.kind == "int" { return evalIntVal(-v.intVal) }
+            if v.kind == "float" { return evalFloatVal(-v.floatVal) }
+            return evalErrVal("cannot negate non-number")
+        }
+        return this.parsePostfix()
+    }
+
+    func parseArgList() -> List<EvalValue> {
+        args: List<EvalValue> = []
+        if this.matchOp(")") { return args }
+        while true {
+            v = this.parseOr()
+            args.push(v)
+            if !this.matchOp(",") { break }
+        }
+        _ = this.matchOp(")")
+        return args
+    }
+
+    func evalBuiltinCall(fnName: str, args: List<EvalValue>) -> EvalValue {
+        for i in range(len(args)) {
+            if !args[i].ok() { return args[i] }
+        }
+        if fnName == "len" && len(args) == 1 {
+            a = args[0]
+            if !isNil(a.node) {
+                nd = expect(a.node, "node")
+                if len(nd.children) > 0 { return evalIntVal(len(nd.children)) }
+            }
+            return evalIntVal(len(a.plainText()))
+        }
+        if fnName == "contains" && len(args) == 2 {
+            return evalBoolVal(args[0].plainText().contains(args[1].plainText()))
+        }
+        if fnName == "startsWith" && len(args) == 2 {
+            return evalBoolVal(args[0].plainText().startsWith(args[1].plainText()))
+        }
+        if fnName == "endsWith" && len(args) == 2 {
+            return evalBoolVal(args[0].plainText().endsWith(args[1].plainText()))
+        }
+        if fnName == "lower" && len(args) == 1 {
+            return evalStrVal(args[0].plainText().toLower())
+        }
+        if fnName == "upper" && len(args) == 1 {
+            return evalStrVal(args[0].plainText().toUpper())
+        }
+        if fnName == "abs" && len(args) == 1 {
+            if args[0].kind == "int" {
+                v = args[0].intVal
+                if v < 0 { v = -v }
+                return evalIntVal(v)
+            }
+            if args[0].kind == "float" {
+                f = args[0].floatVal
+                if f < 0.0 { f = -f }
+                return evalFloatVal(f)
+            }
+        }
+        return evalErrVal("unknown function '" + fnName + "'")
+    }
+
+    func evalMethodCall(recv: EvalValue, methodName: str, args: List<EvalValue>) -> EvalValue {
+        for i in range(len(args)) {
+            if !args[i].ok() { return args[i] }
+        }
+        if methodName == "len" || methodName == "count" {
+            if !isNil(recv.node) {
+                nd = expect(recv.node, "node")
+                if len(nd.children) > 0 { return evalIntVal(len(nd.children)) }
+                cOpt = nd.findChild("count")
+                if !isNil(cOpt) { return evalValueFromNode(expect(cOpt, "child")) }
+            }
+            return evalIntVal(len(recv.plainText()))
+        }
+        if methodName == "contains" && len(args) == 1 {
+            return evalBoolVal(recv.plainText().contains(args[0].plainText()))
+        }
+        if methodName == "startsWith" && len(args) == 1 {
+            return evalBoolVal(recv.plainText().startsWith(args[0].plainText()))
+        }
+        if methodName == "endsWith" && len(args) == 1 {
+            return evalBoolVal(recv.plainText().endsWith(args[0].plainText()))
+        }
+        return evalErrVal("unknown method '." + methodName + "()'")
+    }
+
+    func parsePostfix() -> EvalValue {
+        val = this.parsePrimary()
+        if !val.ok() { return val }
+        while true {
+            if this.matchOp(".") {
+                if this.cur().kind != "ident" { return evalErrVal("expected member name after '.'") }
+                mem = this.advance().text
+                if this.matchOp("(") {
+                    args = this.parseArgList()
+                    val = this.evalMethodCall(val, mem, args)
+                    if !val.ok() { return val }
+                    continue
+                }
+                if !isNil(val.node) {
+                    nd = expect(val.node, "node")
+                    cOpt = nd.findChild(mem)
+                    if !isNil(cOpt) {
+                        val = evalValueFromNode(expect(cOpt, "child"))
+                        continue
+                    }
+                }
+                if mem == "length" || mem == "len" {
+                    val = evalIntVal(len(val.plainText()))
+                    continue
+                }
+                return evalErrVal("member '" + mem + "' not found")
+            }
+            if this.matchOp("[") {
+                idxVal = this.parseOr()
+                if !idxVal.ok() { return idxVal }
+                _ = this.matchOp("]")
+                if isNil(val.node) { return evalErrVal("target is not indexable") }
+                nd = expect(val.node, "node")
+                if idxVal.kind == "int" {
+                    kIdx = idxVal.intVal
+                    if kIdx >= 0 && kIdx < len(nd.children) {
+                        val = evalValueFromNode(nd.children[kIdx])
+                        continue
+                    }
+                    bOpt = nd.findChild("[" + str(kIdx) + "]")
+                    if !isNil(bOpt) {
+                        val = evalValueFromNode(expect(bOpt, "child"))
+                        continue
+                    }
+                    return evalErrVal("index " + str(kIdx) + " out of bounds")
+                }
+                kStr = idxVal.plainText()
+                mOpt = nd.findChild(kStr)
+                if !isNil(mOpt) {
+                    val = evalValueFromNode(expect(mOpt, "child"))
+                    continue
+                }
+                return evalErrVal("key '" + kStr + "' not found")
+            }
+            break
+        }
+        return val
+    }
+
+    func parsePrimary() -> EvalValue {
+        t = this.cur()
+        if t.kind == "int" {
+            _ = this.advance()
+            return evalIntVal(t.text.toInt())
+        }
+        if t.kind == "float" {
+            _ = this.advance()
+            return evalFloatVal(t.text.toFloat())
+        }
+        if t.kind == "str" {
+            _ = this.advance()
+            return evalStrVal(t.text)
+        }
+        if t.kind == "ident" {
+            name = this.advance().text
+            if name == "true" { return evalBoolVal(true) }
+            if name == "false" { return evalBoolVal(false) }
+            if name == "nil" || name == "null" { return evalNilVal() }
+            if this.matchOp("(") {
+                args = this.parseArgList()
+                return this.evalBuiltinCall(name, args)
+            }
+            for i in range(len(this.vars)) {
+                if this.vars[i].name == name {
+                    return evalValueFromNode(this.vars[i])
+                }
+            }
+            return evalErrVal("undefined variable '" + name + "'")
+        }
+        if this.matchOp("(") {
+            v = this.parseOr()
+            _ = this.matchOp(")")
+            return v
+        }
+        return evalErrVal("unexpected token '" + t.text + "'")
+    }
+}
+
+func evalDebugExpr(expr: str, vars: List<VariableNode>) -> EvalValue {
+    trimmed = expr.trim()
+    if trimmed == "" { return evalErrVal("empty expression") }
+    toks = tokenizeDebugExpr(trimmed)
+    p = DebugExprParser(toks, vars)
+    return p.parseOr()
+}
+
+func evalHitCondition(hitCondition: str, hitCount: int) -> bool {
+    c = hitCondition.trim()
+    if c == "" { return true }
+    if c.startsWith("%") {
+        rest = c.readN(1, len(c) - 1).toStr().trim()
+        eqIdx = rest.indexOf("==")
+        modVal = 1
+        remTarget = 0
+        if eqIdx > 0 {
+            modVal = rest.readN(0, eqIdx).toStr().trim().toInt()
+            remTarget = rest.readN(eqIdx + 2, len(rest) - eqIdx - 2).toStr().trim().toInt()
+        } else {
+            modVal = rest.toInt()
+        }
+        if modVal <= 0 { return false }
+        return (hitCount % modVal) == remTarget
+    }
+    if c.startsWith(">=") { return hitCount >= c.readN(2, len(c) - 2).toStr().trim().toInt() }
+    if c.startsWith("<=") { return hitCount <= c.readN(2, len(c) - 2).toStr().trim().toInt() }
+    if c.startsWith("==") { return hitCount == c.readN(2, len(c) - 2).toStr().trim().toInt() }
+    if c.startsWith("!=") { return hitCount != c.readN(2, len(c) - 2).toStr().trim().toInt() }
+    if c.startsWith(">") { return hitCount > c.readN(1, len(c) - 1).toStr().trim().toInt() }
+    if c.startsWith("<") { return hitCount < c.readN(1, len(c) - 1).toStr().trim().toInt() }
+    target = c.toInt()
+    if target <= 0 { return false }
+    return hitCount == target
+}
+
+func formatLogpoint(template: str, vars: List<VariableNode>) -> str {
+    sb = StrBuf()
+    i = 0
+    n = len(template)
+    while i < n {
+        b = template.byteAt(i)
+        if b == 123 {
+            closeIdx = -1
+            for j in range(i + 1, n) {
+                if template.byteAt(j) == 125 {
+                    closeIdx = j
+                    break
+                }
+            }
+            if closeIdx > i + 1 {
+                expr = template.readN(i + 1, closeIdx - i - 1).toStr().trim()
+                val = evalDebugExpr(expr, vars)
+                sb.append(val.plainText())
+                i = closeIdx + 1
+                continue
+            }
+        }
+        sb.append(template.readN(i, 1).toStr())
+        i += 1
+    }
+    return sb.str()
+}

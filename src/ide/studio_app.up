@@ -1038,36 +1038,8 @@ class UpStudioApp {
             this.layout.rightDockOpen = !this.layout.rightDockOpen
             return "right=" + str(this.layout.rightDockOpen)
         }
-        if actionId == "debug.toggleBp" {
-            buf = this.activeBuffer()
-            added = this.debugger.toggleLineBreakpoint(this.activeRelPath(), buf.cursorLine)
-            this.statusMessage = "Breakpoint line " + str(buf.cursorLine) + " active=" + str(added)
-            return this.statusMessage
-        }
-        if actionId == "debug.stepOver" {
-            this.debugger.stepOver()
-            this.statusMessage = "Step over -> line " + str(this.debugger.currentLine)
-            return this.statusMessage
-        }
-        if actionId == "debug.stepInto" {
-            this.debugger.stepInto()
-            this.statusMessage = "Step into -> line " + str(this.debugger.currentLine)
-            return this.statusMessage
-        }
-        if actionId == "debug.stepOut" {
-            this.debugger.stepOut()
-            this.statusMessage = "Step out -> line " + str(this.debugger.currentLine)
-            return this.statusMessage
-        }
-        if actionId == "debug.restart" {
-            this.debugger.restartSession()
-            this.statusMessage = "Debugger restarted (udb)"
-            return this.statusMessage
-        }
-        if actionId == "debug.stop" {
-            this.debugger.state = "idle"
-            this.statusMessage = "Debugger stopped"
-            return this.statusMessage
+        if actionId.startsWith("debug.") {
+            return this.handleDebugAction(actionId)
         }
         if actionId == "remote.panel" {
             this.layout.setDockPanel("left", "remote")
@@ -1113,14 +1085,6 @@ class UpStudioApp {
             this.statusMessage = "Build queued"
             return this.statusMessage
         }
-        if actionId == "debug.start" {
-            this.layout.setDockPanel("bottom", "debug")
-            ln = this.debugger.currentLine
-            if ln <= 0 { ln = this.activeBuffer().cursorLine }
-            this.debugger.seedLivePause(this.activeRelPath(), ln)
-            this.statusMessage = "Debugger paused (udb)"
-            return this.statusMessage
-        }
         if actionId == "profile.run" {
             this.layout.setDockPanel("bottom", "profile")
             this.profiler.sampleLiveTelemetry()
@@ -1135,6 +1099,278 @@ class UpStudioApp {
                 this.statusMessage = "Formatted (" + str(resp.elapsedUs) + "us)"
                 return this.statusMessage
             }
+        }
+        return "noop:" + actionId
+    }
+
+    func extractWordAtCursor() -> str {
+        buf = this.activeBuffer()
+        ln = buf.lineAt(buf.cursorLine)
+        if ln == "" { return "" }
+        idx = clamp(buf.cursorCol - 1, 0, max(0, len(ln) - 1))
+        # Scan left/right across identifier + dot characters
+        start = idx
+        while start > 0 {
+            b = ln.byteAt(start - 1)
+            if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 46 {
+                start -= 1
+            } else { break }
+        }
+        end = idx
+        while end < len(ln) {
+            b = ln.byteAt(end)
+            if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 46 {
+                end += 1
+            } else { break }
+        }
+        if end <= start { return "" }
+        cand = ln.readN(start, end - start).toStr()
+        while cand.startsWith(".") { cand = cand.readN(1, len(cand) - 1).toStr() }
+        while cand.endsWith(".") { cand = cand.readN(0, len(cand) - 1).toStr() }
+        return cand
+    }
+
+    func inspectDataTipAtCursor() -> str {
+        buf = this.activeBuffer()
+        word = this.extractWordAtCursor()
+        if word != "" {
+            tip = this.debugger.resolveDataTip(word, buf.cursorLine, buf.cursorCol)
+            if !isNil(tip) {
+                t = expect(tip, "tip")
+                this.statusMessage = "DataTip: " + t.expr + " = " + t.value
+                return this.statusMessage
+            }
+        }
+        # Fallback: check if any local variable name appears on the current cursor line
+        lnText = buf.lineAt(buf.cursorLine)
+        locs = this.debugger.activeFrameLocals()
+        for i in range(len(locs)) {
+            if lnText.contains(locs[i].name) {
+                tip2 = this.debugger.resolveDataTip(locs[i].name, buf.cursorLine, buf.cursorCol)
+                if !isNil(tip2) {
+                    t2 = expect(tip2, "tip")
+                    this.statusMessage = "DataTip: " + t2.expr + " = " + t2.value
+                    return this.statusMessage
+                }
+            }
+        }
+        if len(locs) > 0 {
+            tip3 = this.debugger.resolveDataTip(locs[0].name, buf.cursorLine, buf.cursorCol)
+            if !isNil(tip3) {
+                t3 = expect(tip3, "tip")
+                this.statusMessage = "DataTip: " + t3.expr + " = " + t3.value
+                return this.statusMessage
+            }
+        }
+        this.debugger.activeDataTip = nil
+        return "datatip:none"
+    }
+
+    func handleDebugAction(actionId: str) -> str {
+        if actionId == "debug.start" {
+            this.layout.setDockPanel("bottom", "debug")
+            ln = this.debugger.currentLine
+            if ln <= 0 { ln = this.activeBuffer().cursorLine }
+            this.debugger.seedLivePause(this.activeRelPath(), ln)
+            this.statusMessage = "Debugger paused (udb)"
+            return this.statusMessage
+        }
+        if actionId == "debug.toggleBp" {
+            buf = this.activeBuffer()
+            added = this.debugger.toggleLineBreakpoint(this.activeRelPath(), buf.cursorLine)
+            this.statusMessage = "Breakpoint line " + str(buf.cursorLine) + " active=" + str(added)
+            return this.statusMessage
+        }
+        if actionId.startsWith("debug.toggleBpAtLine:") {
+            ln = actionId.readN(21, len(actionId) - 21).toStr().toInt()
+            added = this.debugger.toggleLineBreakpoint(this.activeRelPath(), ln)
+            this.statusMessage = "Breakpoint line " + str(ln) + " active=" + str(added)
+            return this.statusMessage
+        }
+        if actionId == "debug.editBpCursor" {
+            ln = this.activeBuffer().cursorLine
+            rp = this.activeRelPath()
+            bpOpt = this.debugger.breakpointAt(rp, ln)
+            bpId = -1
+            if isNil(bpOpt) {
+                bpId = this.debugger.addLineBreakpoint(rp, ln, "").id
+            } else {
+                bpId = expect(bpOpt, "bp").id
+            }
+            _ = this.debugger.openBreakpointEditor(bpId, 340, 140)
+            this.statusMessage = "Editing breakpoint #" + str(bpId)
+            return this.statusMessage
+        }
+        if actionId.startsWith("debug.editBpAtLine:") {
+            ln = actionId.readN(19, len(actionId) - 19).toStr().toInt()
+            rp = this.activeRelPath()
+            bpOpt = this.debugger.breakpointAt(rp, ln)
+            bpId = -1
+            if isNil(bpOpt) {
+                bpId = this.debugger.addLineBreakpoint(rp, ln, "").id
+            } else {
+                bpId = expect(bpOpt, "bp").id
+            }
+            _ = this.debugger.openBreakpointEditor(bpId, 340, 140)
+            this.statusMessage = "Editing breakpoint #" + str(bpId)
+            return this.statusMessage
+        }
+        if actionId.startsWith("debug.addLogpointAtLine:") {
+            ln = actionId.readN(24, len(actionId) - 24).toStr().toInt()
+            bp = this.debugger.addLogpoint(this.activeRelPath(), ln, "Hit line " + str(ln) + ": startupUs={startupUs}")
+            _ = this.debugger.openBreakpointEditor(bp.id, 340, 140)
+            this.debugger.editBpField = "log"
+            this.statusMessage = "Logpoint #" + str(bp.id) + " added"
+            return this.statusMessage
+        }
+        if actionId.startsWith("debug.editBp:") {
+            bpId = actionId.readN(13, len(actionId) - 13).toStr().toInt()
+            if this.debugger.openBreakpointEditor(bpId, 340, 140) {
+                this.statusMessage = "Editing breakpoint #" + str(bpId)
+                return this.statusMessage
+            }
+            return "unknown bp"
+        }
+        if actionId.startsWith("debug.toggleBpId:") {
+            bpId = actionId.readN(17, len(actionId) - 17).toStr().toInt()
+            if this.debugger.toggleBreakpoint(bpId) {
+                this.statusMessage = "Toggled breakpoint #" + str(bpId)
+                return this.statusMessage
+            }
+            return "unknown bp"
+        }
+        if actionId.startsWith("debug.removeBpId:") {
+            bpId = actionId.readN(17, len(actionId) - 17).toStr().toInt()
+            if this.debugger.removeBreakpoint(bpId) {
+                this.statusMessage = "Removed breakpoint #" + str(bpId)
+                return this.statusMessage
+            }
+            return "unknown bp"
+        }
+        if actionId.startsWith("debug.bpField:") {
+            fld = actionId.readN(14, len(actionId) - 14).toStr()
+            this.debugger.editBpField = fld
+            return "bpField=" + fld
+        }
+        if actionId.startsWith("debug.bpPreset:") {
+            pre = actionId.readN(15, len(actionId) - 15).toStr()
+            if pre == "cond" { this.debugger.editCondDraft = "startupUs > 8000"; this.debugger.editBpField = "condition" }
+            else if pre == "hitGe" { this.debugger.editHitDraft = ">= 2"; this.debugger.editBpField = "hit" }
+            else if pre == "hitMod" { this.debugger.editHitDraft = "% 3 == 0"; this.debugger.editBpField = "hit" }
+            else if pre == "log" { this.debugger.editLogDraft = "Hit {workspaceDir} ({startupUs}us)"; this.debugger.editBpField = "log" }
+            return "preset=" + pre
+        }
+        if actionId == "debug.bpCommit" {
+            ok = this.debugger.commitBreakpointEditor()
+            this.statusMessage = "Breakpoint updated=" + str(ok)
+            return this.statusMessage
+        }
+        if actionId == "debug.bpCancel" {
+            this.debugger.cancelBreakpointEditor()
+            return "bpCancel"
+        }
+        if actionId == "debug.addFuncBp" {
+            bp = this.debugger.addFuncBreakpoint("main", "")
+            this.statusMessage = "Function breakpoint #" + str(bp.id) + " (main)"
+            return this.statusMessage
+        }
+        if actionId == "debug.addExcBp" {
+            bp = this.debugger.addExceptionBreakpoint("uncaught", "")
+            this.statusMessage = "Exception breakpoint #" + str(bp.id) + " (uncaught)"
+            return this.statusMessage
+        }
+        if actionId == "debug.stepOver" {
+            this.debugger.stepOver()
+            this.statusMessage = "Step over -> line " + str(this.debugger.currentLine)
+            return this.statusMessage
+        }
+        if actionId == "debug.stepInto" {
+            this.debugger.stepInto()
+            this.statusMessage = "Step into -> line " + str(this.debugger.currentLine)
+            return this.statusMessage
+        }
+        if actionId == "debug.stepOut" {
+            this.debugger.stepOut()
+            this.statusMessage = "Step out -> line " + str(this.debugger.currentLine)
+            return this.statusMessage
+        }
+        if actionId == "debug.restart" {
+            this.debugger.restartSession()
+            this.statusMessage = "Debugger restarted (udb)"
+            return this.statusMessage
+        }
+        if actionId == "debug.stop" {
+            this.debugger.state = "idle"
+            this.debugger.activeDataTip = nil
+            this.statusMessage = "Debugger stopped"
+            return this.statusMessage
+        }
+        if actionId == "debug.runToCursor" {
+            this.layout.setDockPanel("bottom", "debug")
+            res = this.debugger.runToCursor(this.activeRelPath(), this.activeBuffer().cursorLine)
+            this.statusMessage = "Run to cursor -> " + res
+            return this.statusMessage
+        }
+        if actionId.startsWith("debug.runToLine:") {
+            ln = actionId.readN(16, len(actionId) - 16).toStr().toInt()
+            this.layout.setDockPanel("bottom", "debug")
+            res = this.debugger.runToCursor(this.activeRelPath(), ln)
+            this.statusMessage = "Run to line " + str(ln) + " -> " + res
+            return this.statusMessage
+        }
+        if actionId.startsWith("debug.selectFrame:") {
+            idx = actionId.readN(18, len(actionId) - 18).toStr().toInt()
+            if this.debugger.selectFrame(idx) {
+                f = this.debugger.frames[idx]
+                if f.filePath != "" && file.exists(path.join(this.workspace.rootDir, f.filePath)) {
+                    _ = this.openFile(f.filePath)
+                    this.activeBuffer().setCursor(f.line, 1)
+                }
+                this.statusMessage = "Frame #" + str(idx) + ": " + f.funcName + " (" + f.location + ")"
+                return this.statusMessage
+            }
+            return "invalid frame"
+        }
+        if actionId.startsWith("debug.toggleVar:") {
+            vid = actionId.readN(16, len(actionId) - 16).toStr()
+            exp = this.debugger.toggleVariableExpand(vid)
+            return "var:" + vid + "=" + str(exp)
+        }
+        if actionId.startsWith("debug.subTab:") {
+            tab = actionId.readN(13, len(actionId) - 13).toStr()
+            this.layout.setDockPanel("bottom", "debug")
+            this.debugger.activeSubTab = tab
+            return "debugSubTab=" + tab
+        }
+        if actionId.startsWith("debug.eval:") {
+            expr = actionId.readN(11, len(actionId) - 11).toStr()
+            this.layout.setDockPanel("bottom", "debug")
+            this.debugger.activeSubTab = "console"
+            e = this.debugger.evalConsole(expr)
+            this.statusMessage = "Eval: " + e.expr + " => " + e.output
+            return e.output
+        }
+        if actionId == "debug.evalInput" {
+            expr = this.debugger.consoleInput.trim()
+            if expr == "" { expr = "startupUs" }
+            this.debugger.consoleInput = ""
+            e = this.debugger.evalConsole(expr)
+            this.statusMessage = "Eval: " + e.expr + " => " + e.output
+            return e.output
+        }
+        if actionId.startsWith("debug.addWatch:") {
+            expr = actionId.readN(15, len(actionId) - 15).toStr()
+            this.debugger.addWatch(expr)
+            this.statusMessage = "Watch added: " + expr
+            return this.statusMessage
+        }
+        if actionId.startsWith("debug.removeWatch:") {
+            idx = actionId.readN(18, len(actionId) - 18).toStr().toInt()
+            ok = this.debugger.removeWatch(idx)
+            return "removeWatch=" + str(ok)
+        }
+        if actionId == "debug.datatip" {
+            return this.inspectDataTipAtCursor()
         }
         return "noop:" + actionId
     }

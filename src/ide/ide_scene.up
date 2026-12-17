@@ -6,6 +6,7 @@ import paintToolbar, paintLeftRailAndDock, paintRightAgentDock, paintStatusBar f
 import paintMenuBar, paintOpenMenuDropdown, cycleOpenMenu from ide.menu_bar
 import paintSettingsModal from ide.settings_ui
 import paintContextMenu from ide.context_menu
+import paintBreakpointEditorPopover from ide.debug_ui
 import paintCenterWorkspace from ide.scene_editor
 import paintBottomDock from ide.scene_bottom
 
@@ -74,6 +75,7 @@ func buildIdeScene(app: UpStudioApp, winW: int, winH: int) -> IdeScene {
     paintOpenMenuDropdown(sc, app, pal, sc.winW)
     paintCommandPalette(sc, app, pal, sc.winW, sc.winH)
     paintSettingsModal(sc, app, pal, sc.winW, sc.winH)
+    paintBreakpointEditorPopover(sc, app, pal, sc.winW, sc.winH)
     paintContextMenu(sc, app, pal, sc.winW, sc.winH)
     return sc
 }
@@ -101,6 +103,21 @@ func handleIdeRightClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bo
         if idx >= 0 && idx < len(app.terminals.tabs) {
             app.layout.openContextMenu("terminalTab", idx, px, py)
             app.terminals.profileMenuOpen = false
+            return true
+        }
+    }
+    if h.id == "toggleBp" {
+        ln = h.arg.toInt()
+        if ln > 0 {
+            app.layout.openContextMenu("breakpoint", ln, px, py)
+            app.terminals.profileMenuOpen = false
+            return true
+        }
+    }
+    if h.id == "editBp" {
+        bpId = h.arg.toInt()
+        if app.debugger.openBreakpointEditor(bpId, px, py) {
+            app.layout.closeContextMenu()
             return true
         }
     }
@@ -135,7 +152,7 @@ func dispatchMacMouse(app: UpStudioApp, sc: IdeScene, evType: int, px: int, py: 
 func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
     hitOpt = sc.hitTest(px, py)
     if isNil(hitOpt) {
-        if app.layout.paletteOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen {
+        if app.layout.paletteOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen || app.debugger.editingBpId >= 0 {
             app.layout.paletteOpen = false
             app.layout.settingsOpen = false
             app.layout.completionOpen = false
@@ -143,6 +160,7 @@ func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
             app.layout.openMenuId = ""
             app.layout.closeContextMenu()
             app.terminals.profileMenuOpen = false
+            app.debugger.cancelBreakpointEditor()
             return true
         }
         return false
@@ -202,9 +220,16 @@ func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
         app.debugger.toggleLineBreakpoint(app.activeRelPath(), ln)
         return true
     }
+    if h.id == "editBp" {
+        bpId = h.arg.toInt()
+        return app.debugger.openBreakpointEditor(bpId, px, py)
+    }
     if h.id == "editorLine" || h.id == "jumpLine" {
         ln = h.arg.toInt()
         app.activeBuffer().setCursor(ln, 1)
+        if app.debugger.state == "paused" {
+            _ = app.inspectDataTipAtCursor()
+        }
         return true
     }
     if h.id == "agentProfile" {
@@ -224,6 +249,39 @@ func handleIdeKey(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool) -> bool
 }
 
 func handleIdeKeyWithMods(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, altMod: bool) -> bool {
+    # Inline breakpoint condition / hit-count / logpoint editor mode
+    if app.debugger.editingBpId >= 0 {
+        if keyName == "Escape" {
+            app.debugger.cancelBreakpointEditor()
+            return true
+        }
+        if keyName == "Return" {
+            return app.debugger.commitBreakpointEditor()
+        }
+        if keyName == "Tab" {
+            if app.debugger.editBpField == "condition" { app.debugger.editBpField = "hit" }
+            else if app.debugger.editBpField == "hit" { app.debugger.editBpField = "log" }
+            else { app.debugger.editBpField = "condition" }
+            return true
+        }
+        if keyName == "BackSpace" {
+            if app.debugger.editBpField == "condition" && len(app.debugger.editCondDraft) > 0 {
+                app.debugger.editCondDraft = app.debugger.editCondDraft.readN(0, len(app.debugger.editCondDraft) - 1).toStr()
+            } else if app.debugger.editBpField == "hit" && len(app.debugger.editHitDraft) > 0 {
+                app.debugger.editHitDraft = app.debugger.editHitDraft.readN(0, len(app.debugger.editHitDraft) - 1).toStr()
+            } else if app.debugger.editBpField == "log" && len(app.debugger.editLogDraft) > 0 {
+                app.debugger.editLogDraft = app.debugger.editLogDraft.readN(0, len(app.debugger.editLogDraft) - 1).toStr()
+            }
+            return true
+        }
+        if ch != "" {
+            if app.debugger.editBpField == "condition" { app.debugger.editCondDraft = app.debugger.editCondDraft + ch }
+            else if app.debugger.editBpField == "hit" { app.debugger.editHitDraft = app.debugger.editHitDraft + ch }
+            else { app.debugger.editLogDraft = app.debugger.editLogDraft + ch }
+            return true
+        }
+        return false
+    }
     # Inline terminal tab rename mode
     if app.terminals.renamingTabIdx >= 0 {
         if keyName == "Escape" {
@@ -299,8 +357,10 @@ func handleIdeKeyWithMods(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool,
         if low == "i" { app.runAction("dock.right"); return true }
         if low == "t" { app.runAction("theme.toggle"); return true }
     }
+    if keyName == "F10" { app.runAction("debug.stepOver"); return true }
+    if keyName == "F11" { app.runAction("debug.stepInto"); return true }
     if keyName == "Escape" {
-        if app.layout.paletteOpen || app.layout.findBarOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen {
+        if app.layout.paletteOpen || app.layout.findBarOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen || !isNil(app.debugger.activeDataTip) {
             app.layout.paletteOpen = false
             app.layout.findBarOpen = false
             app.layout.settingsOpen = false
@@ -309,12 +369,29 @@ func handleIdeKeyWithMods(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool,
             app.layout.openMenuId = ""
             app.layout.closeContextMenu()
             app.terminals.profileMenuOpen = false
+            app.debugger.activeDataTip = nil
             return true
         }
     }
     if app.layout.openMenuId != "" {
         if keyName == "Right" { return cycleOpenMenu(app, 1) }
         if keyName == "Left" { return cycleOpenMenu(app, -1) }
+    }
+    if app.layout.bottomDockOpen && app.layout.bottomDockPanel == "debug" && app.debugger.activeSubTab == "console" && !app.layout.paletteOpen && !app.layout.settingsOpen && !app.layout.findBarOpen && !app.layout.quickFixOpen {
+        if keyName == "Return" {
+            app.runAction("debug.evalInput")
+            return true
+        }
+        if keyName == "BackSpace" {
+            if len(app.debugger.consoleInput) > 0 {
+                app.debugger.consoleInput = app.debugger.consoleInput.readN(0, len(app.debugger.consoleInput) - 1).toStr()
+            }
+            return true
+        }
+        if ch != "" {
+            app.debugger.consoleInput = app.debugger.consoleInput + ch
+            return true
+        }
     }
     buf = app.activeBuffer()
     if keyName == "Up" { buf.moveCursor(-1, 0, false); return true }

@@ -1,39 +1,83 @@
-# upstudio/src/toolchain/debugger.up - Interactive debugger, stepping, watches, launch configs & `up debug` (udb)
+# upstudio/src/toolchain/debugger.up - Visual Studio / JetBrains-grade conditional debugger, structured VariableNode inspector, frame switching, watches, REPL, DataTips & udb/DAP parsing
 
 import file
 import json
 import path
 import process
 import time
+import VariableNode, FlatVarRow, EvalValue, flattenVariableTree, diffVariableTrees, parseStructuredChildren, inferValueType, evalDebugExpr, evalHitCondition, formatLogpoint from toolchain.debug_eval
 
 class Breakpoint {
     id: int
+    kind: str
     filePath: str
     line: int
     funcName: str
+    exceptionFilter: str
     condition: str
+    hitCondition: str
     logMessage: str
     enabled: bool
     hitCount: int
 
     func init(id: int, filePath: str, line: int, funcName: str, condition: str) {
         this.id = id
+        if funcName != "" {
+            this.kind = "function"
+        } else {
+            this.kind = "line"
+        }
         this.filePath = filePath
         this.line = line
         this.funcName = funcName
+        this.exceptionFilter = ""
         this.condition = condition
+        this.hitCondition = ""
         this.logMessage = ""
         this.enabled = true
         this.hitCount = 0
     }
 
+    func isConditional() -> bool {
+        return this.condition.trim() != "" || this.hitCondition.trim() != ""
+    }
+
+    func isLogpoint() -> bool {
+        return this.logMessage.trim() != "" || this.kind == "logpoint"
+    }
+
+    func isFunction() -> bool {
+        return this.kind == "function" || this.funcName != ""
+    }
+
+    func isException() -> bool {
+        return this.kind == "exception" || this.exceptionFilter != ""
+    }
+
+    func badgeKind() -> str {
+        if !this.enabled { return "disabled" }
+        if this.isLogpoint() { return "logpoint" }
+        if this.isException() { return "exception" }
+        if this.isFunction() { return "function" }
+        if this.isConditional() { return "conditional" }
+        return "normal"
+    }
+
     func toSpec() -> str {
         base = this.funcName
-        if base == "" {
+        if this.isException() {
+            base = "exception:" + this.exceptionFilter
+        } else if base == "" {
             base = this.filePath + ":" + str(this.line)
         }
+        if this.logMessage != "" {
+            base = base + " log \"" + this.logMessage + "\""
+        }
         if this.condition != "" {
-            return base + " if " + this.condition
+            base = base + " if " + this.condition
+        }
+        if this.hitCondition != "" {
+            base = base + " hit " + this.hitCondition
         }
         return base
     }
@@ -55,17 +99,81 @@ class RunConfiguration {
     }
 }
 
+class InlineVarHint {
+    line: int
+    label: str
+
+    func init(line: int, label: str) {
+        this.line = line
+        this.label = label
+    }
+}
+
 class StackFrame {
     index: int
     funcName: str
+    filePath: str
     location: str
     line: int
+    locals: List<VariableNode>
+    inlineHints: List<InlineVarHint>
 
     func init(index: int, funcName: str, location: str) {
         this.index = index
         this.funcName = funcName
+        this.filePath = location
         this.location = location
         this.line = 1
+        this.locals = []
+        this.inlineHints = []
+    }
+}
+
+class WatchItem {
+    expr: str
+    value: str
+    typeName: str
+    ok: bool
+    changed: bool
+
+    func init(expr: str) {
+        this.expr = expr
+        this.value = "<pending>"
+        this.typeName = ""
+        this.ok = true
+        this.changed = false
+    }
+}
+
+class ConsoleEntry {
+    kind: str
+    expr: str
+    output: str
+
+    func init(kind: str, expr: str, output: str) {
+        this.kind = kind
+        this.expr = expr
+        this.output = output
+    }
+}
+
+class DataTipInfo {
+    expr: str
+    typeName: str
+    value: str
+    memoryTag: str
+    summary: str
+    line: int
+    col: int
+
+    func init(expr: str, typeName: str, value: str, memoryTag: str, summary: str, line: int, col: int) {
+        this.expr = expr
+        this.typeName = typeName
+        this.value = value
+        this.memoryTag = memoryTag
+        this.summary = summary
+        this.line = line
+        this.col = col
     }
 }
 
@@ -91,16 +199,6 @@ class DebugRunResult {
     }
 }
 
-class InlineVarHint {
-    line: int
-    label: str
-
-    func init(line: int, label: str) {
-        this.line = line
-        this.label = label
-    }
-}
-
 class DebugTraceEvent {
     seq: int
     elapsedMs: int
@@ -117,24 +215,144 @@ class DebugTraceEvent {
     }
 }
 
+func makeSeedAppFrameVars(stepCount: int) -> List<VariableNode> {
+    out: List<VariableNode> = []
+    ws = VariableNode("f0.workspaceDir", "workspaceDir", "str", "\"repos/upstudio\"", "0x7f10a0")
+    out.push(ws)
+
+    appNode = VariableNode("f0.app", "app", "UpStudioApp", "UpStudioApp { theme, modules, lsp }", "0x7f10c8")
+    themeNode = VariableNode("f0.app.theme", "theme", "Theme", "{ id: \"uplight-dark\", dark: true }", "0x7f10e0")
+    themeNode.addChild(VariableNode("f0.app.theme.id", "id", "str", "\"uplight-dark\"", ""))
+    themeNode.addChild(VariableNode("f0.app.theme.dark", "dark", "bool", "true", ""))
+    appNode.addChild(themeNode)
+    modsNode = VariableNode("f0.app.modules", "modules", "List<Module>", "[up-fmt, up-lint, up-lsp, udb, profiler, ssh]", "0x7f1120")
+    modsNode.addChild(VariableNode("f0.app.modules.count", "count", "int", "6", ""))
+    modsNode.addChild(VariableNode("f0.app.modules[0]", "[0]", "str", "\"up-fmt\"", ""))
+    modsNode.addChild(VariableNode("f0.app.modules[1]", "[1]", "str", "\"up-lint\"", ""))
+    modsNode.addChild(VariableNode("f0.app.modules[2]", "[2]", "str", "\"up-lsp\"", ""))
+    appNode.addChild(modsNode)
+    appNode.expanded = true
+    out.push(appNode)
+
+    startupVal = 8240 + stepCount * 115
+    out.push(VariableNode("f0.startupUs", "startupUs", "int", str(startupVal), "0x7f1160"))
+    out.push(VariableNode("f0.stepCount", "stepCount", "int", str(stepCount), "0x7f1168"))
+    out.push(VariableNode("f0.lspReady", "lspReady", "bool", "true", "0x7f1170"))
+    return out
+}
+
+func makeSeedIndexerFrameVars(stepCount: int) -> List<VariableNode> {
+    out: List<VariableNode> = []
+    out.push(VariableNode("f1.rootDir", "rootDir", "str", "\"repos/upstudio\"", "0x7f2010"))
+    out.push(VariableNode("f1.fileCount", "fileCount", "int", str(48 + stepCount), "0x7f2018"))
+    out.push(VariableNode("f1.symbolCount", "symbolCount", "int", "312", "0x7f2020"))
+    stats = VariableNode("f1.stats", "stats", "IndexStats", "{ elapsedMs: 6, errors: 0 }", "0x7f2040")
+    stats.addChild(VariableNode("f1.stats.elapsedMs", "elapsedMs", "int", "6", ""))
+    stats.addChild(VariableNode("f1.stats.errors", "errors", "int", "0", ""))
+    out.push(stats)
+    return out
+}
+
+func makeSeedMainFrameVars() -> List<VariableNode> {
+    out: List<VariableNode> = []
+    args = VariableNode("f2.args", "args", "List<str>", "[\"upstudio\", \"--gui\"]", "0x7f3010")
+    args.addChild(VariableNode("f2.args[0]", "[0]", "str", "\"upstudio\"", ""))
+    args.addChild(VariableNode("f2.args[1]", "[1]", "str", "\"--gui\"", ""))
+    out.push(args)
+    out.push(VariableNode("f2.exitCode", "exitCode", "int", "0", "0x7f3028"))
+    return out
+}
+
+func parseUdbLocation(locText: str, fallbackFile: str) -> StackFrame {
+    # Format: "#0 compute() at udb_probe.up:3"
+    idx = 0
+    fnName = locText
+    fp = fallbackFile
+    ln = 1
+    t = locText.trim()
+    if t.startsWith("#") {
+        sp = t.indexOf(" ")
+        if sp > 1 {
+            idx = t.readN(1, sp - 1).toStr().toInt()
+            rest = t.readN(sp + 1, len(t) - sp - 1).toStr().trim()
+            atIdx = rest.indexOf(" at ")
+            if atIdx > 0 {
+                fnName = rest.readN(0, atIdx).toStr().trim()
+                locPart = rest.readN(atIdx + 4, len(rest) - atIdx - 4).toStr().trim()
+                colon = locPart.lastIndexOf(":")
+                if colon > 0 {
+                    fp = locPart.readN(0, colon).toStr().trim()
+                    ln = max(1, locPart.readN(colon + 1, len(locPart) - colon - 1).toStr().trim().toInt())
+                } else {
+                    fp = locPart
+                }
+            } else {
+                fnName = rest
+            }
+        }
+    }
+    sf = StackFrame(idx, fnName, fp + ":" + str(ln))
+    sf.filePath = fp
+    sf.line = ln
+    return sf
+}
+
+func parseUdbLocalLine(line: str, frameIdx: int) -> VariableNode? {
+    # Supports "sum: int = 30" and "sum = 30"
+    eq = line.indexOf(" = ")
+    if eq <= 0 { return nil }
+    lhs = line.readN(0, eq).toStr().trim()
+    rhs = line.readN(eq + 3, len(line) - eq - 3).toStr().trim()
+    if lhs == "" { return nil }
+    vName = lhs
+    vType = inferValueType(rhs)
+    col = lhs.indexOf(":")
+    if col > 0 {
+        vName = lhs.readN(0, col).toStr().trim()
+        vType = lhs.readN(col + 1, len(lhs) - col - 1).toStr().trim()
+    }
+    if vName == "" || vName.contains(" ") { return nil }
+    vid = "f" + str(frameIdx) + "." + vName
+    node = VariableNode(vid, vName, vType, rhs, "")
+    kids = parseStructuredChildren(vid, rhs)
+    for k in range(len(kids)) { node.addChild(kids[k]) }
+    return node
+}
+
 class DebugController {
     breakpoints: List<Breakpoint>
     watches: List<str>
+    watchItems: List<WatchItem>
     configs: List<RunConfiguration>
     nextBpId: int
     state: str
     engine: str
     currentFile: str
     currentLine: int
+    stepCounter: int
     stepHistory: List<str>
+    frames: List<StackFrame>
+    activeFrameIdx: int
     inlineHints: List<InlineVarHint>
     traceEvents: List<DebugTraceEvent>
+    consoleEntries: List<ConsoleEntry>
+    consoleInput: str
+    activeSubTab: str
     liveLocals: List<str>
     lastResult: DebugRunResult
+    activeDataTip: DataTipInfo?
+    editingBpId: int
+    editBpField: str
+    editCondDraft: str
+    editHitDraft: str
+    editLogDraft: str
+    editBpX: int
+    editBpY: int
 
     func init(engine: str) {
         this.breakpoints = []
         this.watches = []
+        this.watchItems = []
         this.configs = []
         this.nextBpId = 1
         this.state = "idle"
@@ -145,33 +363,123 @@ class DebugController {
         }
         this.currentFile = ""
         this.currentLine = 0
+        this.stepCounter = 0
         this.stepHistory = []
+        this.frames = []
+        this.activeFrameIdx = 0
         this.inlineHints = []
         this.traceEvents = []
+        this.consoleEntries = []
+        this.consoleInput = ""
+        this.activeSubTab = "inspect"
         this.liveLocals = []
         this.lastResult = DebugRunResult(true, this.engine, "", "", 0)
+        this.activeDataTip = nil
+        this.editingBpId = -1
+        this.editBpField = "condition"
+        this.editCondDraft = ""
+        this.editHitDraft = ""
+        this.editLogDraft = ""
+        this.editBpX = 120
+        this.editBpY = 120
+    }
+
+    func activeFrameLocals() -> List<VariableNode> {
+        if this.activeFrameIdx >= 0 && this.activeFrameIdx < len(this.frames) {
+            return this.frames[this.activeFrameIdx].locals
+        }
+        return []
+    }
+
+    func activeFlatVariables() -> List<FlatVarRow> {
+        return flattenVariableTree(this.activeFrameLocals())
+    }
+
+    func syncFrameDerivedState() -> nil {
+        this.liveLocals.clear()
+        this.inlineHints.clear()
+        if this.activeFrameIdx >= 0 && this.activeFrameIdx < len(this.frames) {
+            f = this.frames[this.activeFrameIdx]
+            for i in range(len(f.locals)) {
+                this.liveLocals.push(f.locals[i].toLine())
+            }
+            for i in range(len(f.inlineHints)) {
+                this.inlineHints.push(f.inlineHints[i])
+            }
+        }
+        this.evaluateWatches()
     }
 
     func seedLivePause(filePath: str, line: int) -> nil {
         this.state = "paused"
         this.currentFile = filePath
         this.currentLine = line
-        this.inlineHints.clear()
-        this.inlineHints.push(InlineVarHint(max(1, line - 1), "t0 = 1734401928410us"))
-        this.inlineHints.push(InlineVarHint(line, "workspaceDir = \"repos/upstudio\"  themeMode = \"dark\""))
-        this.inlineHints.push(InlineVarHint(line + 1, "lsp = LspClient(\"up lsp\") [ready]"))
-        this.inlineHints.push(InlineVarHint(line + 4, "startupUs = 8240us"))
-        this.liveLocals.clear()
-        this.liveLocals.push("workspaceDir : str = \"repos/upstudio\"")
-        this.liveLocals.push("themeMode : str = \"uplight-dark\"")
-        this.liveLocals.push("model : str = \"gemini-2.5-flash\"")
-        this.liveLocals.push("modules.count() : int = 6")
-        this.liveLocals.push("startupUs : int = 8240")
+
+        f0 = StackFrame(0, "UpStudioApp.init", path.base(filePath) + ":" + str(line))
+        f0.filePath = filePath
+        f0.line = line
+        f0.locals = makeSeedAppFrameVars(this.stepCounter)
+        if this.activeFrameIdx >= 0 && this.activeFrameIdx < len(this.frames) {
+            _ = diffVariableTrees(this.frames[this.activeFrameIdx].locals, f0.locals)
+        }
+        this.frames.clear()
+        f0.inlineHints.push(InlineVarHint(max(1, line - 1), "stepCount = " + str(this.stepCounter)))
+        f0.inlineHints.push(InlineVarHint(line, "workspaceDir = \"repos/upstudio\"  startupUs = " + str(8240 + this.stepCounter * 115) + "us"))
+        f0.inlineHints.push(InlineVarHint(line + 1, "app.theme.id = \"uplight-dark\"  modules.count = 6"))
+        f0.inlineHints.push(InlineVarHint(line + 4, "lspReady = true"))
+        this.frames.push(f0)
+
+        f1 = StackFrame(1, "ProjectIndexer.rebuildIndex", "indexer.up:212")
+        f1.filePath = "src/core/indexer.up"
+        f1.line = 212
+        f1.locals = makeSeedIndexerFrameVars(this.stepCounter)
+        f1.inlineHints.push(InlineVarHint(212, "fileCount = " + str(48 + this.stepCounter) + "  symbolCount = 312"))
+        f1.inlineHints.push(InlineVarHint(213, "stats.elapsedMs = 6ms  errors = 0"))
+        this.frames.push(f1)
+
+        f2 = StackFrame(2, "main", "src/main.up:54")
+        f2.filePath = "src/main.up"
+        f2.line = 54
+        f2.locals = makeSeedMainFrameVars()
+        f2.inlineHints.push(InlineVarHint(54, "args = [\"upstudio\", \"--gui\"]  exitCode = 0"))
+        this.frames.push(f2)
+
+        this.activeFrameIdx = 0
+        if len(this.watchItems) == 0 {
+            this.addWatch("startupUs > 8000")
+            this.addWatch("app.modules.count")
+        }
+        this.syncFrameDerivedState()
         if len(this.traceEvents) == 0 {
             this.traceEvents.push(DebugTraceEvent(1, 0, "launch", "src/main.up:54", "udb attached (native LLVM)"))
             this.traceEvents.push(DebugTraceEvent(2, 4, "bp-hit", path.base(filePath) + ":" + str(line), "Breakpoint #1 hit (count=1)"))
             this.traceEvents.push(DebugTraceEvent(3, 8, "inspect", "UpStudioApp.init", "5 locals · 3 stack frames"))
         }
+        if len(this.consoleEntries) == 0 {
+            this.consoleEntries.push(ConsoleEntry("system", "", "udb attached — type an expression (e.g. startupUs * 2, app.theme.id, len(workspaceDir))"))
+        }
+    }
+
+    func selectFrame(idx: int) -> bool {
+        if idx < 0 || idx >= len(this.frames) { return false }
+        this.activeFrameIdx = idx
+        f = this.frames[idx]
+        if f.filePath != "" { this.currentFile = f.filePath }
+        if f.line > 0 { this.currentLine = f.line }
+        this.syncFrameDerivedState()
+        this.recordTrace("frame", "selected #" + str(idx) + " " + f.funcName)
+        return true
+    }
+
+    func toggleVariableExpand(varId: str) -> bool {
+        locs = this.activeFrameLocals()
+        for i in range(len(locs)) {
+            found = locs[i].findById(varId)
+            if !isNil(found) {
+                return expect(found, "var").toggleExpand()
+            }
+        }
+        return false
     }
 
     func inlineHintForLine(line: int) -> str {
@@ -200,6 +508,97 @@ class DebugController {
         return bp
     }
 
+    func addConditionalBreakpoint(filePath: str, line: int, condition: str, hitCondition: str) -> Breakpoint {
+        bp = this.addLineBreakpoint(filePath, line, condition)
+        bp.hitCondition = hitCondition
+        return bp
+    }
+
+    func addFuncBreakpoint(funcName: str, condition: str) -> Breakpoint {
+        bp = Breakpoint(this.nextBpId, "", 0, funcName, condition)
+        bp.kind = "function"
+        this.nextBpId += 1
+        this.breakpoints.push(bp)
+        return bp
+    }
+
+    func addExceptionBreakpoint(exceptionFilter: str, condition: str) -> Breakpoint {
+        filt = exceptionFilter.trim()
+        if filt == "" { filt = "uncaught" }
+        bp = Breakpoint(this.nextBpId, "", 0, "", condition)
+        bp.kind = "exception"
+        bp.exceptionFilter = filt
+        this.nextBpId += 1
+        this.breakpoints.push(bp)
+        return bp
+    }
+
+    func addLogpoint(filePath: str, line: int, message: str) -> Breakpoint {
+        bp = this.addLineBreakpoint(filePath, line, "")
+        bp.kind = "logpoint"
+        bp.logMessage = message
+        return bp
+    }
+
+    func breakpointById(id: int) -> Breakpoint? {
+        for i in range(len(this.breakpoints)) {
+            if this.breakpoints[i].id == id {
+                return this.breakpoints[i]
+            }
+        }
+        return nil
+    }
+
+    func breakpointAt(filePath: str, line: int) -> Breakpoint? {
+        for i in range(len(this.breakpoints)) {
+            bp = this.breakpoints[i]
+            if bp.line == line && (bp.filePath == filePath || bp.filePath.endsWith("/" + filePath) || filePath.endsWith("/" + bp.filePath)) {
+                return bp
+            }
+        }
+        return nil
+    }
+
+    func updateBreakpoint(id: int, condition: str, hitCondition: str, logMessage: str) -> bool {
+        bpOpt = this.breakpointById(id)
+        if isNil(bpOpt) { return false }
+        bp = expect(bpOpt, "bp")
+        bp.condition = condition.trim()
+        bp.hitCondition = hitCondition.trim()
+        bp.logMessage = logMessage.trim()
+        if bp.logMessage != "" && !bp.isFunction() && !bp.isException() {
+            bp.kind = "logpoint"
+        } else if bp.kind == "logpoint" && bp.logMessage == "" {
+            bp.kind = "line"
+        }
+        return true
+    }
+
+    func openBreakpointEditor(bpId: int, px: int, py: int) -> bool {
+        bpOpt = this.breakpointById(bpId)
+        if isNil(bpOpt) { return false }
+        bp = expect(bpOpt, "bp")
+        this.editingBpId = bp.id
+        this.editBpField = "condition"
+        this.editCondDraft = bp.condition
+        this.editHitDraft = bp.hitCondition
+        this.editLogDraft = bp.logMessage
+        this.editBpX = px
+        this.editBpY = py
+        return true
+    }
+
+    func commitBreakpointEditor() -> bool {
+        if this.editingBpId < 0 { return false }
+        ok = this.updateBreakpoint(this.editingBpId, this.editCondDraft, this.editHitDraft, this.editLogDraft)
+        this.editingBpId = -1
+        return ok
+    }
+
+    func cancelBreakpointEditor() -> nil {
+        this.editingBpId = -1
+    }
+
     func toggleLineBreakpoint(filePath: str, line: int) -> bool {
         for i in range(len(this.breakpoints)) {
             bp = this.breakpoints[i]
@@ -213,26 +612,9 @@ class DebugController {
     }
 
     func hasBreakpointAt(filePath: str, line: int) -> bool {
-        for i in range(len(this.breakpoints)) {
-            bp = this.breakpoints[i]
-            if bp.enabled && bp.line == line && (bp.filePath == filePath || bp.filePath.endsWith("/" + filePath) || filePath.endsWith("/" + bp.filePath)) {
-                return true
-            }
-        }
-        return false
-    }
-
-    func addFuncBreakpoint(funcName: str, condition: str) -> Breakpoint {
-        bp = Breakpoint(this.nextBpId, "", 0, funcName, condition)
-        this.nextBpId += 1
-        this.breakpoints.push(bp)
-        return bp
-    }
-
-    func addLogpoint(filePath: str, line: int, message: str) -> Breakpoint {
-        bp = this.addLineBreakpoint(filePath, line, "")
-        bp.logMessage = message
-        return bp
+        bpOpt = this.breakpointAt(filePath, line)
+        if isNil(bpOpt) { return false }
+        return expect(bpOpt, "bp").enabled
     }
 
     func toggleBreakpoint(id: int) -> bool {
@@ -249,6 +631,58 @@ class DebugController {
         for i in range(len(this.breakpoints)) {
             if this.breakpoints[i].id == id {
                 this.breakpoints.remove(i)
+                if this.editingBpId == id { this.editingBpId = -1 }
+                return true
+            }
+        }
+        return false
+    }
+
+    func evaluateBreakpointHit(bpId: int) -> str {
+        bpOpt = this.breakpointById(bpId)
+        if isNil(bpOpt) { return "missing" }
+        bp = expect(bpOpt, "bp")
+        if !bp.enabled { return "disabled" }
+        bp.hitCount += 1
+        vars = this.activeFrameLocals()
+        if bp.condition.trim() != "" {
+            cv = evalDebugExpr(bp.condition, vars)
+            if !cv.ok() || !cv.truthy() {
+                return "skipped"
+            }
+        }
+        if bp.hitCondition.trim() != "" {
+            if !evalHitCondition(bp.hitCondition, bp.hitCount) {
+                return "skipped"
+            }
+        }
+        if bp.logMessage.trim() != "" {
+            msg = formatLogpoint(bp.logMessage, vars)
+            this.consoleEntries.push(ConsoleEntry("logpoint", "BP #" + str(bp.id), msg))
+            this.recordTrace("logpoint", msg)
+            return "logged"
+        }
+        this.state = "paused"
+        if bp.filePath != "" { this.currentFile = bp.filePath }
+        if bp.line > 0 { this.currentLine = bp.line }
+        this.recordTrace("bp-hit", "BP #" + str(bp.id) + " (hits=" + str(bp.hitCount) + ")")
+        return "paused"
+    }
+
+    func checkExceptionBreakpoint(excKind: str, message: str) -> bool {
+        vars = this.activeFrameLocals()
+        for i in range(len(this.breakpoints)) {
+            bp = this.breakpoints[i]
+            if !bp.enabled || !bp.isException() { continue }
+            if bp.exceptionFilter == "all" || bp.exceptionFilter == excKind {
+                if bp.condition.trim() != "" {
+                    cv = evalDebugExpr(bp.condition, vars)
+                    if !cv.ok() || !cv.truthy() { continue }
+                }
+                bp.hitCount += 1
+                this.state = "paused"
+                this.consoleEntries.push(ConsoleEntry("error", "exception:" + excKind, message))
+                this.recordTrace("exception", excKind + ": " + message)
                 return true
             }
         }
@@ -256,9 +690,139 @@ class DebugController {
     }
 
     func addWatch(expr: str) -> nil {
-        if expr.trim() != "" {
-            this.watches.push(expr.trim())
+        clean = expr.trim()
+        if clean == "" { return }
+        this.watches.push(clean)
+        this.watchItems.push(WatchItem(clean))
+        this.evaluateWatches()
+    }
+
+    func editWatch(idx: int, newExpr: str) -> bool {
+        clean = newExpr.trim()
+        if idx < 0 || idx >= len(this.watchItems) || clean == "" { return false }
+        this.watchItems[idx].expr = clean
+        if idx < len(this.watches) { this.watches[idx] = clean }
+        this.evaluateWatches()
+        return true
+    }
+
+    func removeWatch(idx: int) -> bool {
+        if idx < 0 || idx >= len(this.watchItems) { return false }
+        this.watchItems.remove(idx)
+        if idx < len(this.watches) { this.watches.remove(idx) }
+        return true
+    }
+
+    func evaluateWatches() -> nil {
+        vars = this.activeFrameLocals()
+        for i in range(len(this.watchItems)) {
+            w = this.watchItems[i]
+            prevVal = w.value
+            if len(vars) == 0 {
+                w.value = "<pending>"
+                w.typeName = ""
+                w.ok = true
+                w.changed = false
+                continue
+            }
+            ev = evalDebugExpr(w.expr, vars)
+            w.ok = ev.ok()
+            w.value = ev.display()
+            w.typeName = ev.kind
+            w.changed = prevVal != "<pending>" && prevVal != w.value
         }
+    }
+
+    func evalConsole(expr: str) -> ConsoleEntry {
+        clean = expr.trim()
+        if clean == "" {
+            return ConsoleEntry("error", "", "empty expression")
+        }
+        if clean == ":bt" {
+            sb = StrBuf()
+            for i in range(len(this.frames)) {
+                if i > 0 { sb.append(" | ") }
+                sb.append("#" + str(this.frames[i].index) + " " + this.frames[i].funcName + " (" + this.frames[i].location + ")")
+            }
+            e = ConsoleEntry("result", clean, sb.str())
+            this.consoleEntries.push(e)
+            return e
+        }
+        if clean == ":locals" {
+            locs = this.activeFrameLocals()
+            sb = StrBuf()
+            for i in range(len(locs)) {
+                if i > 0 { sb.append(", ") }
+                sb.append(locs[i].name + "=" + locs[i].value)
+            }
+            e = ConsoleEntry("result", clean, sb.str())
+            this.consoleEntries.push(e)
+            return e
+        }
+        ev = evalDebugExpr(clean, this.activeFrameLocals())
+        kind = "result"
+        if !ev.ok() { kind = "error" }
+        e = ConsoleEntry(kind, clean, ev.display())
+        this.consoleEntries.push(e)
+        if len(this.consoleEntries) > 32 {
+            this.consoleEntries.remove(0)
+        }
+        return e
+    }
+
+    func resolveDataTip(expr: str, line: int, col: int) -> DataTipInfo? {
+        clean = expr.trim()
+        if clean == "" || this.state != "paused" {
+            this.activeDataTip = nil
+            return nil
+        }
+        vars = this.activeFrameLocals()
+        ev = evalDebugExpr(clean, vars)
+        if !ev.ok() {
+            this.activeDataTip = nil
+            return nil
+        }
+        tName = ev.kind
+        memTag = ""
+        summary = ev.display()
+        if !isNil(ev.node) {
+            nd = expect(ev.node, "var")
+            tName = nd.typeName
+            memTag = nd.memoryTag
+            if len(nd.children) > 0 {
+                summary = nd.value + " (" + str(len(nd.children)) + " fields)"
+            }
+        }
+        tip = DataTipInfo(clean, tName, ev.display(), memTag, summary, line, col)
+        this.activeDataTip = tip
+        return tip
+    }
+
+    func runToCursor(filePath: str, targetLine: int) -> str {
+        if this.state != "paused" {
+            this.seedLivePause(filePath, targetLine)
+        }
+        startLn = this.currentLine
+        if targetLine > startLn {
+            for ln in range(startLn + 1, targetLine) {
+                bpOpt = this.breakpointAt(filePath, ln)
+                if !isNil(bpOpt) {
+                    bp = expect(bpOpt, "bp")
+                    outcome = this.evaluateBreakpointHit(bp.id)
+                    if outcome == "paused" {
+                        return "stopped-bp:" + str(bp.id)
+                    }
+                }
+            }
+        }
+        this.stepCounter += 1
+        this.currentFile = filePath
+        this.currentLine = max(1, targetLine)
+        this.state = "paused"
+        this.seedLivePause(filePath, this.currentLine)
+        this.stepHistory.push("until:" + str(targetLine))
+        this.recordTrace("run-to-cursor", "paused at line " + str(this.currentLine))
+        return "paused:" + str(this.currentLine)
     }
 
     func saveLaunchConfig(rootDir: str, cfg: RunConfiguration) -> bool {
@@ -299,11 +863,28 @@ class DebugController {
         return len(this.configs)
     }
 
+    func refreshStepState(action: str, detail: str) -> nil {
+        this.stepCounter += 1
+        if len(this.frames) > 0 {
+            prev0 = this.frames[0].locals
+            next0 = makeSeedAppFrameVars(this.stepCounter)
+            _ = diffVariableTrees(prev0, next0)
+            this.frames[0].locals = next0
+            this.frames[0].line = this.currentLine
+            this.frames[0].location = path.base(this.currentFile) + ":" + str(this.currentLine)
+            this.frames[0].inlineHints.clear()
+            this.frames[0].inlineHints.push(InlineVarHint(max(1, this.currentLine - 1), "stepCount = " + str(this.stepCounter)))
+            this.frames[0].inlineHints.push(InlineVarHint(this.currentLine, "startupUs = " + str(8240 + this.stepCounter * 115) + "us  stepCount = " + str(this.stepCounter)))
+            this.syncFrameDerivedState()
+        }
+        this.recordTrace(action, detail)
+    }
+
     func stepOver() -> str {
         this.state = "paused"
         this.currentLine += 1
         this.stepHistory.push("next")
-        this.recordTrace("step-over", "advanced to line " + str(this.currentLine))
+        this.refreshStepState("step-over", "advanced to line " + str(this.currentLine))
         return "next"
     }
 
@@ -311,7 +892,7 @@ class DebugController {
         this.state = "paused"
         this.currentLine += 1
         this.stepHistory.push("step")
-        this.recordTrace("step-into", "entered callee at line " + str(this.currentLine))
+        this.refreshStepState("step-into", "entered callee at line " + str(this.currentLine))
         return "step"
     }
 
@@ -319,7 +900,7 @@ class DebugController {
         this.state = "paused"
         this.currentLine = max(1, this.currentLine - 1)
         this.stepHistory.push("finish")
-        this.recordTrace("step-out", "returned to caller line " + str(this.currentLine))
+        this.refreshStepState("step-out", "returned to caller line " + str(this.currentLine))
         return "finish"
     }
 
@@ -331,6 +912,7 @@ class DebugController {
     }
 
     func restartSession() -> str {
+        this.stepCounter = 0
         this.currentLine = max(1, this.currentLine)
         this.seedLivePause(this.currentFile, this.currentLine)
         this.stepHistory.push("restart")
@@ -343,16 +925,97 @@ class DebugController {
         sb.append("up debug --" + this.engine)
         for i in range(len(this.breakpoints)) {
             bp = this.breakpoints[i]
-            if bp.enabled {
+            if bp.enabled && !bp.isException() {
                 sb.append(" -b '" + bp.toSpec() + "'")
             }
         }
         cmds = batchCmds
         if cmds == "" {
-            cmds = "bt; locals; continue"
+            cmds = "bt; lv; continue"
         }
         sb.append(" --batch '" + cmds + "' '" + targetFile + "' 2>&1")
         return sb.str()
+    }
+
+    func parseDapMessage(rawJson: str) -> bool {
+        obj = json.parse(rawJson)
+        if obj.kind() != "object" { return false }
+        msgType = ""
+        if obj.has("type") { msgType = obj.get("type").asStr() }
+        if msgType == "event" && obj.has("event") {
+            evName = obj.get("event").asStr()
+            if evName == "stopped" {
+                this.state = "paused"
+                reason = "breakpoint"
+                if obj.has("body") && obj.get("body").has("reason") {
+                    reason = obj.get("body").get("reason").asStr()
+                }
+                this.recordTrace("dap-stopped", "reason=" + reason)
+                return true
+            }
+        }
+        if msgType == "response" && obj.has("command") && obj.has("body") {
+            cmd = obj.get("command").asStr()
+            body = obj.get("body")
+            if cmd == "stackTrace" && body.has("stackFrames") {
+                arr = body.get("stackFrames")
+                this.frames.clear()
+                for i in range(arr.len()) {
+                    it = arr.at(i)
+                    fnNm = it.get("name").asStr()
+                    ln = 1
+                    if it.has("line") { ln = max(1, int(it.get("line").asInt())) }
+                    fp = this.currentFile
+                    if it.has("source") && it.get("source").has("path") {
+                        fp = it.get("source").get("path").asStr()
+                    }
+                    sf = StackFrame(i, fnNm, path.base(fp) + ":" + str(ln))
+                    sf.filePath = fp
+                    sf.line = ln
+                    this.frames.push(sf)
+                }
+                this.activeFrameIdx = 0
+                if len(this.frames) > 0 {
+                    this.currentFile = this.frames[0].filePath
+                    this.currentLine = this.frames[0].line
+                }
+                return true
+            }
+            if cmd == "variables" && body.has("variables") {
+                arr = body.get("variables")
+                parsed: List<VariableNode> = []
+                for i in range(arr.len()) {
+                    it = arr.at(i)
+                    nm = it.get("name").asStr()
+                    vl = it.get("value").asStr()
+                    tp = inferValueType(vl)
+                    if it.has("type") && it.get("type").asStr() != "" {
+                        tp = it.get("type").asStr()
+                    }
+                    mem = ""
+                    if it.has("memoryReference") { mem = it.get("memoryReference").asStr() }
+                    vid = "dap." + nm
+                    vn = VariableNode(vid, nm, tp, vl, mem)
+                    kids = parseStructuredChildren(vid, vl)
+                    for k in range(len(kids)) { vn.addChild(kids[k]) }
+                    parsed.push(vn)
+                }
+                if len(this.frames) == 0 {
+                    this.frames.push(StackFrame(0, "main", this.currentFile + ":1"))
+                }
+                prev = this.frames[this.activeFrameIdx].locals
+                if len(prev) > 0 { _ = diffVariableTrees(prev, parsed) }
+                this.frames[this.activeFrameIdx].locals = parsed
+                this.syncFrameDerivedState()
+                return true
+            }
+            if cmd == "evaluate" && body.has("result") {
+                resStr = body.get("result").asStr()
+                this.consoleEntries.push(ConsoleEntry("result", "dap.eval", resStr))
+                return true
+            }
+        }
+        return false
     }
 
     func runBatchSession(targetFile: str, batchCmds: str) -> DebugRunResult {
@@ -367,25 +1030,42 @@ class DebugController {
         elapsed = max(1, time.nowMs() - t0)
         res = DebugRunResult(true, this.engine, targetFile, out, elapsed)
         lines = out.split("\n")
-        frameIdx = 0
+        parsedVars: List<VariableNode> = []
         for i in range(len(lines)) {
             ln = lines[i].trim()
             if ln.startsWith("#") && ln.contains(" ") {
-                res.frames.push(StackFrame(frameIdx, ln, targetFile))
-                frameIdx += 1
-            } else if ln.contains(" = ") {
-                eq = ln.indexOf(" = ")
-                k = ln.readN(0, eq).toStr().trim()
-                v = ln.readN(eq + 3, len(ln) - eq - 3).toStr().trim()
-                if k != "" {
-                    res.locals.set(k, v)
+                sf = parseUdbLocation(ln, targetFile)
+                res.frames.push(sf)
+            } else {
+                vOpt = parseUdbLocalLine(ln, 0)
+                if !isNil(vOpt) {
+                    vn = expect(vOpt, "var")
+                    res.locals.set(vn.name, vn.value)
+                    parsedVars.push(vn)
                 }
             }
+        }
+        if len(res.frames) > 0 {
+            res.frames[0].locals = parsedVars
+            this.frames = res.frames
+            this.activeFrameIdx = 0
+            this.currentLine = res.frames[0].line
+            this.syncFrameDerivedState()
+        } else if len(parsedVars) > 0 {
+            sf0 = StackFrame(0, "main", targetFile + ":1")
+            sf0.locals = parsedVars
+            this.frames = [sf0]
+            this.activeFrameIdx = 0
+            this.syncFrameDerivedState()
         }
         for w in range(len(this.watches)) {
             expr = this.watches[w]
             if res.locals.has(expr) {
                 res.watchValues.set(expr, res.locals.get(expr))
+            } else if len(parsedVars) > 0 {
+                ev = evalDebugExpr(expr, parsedVars)
+                if ev.ok() { res.watchValues.set(expr, ev.display()) }
+                else { res.watchValues.set(expr, "<pending>") }
             } else {
                 res.watchValues.set(expr, "<pending>")
             }

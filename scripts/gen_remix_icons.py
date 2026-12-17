@@ -61,6 +61,12 @@ ICONS = {
     "arrow-right": "ri-arrow-right-line",
     "arrow-left": "ri-arrow-left-line",
     "more": "ri-more-fill",
+    "filter": "ri-filter-3-line",
+    "message": "ri-chat-3-line",
+    "eye": "ri-eye-line",
+    "cursor": "ri-cursor-line",
+    "terminal-line": "ri-terminal-line",
+    "exception": "ri-flashlight-line",
 }
 
 TOKEN_RE = re.compile(r"[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?")

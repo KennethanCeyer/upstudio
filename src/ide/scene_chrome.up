@@ -3,6 +3,7 @@
 import path
 import UpStudioApp from ide.studio_app
 import IdeScene, IdePalette, truncateText, iconForFile, fmtOneDecimal from ide.scene_types
+import paintBreakpointBadge from ide.debug_ui
 
 func paintToolbar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int) -> nil {
     sc.fillRect(0.0, 0.0, float(w), 42.0, pal.bgChrome, 1.0)
@@ -207,14 +208,39 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
         sc.icon("play", float(dockX + 18), float(y + 8), 13.0, pal.textPrimary)
         sc.text("Launch UpStudio (udb)", float(dockX + 38), float(y + 8), pal.textPrimary, "uiSm")
         sc.addHit("action", "debug.start", dockX + 10, y, dockW - 20, 30)
-        y += 42
+        y += 38
+
+        halfB = (dockW - 26) / 2
+        sc.surface(float(dockX + 10), float(y), float(halfB), 24.0, 6.0, pal.bgElevated)
+        sc.text("+ Func BP", float(dockX + 18), float(y + 6), pal.textSecondary, "monoSm")
+        sc.addHit("action", "debug.addFuncBp", dockX + 10, y, halfB, 24)
+        sc.surface(float(dockX + 16 + halfB), float(y), float(dockW - 26 - halfB), 24.0, 6.0, pal.bgElevated)
+        sc.text("+ Exc BP", float(dockX + 24 + halfB), float(y + 6), pal.textSecondary, "monoSm")
+        sc.addHit("action", "debug.addExcBp", dockX + 16 + halfB, y, dockW - 26 - halfB, 24)
+        y += 34
+
         sc.text("BREAKPOINTS (" + str(len(app.debugger.breakpoints)) + ")", float(dockX + 14), float(y), pal.textMuted, "monoSm")
         y += 20
-        for i in range(min(len(app.debugger.breakpoints), maxRows - 4)) {
+        for i in range(min(len(app.debugger.breakpoints), maxRows - 6)) {
             bp = app.debugger.breakpoints[i]
-            sc.circle(float(dockX + 19), float(y + 8), 3.8, pal.bpRed, 1.0)
-            sc.text(truncateText(bp.toSpec(), 23), float(dockX + 30), float(y + 2), pal.textSecondary, "monoSm")
+            paintBreakpointBadge(sc, pal, bp, float(dockX + 19), float(y + 8))
+            bCol = pal.textSecondary
+            if !bp.enabled { bCol = pal.textMuted }
+            sc.text(truncateText(bp.toSpec(), 23), float(dockX + 30), float(y + 2), bCol, "monoSm")
+            sc.addHit("editBp", str(bp.id), dockX + 10, y - 2, dockW - 20, 20)
             y += 22
+        }
+        if len(app.debugger.watchItems) > 0 && y + 36 < topY + bodyH {
+            y += 8
+            sc.text("WATCHES (" + str(len(app.debugger.watchItems)) + ")", float(dockX + 14), float(y), pal.textMuted, "monoSm")
+            y += 18
+            for i in range(min(len(app.debugger.watchItems), 4)) {
+                if y + 18 > topY + bodyH { break }
+                wi = app.debugger.watchItems[i]
+                sc.icon("eye", float(dockX + 14), float(y + 3), 10.0, pal.textMuted)
+                sc.text(truncateText(wi.expr + " = " + wi.value, 22), float(dockX + 28), float(y + 1), pal.tokFn, "monoSm")
+                y += 19
+            }
         }
     } else if app.layout.leftDockPanel == "modules" {
         ids = app.modules.listIds()

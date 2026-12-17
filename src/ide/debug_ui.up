@@ -1,0 +1,352 @@
+# upstudio/src/ide/debug_ui.up - Visual Studio / JetBrains-grade Debugger UI (Variables tree, Frame switcher, Watches, Debug Console REPL, Breakpoint Condition Editor & DataTips)
+
+import path
+import UpStudioApp from ide.studio_app
+import Breakpoint, FlatVarRow from toolchain.debugger
+import IdeScene, IdePalette, truncateText from ide.scene_types
+
+func paintBreakpointBadge(sc: IdeScene, pal: IdePalette, bp: Breakpoint, cx: float, cy: float) -> nil {
+    bk = bp.badgeKind()
+    if bk == "disabled" {
+        sc.circle(cx, cy, 4.2, pal.textMuted, 0.35)
+        sc.circle(cx, cy, 2.0, pal.bgCanvas, 1.0)
+        return
+    }
+    if bk == "logpoint" {
+        sc.roundRect(cx - 5.0, cy - 5.0, 10.0, 10.0, 3.0, pal.tokType, 0.92)
+        sc.icon("message", cx - 4.0, cy - 4.0, 8.0, pal.bgCanvas)
+        return
+    }
+    if bk == "conditional" {
+        sc.circle(cx, cy, 5.2, pal.warnYellow, 0.92)
+        sc.circle(cx, cy, 2.8, pal.bpRed, 1.0)
+        return
+    }
+    if bk == "function" {
+        sc.icon("sym-func", cx - 5.0, cy - 5.5, 11.0, pal.bpRed)
+        return
+    }
+    if bk == "exception" {
+        sc.icon("exception", cx - 5.0, cy - 5.5, 11.0, pal.warnYellow)
+        return
+    }
+    sc.circle(cx, cy, 4.2, pal.bpRed, 1.0)
+}
+
+func paintBreakpointEditorPopover(sc: IdeScene, app: UpStudioApp, pal: IdePalette, winW: int, winH: int) -> nil {
+    if app.debugger.editingBpId < 0 { return }
+    bpOpt = app.debugger.breakpointById(app.debugger.editingBpId)
+    if isNil(bpOpt) { return }
+    bp = expect(bpOpt, "bp")
+
+    pw = 384
+    ph = 232
+    px = clamp(app.debugger.editBpX, 12, max(12, winW - pw - 12))
+    py = clamp(app.debugger.editBpY, 56, max(56, winH - ph - 36))
+
+    sc.popover(float(px), float(py), float(pw), float(ph), 10.0, pal.bgSubtle, pal.borderFocus)
+
+    # Header
+    paintBreakpointBadge(sc, pal, bp, float(px + 18), float(py + 19))
+    title = "Edit Breakpoint #" + str(bp.id)
+    if bp.filePath != "" { title = title + " · " + path.base(bp.filePath) + ":" + str(bp.line) }
+    else if bp.funcName != "" { title = title + " · " + bp.funcName + "()" }
+    else if bp.exceptionFilter != "" { title = title + " · exception:" + bp.exceptionFilter }
+    sc.text(truncateText(title, 34), float(px + 30), float(py + 13), pal.textPrimary, "uiBold")
+
+    # Enabled toggle & Delete
+    enLbl = "On"
+    enBg = pal.bgActive
+    if !bp.enabled { enLbl = "Off"; enBg = pal.bgElevated }
+    sc.surface(float(px + pw - 96), float(py + 10), 36.0, 20.0, 5.0, enBg)
+    sc.text(enLbl, float(px + pw - 86), float(py + 14), pal.textPrimary, "monoSm")
+    sc.addHit("action", "debug.toggleBpId:" + str(bp.id), px + pw - 96, py + 10, 36, 20)
+
+    sc.surface(float(px + pw - 54), float(py + 10), 22.0, 20.0, 5.0, pal.bgElevated)
+    sc.icon("trash", float(px + pw - 48), float(py + 15), 10.0, pal.bpRed)
+    sc.addHit("action", "debug.removeBpId:" + str(bp.id), px + pw - 54, py + 10, 22, 20)
+
+    sc.icon("close", float(px + pw - 24), float(py + 15), 10.0, pal.textMuted)
+    sc.addHit("action", "debug.bpCancel", px + pw - 28, py + 10, 22, 20)
+
+    sc.line(float(px + 10), float(py + 38), float(px + pw - 10), float(py + 38), pal.borderHairline, 0.8)
+
+    # Editable fields: Condition, Hit Count, Log Message
+    fIds = ["condition", "hit", "log"]
+    fLbls = ["Condition (expr)", "Hit Count (== N, >= N, % N == 0)", "Logpoint Message ({expr}, no pause)"]
+    fVals = [app.debugger.editCondDraft, app.debugger.editHitDraft, app.debugger.editLogDraft]
+    fPhs = ["e.g. startupUs > 8000 && lspReady", "e.g. >= 2  or  % 3 == 0", "e.g. Hit {workspaceDir} ({startupUs}us)"]
+
+    fy = py + 46
+    for i in range(3) {
+        act = app.debugger.editBpField == fIds[i]
+        sc.text(fLbls[i], float(px + 14), float(fy), pal.textMuted, "monoSm")
+        bg = pal.bgCanvas
+        if act { bg = pal.bgElevated }
+        sc.surface(float(px + 12), float(fy + 14), float(pw - 24), 24.0, 6.0, bg)
+        if act {
+            sc.roundRect(float(px + 12), float(fy + 16), 2.5, 20.0, 1.2, pal.textPrimary, 0.9)
+        }
+        vTxt = fVals[i]
+        vCol = pal.textPrimary
+        if vTxt == "" {
+            vTxt = fPhs[i]
+            vCol = pal.textMuted
+        }
+        sc.text(truncateText(vTxt, 46), float(px + 20), float(fy + 20), vCol, "monoSm")
+        sc.addHit("action", "debug.bpField:" + fIds[i], px + 12, fy + 14, pw - 24, 24)
+        fy += 44
+    }
+
+    # Quick preset chips + Save/Cancel bar
+    chipY = py + ph - 50
+    chips = ["startupUs > 8000", ">= 2", "% 3 == 0", "Log {startupUs}"]
+    chipActs = ["debug.bpPreset:cond", "debug.bpPreset:hitGe", "debug.bpPreset:hitMod", "debug.bpPreset:log"]
+    cx = px + 12
+    for i in range(len(chips)) {
+        cw = len(chips[i]) * 6 + 14
+        if cx + cw > px + pw - 12 { break }
+        sc.surface(float(cx), float(chipY), float(cw), 18.0, 5.0, pal.bgElevated)
+        sc.text(chips[i], float(cx + 7), float(chipY + 4), pal.textSecondary, "monoSm")
+        sc.addHit("action", chipActs[i], cx, chipY, cw, 18)
+        cx += cw + 5
+    }
+
+    btnY = py + ph - 26
+    sc.text("Tab: next field · Enter: save", float(px + 14), float(btnY + 4), pal.textMuted, "monoSm")
+    sc.surface(float(px + pw - 128), float(btnY), 54.0, 20.0, 5.0, pal.bgElevated)
+    sc.text("Cancel", float(px + pw - 120), float(btnY + 4), pal.textSecondary, "monoSm")
+    sc.addHit("action", "debug.bpCancel", px + pw - 128, btnY, 54, 20)
+
+    sc.surface(float(px + pw - 68), float(btnY), 56.0, 20.0, 5.0, pal.bgActive)
+    sc.text("Save", float(px + pw - 53), float(btnY + 4), pal.textPrimary, "monoBold")
+    sc.addHit("action", "debug.bpCommit", px + pw - 68, btnY, 56, 20)
+}
+
+func paintDataTipPopover(sc: IdeScene, app: UpStudioApp, pal: IdePalette, anchorX: int, anchorY: int, winW: int, winH: int) -> nil {
+    if app.debugger.state != "paused" || isNil(app.debugger.activeDataTip) { return }
+    tip = expect(app.debugger.activeDataTip, "datatip")
+    txt = tip.expr + " : " + tip.typeName + " = " + tip.summary
+    if tip.memoryTag != "" { txt = txt + "  [" + tip.memoryTag + "]" }
+    pw = clamp(len(txt) * 7 + 84, 210, 440)
+    ph = 28
+    px = clamp(anchorX, 12, max(12, winW - pw - 12))
+    py = clamp(anchorY - ph - 6, 62, max(62, winH - ph - 36))
+
+    sc.popover(float(px), float(py), float(pw), float(ph), 7.0, pal.bgSubtle, pal.borderFocus)
+    sc.icon("eye", float(px + 9), float(py + 8), 11.0, pal.textMuted)
+    sc.text(truncateText(txt, max(18, (pw - 86) / 7)), float(px + 25), float(py + 8), pal.textPrimary, "monoSm")
+    sc.surface(float(px + pw - 56), float(py + 4), 48.0, 20.0, 5.0, pal.bgElevated)
+    sc.text("+Watch", float(px + pw - 52), float(py + 8), pal.textSecondary, "monoSm")
+    sc.addHit("action", "debug.addWatch:" + tip.expr, px + pw - 56, py + 4, 48, 20)
+}
+
+func paintDebugConsolePane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
+    # Quick evaluate chips on top right
+    chips = ["startupUs * 2", "app.theme.id", "len(workspaceDir)", ":bt", ":locals"]
+    cx = x + 12
+    for i in range(len(chips)) {
+        cw = len(chips[i]) * 7 + 14
+        if cx + cw > x + w - 14 { break }
+        sc.surface(float(cx), float(y), float(cw), 19.0, 5.0, pal.bgElevated)
+        sc.text(chips[i], float(cx + 7), float(y + 4), pal.textSecondary, "monoSm")
+        sc.addHit("action", "debug.eval:" + chips[i], cx, y, cw, 19)
+        cx += cw + 5
+    }
+
+    # Output history box
+    outY = y + 24
+    outH = max(42, h - 54)
+    sc.surface(float(x + 12), float(outY), float(w - 24), float(outH), 7.0, pal.bgCanvas)
+    maxRows = max(1, (outH - 8) / 18)
+    entries = app.debugger.consoleEntries
+    startIdx = max(0, len(entries) - maxRows)
+    ry = outY + 6
+    for i in range(startIdx, len(entries)) {
+        e = entries[i]
+        col = pal.textSecondary
+        lineTxt = e.output
+        if e.kind == "result" {
+            col = pal.tokString
+            lineTxt = "> " + e.expr + "  =>  " + e.output
+        } else if e.kind == "error" {
+            col = pal.bpRed
+            lineTxt = "! " + e.expr + "  =>  " + e.output
+        } else if e.kind == "logpoint" {
+            col = pal.tokType
+            lineTxt = "[logpoint " + e.expr + "] " + e.output
+        }
+        sc.text(truncateText(lineTxt, max(18, (w - 44) / 7)), float(x + 20), float(ry), col, "monoSm")
+        ry += 18
+    }
+
+    # REPL input strip
+    inY = outY + outH + 5
+    sc.surface(float(x + 12), float(inY), float(w - 86), 22.0, 6.0, pal.bgCanvas)
+    inp = app.debugger.consoleInput
+    iCol = pal.textPrimary
+    if inp == "" {
+        inp = "Evaluate expression (e.g. startupUs > 8000, app.modules[0])…"
+        iCol = pal.textMuted
+    } else {
+        inp = "> " + inp
+    }
+    sc.text(truncateText(inp, max(16, (w - 104) / 7)), float(x + 20), float(inY + 5), iCol, "monoSm")
+
+    sc.surface(float(x + w - 68), float(inY), 56.0, 22.0, 6.0, pal.bgActive)
+    sc.text("Eval", float(x + w - 53), float(inY + 5), pal.textPrimary, "monoBold")
+    sc.addHit("action", "debug.evalInput", x + w - 68, inY, 56, 22)
+}
+
+func paintLiveDebuggerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, cy: int, w: int, h: int) -> nil {
+    # Compact sub-tab strip: Inspect | Debug Console | +Func BP | +Exc BP | Run to Cursor
+    subIds = ["inspect", "console"]
+    subLbls = ["Inspect", "Console (" + str(len(app.debugger.consoleEntries)) + ")"]
+    sx = x + 12
+    for i in range(len(subIds)) {
+        act = app.debugger.activeSubTab == subIds[i]
+        sw = len(subLbls[i]) * 7 + 16
+        bg = pal.bgElevated
+        fg = pal.textMuted
+        if act { bg = pal.bgActive; fg = pal.textPrimary }
+        sc.surface(float(sx), float(cy - 2), float(sw), 20.0, 5.0, bg)
+        sc.text(subLbls[i], float(sx + 8), float(cy + 3), fg, "monoSm")
+        sc.addHit("action", "debug.subTab:" + subIds[i], sx, cy - 2, sw, 20)
+        sx += sw + 5
+    }
+
+    # Quick action pills on right of sub-tab bar
+    qLbls = ["Run to Cursor", "+Func BP", "+Exc BP"]
+    qActs = ["debug.runToCursor", "debug.addFuncBp", "debug.addExcBp"]
+    qx = x + w - 12
+    for k in range(len(qLbls)) {
+        i = len(qLbls) - 1 - k
+        qw = len(qLbls[i]) * 7 + 14
+        qx -= qw
+        if qx <= sx + 8 { break }
+        sc.surface(float(qx), float(cy - 2), float(qw), 20.0, 5.0, pal.bgElevated)
+        sc.text(qLbls[i], float(qx + 7), float(cy + 3), pal.textSecondary, "monoSm")
+        sc.addHit("action", qActs[i], qx, cy - 2, qw, 20)
+        qx -= 5
+    }
+
+    bodyY = cy + 24
+    bodyH = max(56, h - 26)
+    if app.debugger.activeSubTab == "console" {
+        paintDebugConsolePane(sc, app, pal, x, bodyY, w, bodyH)
+        return
+    }
+
+    col1W = max(150, (w - 36) * 28 / 100)
+    col2W = max(210, (w - 36) * 40 / 100)
+    col3W = max(150, w - 36 - col1W - col2W)
+
+    # Column 1: Interactive Call Stack (udb) — click to switch frame!
+    sc.text("CALL STACK (udb)", float(x + 14), float(bodyY), pal.textMuted, "monoSm")
+    fy = bodyY + 18
+    frames = app.debugger.frames
+    if len(frames) == 0 {
+        sc.text("Debugger idle — click Start to attach.", float(x + 14), float(fy), pal.textMuted, "monoSm")
+    } else {
+        maxFrames = max(1, (bodyH - 22) / 21)
+        for i in range(min(len(frames), maxFrames)) {
+            fr = frames[i]
+            isSel = i == app.debugger.activeFrameIdx
+            if isSel {
+                sc.surface(float(x + 10), float(fy - 2), float(col1W - 10), 20.0, 5.0, pal.bgActive)
+            }
+            col = pal.textSecondary
+            if isSel { col = pal.textPrimary }
+            sc.icon("sym-func", float(x + 14), float(fy + 2), 10.0, pal.textMuted)
+            lbl = "#" + str(fr.index) + " " + fr.funcName + "  " + fr.location
+            sc.text(truncateText(lbl, max(10, (col1W - 34) / 7)), float(x + 28), float(fy + 1), col, "monoSm")
+            sc.addHit("action", "debug.selectFrame:" + str(i), x + 10, fy - 2, col1W - 10, 20)
+            fy += 21
+        }
+    }
+
+    # Column 2: Expandable VariableNode Tree + Live Watches
+    c2x = x + 14 + col1W
+    sc.text("VARIABLES & WATCHES", float(c2x), float(bodyY), pal.textMuted, "monoSm")
+    vy = bodyY + 18
+    rows = app.debugger.activeFlatVariables()
+    watchReserve = 0
+    if len(app.debugger.watchItems) > 0 { watchReserve = min(len(app.debugger.watchItems), 2) * 18 + 18 }
+    maxVarRows = max(1, (bodyH - 20 - watchReserve) / 18)
+    for i in range(min(len(rows), maxVarRows)) {
+        r: FlatVarRow = rows[i]
+        nd = r.node
+        indent = r.depth * 12
+        if nd.changed {
+            sc.roundRect(float(c2x - 2), float(vy - 2), float(col2W - 8), 17.0, 4.0, pal.accentSoft, 0.85)
+        }
+        if nd.hasChildren() {
+            chIc = "chevron-right"
+            if nd.expanded { chIc = "chevron-down" }
+            sc.icon(chIc, float(c2x + indent), float(vy + 2), 10.0, pal.textMuted)
+            sc.addHit("action", "debug.toggleVar:" + nd.id, c2x + indent - 2, vy - 2, col2W - indent - 10, 17)
+        }
+        kTxt = nd.name
+        if nd.typeName != "" { kTxt = kTxt + ":" + nd.typeName }
+        kX = c2x + indent + 13
+        kMax = max(8, min(len(kTxt), 22))
+        sc.text(truncateText(kTxt, kMax), float(kX), float(vy), pal.tokProperty, "monoSm")
+        vX = kX + kMax * 7 + 4
+        vCol = pal.tokString
+        if nd.changed { vCol = pal.warnYellow }
+        if vX < c2x + col2W - 20 {
+            vTxt = "= " + nd.value
+            if nd.memoryTag != "" && r.depth == 0 { vTxt = vTxt + " [" + nd.memoryTag + "]" }
+            sc.text(truncateText(vTxt, max(6, (c2x + col2W - vX - 10) / 7)), float(vX), float(vy), vCol, "monoSm")
+        }
+        vy += 18
+    }
+
+    # Live Watch Expressions section
+    if len(app.debugger.watchItems) > 0 && vy + 24 < bodyY + bodyH {
+        vy += 4
+        sc.line(float(c2x), float(vy - 2), float(c2x + col2W - 14), float(vy - 2), pal.borderHairline, 0.7)
+        sc.text("WATCHES", float(c2x), float(vy + 2), pal.textMuted, "monoSm")
+        vy += 17
+        for i in range(min(len(app.debugger.watchItems), 2)) {
+            if vy + 16 > bodyY + bodyH { break }
+            wItem = app.debugger.watchItems[i]
+            wCol = pal.tokFn
+            if !wItem.ok { wCol = pal.bpRed }
+            else if wItem.changed { wCol = pal.warnYellow }
+            sc.icon("eye", float(c2x), float(vy + 2), 10.0, pal.textMuted)
+            wTxt = wItem.expr + " = " + wItem.value
+            sc.text(truncateText(wTxt, max(10, (col2W - 34) / 7)), float(c2x + 14), float(vy), wCol, "monoSm")
+            sc.icon("close", float(c2x + col2W - 22), float(vy + 2), 9.0, pal.textMuted)
+            sc.addHit("action", "debug.removeWatch:" + str(i), c2x + col2W - 26, vy - 2, 18, 16)
+            vy += 17
+        }
+    }
+
+    # Column 3: Breakpoints (clickable to edit condition/hit/logpoint) & Live Trace
+    c3x = c2x + col2W + 4
+    sc.text("BREAKPOINTS & TRACE", float(c3x), float(bodyY), pal.textMuted, "monoSm")
+    by = bodyY + 18
+    for i in range(min(len(app.debugger.breakpoints), 3)) {
+        bp = app.debugger.breakpoints[i]
+        paintBreakpointBadge(sc, pal, bp, float(c3x + 6), float(by + 6))
+        bSpec = bp.toSpec()
+        if bp.hitCount > 0 { bSpec = bSpec + " (" + str(bp.hitCount) + ")" }
+        bCol = pal.textPrimary
+        if !bp.enabled { bCol = pal.textMuted }
+        sc.text(truncateText(bSpec, max(10, (col3W - 28) / 7)), float(c3x + 16), float(by), bCol, "monoSm")
+        sc.addHit("editBp", str(bp.id), c3x, by - 2, col3W - 10, 18)
+        by += 19
+    }
+    if len(app.debugger.traceEvents) > 0 && by + 18 < bodyY + bodyH {
+        by += 4
+        tStart = max(0, len(app.debugger.traceEvents) - 3)
+        for i in range(tStart, len(app.debugger.traceEvents)) {
+            ev = app.debugger.traceEvents[i]
+            if by + 16 > bodyY + bodyH { break }
+            sc.text("+" + str(ev.elapsedMs) + "ms", float(c3x), float(by), pal.accent, "monoSm")
+            sc.text(truncateText(ev.action + " · " + ev.detail, max(10, (col3W - 56) / 7)), float(c3x + 44), float(by), pal.textSecondary, "monoSm")
+            by += 17
+        }
+    }
+}

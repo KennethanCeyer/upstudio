@@ -1,0 +1,393 @@
+# upstudio/tests/debugger_parity_test.up - Visual Studio / JetBrains debugger parity tests (expression evaluator, conditional/hit/log/func/exception breakpoints, VariableNode tree, frame switching, watches, REPL, DataTips, udb/DAP & UI)
+
+import file
+import path
+import VariableNode, flattenVariableTree, diffVariableTrees, parseStructuredChildren, evalDebugExpr, evalHitCondition, formatLogpoint from toolchain.debug_eval
+import DebugController from toolchain.debugger
+import UpStudioApp from ide.studio_app
+import buildIdeScene, handleIdeClick, handleIdeRightClick, handleIdeKeyWithMods from ide.ide_scene
+
+func makeEvalTestVars() -> List<VariableNode> {
+    vars: List<VariableNode> = []
+    vars.push(VariableNode("v.x", "x", "int", "10", "0x100"))
+    vars.push(VariableNode("v.y", "y", "int", "3", "0x108"))
+    vars.push(VariableNode("v.ratio", "ratio", "float", "2.5", "0x110"))
+    vars.push(VariableNode("v.flag", "flag", "bool", "true", "0x118"))
+    vars.push(VariableNode("v.empty", "empty", "nil", "nil", ""))
+    vars.push(VariableNode("v.name", "name", "str", "\"UpStudio\"", "0x120"))
+
+    app = VariableNode("v.app", "app", "App", "{ theme: { id: \"uplight-dark\" }, port: 4321 }", "0x200")
+    kids = parseStructuredChildren("v.app", "{ theme: { id: \"uplight-dark\" }, port: 4321 }")
+    for i in range(len(kids)) { app.addChild(kids[i]) }
+    vars.push(app)
+
+    arr = VariableNode("v.items", "items", "List<int>", "[10, 20, 30]", "0x300")
+    aKids = parseStructuredChildren("v.items", "[10, 20, 30]")
+    for i in range(len(aKids)) { arr.addChild(aKids[i]) }
+    vars.push(arr)
+    return vars
+}
+
+test "debug expression evaluator arithmetic comparisons booleans member index and string helpers" {
+    vars = makeEvalTestVars()
+
+    # Arithmetic & precedence
+    assertEq(evalDebugExpr("x + y * 2", vars).intVal, 16)
+    assertEq(evalDebugExpr("(x + y) * 2 - 4", vars).intVal, 22)
+    assertEq(evalDebugExpr("x / y", vars).intVal, 3)
+    assertEq(evalDebugExpr("x % y", vars).intVal, 1)
+    assertEq(evalDebugExpr("-x + 15", vars).intVal, 5)
+    assertTrue(evalDebugExpr("ratio + 1.5", vars).asFloat() > 3.9)
+    assertTrue(evalDebugExpr("ratio * 2.0", vars).asFloat() > 4.9)
+    assertTrue(evalDebugExpr("ratio - 0.5", vars).asFloat() > 1.9)
+    assertTrue(evalDebugExpr("ratio / 0.5", vars).asFloat() > 4.9)
+    assertTrue(evalDebugExpr("-ratio", vars).asFloat() < -2.0)
+    assertFalse(evalDebugExpr("x / 0", vars).ok())
+    assertFalse(evalDebugExpr("x % 0", vars).ok())
+    assertEq(evalDebugExpr("\"hi-\" + name", vars).plainText(), "hi-UpStudio")
+
+    # Comparisons & boolean logic
+    assertTrue(evalDebugExpr("x == 10 && y != 5", vars).boolVal)
+    assertTrue(evalDebugExpr("x > y && y >= 3 && y < x && y <= 3", vars).boolVal)
+    assertTrue(evalDebugExpr("false || !false", vars).boolVal)
+    assertTrue(evalDebugExpr("name == \"UpStudio\" && name > \"A\" && name < \"Z\"", vars).boolVal)
+    assertTrue(evalDebugExpr("empty == nil && flag == true", vars).boolVal)
+    assertFalse(evalDebugExpr("!flag", vars).boolVal)
+
+    # Member & index access
+    assertEq(evalDebugExpr("app.theme.id", vars).plainText(), "uplight-dark")
+    assertEq(evalDebugExpr("app.port", vars).intVal, 4321)
+    assertEq(evalDebugExpr("app[\"port\"]", vars).intVal, 4321)
+    assertEq(evalDebugExpr("items[0] + items[2]", vars).intVal, 40)
+    assertEq(evalDebugExpr("name.length", vars).intVal, 8)
+    assertFalse(evalDebugExpr("items[99]", vars).ok())
+    assertFalse(evalDebugExpr("app.missing", vars).ok())
+    assertFalse(evalDebugExpr("unknownVar", vars).ok())
+    assertFalse(evalDebugExpr("", vars).ok())
+
+    # String & collection builtins and methods
+    assertEq(evalDebugExpr("len(name)", vars).intVal, 8)
+    assertEq(evalDebugExpr("len(items)", vars).intVal, 3)
+    assertTrue(evalDebugExpr("contains(name, \"Studio\")", vars).boolVal)
+    assertTrue(evalDebugExpr("startsWith(name, \"Up\")", vars).boolVal)
+    assertTrue(evalDebugExpr("endsWith(name, \"dio\")", vars).boolVal)
+    assertEq(evalDebugExpr("lower(name)", vars).plainText(), "upstudio")
+    assertEq(evalDebugExpr("upper(name)", vars).plainText(), "UPSTUDIO")
+    assertEq(evalDebugExpr("abs(-42)", vars).intVal, 42)
+    assertTrue(evalDebugExpr("abs(-2.5)", vars).asFloat() > 2.4)
+    assertTrue(evalDebugExpr("name.contains(\"Up\")", vars).boolVal)
+    assertTrue(evalDebugExpr("name.startsWith(\"Up\")", vars).boolVal)
+    assertTrue(evalDebugExpr("name.endsWith(\"io\")", vars).boolVal)
+    assertEq(evalDebugExpr("items.len()", vars).intVal, 3)
+    assertFalse(evalDebugExpr("noSuchFn(1)", vars).ok())
+    assertFalse(evalDebugExpr("name.noSuchMethod()", vars).ok())
+
+    # Hit-count conditions
+    assertTrue(evalHitCondition("", 1))
+    assertTrue(evalHitCondition("== 3", 3))
+    assertFalse(evalHitCondition("== 3", 2))
+    assertTrue(evalHitCondition("3", 3))
+    assertTrue(evalHitCondition(">= 2", 2))
+    assertFalse(evalHitCondition(">= 2", 1))
+    assertTrue(evalHitCondition("> 2", 3))
+    assertTrue(evalHitCondition("<= 2", 2))
+    assertTrue(evalHitCondition("< 2", 1))
+    assertTrue(evalHitCondition("!= 2", 3))
+    assertTrue(evalHitCondition("% 3 == 0", 6))
+    assertFalse(evalHitCondition("% 3 == 0", 5))
+    assertTrue(evalHitCondition("% 2", 4))
+
+    # Logpoint interpolation
+    msg = formatLogpoint("Val={name} sum={x + y} theme={app.theme.id}", vars)
+    assertEq(msg, "Val=UpStudio sum=13 theme=uplight-dark")
+
+    # Tree flattening & diffing
+    rows0 = flattenVariableTree(vars)
+    assertEq(len(rows0), len(vars))
+    assertTrue(vars[6].toggleExpand())
+    rows1 = flattenVariableTree(vars)
+    assertTrue(len(rows1) > len(rows0))
+    nextVars = makeEvalTestVars()
+    nextVars[0].value = "99"
+    changedCnt = diffVariableTrees(vars, nextVars)
+    assertTrue(changedCnt >= 1)
+    assertTrue(nextVars[0].changed)
+    assertFalse(nextVars[1].changed)
+}
+
+test "conditional hit-count logpoint function exception breakpoints, frame switching, watches, REPL, DataTips and udb/DAP parsing" {
+    dbg = DebugController("native")
+    dbg.seedLivePause("src/main.up", 19)
+    assertEq(len(dbg.frames), 3)
+    assertEq(dbg.activeFrameIdx, 0)
+    assertTrue(len(dbg.activeFlatVariables()) >= 5)
+    assertTrue(dbg.toggleVariableExpand("f0.app.theme"))
+
+    # Conditional breakpoint: false skips, true pauses
+    bpCond = dbg.addConditionalBreakpoint("src/main.up", 25, "startupUs > 99999", "")
+    assertEq(bpCond.badgeKind(), "conditional")
+    assertEq(dbg.evaluateBreakpointHit(bpCond.id), "skipped")
+    assertTrue(dbg.updateBreakpoint(bpCond.id, "startupUs > 8000", ">= 2", ""))
+    assertEq(dbg.evaluateBreakpointHit(bpCond.id), "paused")
+    assertEq(bpCond.hitCount, 2)
+
+    # Hit-count breakpoint
+    bpHit = dbg.addConditionalBreakpoint("src/main.up", 26, "", "% 2 == 0")
+    assertEq(dbg.evaluateBreakpointHit(bpHit.id), "skipped")
+    assertEq(dbg.evaluateBreakpointHit(bpHit.id), "paused")
+
+    # Logpoint logs without pausing
+    dbg.state = "running"
+    bpLog = dbg.addLogpoint("src/main.up", 27, "Hit {workspaceDir} at {startupUs}us")
+    assertEq(bpLog.badgeKind(), "logpoint")
+    assertEq(dbg.evaluateBreakpointHit(bpLog.id), "logged")
+    assertEq(dbg.state, "running")
+    assertTrue(dbg.consoleEntries[len(dbg.consoleEntries) - 1].output.contains("repos/upstudio"))
+
+    # Disabled & missing breakpoints
+    assertTrue(dbg.toggleBreakpoint(bpLog.id))
+    assertEq(bpLog.badgeKind(), "disabled")
+    assertEq(dbg.evaluateBreakpointHit(bpLog.id), "disabled")
+    assertEq(dbg.evaluateBreakpointHit(9999), "missing")
+
+    # Function & Exception breakpoints
+    bpFn = dbg.addFuncBreakpoint("computeScore", "startupUs > 0")
+    assertEq(bpFn.badgeKind(), "function")
+    assertTrue(bpFn.toSpec().contains("computeScore"))
+    bpExc = dbg.addExceptionBreakpoint("uncaught", "")
+    assertEq(bpExc.badgeKind(), "exception")
+    assertTrue(bpExc.toSpec().contains("exception:uncaught"))
+    assertFalse(dbg.checkExceptionBreakpoint("handled", "ignored"))
+    assertTrue(dbg.checkExceptionBreakpoint("uncaught", "null dereference"))
+    assertEq(dbg.state, "paused")
+
+    # Breakpoint editor lifecycle
+    assertTrue(dbg.openBreakpointEditor(bpCond.id, 200, 180))
+    dbg.editCondDraft = "stepCount >= 0"
+    dbg.editHitDraft = ">= 1"
+    assertTrue(dbg.commitBreakpointEditor())
+    assertEq(bpCond.condition, "stepCount >= 0")
+    dbg.cancelBreakpointEditor()
+
+    # Frame switching updates active locals, watches & inline hints
+    dbg.addWatch("fileCount + 2")
+    assertTrue(dbg.selectFrame(1))
+    assertEq(dbg.activeFrameIdx, 1)
+    assertTrue(dbg.inlineHintForLine(212).contains("fileCount"))
+    lastWatch = dbg.watchItems[len(dbg.watchItems) - 1]
+    assertTrue(lastWatch.ok)
+    assertEq(lastWatch.value, "50")
+    assertTrue(dbg.selectFrame(2))
+    assertTrue(dbg.selectFrame(0))
+
+    # Stepping marks changed variables
+    _ = dbg.stepOver()
+    f0Locals = dbg.activeFrameLocals()
+    sawChanged = false
+    for i in range(len(f0Locals)) {
+        if f0Locals[i].name == "startupUs" && f0Locals[i].changed { sawChanged = true }
+    }
+    assertTrue(sawChanged)
+    _ = dbg.stepInto()
+    _ = dbg.stepOut()
+    _ = dbg.continueRun()
+    _ = dbg.restartSession()
+
+    # Watches edit/remove & Debug Console REPL
+    assertTrue(dbg.editWatch(0, "startupUs * 2"))
+    assertTrue(dbg.watchItems[0].value.toInt() > 16000)
+    assertTrue(dbg.removeWatch(len(dbg.watchItems) - 1))
+    e1 = dbg.evalConsole("app.theme.id")
+    assertEq(e1.kind, "result")
+    assertEq(e1.output, "\"uplight-dark\"")
+    eBt = dbg.evalConsole(":bt")
+    assertTrue(eBt.output.contains("UpStudioApp.init"))
+    eLoc = dbg.evalConsole(":locals")
+    assertTrue(eLoc.output.contains("startupUs="))
+    eErr = dbg.evalConsole("nonExistentSym")
+    assertEq(eErr.kind, "error")
+
+    # DataTip resolution & Run to Cursor
+    tipOpt = dbg.resolveDataTip("app.theme", 19, 5)
+    assertFalse(isNil(tipOpt))
+    assertEq(expect(tipOpt, "tip").typeName, "Theme")
+    rtc = dbg.runToCursor("src/main.up", 30)
+    assertTrue(rtc.startsWith("paused:") || rtc.startsWith("stopped-bp:"))
+
+    # Real udb batch session parsing into StackFrames & VariableNodes
+    tmpFile = "/tmp/upstudio_m5_udb_test.up"
+    file.writeAll(tmpFile, "func addTwo(a: int, b: int) -> int {\n    res = a + b\n    return res * 2\n}\nfunc main() {\n    out = addTwo(7, 8)\n    print(out)\n}\n")
+    udbDbg = DebugController("native")
+    _ = udbDbg.addFuncBreakpoint("addTwo", "")
+    udbDbg.addWatch("res + a")
+    res = udbDbg.runBatchSession(tmpFile, "c; n; bt; lv; c")
+    assertTrue(res.ok)
+    assertTrue(len(res.frames) >= 1)
+    assertTrue(res.locals.has("res"))
+    assertEq(res.locals.get("res"), "15")
+    assertEq(res.watchValues.get("res + a"), "22")
+    file.remove(tmpFile)
+
+    # Real DAP JSON-RPC parsing
+    assertTrue(dbg.parseDapMessage("{\"type\":\"event\",\"event\":\"stopped\",\"body\":{\"reason\":\"breakpoint\",\"threadId\":1}}"))
+    assertTrue(dbg.parseDapMessage("{\"type\":\"response\",\"command\":\"stackTrace\",\"body\":{\"stackFrames\":[{\"id\":1,\"name\":\"solve\",\"line\":42,\"source\":{\"path\":\"src/solve.up\"}}]}}"))
+    assertEq(dbg.frames[0].funcName, "solve")
+    assertEq(dbg.frames[0].line, 42)
+    assertTrue(dbg.parseDapMessage("{\"type\":\"response\",\"command\":\"variables\",\"body\":{\"variables\":[{\"name\":\"cfg\",\"type\":\"Config\",\"value\":\"{retries: 3, ok: true}\",\"memoryReference\":\"0xbeef\"}]}}"))
+    assertEq(dbg.activeFrameLocals()[0].name, "cfg")
+    assertEq(len(dbg.activeFrameLocals()[0].children), 2)
+    assertTrue(dbg.parseDapMessage("{\"type\":\"response\",\"command\":\"evaluate\",\"body\":{\"result\":\"42\"}}"))
+    assertFalse(dbg.parseDapMessage("not json"))
+}
+
+test "debugger UI rendering, distinct breakpoint badges, breakpoint editor popover, DataTips, gutter right-click and REPL keys" {
+    tmpDir = "/tmp/upstudio_m5_ui_test"
+    file.mkdirAll(path.join(tmpDir, "src"))
+    file.writeAll(path.join(tmpDir, "up.json"), "{\"name\":\"dbg-ui\",\"version\":\"0.1.0\",\"entry\":\"src/main.up\"}\n")
+    file.writeAll(path.join(tmpDir, "src/main.up"), "func main() {\n    startupUs = 8240\n    workspaceDir = \"repos/upstudio\"\n    print(startupUs)\n}\n")
+
+    app = UpStudioApp(tmpDir, "dark", "gemini-2.5-flash")
+    assertTrue(app.openFile("src/main.up"))
+    assertTrue(app.runAction("debug.start").contains("paused"))
+    assertTrue(app.runAction("debug.addFuncBp").contains("Function breakpoint"))
+    assertTrue(app.runAction("debug.addExcBp").contains("Exception breakpoint"))
+    assertTrue(app.runAction("debug.addLogpointAtLine:3").contains("Logpoint"))
+    assertTrue(app.runAction("debug.bpCommit").contains("true"))
+    assertTrue(app.runAction("debug.toggleBpAtLine:2").contains("active=true"))
+    assertTrue(app.runAction("debug.editBpAtLine:2").contains("Editing breakpoint"))
+    assertEq(app.runAction("debug.bpPreset:cond"), "preset=cond")
+    assertEq(app.runAction("debug.bpPreset:hitGe"), "preset=hitGe")
+    assertEq(app.runAction("debug.bpPreset:hitMod"), "preset=hitMod")
+    assertEq(app.runAction("debug.bpPreset:log"), "preset=log")
+    assertEq(app.runAction("debug.bpField:condition"), "bpField=condition")
+
+    # Test keyboard typing inside Breakpoint Editor popover (Tab cycles condition -> hit -> log -> condition)
+    assertTrue(handleIdeKeyWithMods(app, "a", "x", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "BackSpace", "", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "Tab", "", false, false))
+    assertEq(app.debugger.editBpField, "hit")
+    assertTrue(handleIdeKeyWithMods(app, "a", "1", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "BackSpace", "", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "Tab", "", false, false))
+    assertEq(app.debugger.editBpField, "log")
+    assertTrue(handleIdeKeyWithMods(app, "a", "!", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "BackSpace", "", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "Tab", "", false, false))
+    assertEq(app.debugger.editBpField, "condition")
+
+    # Build scene with Breakpoint Editor popover, DataTip, and left Run & Debug panel
+    app.layout.setDockPanel("left", "debug")
+    app.activeBuffer().setCursor(2, 6)
+    assertTrue(app.runAction("debug.datatip").contains("DataTip:"))
+    sc1 = buildIdeScene(app, 1440, 900)
+    assertTrue(len(sc1.cmds) > 200)
+
+    # Commit breakpoint editor via Return key
+    assertTrue(handleIdeKeyWithMods(app, "Return", "", false, false))
+    assertEq(app.debugger.editingBpId, -1)
+
+    # Right-click gutter breakpoint opens breakpoint context menu
+    sc2 = buildIdeScene(app, 1440, 900)
+    bpHitX = -1
+    bpHitY = -1
+    for i in range(len(sc2.hits)) {
+        if sc2.hits[i].id == "toggleBp" && sc2.hits[i].arg == "2" {
+            bpHitX = sc2.hits[i].x + 6
+            bpHitY = sc2.hits[i].y + 6
+            break
+        }
+    }
+    assertTrue(bpHitX > 0)
+    assertTrue(handleIdeRightClick(app, sc2, bpHitX, bpHitY))
+    assertTrue(app.layout.contextMenuOpen)
+    assertEq(app.layout.contextMenuKind, "breakpoint")
+    scCtx = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scCtx.hits) > 10)
+    # Dismiss context menu via Escape
+    assertTrue(handleIdeKeyWithMods(app, "Escape", "", false, false))
+    assertFalse(app.layout.contextMenuOpen)
+
+    # Left-click on an editBp hitbox in breakpoints panel opens inline Breakpoint Editor popover
+    editX = -1
+    editY = -1
+    for i in range(len(sc2.hits)) {
+        if sc2.hits[i].id == "editBp" {
+            editX = sc2.hits[i].x + 6
+            editY = sc2.hits[i].y + 6
+            break
+        }
+    }
+    assertTrue(editX > 0)
+    assertTrue(handleIdeClick(app, sc2, editX, editY))
+    assertTrue(app.debugger.editingBpId > 0)
+    assertTrue(handleIdeKeyWithMods(app, "Escape", "", false, false))
+    assertEq(app.debugger.editingBpId, -1)
+
+    # Right-click on editBp hitbox also opens inline Breakpoint Editor popover
+    assertTrue(handleIdeRightClick(app, sc2, editX, editY))
+    assertTrue(app.debugger.editingBpId > 0)
+    assertEq(app.runAction("debug.bpCancel"), "bpCancel")
+
+    # Right-click on gutter line WITHOUT a breakpoint shows Add Breakpoint / Add Conditional / Add Logpoint menu
+    noBpX = -1
+    noBpY = -1
+    for i in range(len(sc2.hits)) {
+        if sc2.hits[i].id == "toggleBp" && sc2.hits[i].arg == "4" {
+            noBpX = sc2.hits[i].x + 6
+            noBpY = sc2.hits[i].y + 6
+            break
+        }
+    }
+    assertTrue(noBpX > 0)
+    assertTrue(handleIdeRightClick(app, sc2, noBpX, noBpY))
+    assertTrue(app.layout.contextMenuOpen)
+    scNoBpCtx = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scNoBpCtx.hits) > 10)
+    assertTrue(handleIdeKeyWithMods(app, "Escape", "", false, false))
+
+    # Exercise remaining debugger actions & disabled breakpoint rendering
+    app.activeBuffer().setCursor(4, 1)
+    assertTrue(app.runAction("debug.toggleBp").contains("active=true"))
+    assertTrue(app.runAction("debug.editBpCursor").contains("Editing breakpoint"))
+    edId = app.debugger.editingBpId
+    assertTrue(app.runAction("debug.toggleBpId:" + str(edId)).contains("Toggled"))
+    scDis = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scDis.cmds) > 200)
+    assertTrue(app.runAction("debug.editBp:" + str(edId)).contains("Editing breakpoint"))
+    assertTrue(app.runAction("debug.removeBpId:" + str(edId)).contains("Removed"))
+    assertTrue(app.runAction("debug.stepOver").contains("Step over"))
+    assertTrue(app.runAction("debug.stepInto").contains("Step into"))
+    assertTrue(app.runAction("debug.stepOut").contains("Step out"))
+    assertTrue(app.runAction("debug.restart").contains("restarted"))
+
+    # Click frame #1, toggle VariableNode, test Debug Console REPL subtab + keyboard input
+    assertTrue(app.runAction("debug.selectFrame:1").contains("Frame #1"))
+    assertTrue(app.runAction("debug.selectFrame:0").contains("Frame #0"))
+    assertTrue(app.runAction("debug.toggleVar:f0.app").contains("var:f0.app="))
+    assertEq(app.runAction("debug.subTab:console"), "debugSubTab=console")
+    assertEq(app.runAction("debug.eval:startupUs * 2"), str((8240) * 2))
+    assertTrue(app.runAction("debug.evalInput") != "")
+    scCon = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scCon.cmds) > 150)
+
+    # Type expression in Debug Console REPL (including BackSpace) and press Return
+    assertTrue(handleIdeKeyWithMods(app, "1", "1", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "9", "9", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "BackSpace", "", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "+", "+", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "2", "2", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "Return", "", false, false))
+    assertEq(app.debugger.consoleEntries[len(app.debugger.consoleEntries) - 1].output, "3")
+
+    # Step & Run to Cursor & Stop shortcuts
+    assertTrue(handleIdeKeyWithMods(app, "F10", "", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "F11", "", false, false))
+    assertTrue(app.runAction("debug.runToCursor").contains("Run to cursor"))
+    assertTrue(app.runAction("debug.runToLine:4").contains("Run to line 4"))
+    assertTrue(app.runAction("debug.addWatch:startupUs").contains("Watch added"))
+    assertTrue(app.runAction("debug.removeWatch:0").contains("true"))
+    assertTrue(app.runAction("debug.stop").contains("stopped"))
+    assertTrue(isNil(app.debugger.activeDataTip))
+    file.remove(path.join(tmpDir, "src/main.up"))
+    file.remove(path.join(tmpDir, "up.json"))
+}

@@ -86,6 +86,31 @@ func buildTerminalTabContextMenu(app: UpStudioApp, tabIdx: int) -> List<ContextM
     return items
 }
 
+func buildBreakpointContextMenu(app: UpStudioApp, lineNo: int) -> List<ContextMenuItem> {
+    items: List<ContextMenuItem> = []
+    if lineNo <= 0 { return items }
+    sLn = str(lineNo)
+    bpOpt = app.debugger.breakpointAt(app.activeRelPath(), lineNo)
+    if !isNil(bpOpt) {
+        bp = expect(bpOpt, "bp")
+        sId = str(bp.id)
+        items.push(ctxItem("Edit Condition / Hit / Logpoint…", "debug.editBp:" + sId, "filter", "", false))
+        enLbl = "Disable Breakpoint"
+        if !bp.enabled { enLbl = "Enable Breakpoint" }
+        items.push(ctxItem(enLbl, "debug.toggleBpId:" + sId, "check", "", false))
+        items.push(ctxItem("Run to Line " + sLn, "debug.runToLine:" + sLn, "cursor", "", false))
+        items.push(ctxSep())
+        items.push(ctxItem("Remove Breakpoint", "debug.removeBpId:" + sId, "trash", "", true))
+    } else {
+        items.push(ctxItem("Add Breakpoint", "debug.toggleBpAtLine:" + sLn, "debug", "Cmd+F8", false))
+        items.push(ctxItem("Add Conditional Breakpoint…", "debug.editBpAtLine:" + sLn, "filter", "", false))
+        items.push(ctxItem("Add Logpoint…", "debug.addLogpointAtLine:" + sLn, "message", "", false))
+        items.push(ctxSep())
+        items.push(ctxItem("Run to Line " + sLn, "debug.runToLine:" + sLn, "cursor", "", false))
+    }
+    return items
+}
+
 func contextMenuItemsForState(app: UpStudioApp) -> List<ContextMenuItem> {
     if !app.layout.contextMenuOpen { return [] }
     if app.layout.contextMenuKind == "editorTab" {
@@ -93,6 +118,9 @@ func contextMenuItemsForState(app: UpStudioApp) -> List<ContextMenuItem> {
     }
     if app.layout.contextMenuKind == "terminalTab" {
         return buildTerminalTabContextMenu(app, app.layout.contextMenuTargetIdx)
+    }
+    if app.layout.contextMenuKind == "breakpoint" {
+        return buildBreakpointContextMenu(app, app.layout.contextMenuTargetIdx)
     }
     return []
 }

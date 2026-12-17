@@ -4,6 +4,7 @@ import path
 import UpStudioApp from ide.studio_app
 import TerminalTab, shellProfileLabel, shellProfileIcon from toolchain.terminal_mgr
 import IdeScene, IdePalette, truncateText, fmtOneDecimal from ide.scene_types
+import paintLiveDebuggerPane from ide.debug_ui
 
 func buildSeriesPoints(vals: List<float>, minV: float, maxV: float, x: float, y: float, w: float, h: float, closeArea: bool) -> str {
     n = len(vals)
@@ -56,90 +57,6 @@ func paintTelemetryChartCard(sc: IdeScene, pal: IdePalette, title: str, liveVal:
     }
 
     sc.text(truncateText(subVal, max(12, (w - 20) / 7)), float(x + 10), float(y + h - 15), pal.textSecondary, "monoSm")
-}
-
-func paintLiveDebuggerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, cy: int, w: int, h: int) -> nil {
-    colW = max(160, (w - 36) / 3)
-
-    # Column 1: Call Stack (udb)
-    sc.text("CALL STACK (udb)", float(x + 14), float(cy), pal.textMuted, "monoSm")
-    fy = cy + 20
-    frames = [
-        "UpStudioApp.init  studio_app.up:19",
-        "ProjectIndexer.rebuildIndex  indexer.up:212",
-        "main  src/main.up:54"
-    ]
-    if len(app.debugger.lastResult.frames) > 0 {
-        for i in range(min(len(app.debugger.lastResult.frames), 5)) {
-            if i == 0 {
-                sc.surface(float(x + 10), float(fy - 3), float(colW - 14), 21.0, 5.0, pal.bgActive)
-            }
-            sc.text(truncateText(app.debugger.lastResult.frames[i].funcName, (colW - 24) / 7), float(x + 16), float(fy), pal.textPrimary, "monoSm")
-            fy += 22
-        }
-    } else {
-        for i in range(len(frames)) {
-            if i == 0 {
-                sc.surface(float(x + 10), float(fy - 3), float(colW - 14), 21.0, 5.0, pal.bgActive)
-            }
-            col = pal.textSecondary
-            if i == 0 { col = pal.textPrimary }
-            sc.icon("sym-func", float(x + 15), float(fy + 1), 11.0, pal.textMuted)
-            sc.text(truncateText(frames[i], (colW - 38) / 7), float(x + 30), float(fy), col, "monoSm")
-            fy += 22
-        }
-    }
-
-    # Column 2: Live Variables & Watches
-    c2x = x + 14 + colW
-    sc.text("VARIABLES & WATCHES", float(c2x), float(cy), pal.textMuted, "monoSm")
-    vy = cy + 20
-    locals = app.debugger.liveLocals
-    if len(locals) == 0 {
-        locals = [
-            "workspaceDir : str = \"repos/upstudio\"",
-            "theme : str = \"" + app.theme.id + "\"",
-            "modules.count() : int = " + str(app.modules.count()),
-            "startupUs : int = " + str(app.startupUs)
-        ]
-    }
-    for i in range(min(len(locals), 5)) {
-        ln = locals[i]
-        eq = ln.indexOf(" = ")
-        if eq > 0 {
-            kPart = ln.readN(0, eq).toStr()
-            vPart = ln.readN(eq, len(ln) - eq).toStr()
-            sc.text(truncateText(kPart, 20), float(c2x), float(vy), pal.tokProperty, "monoSm")
-            vx = c2x + min(len(kPart), 20) * 7 + 4
-            if vx < c2x + colW - 24 {
-                sc.text(truncateText(vPart, max(8, (c2x + colW - vx - 12) / 7)), float(vx), float(vy), pal.tokString, "monoSm")
-            }
-        } else {
-            sc.text(truncateText(ln, (colW - 16) / 7), float(c2x), float(vy), pal.tokProperty, "monoSm")
-        }
-        vy += 21
-    }
-
-    # Column 3: Breakpoints & Real-Time Execution Trace
-    c3x = x + 14 + colW * 2
-    sc.text("BREAKPOINTS & LIVE TRACE", float(c3x), float(cy), pal.textMuted, "monoSm")
-    by = cy + 20
-    for i in range(min(len(app.debugger.breakpoints), 3)) {
-        bp = app.debugger.breakpoints[i]
-        sc.circle(float(c3x + 6), float(by + 6), 3.8, pal.bpRed, 1.0)
-        sc.text(truncateText(bp.toSpec(), (colW - 26) / 7), float(c3x + 16), float(by), pal.textPrimary, "monoSm")
-        by += 19
-    }
-    if len(app.debugger.traceEvents) > 0 && by + 18 < cy + h - 8 {
-        by += 4
-        for i in range(min(len(app.debugger.traceEvents), 3)) {
-            ev = app.debugger.traceEvents[i]
-            if by + 16 > cy + h { break }
-            sc.text("+" + str(ev.elapsedMs) + "ms", float(c3x), float(by), pal.accent, "monoSm")
-            sc.text(truncateText(ev.action + " · " + ev.location, (colW - 56) / 7), float(c3x + 44), float(by), pal.textSecondary, "monoSm")
-            by += 18
-        }
-    }
 }
 
 func paintLiveProfilerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, cy: int, w: int, h: int) -> nil {

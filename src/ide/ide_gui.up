@@ -781,6 +781,9 @@ func setupCaptureScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
     app.layout.bottomDockOpen = true
     app.debugger.state = "idle"
     app.debugger.breakpoints.clear()
+    app.debugger.activeDataTip = nil
+    app.debugger.editingBpId = -1
+    app.debugger.activeSubTab = "inspect"
     app.remote.hosts.clear()
     app.remote.activeAlias = ""
     app.remote.connected = false
@@ -814,9 +817,14 @@ func setupCaptureScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
         app.layout.setDockPanel("bottom", "debug")
         app.layout.findBarOpen = false
         app.layout.completionOpen = false
+        _ = app.debugger.addConditionalBreakpoint("src/ide/studio_app.up", 23, "startupUs > 8000", ">= 2")
+        _ = app.debugger.addLogpoint("src/ide/studio_app.up", 25, "startupUs={startupUs}us")
         app.debugger.seedLivePause("src/ide/studio_app.up", 19)
+        _ = app.debugger.stepOver()
+        app.debugger.currentLine = 19
+        _ = app.debugger.resolveDataTip("app.theme", 19, 9)
         app.activeBuffer().setCursor(19, 9)
-        app.statusMessage = "Paused at studio_app.up:19 (udb native)"
+        app.statusMessage = "Paused at studio_app.up:19 (udb native · 5 locals · 3 frames)"
     } else if scenario == "profile" {
         app.layout.setDockPanel("left", "modules")
         app.layout.setDockPanel("bottom", "profile")

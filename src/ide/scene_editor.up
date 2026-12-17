@@ -4,6 +4,7 @@ import TextBuffer from core.buffer
 import UpStudioApp from ide.studio_app
 import IdeScene, IdePalette, truncateText, padLineNum, iconForFile from ide.scene_types
 import paintQuickFixPopover from ide.quickfix_ui
+import paintBreakpointBadge, paintDataTipPopover from ide.debug_ui
 import tokenizeLine from core.syntax
 import parseCsvTable, inspectJsonText, inspectImageFile from core.viewer
 
@@ -150,9 +151,10 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
             sc.roundRect(float(x + gutterW + 6), float(ry - 2), float(codeW), float(lineH), 4.0, pal.accentSoft, 0.72)
         }
 
-        # Gutter indicator: Breakpoint red dot, or Lightbulb Quick Fix icon on active cursor line, or Diagnostic severity badge
-        if app.debugger.hasBreakpointAt(relPath, lineNo) {
-            sc.circle(float(x + 16), float(ry + 8), 4.2, pal.bpRed, 1.0)
+        # Gutter indicator: Distinct Breakpoint badge (normal/conditional/logpoint/disabled), Lightbulb Quick Fix icon, or Diagnostic severity badge
+        bpOpt = app.debugger.breakpointAt(relPath, lineNo)
+        if !isNil(bpOpt) {
+            paintBreakpointBadge(sc, pal, expect(bpOpt, "bp"), float(x + 16), float(ry + 8))
             if isPrimary { sc.addHit("toggleBp", str(lineNo), x, ry - 2, 24, lineH) }
         } else if isPrimary && buf.cursorLine == lineNo && len(cursorFixes) > 0 {
             sc.icon("lightbulb", float(x + 10), float(ry + 2), 12.0, pal.warnYellow)
@@ -307,6 +309,9 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
         }
         if app.layout.quickFixOpen {
             paintQuickFixPopover(sc, app, pal, caretPx, caretPy, sc.winW, sc.winH)
+        }
+        if app.debugger.state == "paused" && !isNil(app.debugger.activeDataTip) {
+            paintDataTipPopover(sc, app, pal, caretPx, caretPy - 20, sc.winW, sc.winH)
         }
     }
 }
