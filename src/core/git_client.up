@@ -120,11 +120,17 @@ func stderrNullRedir() -> str {
 
 func hasGitRepo(rootDir: str) -> bool {
     if rootDir == "" || !file.exists(rootDir) { return false }
-    cur = rootDir
+    cur = rootDir.replace("\\", "/")
+    while len(cur) > 1 && cur.endsWith("/") {
+        cur = cur.readN(0, len(cur) - 1).toStr()
+    }
     for _ in range(8) {
         if file.exists(path.join(cur, ".git")) { return true }
-        parent = path.dir(cur)
-        if parent == "" || parent == cur { break }
+        slash = cur.lastIndexOf("/")
+        if slash < 0 { break }
+        parent = cur.readN(0, slash).toStr()
+        if slash == 0 { parent = "/" }
+        if parent == "" || parent == "." || parent == cur || (len(parent) == 2 && parent.endsWith(":")) { break }
         cur = parent
     }
     return false
