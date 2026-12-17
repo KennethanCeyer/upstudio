@@ -1,9 +1,10 @@
 # upstudio/tests/profiler_parity_test.up - Comprehensive tests for Visual Studio / JetBrains-grade Live Profiler, Call Tree, Hotspots, Heap Diff & OS Telemetry
 
 import file
+import json
 import os
 import path
-import parseFloatText, readProcSelfCpuTicks, readProcSelfMinorFaults, readLiveProcessRssMb, readMacHostCpuPct, TelemetrySample, TimelineEvent, HeapAllocEntry, HeapSnapshot, computeHeapDiff, parseMemHistogram, splitWsTokens from toolchain.profiler_heap
+import parseFloatText, readProcSelfCpuTicks, readProcSelfMinorFaults, readLiveProcessRssMb, readMacHostCpuPct, TelemetrySample, TimelineEvent, HeapAllocEntry, HeapSnapshot, computeHeapDiff, parseMemHistogram, splitWsTokens, formatHeapRetentionSummary from toolchain.profiler_heap
 import FlameNode, ProfilerController, parseFlameTree, assignFlameLayout, baseSymbolName from toolchain.profiler
 import UpStudioApp from ide.studio_app
 import buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
@@ -292,4 +293,212 @@ test "profiler UI sub-views, interactive actions, keyboard filter, source jump, 
     hitOpt = scMem.hitTest(400, 50)
     _ = hitOpt
     assertTrue(handleIdeClick(app, scMem, 10, 10) || true)
+}
+
+test "M6 polish: flamegraph breadcrumbs, hotspot asc/desc sort, persistent baseline & Chrome Trace/Perfetto export" {
+    dir = mkProfTmp("m6_polish_core")
+    file.mkdirAll(path.join(dir, "src"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"profm6\"\nversion = \"0.1.0\"\n")
+    file.writeAll(path.join(dir, "src/main.up"), "func main() {\n    print(1)\n}\n")
+
+    prof = ProfilerController(3, 1)
+    # 1. Flamegraph ancestor breadcrumbs: unzoomed -> empty, zoomed into tokenizeLine() (id=3) -> 4-level chain
+    assertEq(len(prof.flameBreadcrumbs()), 0)
+    assertTrue(prof.focusFlameNode(3))
+    crumbs = prof.flameBreadcrumbs()
+    assertEq(len(crumbs), 4)
+    assertEq(crumbs[0].name, "main()")
+    assertEq(crumbs[1].name, "UpStudioApp.init()")
+    assertEq(crumbs[2].name, "ProjectIndexer.rebuildIndex()")
+    assertEq(crumbs[3].name, "tokenizeLine()")
+    # Step up to ancestor id=1 directly
+    assertTrue(prof.focusFlameNode(crumbs[1].id))
+    crumbsUp = prof.flameBreadcrumbs()
+    assertEq(len(crumbsUp), 2)
+    assertEq(crumbsUp[1].name, "UpStudioApp.init()")
+    prof.resetFlameZoom()
+
+    # 2. Hotspot sort direction toggle (Desc <-> Asc) across all 4 columns
+    assertEq(prof.hotspotSortBy, "self")
+    assertFalse(prof.hotspotSortAsc)
+    descSelf = prof.sortedHotspots()
+    assertGe(descSelf[0].selfUs, descSelf[len(descSelf) - 1].selfUs)
+    prof.setHotspotSort("self")
+    assertTrue(prof.hotspotSortAsc)
+    ascSelf = prof.sortedHotspots()
+    assertLe(ascSelf[0].selfUs, ascSelf[len(ascSelf) - 1].selfUs)
+
+    prof.setHotspotSort("total")
+    assertFalse(prof.hotspotSortAsc)
+    prof.setHotspotSort("total")
+    assertTrue(prof.hotspotSortAsc)
+    ascTot = prof.sortedHotspots()
+    assertLe(ascTot[0].totalUs, ascTot[len(ascTot) - 1].totalUs)
+
+    prof.setHotspotSort("alloc")
+    prof.setHotspotSort("alloc")
+    assertTrue(prof.hotspotSortAsc)
+    ascAlloc = prof.sortedHotspots()
+    assertLe(ascAlloc[0].allocKb, ascAlloc[len(ascAlloc) - 1].allocKb)
+
+    prof.hotspots[0].deltaPct = 25.0
+    prof.hotspots[1].deltaPct = -10.0
+    prof.setHotspotSort("delta")
+    prof.setHotspotSort("delta")
+    assertTrue(prof.hotspotSortAsc)
+    ascDelta = prof.sortedHotspots()
+    assertLe(ascDelta[0].deltaPct, ascDelta[len(ascDelta) - 1].deltaPct)
+
+    # 3. Persistent baseline (.upstudio/profile_baseline.json) & cross-session startup auto-load
+    assertFalse(prof.loadBaselineFromFile(dir))
+    prof.hotspots[0].selfUs = 200
+    assertTrue(prof.saveBaselineToFile(dir))
+    bp = prof.baselineFilePath(dir)
+    assertTrue(file.exists(bp))
+
+    # Fresh UpStudioApp auto-loads .upstudio/profile_baseline.json on startup & detects regression vs saved 200us
+    app2 = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
+    assertTrue(app2.profiler.baselineLoadedFromDisk)
+    assertGt(app2.profiler.hotspots[0].deltaPct, 50.0)
+    assertTrue(app2.runAction("profile.loadBaseline").contains("Loaded profiler baseline"))
+    assertTrue(app2.runAction("profile.saveBaseline").contains("profile_baseline.json"))
+
+    # 4. Chrome Trace / Perfetto JSON export validation
+    perfPath = path.join(dir, "perfetto_trace.json")
+    assertTrue(prof.exportChromeTraceJson(perfPath))
+    assertTrue(file.exists(perfPath))
+    parsed = json.parse(file.readAll(perfPath))
+    assertEq(parsed.kind(), "object")
+    assertEq(parsed.get("displayTimeUnit").asStr(), "ms")
+    evArr = parsed.get("traceEvents")
+    assertEq(evArr.kind(), "array")
+    assertEq(evArr.len(), len(prof.flameTree))
+    e0 = evArr.at(0)
+    assertEq(e0.get("ph").asStr(), "X")
+    assertEq(e0.get("pid").asInt(), 1)
+    assertEq(e0.get("tid").asInt(), 1)
+    assertEq(e0.get("name").asStr(), "main()")
+    assertGe(e0.get("ts").asInt(), 0)
+    assertGt(e0.get("dur").asInt(), 0)
+    assertTrue(e0.get("cat").asStr().startsWith("upstudio."))
+    assertEq(e0.get("args").kind(), "object")
+
+    assertTrue(app2.runAction("profile.exportPerfetto").contains("profile_perfetto.json"))
+    assertTrue(file.exists(path.join(path.join(dir, ".upstudio"), "profile_perfetto.json")))
+}
+
+test "M6 polish UI: snapshot A/B picker, retention summary, breadcrumbs, sort chevrons & clickable timeline events" {
+    dir = mkProfTmp("m6_polish_ui")
+    file.mkdirAll(path.join(dir, "src"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"profm6ui\"\nversion = \"0.1.0\"\n")
+    file.writeAll(path.join(dir, "src/main.up"), "func work() {\n    x = 1\n}\nfunc main() {\n    work()\n}\n")
+
+    app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
+    assertTrue(app.openFile("src/main.up"))
+    app.layout.setDockPanel("bottom", "profile")
+
+    # 1. Flamegraph breadcrumbs + Perfetto button in UI
+    assertTrue(app.runAction("profile.view:flamegraph").contains("flamegraph"))
+    assertTrue(app.runAction("profile.zoom:3").contains("Focused"))
+    scFg = buildIdeScene(app, 1440, 900)
+    hasCrumbZoom0 = false
+    hasPerfettoHit = false
+    for i in range(len(scFg.hits)) {
+        if scFg.hits[i].arg == "profile.zoom:0" { hasCrumbZoom0 = true }
+        if scFg.hits[i].arg == "profile.exportPerfetto" { hasPerfettoHit = true }
+    }
+    assertTrue(hasCrumbZoom0)
+    assertTrue(hasPerfettoHit)
+
+    # 2. Hotspots sort direction toggle & chevron icon rendering
+    assertTrue(app.runAction("profile.view:hotspots").contains("hotspots"))
+    assertTrue(app.runAction("profile.hotspotSort:self").contains("asc"))
+    scHsAsc = buildIdeScene(app, 1440, 900)
+    hasChevronUp = false
+    for i in range(len(scHsAsc.cmds)) {
+        if scHsAsc.cmds[i].kind == "icon" && scHsAsc.cmds[i].text == "chevron-up" { hasChevronUp = true }
+    }
+    assertTrue(hasChevronUp)
+
+    # 3. Memory / Heap snapshot pair picker (A/B pills), Load JSON button, row selection & retention summary strip
+    assertTrue(app.runAction("profile.takeSnapshot").contains("Captured"))
+    snLast = app.profiler.heapSnapshots[len(app.profiler.heapSnapshots) - 1]
+    snLast.addEntry(HeapAllocEntry("RetainedCache", "work", "src/main.up", 2, 320, 480.0, 480.0))
+
+    bBefore = app.profiler.diffBaseSnapId
+    assertTrue(app.runAction("profile.cycleBaseSnap").contains("Base snapshot"))
+    assertTrue(app.profiler.diffBaseSnapId != bBefore)
+    cBefore = app.profiler.diffCurrSnapId
+    assertTrue(app.runAction("profile.cycleCurrSnap").contains("Target snapshot"))
+    assertTrue(app.profiler.diffCurrSnapId != cBefore)
+    # Restore pair so snLast is target B for leak retention inspection
+    assertTrue(app.profiler.selectDiffSnapshots(app.profiler.heapSnapshots[0].id, snLast.id))
+    assertTrue(app.runAction("profile.selectHeapRow:0").contains("Selected heap site"))
+    assertEq(app.runAction("profile.selectHeapRow:999"), "invalid heap row")
+
+    dRep = expect(app.profiler.currentHeapDiff(), "diff")
+    retSum = formatHeapRetentionSummary(dRep.rows[0])
+    assertTrue(retSum.contains("RetainedCache @ work"))
+    assertTrue(retSum.contains("LEAK"))
+    assertTrue(retSum.contains("retained"))
+
+    scMem = buildIdeScene(app, 1440, 900)
+    hasBaseHit = false
+    hasCurrHit = false
+    hasLoadHit = false
+    hasJumpHit = false
+    hasSelectRowHit = false
+    for i in range(len(scMem.hits)) {
+        t = scMem.hits[i].arg
+        if t == "profile.cycleBaseSnap" { hasBaseHit = true }
+        if t == "profile.cycleCurrSnap" { hasCurrHit = true }
+        if t == "profile.loadJson" { hasLoadHit = true }
+        if t == "profile.jumpHeap:0" { hasJumpHit = true }
+        if t == "profile.selectHeapRow:0" { hasSelectRowHit = true }
+    }
+    assertTrue(hasBaseHit)
+    assertTrue(hasCurrHit)
+    assertTrue(hasLoadHit)
+    assertTrue(hasJumpHit)
+    assertTrue(hasSelectRowHit)
+
+    # 4. Clickable timeline event markers -> detail display + centered time range + clear
+    for _ in range(8) {
+        _ = app.profiler.sampleLiveTelemetry()
+    }
+    evDrop = app.profiler.recordEvent("frame_drop", "Jank Spike", "render took 24.5ms", 24.5)
+    for _ in range(4) {
+        _ = app.profiler.sampleLiveTelemetry()
+    }
+    scEv0 = buildIdeScene(app, 1440, 900)
+    hasEventHit = false
+    for i in range(len(scEv0.hits)) {
+        if scEv0.hits[i].arg == "profile.selectEvent:" + str(evDrop.id) { hasEventHit = true }
+    }
+    assertTrue(hasEventHit)
+
+    selMsg = app.runAction("profile.selectEvent:" + str(evDrop.id))
+    assertTrue(selMsg.contains("frame_drop"))
+    assertTrue(selMsg.contains("Jank Spike"))
+    assertEq(app.profiler.selectedEventId, evDrop.id)
+    assertEq(app.profiler.rangeMode, "event")
+    assertGe(app.profiler.rangeStartIdx, 0)
+    assertLe(app.profiler.rangeEndIdx - app.profiler.rangeStartIdx, 6)
+    assertEq(app.runAction("profile.selectEvent:99999"), "invalid event")
+
+    scEvSel = buildIdeScene(app, 1440, 900)
+    hasEvDetail = false
+    hasClearEvHit = false
+    for i in range(len(scEvSel.cmds)) {
+        if scEvSel.cmds[i].text.contains("Jank Spike") { hasEvDetail = true }
+    }
+    for i in range(len(scEvSel.hits)) {
+        if scEvSel.hits[i].arg == "profile.clearEvent" { hasClearEvHit = true }
+    }
+    assertTrue(hasEvDetail)
+    assertTrue(hasClearEvHit)
+
+    assertTrue(app.runAction("profile.clearEvent").contains("Cleared"))
+    assertEq(app.profiler.selectedEventId, -1)
+    assertEq(app.profiler.rangeMode, "all")
 }

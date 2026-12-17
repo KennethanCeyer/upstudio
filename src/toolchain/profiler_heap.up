@@ -251,6 +251,24 @@ func absFloat(v: float) -> float {
     return v
 }
 
+func formatHeapRetentionSummary(row: HeapDiffRow) -> str {
+    objDelta = str(row.deltaObjects)
+    if row.deltaObjects > 0 { objDelta = "+" + objDelta }
+    retInt = int(row.retainedDeltaKb * 10.0)
+    negRet = retInt < 0
+    if negRet { retInt = -retInt }
+    retTxt = str(retInt / 10) + "." + str(retInt % 10) + "K"
+    if negRet { retTxt = "-" + retTxt }
+    else if row.retainedDeltaKb > 0.0 { retTxt = "+" + retTxt }
+    tag = "stable"
+    if row.suspectedLeak { tag = "LEAK" }
+    loc = ""
+    if row.filePath != "" {
+        loc = " · " + row.filePath + ":" + str(row.line)
+    }
+    return row.typeName + " @ " + row.allocSite + "  " + objDelta + " objs · " + retTxt + " retained · " + tag + loc
+}
+
 func computeHeapDiff(baseSnap: HeapSnapshot, currSnap: HeapSnapshot, leakThresholdKb: float) -> HeapDiffReport {
     rep = HeapDiffReport(baseSnap.id, currSnap.id, baseSnap.label, currSnap.label)
     thresh = leakThresholdKb

@@ -191,6 +191,8 @@ class IdeLayout {
         this.commands.push(PaletteCommand("profile.takeSnapshot", "Profiler: Take Heap Snapshot", "", "Profile"))
         this.commands.push(PaletteCommand("profile.saveBaseline", "Profiler: Save Performance Baseline", "", "Profile"))
         this.commands.push(PaletteCommand("profile.exportJson", "Profiler: Export Snapshot JSON", "", "Profile"))
+        this.commands.push(PaletteCommand("profile.loadJson", "Profiler: Load Snapshot JSON", "", "Profile"))
+        this.commands.push(PaletteCommand("profile.exportPerfetto", "Profiler: Export Chrome Trace / Perfetto JSON", "", "Profile"))
         this.commands.push(PaletteCommand("agent.focus", "Focus AI Agent", "Cmd+I", "Agent"))
         this.commands.push(PaletteCommand("theme.toggle", "Switch UpLight Theme", "Cmd+Shift+T", "Theme"))
         this.commands.push(PaletteCommand("minimap.toggle", "Toggle Editor Minimap", "Cmd+M", "View"))

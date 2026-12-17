@@ -4,7 +4,7 @@ import path
 import UpStudioApp from ide.studio_app
 import IdeScene, IdePalette, truncateText, fmtOneDecimal, estimateTextWidthPx, paintImePreedit from ide.scene_types
 import FlameNode, CallTreeRow, HotspotRow from toolchain.profiler
-import TelemetrySample, TimelineEvent, HeapDiffReport from toolchain.profiler_heap
+import TelemetrySample, TimelineEvent, HeapDiffReport, formatHeapRetentionSummary from toolchain.profiler_heap
 
 func buildProfilerSeries(vals: List<float>, minV: float, maxV: float, x: float, y: float, w: float, h: float, closeArea: bool) -> str {
     n = len(vals)
@@ -95,15 +95,23 @@ func paintTimelineMarkersOverlay(sc: IdeScene, app: UpStudioApp, pal: IdePalette
         if frac > 1.0 { frac = 1.0 }
         mx = gx + frac * gw
         col = eventMarkerColor(pal, ev.kind)
-        sc.line(mx, gy + 2.0, mx, gy + gh, col, 1.0)
-        sc.circle(mx, gy + 4.0, 2.5, col, 1.0)
+        isSel = ev.id == app.profiler.selectedEventId
+        lw = 1.0
+        cr = 2.5
+        if isSel {
+            lw = 2.0
+            cr = 4.0
+        }
+        sc.line(mx, gy + 2.0, mx, gy + gh, col, lw)
+        sc.circle(mx, gy + 4.0, cr, col, 1.0)
+        sc.addHit("action", "profile.selectEvent:" + str(ev.id), int(mx) - 6, int(gy), 12, int(gh))
     }
 }
 
 func paintFlamegraphView(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
     prof = app.profiler
-    # Top filter & zoom strip (22px)
-    fBoxW = min(220, max(120, w / 2))
+    # Top filter, zoom & Perfetto export strip (22px)
+    fBoxW = min(200, max(110, w * 40 / 100))
     fBg = pal.bgCanvas
     if prof.filterFocused { fBg = pal.bgActive }
     sc.surface(float(x), float(y), float(fBoxW), 20.0, 5.0, fBg)
@@ -144,14 +152,53 @@ func paintFlamegraphView(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int
         sc.icon("zoom-out", float(rx + 6), float(y + 4), 11.0, pal.textPrimary)
         sc.text("Reset Zoom", float(rx + 21), float(y + 4), pal.textPrimary, "monoSm")
         sc.addHit("action", "profile.resetZoom", rx, y, 86, 20)
+        rx += 92
+    }
+    if rx + 76 <= x + w {
+        px = x + w - 76
+        sc.surface(float(px), float(y), 76.0, 20.0, 5.0, pal.bgElevated)
+        sc.icon("download", float(px + 6), float(y + 4), 11.0, pal.textSecondary)
+        sc.text("Perfetto", float(px + 20), float(y + 4), pal.textSecondary, "monoSm")
+        sc.addHit("action", "profile.exportPerfetto", px, y, 76, 20)
+    }
+
+    # Clickable ancestor breadcrumb pills (main() > parent() > focused()) when zoomed into a frame
+    crumbs = prof.flameBreadcrumbs()
+    baseY = y + 26
+    if len(crumbs) > 0 {
+        cyB = y + 24
+        cxB = x
+        for ci in range(len(crumbs)) {
+            cn = crumbs[ci]
+            if ci > 0 {
+                if cxB + 14 >= x + w { break }
+                sc.text(">", float(cxB + 2), float(cyB + 3), pal.textMuted, "monoSm")
+                cxB += 12
+            }
+            cLbl = truncateText(cn.name, 16)
+            cw = min(len(cLbl) * 7 + 12, max(36, x + w - cxB))
+            if cxB + cw > x + w { break }
+            cBg = pal.bgElevated
+            cFg = pal.textSecondary
+            if cn.id == prof.flameFocusId {
+                cBg = pal.bgActive
+                cFg = pal.textPrimary
+            }
+            sc.surface(float(cxB), float(cyB), float(cw), 18.0, 4.0, cBg)
+            sc.text(truncateText(cLbl, max(4, (cw - 10) / 7)), float(cxB + 6), float(cyB + 3), cFg, "monoSm")
+            sc.addHit("action", "profile.zoom:" + str(cn.id), cxB, cyB, cw, 18)
+            cxB += cw + 3
+        }
+        baseY = y + 46
     }
 
     # Stacked data-driven flamegraph bars from visibleFlameNodes()
     nodes = prof.visibleFlameNodes()
     fCols = [pal.flame0, pal.flame1, pal.flame2, pal.flame3, pal.flame4]
-    baseY = y + 26
     rowH = 21
-    maxDepth = max(1, (h - 54) / (rowH + 3))
+    footerReserve = 28
+    availH = max(rowH + 3, (y + h - footerReserve) - baseY)
+    maxDepth = max(1, availH / (rowH + 3))
     for i in range(len(nodes)) {
         nd = nodes[i]
         if nd.depth >= maxDepth { continue }
@@ -243,19 +290,24 @@ func paintCallTreeView(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, 
 
 func paintHotspotsView(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
     prof = app.profiler
-    # Sortable column header bar + Save Baseline pill
+    # Sortable column header bar with Asc/Desc direction indicator
     sc.text("HOTSPOT SYMBOL", float(x + 6), float(y + 4), pal.textMuted, "monoSm")
     sCols = ["self", "total", "alloc", "delta"]
     sLbls = ["Self", "Total", "Alloc", "Delta"]
-    sXs = [x + w - 236, x + w - 180, x + w - 122, x + w - 64]
+    sXs = [x + w - 244, x + w - 184, x + w - 124, x + w - 64]
     for i in range(len(sCols)) {
         act = prof.hotspotSortBy == sCols[i]
         bg = pal.bgElevated
         fg = pal.textMuted
         if act { bg = pal.bgActive; fg = pal.textPrimary }
-        sc.surface(float(sXs[i] - 4), float(y), 52.0, 19.0, 4.0, bg)
-        sc.text(sLbls[i], float(sXs[i] + 2), float(y + 3), fg, "monoSm")
-        sc.addHit("action", "profile.hotspotSort:" + sCols[i], sXs[i] - 4, y, 52, 19)
+        sc.surface(float(sXs[i] - 4), float(y), 56.0, 19.0, 4.0, bg)
+        sc.text(sLbls[i], float(sXs[i] + 1), float(y + 3), fg, "monoSm")
+        if act {
+            dirIcon = "chevron-down"
+            if prof.hotspotSortAsc { dirIcon = "chevron-up" }
+            sc.icon(dirIcon, float(sXs[i] + 39), float(y + 5), 9.0, fg)
+        }
+        sc.addHit("action", "profile.hotspotSort:" + sCols[i], sXs[i] - 4, y, 56, 19)
     }
 
     rows = prof.sortedHotspots()
@@ -266,7 +318,7 @@ func paintHotspotsView(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, 
         if i % 2 == 1 {
             sc.roundRect(float(x), float(ry - 1), float(w), 20.0, 4.0, pal.bgElevated, 0.5)
         }
-        sc.text(truncateText(hr.symbol, max(10, (w - 252) / 7)), float(x + 6), float(ry + 3), pal.textPrimary, "monoSm")
+        sc.text(truncateText(hr.symbol, max(10, (w - 260) / 7)), float(x + 6), float(ry + 3), pal.textPrimary, "monoSm")
         sc.text(fmtDurationUs(hr.selfUs), float(sXs[0]), float(ry + 3), pal.textPrimary, "monoSm")
         sc.text(fmtDurationUs(hr.totalUs), float(sXs[1]), float(ry + 3), pal.textSecondary, "monoSm")
         sc.text(fmtOneDecimal(hr.allocKb) + "K", float(sXs[2]), float(ry + 3), pal.textSecondary, "monoSm")
@@ -281,25 +333,52 @@ func paintHotspotsView(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, 
 
 func paintMemoryHeapView(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
     prof = app.profiler
-    # Action bar: Snapshot A vs B status + Take Snapshot + Cycle Diff + Export JSON
     diffOpt = prof.currentHeapDiff()
-    hdr = "Snapshots: " + str(len(prof.heapSnapshots))
-    if !isNil(diffOpt) {
-        d = expect(diffOpt, "diff")
-        hdr = d.baseLabel + " -> " + d.currLabel + "  (" + str(d.leakCount) + " leak)"
-    }
-    sc.text(truncateText(hdr, max(12, (w - 196) / 7)), float(x + 4), float(y + 4), pal.textSecondary, "monoSm")
 
-    bx = x + w - 186
-    sc.surface(float(bx), float(y), 88.0, 20.0, 5.0, pal.bgActive)
+    # Right action buttons: Snap | Export | Load JSON
+    snapW = 56
+    expW = 64
+    loadW = 84
+    rightTotalW = snapW + 4 + expW + 4 + loadW
+    bx = x + w - rightTotalW
+
+    sc.surface(float(bx), float(y), float(snapW), 20.0, 5.0, pal.bgActive)
     sc.icon("camera", float(bx + 6), float(y + 4), 11.0, pal.textPrimary)
-    sc.text("Snapshot", float(bx + 21), float(y + 4), pal.textPrimary, "monoSm")
-    sc.addHit("action", "profile.takeSnapshot", bx, y, 88, 20)
+    sc.text("Snap", float(bx + 21), float(y + 4), pal.textPrimary, "monoSm")
+    sc.addHit("action", "profile.takeSnapshot", bx, y, snapW, 20)
 
-    sc.surface(float(bx + 94), float(y), 90.0, 20.0, 5.0, pal.bgElevated)
-    sc.icon("download", float(bx + 100), float(y + 4), 11.0, pal.textPrimary)
-    sc.text("Export JSON", float(bx + 114), float(y + 4), pal.textPrimary, "monoSm")
-    sc.addHit("action", "profile.exportJson", bx + 94, y, 90, 20)
+    ex = bx + snapW + 4
+    sc.surface(float(ex), float(y), float(expW), 20.0, 5.0, pal.bgElevated)
+    sc.icon("download", float(ex + 6), float(y + 4), 11.0, pal.textSecondary)
+    sc.text("Export", float(ex + 20), float(y + 4), pal.textSecondary, "monoSm")
+    sc.addHit("action", "profile.exportJson", ex, y, expW, 20)
+
+    lxBtn = ex + expW + 4
+    sc.surface(float(lxBtn), float(y), float(loadW), 20.0, 5.0, pal.bgElevated)
+    sc.icon("folder-open", float(lxBtn + 6), float(y + 4), 11.0, pal.textSecondary)
+    sc.text("Load JSON", float(lxBtn + 20), float(y + 4), pal.textSecondary, "monoSm")
+    sc.addHit("action", "profile.loadJson", lxBtn, y, loadW, 20)
+
+    # Left interactive Snapshot Pair Picker: clickable Base (A) pill -> clickable Target (B) pill
+    availLeft = max(120, bx - x - 6)
+    pillW = min(116, max(54, (availLeft - 18) / 2))
+    baseLbl = "A: #" + str(prof.diffBaseSnapId)
+    currLbl = "B: #" + str(prof.diffCurrSnapId)
+    if !isNil(diffOpt) {
+        d0 = expect(diffOpt, "diff")
+        baseLbl = "A: " + d0.baseLabel
+        currLbl = "B: " + d0.currLabel
+    }
+    sc.surface(float(x), float(y), float(pillW), 20.0, 5.0, pal.bgElevated)
+    sc.text(truncateText(baseLbl, max(6, (pillW - 10) / 7)), float(x + 6), float(y + 4), pal.textPrimary, "monoSm")
+    sc.addHit("action", "profile.cycleBaseSnap", x, y, pillW, 20)
+
+    sc.text(">", float(x + pillW + 4), float(y + 4), pal.textMuted, "monoSm")
+
+    bPillX = x + pillW + 14
+    sc.surface(float(bPillX), float(y), float(pillW), 20.0, 5.0, pal.bgElevated)
+    sc.text(truncateText(currLbl, max(6, (pillW - 10) / 7)), float(bPillX + 6), float(y + 4), pal.textPrimary, "monoSm")
+    sc.addHit("action", "profile.cycleCurrSnap", bPillX, y, pillW, 20)
 
     if isNil(diffOpt) {
         sc.text("Take two heap snapshots to inspect allocated/freed/retained deltas.", float(x + 6), float(y + 30), pal.textMuted, "uiSm")
@@ -313,11 +392,18 @@ func paintMemoryHeapView(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int
     sc.text("Retained", float(x + w - 126), float(y + 25), pal.textMuted, "monoSm")
     sc.text("Status", float(x + w - 58), float(y + 25), pal.textMuted, "monoSm")
 
-    maxRows = max(1, (h - 46) / 21)
+    selIdx = 0
+    if len(rep.rows) > 0 {
+        selIdx = clamp(prof.selectedHeapRowIdx, 0, len(rep.rows) - 1)
+    }
+
+    maxRows = max(1, (h - 68) / 21)
     ry = y + 43
     for i in range(min(len(rep.rows), maxRows)) {
         r = rep.rows[i]
-        if i % 2 == 1 {
+        if i == selIdx {
+            sc.roundRect(float(x), float(ry - 1), float(w), 20.0, 4.0, pal.bgActive, 0.75)
+        } else if i % 2 == 1 {
             sc.roundRect(float(x), float(ry - 1), float(w), 20.0, 4.0, pal.bgElevated, 0.5)
         }
         site = r.typeName + " @ " + r.allocSite
@@ -337,8 +423,23 @@ func paintMemoryHeapView(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int
         } else {
             sc.text("ok", float(x + w - 48), float(ry + 3), pal.diffAdd, "monoSm")
         }
-        sc.addHit("action", "profile.jumpHeap:" + str(i), x, ry - 1, w, 20)
+        sc.addHit("action", "profile.selectHeapRow:" + str(i), x, ry - 1, w, 20)
         ry += 21
+    }
+
+    # Selected-leak retention summary strip with one-click Jump to source
+    if len(rep.rows) > 0 {
+        selRow = rep.rows[selIdx]
+        fy = y + h - 22
+        sc.surface(float(x), float(fy), float(w), 20.0, 5.0, pal.bgElevated)
+        sumTxt = formatHeapRetentionSummary(selRow)
+        sCol = pal.textSecondary
+        if selRow.suspectedLeak { sCol = pal.warnYellow }
+        sc.text(truncateText(sumTxt, max(14, (w - 64) / 7)), float(x + 8), float(fy + 4), sCol, "monoSm")
+        jx = x + w - 54
+        sc.surface(float(jx), float(fy + 1), 50.0, 18.0, 4.0, pal.bgActive)
+        sc.text("Jump", float(jx + 11), float(fy + 3), pal.textPrimary, "monoSm")
+        sc.addHit("action", "profile.jumpHeap:" + str(selIdx), jx, fy + 1, 50, 18)
     }
 }
 
@@ -386,7 +487,7 @@ func paintLiveProfilerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: i
         paintFlamegraphView(sc, app, pal, lx, subY, leftW, subH)
     }
 
-    # Right 46%: Real OS Telemetry Strip Charts + Timeline Event Markers + Time Range selector
+    # Right 46%: Real OS Telemetry Strip Charts + Clickable Timeline Event Markers + Time Range selector
     chartX = lx + leftW + 12
     chartAreaW = max(180, w - leftW - 36)
     samps = prof.selectedSamples()
@@ -397,7 +498,7 @@ func paintLiveProfilerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: i
     rLbls = ["All", "Recent", "Peak"]
     rx = chartX
     for i in range(len(rIds)) {
-        rAct = (rIds[i] == "all" && prof.rangeStartIdx < 0) || (rIds[i] != "all" && prof.rangeStartIdx >= 0 && i == 1)
+        rAct = prof.rangeMode == rIds[i]
         rw = len(rLbls[i]) * 7 + 16
         rBg = pal.bgElevated
         rFg = pal.textMuted
@@ -407,12 +508,24 @@ func paintLiveProfilerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: i
         sc.addHit("action", "profile.range:" + rIds[i], rx, cy - 2, rw, 20)
         rx += rw + 5
     }
-    evSummary = str(len(evs)) + " events"
-    if len(evs) > 0 {
-        lastEv = evs[len(evs) - 1]
-        evSummary = lastEv.label + " (" + str(len(evs)) + ")"
+
+    selEvOpt = prof.selectedEvent()
+    if !isNil(selEvOpt) {
+        sev = expect(selEvOpt, "event")
+        evHdr = "[" + sev.kind + "] " + sev.label + " " + fmtOneDecimal(sev.valueMs) + "ms @t" + str(sev.tick)
+        sc.text(truncateText(evHdr, max(8, (chartX + chartAreaW - rx - 24) / 7)), float(rx + 4), float(cy + 2), eventMarkerColor(pal, sev.kind), "monoSm")
+        cxEv = chartX + chartAreaW - 18
+        sc.surface(float(cxEv), float(cy - 1), 18.0, 18.0, 4.0, pal.bgElevated)
+        sc.icon("close", float(cxEv + 4), float(cy + 3), 10.0, pal.textMuted)
+        sc.addHit("action", "profile.clearEvent", cxEv, cy - 1, 18, 18)
+    } else {
+        evSummary = str(len(evs)) + " events"
+        if len(evs) > 0 {
+            lastEv = evs[len(evs) - 1]
+            evSummary = lastEv.label + " (" + str(len(evs)) + ")"
+        }
+        sc.text(truncateText(evSummary, max(8, (chartX + chartAreaW - rx - 6) / 7)), float(rx + 4), float(cy + 2), pal.textSecondary, "monoSm")
     }
-    sc.text(truncateText(evSummary, max(8, (chartX + chartAreaW - rx - 6) / 7)), float(rx + 4), float(cy + 2), pal.textSecondary, "monoSm")
 
     cpuVals: List<float> = []
     memVals: List<float> = []
@@ -457,10 +570,14 @@ func paintLiveProfilerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: i
     )
     botCardY = subY + topCardH + 8
     botCardH = max(54, subH - topCardH - 8)
+    botSub = "p95 " + fmtOneDecimal(prof.p95FrameMs()) + "ms · lsp " + fmtOneDecimal(prof.lastLspMs) + "ms"
+    if !isNil(selEvOpt) {
+        sev2 = expect(selEvOpt, "event")
+        botSub = sev2.kind + ": " + sev2.label + " · " + sev2.detail + " (" + fmtOneDecimal(sev2.valueMs) + "ms @t" + str(sev2.tick) + ")"
+    }
     paintTelemetryCard(
         sc, pal, "FRAME / LSP + TIMELINE", fmtOneDecimal(prof.latestFrameMs()) + " ms",
-        "p95 " + fmtOneDecimal(prof.p95FrameMs()) + "ms · lsp " + fmtOneDecimal(prof.lastLspMs) + "ms",
-        frmVals, 0.0, frmHi, pal.diffAdd,
+        botSub, frmVals, 0.0, frmHi, pal.diffAdd,
         chartX, botCardY, chartAreaW, botCardH
     )
     minTick = 0

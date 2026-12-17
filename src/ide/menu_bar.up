@@ -148,6 +148,7 @@ func buildIdeMenus(app: UpStudioApp) -> List<MenuGroup> {
     mRun.add("Take Heap Snapshot", "profile.takeSnapshot", "", false)
     mRun.add("Save Performance Baseline", "profile.saveBaseline", "", false)
     mRun.add("Export Profiler JSON", "profile.exportJson", "", false)
+    mRun.add("Export Perfetto Trace (JSON)", "profile.exportPerfetto", "", false)
     menus.push(mRun)
 
     mRef = MenuGroup("refactor", "Refactor")

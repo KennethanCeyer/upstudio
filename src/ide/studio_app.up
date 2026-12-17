@@ -207,6 +207,7 @@ class UpStudioApp {
         this.seedDefaultWorkspaceState()
         _ = this.restoreWorkspaceSession()
         _ = this.debugger.loadBreakpointsState(this.workspace.rootDir)
+        _ = this.profiler.loadBaselineFromFile(this.workspace.rootDir)
         this.startupUs = max(1, time.nowUs() - t0)
     }
 
@@ -2491,12 +2492,35 @@ class UpStudioApp {
             if !isNil(dOpt) {
                 rep = expect(dOpt, "diff")
                 if idx >= 0 && idx < len(rep.rows) {
+                    this.profiler.selectedHeapRowIdx = idx
                     if this.jumpToSource(rep.rows[idx].filePath, rep.rows[idx].line) {
                         return this.statusMessage
                     }
                 }
             }
             return "no source for heap site"
+        }
+        if actionId.startsWith("profile.selectHeapRow:") {
+            idx = actionId.readN(22, len(actionId) - 22).toStr().toInt()
+            if this.profiler.selectHeapRow(idx) {
+                this.statusMessage = "Selected heap site #" + str(idx)
+                return this.statusMessage
+            }
+            return "invalid heap row"
+        }
+        if actionId == "profile.cycleBaseSnap" {
+            if this.profiler.cycleBaseSnapshot() {
+                this.statusMessage = "Base snapshot: #" + str(this.profiler.diffBaseSnapId)
+                return this.statusMessage
+            }
+            return "no snapshots"
+        }
+        if actionId == "profile.cycleCurrSnap" {
+            if this.profiler.cycleCurrSnapshot() {
+                this.statusMessage = "Target snapshot: #" + str(this.profiler.diffCurrSnapId)
+                return this.statusMessage
+            }
+            return "no snapshots"
         }
         if actionId == "profile.filterToggle" {
             this.profiler.filterFocused = !this.profiler.filterFocused
@@ -2533,13 +2557,26 @@ class UpStudioApp {
         if actionId.startsWith("profile.hotspotSort:") {
             col = actionId.readN(20, len(actionId) - 20).toStr()
             this.profiler.setHotspotSort(col)
-            this.statusMessage = "Hotspots sorted by " + col
+            dirTxt = "desc"
+            if this.profiler.hotspotSortAsc { dirTxt = "asc" }
+            this.statusMessage = "Hotspots sorted by " + col + " (" + dirTxt + ")"
             return this.statusMessage
         }
         if actionId == "profile.saveBaseline" {
-            this.profiler.saveBaseline()
-            this.statusMessage = "Saved profiler baseline"
+            ok = this.profiler.saveBaselineToFile(this.workspace.rootDir)
+            if ok {
+                this.statusMessage = "Saved profiler baseline (.upstudio/profile_baseline.json)"
+            } else {
+                this.statusMessage = "Saved profiler baseline"
+            }
             return this.statusMessage
+        }
+        if actionId == "profile.loadBaseline" {
+            if this.profiler.loadBaselineFromFile(this.workspace.rootDir) {
+                this.statusMessage = "Loaded profiler baseline (.upstudio/profile_baseline.json)"
+                return this.statusMessage
+            }
+            return "baseline not found"
         }
         if actionId == "profile.takeSnapshot" {
             this.layout.setDockPanel("bottom", "profile")
@@ -2548,11 +2585,28 @@ class UpStudioApp {
             this.statusMessage = "Captured " + sn.label
             return this.statusMessage
         }
+        if actionId.startsWith("profile.selectEvent:") {
+            eid = actionId.readN(20, len(actionId) - 20).toStr().toInt()
+            evOpt = this.profiler.selectEvent(eid)
+            if !isNil(evOpt) {
+                ev = expect(evOpt, "event")
+                this.statusMessage = "[" + ev.kind + "] " + ev.label + " (" + ev.detail + ") @t" + str(ev.tick)
+                return this.statusMessage
+            }
+            return "invalid event"
+        }
+        if actionId == "profile.clearEvent" {
+            this.profiler.clearTimeRange()
+            this.statusMessage = "Cleared selected timeline event"
+            return this.statusMessage
+        }
         if actionId.startsWith("profile.range:") {
             mode = actionId.readN(14, len(actionId) - 14).toStr()
             n = len(this.profiler.samples)
+            this.profiler.selectedEventId = -1
             if mode == "recent" && n >= 4 {
                 this.profiler.setTimeRange(max(0, n - 10), n - 1)
+                this.profiler.rangeMode = "recent"
             } else if mode == "peak" && n >= 3 {
                 bestIdx = 0
                 bestCpu = -1.0
@@ -2563,6 +2617,7 @@ class UpStudioApp {
                     }
                 }
                 this.profiler.setTimeRange(max(0, bestIdx - 2), min(n - 1, bestIdx + 2))
+                this.profiler.rangeMode = "peak"
             } else {
                 this.profiler.clearTimeRange()
             }
@@ -2579,8 +2634,18 @@ class UpStudioApp {
             }
             return "export failed"
         }
+        if actionId == "profile.exportPerfetto" {
+            dir = path.join(this.workspace.rootDir, ".upstudio")
+            file.mkdirAll(dir)
+            outP = path.join(dir, "profile_perfetto.json")
+            if this.profiler.exportChromeTraceJson(outP) {
+                this.statusMessage = "Exported Perfetto trace: " + outP
+                return this.statusMessage
+            }
+            return "perfetto export failed"
+        }
         if actionId == "profile.loadJson" {
-            inP = path.join(this.workspace.rootDir, ".upstudio/profile_snapshot.json")
+            inP = path.join(path.join(this.workspace.rootDir, ".upstudio"), "profile_snapshot.json")
             if this.profiler.loadSnapshotJson(inP) {
                 this.statusMessage = "Loaded profile snapshot"
                 return this.statusMessage

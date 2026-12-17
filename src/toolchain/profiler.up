@@ -2,6 +2,7 @@
 
 import file
 import json
+import path
 import process
 import time
 import parseFloatText, readProcSelfCpuTicks, readProcSelfMinorFaults, readLiveProcessRssMb, readMacHostCpuPct, TelemetrySample, TimelineEvent, HeapAllocEntry, HeapSnapshot, HeapDiffRow, HeapDiffReport, computeHeapDiff, parseMemHistogram, splitWsTokens from toolchain.profiler_heap
@@ -346,17 +347,23 @@ class ProfilerController {
     activeSubView: str
     callTreeMode: str
     hotspotSortBy: str
+    hotspotSortAsc: bool
     flameFocusId: int
     flameSelectedId: int
     flameFilter: str
     filterFocused: bool
     diffBaseSnapId: int
     diffCurrSnapId: int
+    selectedHeapRowIdx: int
     rangeStartIdx: int
     rangeEndIdx: int
+    rangeMode: str
+    selectedEventId: int
     nextEventId: int
     nextSnapId: int
     lastExportPath: str
+    lastPerfettoPath: str
+    baselineLoadedFromDisk: bool
 
     func init(runs: int, warmup: int) {
         if runs <= 0 { this.runs = 3 } else { this.runs = runs }
@@ -379,17 +386,23 @@ class ProfilerController {
         this.activeSubView = "flamegraph"
         this.callTreeMode = "topDown"
         this.hotspotSortBy = "self"
+        this.hotspotSortAsc = false
         this.flameFocusId = -1
         this.flameSelectedId = 0
         this.flameFilter = ""
         this.filterFocused = false
         this.diffBaseSnapId = 1
         this.diffCurrSnapId = 2
+        this.selectedHeapRowIdx = 0
         this.rangeStartIdx = -1
         this.rangeEndIdx = -1
+        this.rangeMode = "all"
+        this.selectedEventId = -1
         this.nextEventId = 1
         this.nextSnapId = 1
         this.lastExportPath = ""
+        this.lastPerfettoPath = ""
+        this.baselineLoadedFromDisk = false
         this.seedInitialWorkspaceProfile()
     }
 
@@ -580,6 +593,43 @@ class ProfilerController {
     func clearTimeRange() -> nil {
         this.rangeStartIdx = -1
         this.rangeEndIdx = -1
+        this.rangeMode = "all"
+        this.selectedEventId = -1
+    }
+
+    func findEventById(id: int) -> TimelineEvent? {
+        for i in range(len(this.events)) {
+            if this.events[i].id == id { return this.events[i] }
+        }
+        return nil
+    }
+
+    func selectedEvent() -> TimelineEvent? {
+        if this.selectedEventId < 0 { return nil }
+        return this.findEventById(this.selectedEventId)
+    }
+
+    func selectEvent(eventId: int) -> TimelineEvent? {
+        evOpt = this.findEventById(eventId)
+        if isNil(evOpt) { return nil }
+        ev = expect(evOpt, "event")
+        this.selectedEventId = ev.id
+        n = len(this.samples)
+        if n > 0 {
+            bestIdx = 0
+            bestDiff = 99999999
+            for i in range(n) {
+                d = this.samples[i].tick - ev.tick
+                if d < 0 { d = -d }
+                if d < bestDiff {
+                    bestDiff = d
+                    bestIdx = i
+                }
+            }
+            this.setTimeRange(max(0, bestIdx - 3), min(n - 1, bestIdx + 3))
+            this.rangeMode = "event"
+        }
+        return ev
     }
 
     func selectedSamples() -> List<TelemetrySample> {
@@ -634,6 +684,28 @@ class ProfilerController {
 
     func resetFlameZoom() -> nil {
         this.flameFocusId = -1
+    }
+
+    func flameBreadcrumbs() -> List<FlameNode> {
+        rev: List<FlameNode> = []
+        if this.flameFocusId < 0 || this.flameFocusId >= len(this.flameTree) {
+            return rev
+        }
+        cur = this.flameFocusId
+        guard = 0
+        while cur >= 0 && cur < len(this.flameTree) && guard < 64 {
+            nd = this.flameTree[cur]
+            rev.push(nd)
+            cur = nd.parentId
+            guard += 1
+        }
+        out: List<FlameNode> = []
+        i = len(rev) - 1
+        while i >= 0 {
+            out.push(rev[i])
+            i -= 1
+        }
+        return out
     }
 
     func isDescendantOf(nodeId: int, ancestorId: int) -> bool {
@@ -786,6 +858,61 @@ class ProfilerController {
         }
     }
 
+    func baselineFilePath(workspaceDir: str) -> str {
+        return path.join(path.join(workspaceDir, ".upstudio"), "profile_baseline.json")
+    }
+
+    func saveBaselineToFile(workspaceDir: str) -> bool {
+        this.saveBaseline()
+        dir = path.join(workspaceDir, ".upstudio")
+        file.mkdirAll(dir)
+        fp = this.baselineFilePath(workspaceDir)
+        hArr = json.array()
+        for i in range(len(this.hotspots)) {
+            h = this.hotspots[i]
+            hArr.push(json.object()
+                .setStr("symbol", h.symbol)
+                .setInt("selfUs", h.selfUs)
+                .setInt("totalUs", h.totalUs)
+                .setFloat("allocKb", h.allocKb))
+        }
+        root = json.object()
+            .setStr("version", "0.2.0")
+            .setFloat("baselineMs", this.baselineMs)
+            .setInt("savedAtMs", time.nowMs())
+            .set("hotspots", hArr)
+        file.writeAll(fp, root.stringify() + "\n")
+        return file.exists(fp)
+    }
+
+    func loadBaselineFromFile(workspaceDir: str) -> bool {
+        fp = this.baselineFilePath(workspaceDir)
+        if !file.exists(fp) { return false }
+        obj = json.parse(file.readAll(fp))
+        if obj.kind() != "object" { return false }
+        if obj.has("baselineMs") {
+            bm = obj.get("baselineMs").asFloat()
+            if bm > 0.0 { this.baselineMs = bm }
+        }
+        if obj.has("hotspots") && obj.get("hotspots").kind() == "array" {
+            arr = obj.get("hotspots")
+            if arr.len() > 0 {
+                this.baselineHotspots.clear()
+                for i in range(arr.len()) {
+                    it = arr.at(i)
+                    sym = it.get("symbol").asStr()
+                    sUs = it.get("selfUs").asInt()
+                    if sym != "" && sUs > 0 {
+                        this.baselineHotspots.set(sym, sUs)
+                    }
+                }
+            }
+        }
+        this.recomputeHotspotDeltas()
+        this.baselineLoadedFromDisk = true
+        return true
+    }
+
     func recomputeHotspotDeltas() -> nil {
         for i in range(len(this.hotspots)) {
             h = this.hotspots[i]
@@ -801,7 +928,12 @@ class ProfilerController {
 
     func setHotspotSort(col: str) -> nil {
         if col == "self" || col == "total" || col == "alloc" || col == "delta" {
-            this.hotspotSortBy = col
+            if this.hotspotSortBy == col {
+                this.hotspotSortAsc = !this.hotspotSortAsc
+            } else {
+                this.hotspotSortBy = col
+                this.hotspotSortAsc = false
+            }
         }
     }
 
@@ -820,10 +952,17 @@ class ProfilerController {
                 a = out[i]
                 b = out[j]
                 better = false
-                if this.hotspotSortBy == "total" { better = b.totalUs > a.totalUs }
-                else if this.hotspotSortBy == "alloc" { better = b.allocKb > a.allocKb }
-                else if this.hotspotSortBy == "delta" { better = b.deltaPct > a.deltaPct }
-                else { better = b.selfUs > a.selfUs }
+                if this.hotspotSortAsc {
+                    if this.hotspotSortBy == "total" { better = b.totalUs < a.totalUs }
+                    else if this.hotspotSortBy == "alloc" { better = b.allocKb < a.allocKb }
+                    else if this.hotspotSortBy == "delta" { better = b.deltaPct < a.deltaPct }
+                    else { better = b.selfUs < a.selfUs }
+                } else {
+                    if this.hotspotSortBy == "total" { better = b.totalUs > a.totalUs }
+                    else if this.hotspotSortBy == "alloc" { better = b.allocKb > a.allocKb }
+                    else if this.hotspotSortBy == "delta" { better = b.deltaPct > a.deltaPct }
+                    else { better = b.selfUs > a.selfUs }
+                }
                 if better {
                     out[i] = b
                     out[j] = a
@@ -892,6 +1031,48 @@ class ProfilerController {
         if isNil(this.findSnapshotById(baseId)) || isNil(this.findSnapshotById(currId)) { return false }
         this.diffBaseSnapId = baseId
         this.diffCurrSnapId = currId
+        this.selectedHeapRowIdx = 0
+        return true
+    }
+
+    func cycleBaseSnapshot() -> bool {
+        n = len(this.heapSnapshots)
+        if n == 0 { return false }
+        curIdx = -1
+        for i in range(n) {
+            if this.heapSnapshots[i].id == this.diffBaseSnapId {
+                curIdx = i
+                break
+            }
+        }
+        nextIdx = (curIdx + 1) % n
+        this.diffBaseSnapId = this.heapSnapshots[nextIdx].id
+        this.selectedHeapRowIdx = 0
+        return true
+    }
+
+    func cycleCurrSnapshot() -> bool {
+        n = len(this.heapSnapshots)
+        if n == 0 { return false }
+        curIdx = -1
+        for i in range(n) {
+            if this.heapSnapshots[i].id == this.diffCurrSnapId {
+                curIdx = i
+                break
+            }
+        }
+        nextIdx = (curIdx + 1) % n
+        this.diffCurrSnapId = this.heapSnapshots[nextIdx].id
+        this.selectedHeapRowIdx = 0
+        return true
+    }
+
+    func selectHeapRow(idx: int) -> bool {
+        dOpt = this.currentHeapDiff()
+        if isNil(dOpt) { return false }
+        rep = expect(dOpt, "diff")
+        if idx < 0 || idx >= len(rep.rows) { return false }
+        this.selectedHeapRowIdx = idx
         return true
     }
 
@@ -900,6 +1081,52 @@ class ProfilerController {
         cOpt = this.findSnapshotById(this.diffCurrSnapId)
         if isNil(bOpt) || isNil(cOpt) { return nil }
         return computeHeapDiff(expect(bOpt, "base"), expect(cOpt, "curr"), 16.0)
+    }
+
+    func buildChromeTraceJson() -> str {
+        rootTotalUs = 0
+        for i in range(len(this.flameTree)) {
+            if this.flameTree[i].parentId == -1 {
+                rootTotalUs += max(1, this.flameTree[i].totalUs)
+            }
+        }
+        if rootTotalUs <= 0 { rootTotalUs = 1000 }
+        evArr = json.array()
+        for i in range(len(this.flameTree)) {
+            nd = this.flameTree[i]
+            tsUs = max(0, int(nd.startPct * float(rootTotalUs)))
+            durUs = max(1, nd.totalUs)
+            cat = "upstudio.profile"
+            if nd.filePath.contains("core/") { cat = "upstudio.core" }
+            else if nd.filePath.contains("toolchain/") { cat = "upstudio.toolchain" }
+            else if nd.filePath.contains("ide/") { cat = "upstudio.ide" }
+            args = json.object()
+                .setInt("selfUs", nd.selfUs)
+                .setInt("calls", nd.calls)
+                .setFloat("allocKb", nd.allocKb)
+                .setInt("depth", nd.depth)
+                .setStr("file", nd.filePath)
+                .setInt("line", nd.line)
+            evArr.push(json.object()
+                .setStr("name", nd.name)
+                .setStr("cat", cat)
+                .setStr("ph", "X")
+                .setInt("ts", tsUs)
+                .setInt("dur", durUs)
+                .setInt("pid", 1)
+                .setInt("tid", 1)
+                .set("args", args))
+        }
+        root = json.object()
+            .setStr("displayTimeUnit", "ms")
+            .set("traceEvents", evArr)
+        return root.stringify() + "\n"
+    }
+
+    func exportChromeTraceJson(filePath: str) -> bool {
+        file.writeAll(filePath, this.buildChromeTraceJson())
+        this.lastPerfettoPath = filePath
+        return file.exists(filePath)
     }
 
     func exportSnapshotJson(filePath: str) -> bool {
