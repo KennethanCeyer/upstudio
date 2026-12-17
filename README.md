@@ -44,7 +44,7 @@ irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 |
 
 | Platform | Package | Size | Download |
 | --- | --- | ---: | --- |
-| macOS Apple Silicon (`arm64`) | Disk Image (`.dmg` · `UpStudio.app`) | 1.1 MB | [UpStudio-v0.2.0-darwin-arm64.dmg](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.dmg) |
+| macOS Apple Silicon (`arm64`) | Disk Image (`.dmg` · `UpStudio.app`) | 1.3 MB | [UpStudio-v0.2.0-darwin-arm64.dmg](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.dmg) |
 | macOS Apple Silicon (`arm64`) | Portable Bundle (`.tar.gz`) | 645 KB | [UpStudio-v0.2.0-darwin-arm64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.tar.gz) |
 | macOS Intel (`x86_64`) | `UpStudio.app` + CLI (`.tar.gz`) | 643 KB | [UpStudio-v0.2.0-darwin-x86_64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-x86_64.tar.gz) |
 | Linux `x86_64` | Debian / Ubuntu (`.deb`) | 671 KB | [upstudio-v0.2.0-linux-x86_64.deb](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.deb) |
