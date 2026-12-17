@@ -289,20 +289,20 @@ function profileBody(t) {
   <rect x="44" y="388" width="170" height="8" rx="4" fill="${t.barFill}"/>
   <text x="320" y="396" class="mono" font-size="11" fill="${t.sec}">vs baseline v0.1.0: -14.2% faster (no regression)</text>
 
-  <!-- IDE Speed Comparison -->
+  <!-- IDE Speed Comparison (measured by benchmarks/run_benchmarks.up) -->
   <rect x="28" y="460" width="1064" height="170" rx="8" fill="${t.subtle}" stroke="${t.border}"/>
-  <text x="44" y="486" class="mono" font-size="11.5" font-weight="600" fill="${t.ink}">COLD START &amp; MEMORY FOOTPRINT COMPARISON</text>
-  <text x="44" y="518" class="mono" font-size="11.5" font-weight="600" fill="${t.ink}">UpStudio (up native)</text>
-  <rect x="260" y="506" width="14" height="14" rx="3" fill="${t.barFill}"/>
-  <text x="284" y="518" class="mono" font-size="11.5" fill="${t.ink}">8.2 ms   |   1.7 MB binary   |   ~42 MB native RSS</text>
+  <text x="44" y="486" class="mono" font-size="11.5" font-weight="600" fill="${t.ink}">MEASURED LSP ROUNDTRIP &amp; FOOTPRINT (benchmarks/run_benchmarks.up)</text>
+  <text x="44" y="518" class="mono" font-size="11.5" font-weight="600" fill="${t.ink}">UpStudio (-O3)</text>
+  <rect x="260" y="506" width="60" height="14" rx="3" fill="${t.barFill}"/>
+  <text x="330" y="518" class="mono" font-size="11.5" fill="${t.ink}">70.7 ms LSP   |   2.52 MB binary   |   26.2 MB Peak RSS</text>
 
-  <text x="44" y="556" class="mono" font-size="11.5" fill="${t.sec}">VS Code (Electron)</text>
-  <rect x="260" y="544" width="320" height="14" rx="3" fill="${t.barSoft}"/>
-  <text x="592" y="556" class="mono" font-size="11.5" fill="${t.sec}">~1,400 ms   |   350 MB   |   480+ MB RSS</text>
+  <text x="44" y="556" class="mono" font-size="11.5" fill="${t.sec}">Neovim v0.13.0</text>
+  <rect x="260" y="544" width="220" height="14" rx="3" fill="${t.barSoft}"/>
+  <text x="492" y="556" class="mono" font-size="11.5" fill="${t.sec}">389.9 ms LSP   |   35.8 MB install   |   22.1 MB Peak RSS</text>
 
-  <text x="44" y="594" class="mono" font-size="11.5" fill="${t.sec}">JetBrains IDE (JVM)</text>
-  <rect x="260" y="582" width="600" height="14" rx="3" fill="${t.barSoft}"/>
-  <text x="872" y="594" class="mono" font-size="11.5" fill="${t.sec}">~3,800 ms   |   1.2 GB   |   1,500+ MB RSS</text>`;
+  <text x="44" y="594" class="mono" font-size="11.5" fill="${t.sec}">VS Code 1.151.0</text>
+  <rect x="260" y="582" width="420" height="14" rx="3" fill="${t.barSoft}"/>
+  <text x="692" y="594" class="mono" font-size="11.5" fill="${t.sec}">688.5 ms LSP   |   953.4 MB install   |   101.7 MB Peak RSS</text>`;
 }
 
 function viewersBody(t) {

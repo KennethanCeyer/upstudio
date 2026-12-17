@@ -3,7 +3,7 @@
 import os
 import file
 import UpStudioApp from ide.studio_app
-import launchNativeIdeWindow, launchScenarioWindow, captureUpStudioE2e from ide.ide_gui
+import launchNativeIdeWindow, launchScenarioWindow, captureUpStudioE2e, runBenchGuiFrame from ide.ide_gui
 import buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
 import supportedLanguages from core.syntax
 
@@ -167,13 +167,27 @@ func main() {
             print(rep.rawOutput)
             return
         }
+        if cmd == "--bench-gui" {
+            tFile = ""
+            if len(args) >= 3 && file.exists(args[2]) {
+                tFile = args[2]
+            }
+            bMode = runBenchGuiFrame(app, tFile)
+            print("UPSTUDIO_GUI_BENCH_OK mode=" + bMode + " startup=" + str(app.startupUs) + "us")
+            return
+        }
         if cmd == "--lsp" && len(args) >= 3 {
             if !file.exists(args[2]) {
                 print("error: file not found:", args[2])
                 os.exit(1)
             }
-            msgs = app.lsp.probeLiveServer(wsDir, args[2], file.readAll(args[2]))
-            print("lsp initialized=" + str(app.lsp.initialized) + " responses=" + str(len(msgs)) + " symbols=" + str(len(app.lsp.symbols)) + " diags=" + str(len(app.lsp.diagnostics)) + " latency=" + str(app.lsp.lastLatencyUs) + "us")
+            ln = 0
+            col = 0
+            if len(args) >= 4 { ln = args[3].toInt() }
+            if len(args) >= 5 { col = args[4].toInt() }
+            msgs = app.lsp.probeLiveServerAt(wsDir, args[2], file.readAll(args[2]), ln, col)
+            hoverOneLine = app.lsp.hoverText.replace("\n", " ")
+            print("lsp initialized=" + str(app.lsp.initialized) + " responses=" + str(len(msgs)) + " symbols=" + str(len(app.lsp.symbols)) + " diags=" + str(len(app.lsp.diagnostics)) + " latency=" + str(app.lsp.lastLatencyUs) + "us hover=" + hoverOneLine)
             return
         }
         if cmd == "--agent" && len(args) >= 3 {

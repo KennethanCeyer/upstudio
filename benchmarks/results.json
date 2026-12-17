@@ -1,0 +1,53 @@
+{
+  "environment": {
+    "os": "Linux 7.0.0-1021-gcp (x86_64)",
+    "cpu": "Intel(R) Xeon(R) CPU @ 2.20GHz",
+    "vcpus": 4,
+    "machineType": "local-linux-x86_64"
+  },
+  "meta": {
+    "runs": 5,
+    "warmup": 1,
+    "statistic": "median-of-5-after-warmup",
+    "display_mode": "headless",
+    "fixture": "benchmarks/fixtures/sample_lsp.up"
+  },
+  "peers": {
+    "upstudio": {
+      "label": "UpStudio (-O3)",
+      "version": "upstudio 0.2.0",
+      "runtime": "up LLVM -O3 + GTK3/Cairo",
+      "cold_start_ms": 378.35,
+      "lsp_roundtrip_ms": 70.67,
+      "peak_rss_mb": 26.19,
+      "install_mb": 2.52
+    },
+    "neovim": {
+      "label": "Neovim",
+      "version": "NVIM v0.13.0",
+      "runtime": "C + LuaJIT (headless)",
+      "cold_start_ms": 222.77,
+      "lsp_roundtrip_ms": 389.85,
+      "peak_rss_mb": 22.05,
+      "install_mb": 35.83
+    },
+    "helix": {
+      "label": "Helix",
+      "version": "helix 25.07.1 (a05c151b)",
+      "runtime": "Rust TUI (PTY)",
+      "cold_start_ms": 275.83,
+      "lsp_roundtrip_ms": 1000.47,
+      "peak_rss_mb": 23.42,
+      "install_mb": 202.26
+    },
+    "vscode": {
+      "label": "VS Code",
+      "version": "VS Code 1.151.0",
+      "runtime": "Electron CLI (headless)",
+      "cold_start_ms": 945.28,
+      "lsp_roundtrip_ms": 688.47,
+      "peak_rss_mb": 101.68,
+      "install_mb": 953.42
+    }
+  }
+}

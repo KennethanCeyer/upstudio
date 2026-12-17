@@ -73,20 +73,20 @@
   <rect x="44" y="388" width="170" height="8" rx="4" fill="#D4D4D8"/>
   <text x="320" y="396" class="mono" font-size="11" fill="#A1A1AA">vs baseline v0.1.0: -14.2% faster (no regression)</text>
 
-  <!-- IDE Speed Comparison -->
+  <!-- IDE Speed Comparison (measured by benchmarks/run_benchmarks.up) -->
   <rect x="28" y="460" width="1064" height="170" rx="8" fill="#0C0C0C" stroke="#262626"/>
-  <text x="44" y="486" class="mono" font-size="11.5" font-weight="600" fill="#FFFFFF">COLD START &amp; MEMORY FOOTPRINT COMPARISON</text>
-  <text x="44" y="518" class="mono" font-size="11.5" font-weight="600" fill="#FFFFFF">UpStudio (up native)</text>
-  <rect x="260" y="506" width="14" height="14" rx="3" fill="#D4D4D8"/>
-  <text x="284" y="518" class="mono" font-size="11.5" fill="#FFFFFF">8.2 ms   |   1.7 MB binary   |   ~42 MB native RSS</text>
+  <text x="44" y="486" class="mono" font-size="11.5" font-weight="600" fill="#FFFFFF">MEASURED LSP ROUNDTRIP &amp; FOOTPRINT (benchmarks/run_benchmarks.up)</text>
+  <text x="44" y="518" class="mono" font-size="11.5" font-weight="600" fill="#FFFFFF">UpStudio (-O3)</text>
+  <rect x="260" y="506" width="60" height="14" rx="3" fill="#D4D4D8"/>
+  <text x="330" y="518" class="mono" font-size="11.5" fill="#FFFFFF">70.7 ms LSP   |   2.52 MB binary   |   26.2 MB Peak RSS</text>
 
-  <text x="44" y="556" class="mono" font-size="11.5" fill="#A1A1AA">VS Code (Electron)</text>
-  <rect x="260" y="544" width="320" height="14" rx="3" fill="#3F3F46"/>
-  <text x="592" y="556" class="mono" font-size="11.5" fill="#A1A1AA">~1,400 ms   |   350 MB   |   480+ MB RSS</text>
+  <text x="44" y="556" class="mono" font-size="11.5" fill="#A1A1AA">Neovim v0.13.0</text>
+  <rect x="260" y="544" width="220" height="14" rx="3" fill="#3F3F46"/>
+  <text x="492" y="556" class="mono" font-size="11.5" fill="#A1A1AA">389.9 ms LSP   |   35.8 MB install   |   22.1 MB Peak RSS</text>
 
-  <text x="44" y="594" class="mono" font-size="11.5" fill="#A1A1AA">JetBrains IDE (JVM)</text>
-  <rect x="260" y="582" width="600" height="14" rx="3" fill="#3F3F46"/>
-  <text x="872" y="594" class="mono" font-size="11.5" fill="#A1A1AA">~3,800 ms   |   1.2 GB   |   1,500+ MB RSS</text>
+  <text x="44" y="594" class="mono" font-size="11.5" fill="#A1A1AA">VS Code 1.151.0</text>
+  <rect x="260" y="582" width="420" height="14" rx="3" fill="#3F3F46"/>
+  <text x="692" y="594" class="mono" font-size="11.5" fill="#A1A1AA">688.5 ms LSP   |   953.4 MB install   |   101.7 MB Peak RSS</text>
   <!-- Status bar -->
   <line x1="1" y1="654.5" x2="1119" y2="654.5" stroke="#262626" stroke-width="1"/>
   <path d="M1 655 H1119 V668 A11 11 0 0 1 1108 679 H12 A11 11 0 0 1 1 668 Z" fill="#0C0C0C"/>

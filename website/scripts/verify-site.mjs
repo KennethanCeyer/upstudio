@@ -38,6 +38,8 @@ const requiredRoutes = [
   "images/ide_palette_light.webp",
   "images/workflow_dark.webp",
   "images/workflow_light.webp",
+  "images/bench_ide_dark.svg",
+  "images/bench_ide_light.svg",
 ];
 
 let errors = 0;
@@ -64,6 +66,16 @@ if (!homeHtml.includes("/images/ide_editor_dark.webp")) {
 }
 if (homeHtml.includes("box-shadow") || homeHtml.includes("drop-shadow") || homeHtml.includes("text-shadow")) {
   console.error("[verify] forbidden shadow detected in rendered HTML");
+  errors += 1;
+}
+
+const benchHtml = fs.readFileSync(path.join(distDir, "benchmarks/index.html"), "utf8");
+if (!benchHtml.includes("/images/bench_ide_dark.svg")) {
+  console.error("[verify] generated bench_ide SVG chart missing from benchmarks page");
+  errors += 1;
+}
+if (/~[0-9]/.test(benchHtml) || benchHtml.includes("IntelliJ IDEA") || benchHtml.includes("JetBrains Fleet")) {
+  console.error("[verify] unmeasured ~ estimate found in benchmarks page");
   errors += 1;
 }
 

@@ -552,6 +552,52 @@ func launchNativeIdeWindow(app: UpStudioApp) -> int {
     return app.host.desktopRun(title, app.workspace.rootDir, app.theme.mode, 1440, 900, 0, "UpStudio 0.2.0")
 }
 
+func runBenchGuiFrame(app: UpStudioApp, targetFile: str) -> str {
+    if targetFile != "" && file.exists(targetFile) {
+        _ = app.openFile(targetFile)
+    } else if len(app.layout.tabs) == 0 && file.exists(path.join(app.workspace.rootDir, "src/main.up")) {
+        _ = app.openFile("src/main.up")
+    }
+    plat = platformCurrentOs()
+    sc = buildIdeScene(app, 1280, 800)
+    if plat == "linux" {
+        mode = "cairo-headless"
+        if lxGtkInitCheck(c.null(), c.null()) != 0 {
+            win = lxGtkWindowNew(0)
+            lxGtkWindowSetTitle(win, "UpStudio Bench")
+            lxGtkWindowSetDefSize(win, 1280, 800)
+            da = lxGtkDrawingAreaNew()
+            lxGtkContainerAdd(win, da)
+            lxGtkShowAll(win)
+            for _ in range(8) {
+                if lxGtkEventsPending() != 0 { lxGtkMainIterDo(0) }
+            }
+            mode = "gtk3-x11"
+        }
+        surf = lxCairoImgSurfCreate(0, 1280, 800)
+        if !surf.isNull() {
+            cr = lxCairoCreate(surf)
+            fonts = LinuxIdeFonts()
+            paintSceneCairo(cr, fonts, sc, 1.0)
+            fonts.cleanup()
+            lxCairoDestroy(cr)
+            lxCairoSurfDestroy(surf)
+        }
+        return mode
+    }
+    if plat == "macos" {
+        if macLoadFrameworks() {
+            ctx = MacIdeCtx()
+            if ctx.ensureSurface(1280, 800, 1.0) {
+                ctx.paintScene(sc)
+            }
+            ctx.cleanup()
+            return "macos-coregraphics"
+        }
+    }
+    return "scene-only"
+}
+
 func setupCaptureScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
     if app.theme.mode != mode { app.toggleTheme() }
     app.layout.paletteOpen = false
@@ -566,7 +612,7 @@ func setupCaptureScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
     app.layout.tabs.clear()
     app.layout.activeTabIdx = -1
     sampleCode = "# upstudio/src/ide/studio_app.up - Unified UpStudio IDE controller\nimport file\nimport time\nimport Workspace from core.workspace\nimport LspClient from toolchain.lsp_client\nimport DebugController from toolchain.debugger\nimport ModuleBus from extensions.modules\nimport AgentHarness from upstudio_agent.harness\n\nclass UpStudioApp {\n    workspace: Workspace\n    lsp: LspClient\n    debugger: DebugController\n    modules: ModuleBus\n    agent: AgentHarness\n    startupUs: int\n\n    func init(workspaceDir: str, themeMode: str, model: str) {\n        t0 = time.nowUs()\n        this.workspace = Workspace(workspaceDir)\n        this.lsp = LspClient(\"up lsp\")\n        this.debugger = DebugController(\"native\")\n        this.modules = ModuleBus()\n        this.agent = AgentHarness(workspaceDir, model, \"auto\")\n        this.startupUs = max(1, time.nowUs() - t0)\n    }\n\n    func openFile(relPath: str) -> bool {\n        if !file.exists(relPath) { return false }\n        this.lsp.probeLiveServer(this.workspace.rootDir, relPath, file.readAll(relPath))\n        return true\n    }\n}\n"
-    sampleCsv = "benchmark,runtime,binary_mb,cold_start_ms,lsp_ms,rss_mb\nUpStudio,up LLVM -O3,1.8,8.2,8.5,18.4\nZed,Rust GPUI,96.0,190.0,32.0,185.0\nVS Code,Electron,380.0,1150.0,95.0,520.0\nIntelliJ IDEA,JVM,1240.0,3400.0,160.0,1450.0\nFleet,JVM + Skiko,740.0,1800.0,120.0,890.0\n"
+    sampleCsv = "module,category,commands,status\nbuiltin.up-fmt,formatter,format,ready\nbuiltin.git-lens,vcs,status/diff/log,ready\nbuiltin.csv-inspector,viewer,parse/stats,ready\nbuiltin.up-perf-hud,telemetry,hud,ready\nbuiltin.json-schema,viewer,query/format,ready\nbuiltin.upterm-pane,terminal,exec,ready\n"
     sampleJson = "{\n  \"name\": \"upstudio\",\n  \"version\": \"0.2.0\",\n  \"toolchain\": {\n    \"lsp\": \"up lsp (JSON-RPC 2.0)\",\n    \"debugger\": \"up debug (udb native)\",\n    \"profiler\": \"up profile + trace calltree\"\n  },\n  \"agent\": {\n    \"harness\": \"upstudio/agent\",\n    \"provider\": \"gemini-2.5-flash\",\n    \"guardrails\": true\n  },\n  \"modules\": 6\n}\n"
 
     app.openVirtualBuffer("src/ide/studio_app.up", "studio_app.up", sampleCode)

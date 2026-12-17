@@ -1,0 +1,54 @@
+# upstudio/benchmarks/run_benchmarks.up - Reproducible UpStudio vs installed IDE peer benchmark harness
+
+import os
+import io
+import file
+import path
+import process
+
+func mustExec(cmd: str) -> nil {
+    rc = process.exec(cmd)
+    if rc != 0 {
+        print("ERROR: command failed (rc=" + str(rc) + "): " + cmd)
+        os.exit(1)
+    }
+}
+
+func main() {
+    cwd = os.cwd()
+    repoDir = cwd
+    if !file.exists(path.join(repoDir, "benchmarks/peer_runner.py")) && file.exists(path.join(cwd, "peer_runner.py")) {
+        repoDir = path.dir(cwd)
+    }
+
+    # Ensure sibling upkit checkout exists when executed inside isolated CI/GCP runners
+    upkitDir = path.join(path.dir(repoDir), "upkit")
+    if !file.exists(path.join(upkitDir, "upkg.toml")) {
+        print("[bench] cloning sibling upkit dependency...")
+        io.flush()
+        mustExec("git clone --depth 1 https://github.com/KennethanCeyer/upkit.git '" + upkitDir + "'")
+    }
+
+    distDir = path.join(repoDir, "dist")
+    file.mkdirAll(distDir)
+    upstudioBin = path.join(distDir, "upstudio")
+
+    if os.env("BENCH_SKIP_BUILD") != "1" || !file.exists(upstudioBin) {
+        print("[bench] compiling UpStudio (-O3) native binary...")
+        io.flush()
+        mustExec("cd '" + repoDir + "' && up build -O3 --no-cache -o '" + upstudioBin + "' src/main.up")
+    }
+
+    runsStr = os.env("BENCH_RUNS")
+    if runsStr == "" { runsStr = "5" }
+
+    resultsJson = path.join(repoDir, "benchmarks/results.json")
+    print("[bench] executing head-to-head IDE benchmarks (warmup + median of " + runsStr + " runs)...")
+    io.flush()
+    mustExec("python3 '" + path.join(repoDir, "benchmarks/peer_runner.py") + "' '" + repoDir + "' '" + upstudioBin + "' '" + resultsJson + "' " + runsStr)
+
+    print("[bench] generating Dark & Light SVG charts from benchmarks/results.json...")
+    io.flush()
+    mustExec("cd '" + repoDir + "' && up run benchmarks/generate_charts.up")
+    print("[bench] done.")
+}

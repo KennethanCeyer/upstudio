@@ -1,19 +1,19 @@
-import { BENCHMARKS } from '../data/content.upx'
+import { BENCHMARKS, BENCHMARK_ENV } from '../data/content.upx'
 import { highlightCode } from '../lib/syntax.upx'
 
 export func BenchmarksPage({ theme }) {
     const mode = theme === "light" ? "light" : "dark"
     return <div className="page-wrap">
         <section className="hero">
-            <h1>Faster startup and smaller footprint than JVM and Electron IDEs.</h1>
-            <p>Compiled ahead of time via LLVM -O3 with native OS rendering and no bundled browser engine, keeping cold start and LSP roundtrips under 10 ms.</p>
+            <h1>Reproducible head-to-head IDE benchmarks.</h1>
+            <p>Measured directly by {BENCHMARK_ENV.harness} against real installed releases of Neovim, Helix, and VS Code on {BENCHMARK_ENV.machine}. {BENCHMARK_ENV.methodology}</p>
         </section>
         <figure className="mac-frame" style={{ marginBottom: "36px" }}>
-            <img src={"/images/ide_profile_" + mode + ".webp"} alt="UpStudio Profiler Flamegraph Capture" />
+            <img src={"/images/bench_ide_" + mode + ".svg"} alt="UpStudio vs Installed IDE Peers Benchmark Chart" />
         </figure>
         <table className="data-table">
             <thead>
-                <tr><th>IDE</th><th>Runtime</th><th className="num">Install Size</th><th className="num">Cold Start</th><th className="num">LSP Roundtrip</th><th className="num">RSS</th></tr>
+                <tr><th>IDE</th><th>Version &amp; Runtime</th><th className="num">Installed Footprint</th><th className="num">Cold Start</th><th className="num">Live up lsp Hover</th><th className="num">Peak Tree RSS</th></tr>
             </thead>
             <tbody>
                 {BENCHMARKS.map((b) => (
@@ -21,7 +21,7 @@ export func BenchmarksPage({ theme }) {
                 ))}
             </tbody>
         </table>
-        <h2 className="section-title">Measure on Your Machine</h2>
-        <pre className="code-block"><code>{highlightCode("upstudio --profile examples/fib.up\nupstudio --lsp src/main.up", "bash")}</code></pre>
+        <h2 className="section-title">Reproduce Locally or on GCP n2-standard-8</h2>
+        <pre className="code-block"><code>{highlightCode("up run benchmarks/run_benchmarks.up\ngh workflow run bench-n2-gcp.yml -R KennethanCeyer/up --ref main \\\n  -f suite=repo -f target_repo=upstudio -f bench_profile=gui-xvfb", "bash")}</code></pre>
     </div>
 }

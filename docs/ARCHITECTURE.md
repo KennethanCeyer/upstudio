@@ -24,13 +24,14 @@ This document is for contributors and advanced users interested in how UpStudio 
 
 ## Footprint and Latency
 
-![UpStudio vs Modern Desktop IDEs](./assets/bench_ide_dark.svg#gh-dark-mode-only)
-![UpStudio vs Modern Desktop IDEs](./assets/bench_ide_light.svg#gh-light-mode-only)
+Measured head-to-head by [benchmarks/run_benchmarks.up](../benchmarks/run_benchmarks.up) (1 warmup + median of 5 runs on Linux `x86_64`, zero estimates; full results in [benchmarks/results.json](../benchmarks/results.json)):
 
-| IDE | Runtime | Install Size | Cold Start | LSP Roundtrip | Idle / Working RSS |
+![UpStudio vs Installed IDE Peers](./assets/bench_ide_dark.svg#gh-dark-mode-only)
+![UpStudio vs Installed IDE Peers](./assets/bench_ide_light.svg#gh-light-mode-only)
+
+| IDE | Version & Runtime | Installed Footprint | Cold Start | Live `up lsp` Hover | Peak Process-Tree RSS |
 | --- | --- | ---: | ---: | ---: | ---: |
-| **UpStudio (`v0.2.0`)** | `up` LLVM `-O2`/`-O3` + Cocoa/GTK3 | **0.65 to 2.1 MB** | **8.2 ms** | **8.5 ms** | **~18 to 42 MB** |
-| Zed | Rust + GPUI | ~96 MB | ~190 ms | ~32 ms | 185+ MB |
-| VS Code | Electron + Node.js | ~380 MB | ~1,150 ms | ~95 ms | 520+ MB |
-| JetBrains Fleet | JVM + Skiko | ~740 MB | ~1,800 ms | ~120 ms | 890+ MB |
-| IntelliJ IDEA | JVM + Kotlin | ~1,240 MB | ~3,400 ms | ~160 ms | 1,450+ MB |
+| **UpStudio (`-O3`)** | `upstudio 0.2.0` (`up` LLVM `-O3` + GTK3/Cairo) | **2.52 MB** | **378.4 ms** | **70.7 ms** | **26.2 MB** |
+| Neovim | `NVIM v0.13.0` (C + LuaJIT, headless) | 35.8 MB | 222.8 ms | 389.9 ms | 22.1 MB |
+| Helix | `helix 25.07.1` (Rust TUI, PTY) | 202.3 MB | 275.8 ms | 1,000.5 ms | 23.4 MB |
+| VS Code | `VS Code 1.151.0` (Electron CLI / ExtHost) | 953.4 MB | 945.3 ms | 688.5 ms | 101.7 MB |

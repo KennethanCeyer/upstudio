@@ -1,0 +1,28 @@
+# UpStudio fair IDE benchmark fixture (shared across UpStudio, Neovim, Helix, and VS Code)
+
+class Vec2 {
+    x: float
+    y: float
+
+    func init(x: float, y: float) {
+        this.x = x
+        this.y = y
+    }
+
+    func normSq() -> float {
+        return this.x * this.x + this.y * this.y
+    }
+}
+
+func computeScore(n: int) -> int {
+    acc = 0
+    for i in range(n) {
+        acc += i * 3 + 1
+    }
+    return acc
+}
+
+func main() {
+    v = Vec2(3.0, 4.0)
+    print(v.normSq(), computeScore(100))
+}

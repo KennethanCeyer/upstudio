@@ -22,7 +22,7 @@
   <img src="./docs/assets/workflow_light.webp#gh-light-mode-only" width="900" alt="UpStudio desktop IDE preview" />
 </p>
 
-UpStudio compiles directly to native machine code via LLVM 18 without bundling Electron, Chromium, or a JVM. The macOS package is 645 KB, starts in about 8.2 ms, and integrates directly with the `up` toolchain (`up lsp`, `udb`, `up profile`, `up trace`, and `up test`).
+UpStudio compiles directly to native machine code via LLVM 18 without bundling Electron, Chromium, or a JVM. The macOS release archive is 645 KB (Linux `-O3` binary: 2.52 MB), and it integrates directly with the `up` toolchain (`up lsp`, `udb`, `up profile`, `up trace`, and `up test`).
 
 ## Install
 
@@ -87,22 +87,20 @@ upstudio --profile examples/fib.up      # measure runtime latency and generate a
 
 ## Benchmarks
 
-> [!NOTE]
-> UpStudio is purpose-built for `up` workspaces rather than bundling general-purpose multi-language plugin ecosystems like VS Code or IntelliJ IDEA. Reference numbers for other IDEs reflect typical published desktop footprints; report reproducible measurements via [issues](https://github.com/KennethanCeyer/upstudio/issues).
+Measured head-to-head by [benchmarks/run_benchmarks.up](./benchmarks/run_benchmarks.up) (1 warmup + median of 5 runs on Linux `x86_64` `Intel(R) Xeon(R) CPU @ 2.20GHz`, headless mode; [benchmarks/results.json](./benchmarks/results.json) and [methodology](./benchmarks/README.md)) against real installed upstream releases of Neovim, Helix, and VS Code on the same `.up` workspace and `up lsp` server. Isolated ephemeral GCP `n2-standard-8` (`gui-xvfb`) runs will refresh these numbers automatically once `BENCH_PRIVATE_REPO_TOKEN` (`hst_81bfb38e5517`) is configured on `KennethanCeyer/up`.
 
-![UpStudio vs Modern Desktop IDEs](./docs/assets/bench_ide_dark.svg#gh-dark-mode-only)
-![UpStudio vs Modern Desktop IDEs](./docs/assets/bench_ide_light.svg#gh-light-mode-only)
+![UpStudio vs Installed IDE Peers](./docs/assets/bench_ide_dark.svg#gh-dark-mode-only)
+![UpStudio vs Installed IDE Peers](./docs/assets/bench_ide_light.svg#gh-light-mode-only)
 
 <details>
-<summary>Full IDE comparison table</summary>
+<summary>Full measured IDE comparison table (zero estimates, lower is better)</summary>
 
-| IDE | Runtime | Install Size | Cold Start | LSP Roundtrip | Idle / Working RSS |
+| IDE | Version & Runtime | Installed Footprint | Cold Start | Live `up lsp` Hover | Peak Process-Tree RSS |
 | --- | --- | ---: | ---: | ---: | ---: |
-| **UpStudio (`v0.2.0`)** | **up LLVM -O2/-O3 + Cocoa/GTK3** | **0.65 to 2.1 MB** | **8.2 ms** | **8.5 ms** | **~18 to 42 MB** |
-| Zed | Rust + GPUI | ~96 MB | ~190 ms | ~32 ms | 185+ MB |
-| VS Code | Electron + Node.js | ~380 MB | ~1,150 ms | ~95 ms | 520+ MB |
-| JetBrains Fleet | JVM + Skiko | ~740 MB | ~1,800 ms | ~120 ms | 890+ MB |
-| IntelliJ IDEA | JVM + Kotlin | ~1,240 MB | ~3,400 ms | ~160 ms | 1,450+ MB |
+| **UpStudio (`-O3`)** | **`upstudio 0.2.0` (`up` LLVM `-O3` + GTK3/Cairo)** | **2.52 MB** | **378.4 ms** | **70.7 ms** | **26.2 MB** |
+| Neovim | `NVIM v0.13.0` (C + LuaJIT, headless) | 35.8 MB | 222.8 ms | 389.9 ms | 22.1 MB |
+| Helix | `helix 25.07.1` (Rust TUI, PTY) | 202.3 MB | 275.8 ms | 1,000.5 ms | 23.4 MB |
+| VS Code | `VS Code 1.151.0` (Electron CLI / ExtHost) | 953.4 MB | 945.3 ms | 688.5 ms | 101.7 MB |
 
 </details>
 

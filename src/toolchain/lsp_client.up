@@ -282,9 +282,13 @@ class LspClient {
     }
 
     func probeLiveServer(rootDir: str, filePath: str, content: str) -> List<str> {
+        return this.probeLiveServerAt(rootDir, filePath, content, 0, 0)
+    }
+
+    func probeLiveServerAt(rootDir: str, filePath: str, content: str, line: int, col: int) -> List<str> {
         t0 = time.nowUs()
         uri = "file://" + filePath
-        stream = this.buildInitializeReq("file://" + rootDir) + this.buildDidOpenReq(uri, content) + this.buildHoverReq(uri, 0, 0) + this.buildShutdownAndExit()
+        stream = this.buildInitializeReq("file://" + rootDir) + this.buildDidOpenReq(uri, content) + this.buildHoverReq(uri, line, col) + this.buildShutdownAndExit()
         tmpIn = path.join(file.tempDir(), "upstudio_lsp_in_" + str(os.pid()) + "_" + str(t0) + ".rpc")
         file.writeAll(tmpIn, stream)
         errRedir = "2>/dev/null"
@@ -295,6 +299,19 @@ class LspClient {
         msgs = lspUnframeResponses(raw)
         if len(msgs) > 0 {
             this.initialized = true
+        }
+        this.hoverText = ""
+        for mi in range(len(msgs)) {
+            obj = json.parse(msgs[mi])
+            if obj.kind() == "object" && obj.has("result") {
+                res = obj.get("result")
+                if res.kind() == "object" && res.has("contents") {
+                    cObj = res.get("contents")
+                    if cObj.kind() == "object" && cObj.has("value") {
+                        this.hoverText = cObj.get("value").asStr()
+                    }
+                }
+            }
         }
         this.symbols = extractUpSymbols(content)
         this.parseDiagnosticsFromMessages(filePath, msgs)
