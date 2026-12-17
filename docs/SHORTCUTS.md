@@ -9,7 +9,7 @@
 | Run Active File | `Ctrl+R` | `Shift+F10` |
 | Debug with `udb` | `Ctrl+D` | `Shift+F9` |
 | Toggle Breakpoint | `Cmd+F8` | `Ctrl+F8` |
-| Profile &amp; Flamegraph | `Cmd+Shift+P` | `Ctrl+Shift+P` |
+| Profile & Flamegraph | `Cmd+Shift+P` | `Ctrl+Shift+P` |
 | Focus AI Assistant | `Cmd+I` | `Ctrl+I` |
 | Split Editor Right | `Cmd+\` | `Ctrl+\` |
 | Toggle Light / Dark Theme | `Cmd+Shift+T` | `Ctrl+Shift+T` |

@@ -49,10 +49,15 @@ func paintCommandPalette(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
     }
 
     cmds = app.layout.searchCommands(app.paletteQuery)
+    visCount = min(len(cmds), 10)
+    selIdx = 0
+    if visCount > 0 {
+        selIdx = clamp(app.layout.paletteSelectedIdx, 0, visCount - 1)
+    }
     ry = my + 56
-    for i in range(min(len(cmds), 10)) {
+    for i in range(visCount) {
         c = cmds[i]
-        if i == 0 {
+        if i == selIdx {
             sc.surface(float(mx + 12), float(ry), float(mw - 24), 28.0, 7.0, pal.bgActive)
         }
         sc.text(c.category, float(mx + 22), float(ry + 7), pal.tokKeyword, "monoSm")
@@ -846,7 +851,7 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         if low == "g" { app.runAction("nav.gotoLine"); return true }
         if low == "t" { app.runAction("nav.workspaceSymbols"); return true }
         if low == "e" { app.runAction("nav.recentFiles"); return true }
-        customAct = app.settings.actionForCmdKey(low)
+        customAct = app.settings.actionForCmdKeyWithShift(low, shiftMod)
         if customAct != "" {
             app.runAction(customAct)
             return true
@@ -858,7 +863,10 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         if low == "s" { app.runAction("file.save"); return true }
         if low == "n" { app.runAction("file.new"); return true }
         if low == "w" { app.runAction("file.closeTab"); return true }
-        if low == "z" { return app.activeBuffer().undo() }
+        if low == "z" {
+            if shiftMod { return app.activeBuffer().redo() }
+            return app.activeBuffer().undo()
+        }
         if low == "b" { app.runAction("dock.left"); return true }
         if low == "j" { app.runAction("dock.bottom"); return true }
         if low == "i" { app.runAction("dock.right"); return true }
@@ -935,27 +943,51 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         if keyName == "Up" { return stepMenuSelection(app, -1) }
         if keyName == "Return" { return executeSelectedMenuItem(app) }
     }
-    # Command Palette input (Search Everywhere)
+    # Command Palette input & keyboard navigation (Search Everywhere)
     if app.layout.paletteOpen && !cmdMod && !ctrlMod {
+        cmds = app.layout.searchCommands(app.paletteQuery)
+        visCount = min(len(cmds), 10)
+        if keyName == "Down" {
+            if visCount > 0 {
+                app.layout.paletteSelectedIdx = (app.layout.paletteSelectedIdx + 1) % visCount
+            }
+            return true
+        }
+        if keyName == "Up" {
+            if visCount > 0 {
+                app.layout.paletteSelectedIdx = (app.layout.paletteSelectedIdx - 1 + visCount) % visCount
+            }
+            return true
+        }
         if keyName == "Return" {
-            cmds = app.layout.searchCommands(app.paletteQuery)
             app.layout.paletteOpen = false
-            if len(cmds) > 0 { app.runAction(cmds[0].id) }
+            if visCount > 0 {
+                selIdx = clamp(app.layout.paletteSelectedIdx, 0, visCount - 1)
+                app.layout.paletteSelectedIdx = 0
+                app.runAction(cmds[selIdx].id)
+            }
             return true
         }
         if keyName == "BackSpace" {
             if len(app.paletteQuery) > 0 {
                 app.paletteQuery = utf8PopLastChar(app.paletteQuery)
+                app.layout.paletteSelectedIdx = 0
             }
             return true
         }
         if ch != "" {
             app.paletteQuery = app.paletteQuery + ch
+            app.layout.paletteSelectedIdx = 0
             return true
         }
     }
-    # Inline Find Bar input
+    # Inline Find Bar input & Next/Prev match navigation (Enter / Shift+Enter)
     if app.layout.findBarOpen && !cmdMod && !ctrlMod && !app.layout.settingsOpen && !app.layout.quickFixOpen {
+        if keyName == "Return" {
+            if shiftMod { _ = app.jumpToFindMatch(-1) }
+            else { _ = app.jumpToFindMatch(1) }
+            return true
+        }
         if keyName == "BackSpace" {
             if len(app.layout.findQuery) > 0 {
                 app.layout.findQuery = utf8PopLastChar(app.layout.findQuery)
@@ -1152,10 +1184,14 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         if keyName == "PageDown" || keyName == "Page_Down" { _ = app.git.scrollDiff(8); return true }
     }
     buf = app.activeBuffer()
-    if keyName == "Up" { buf.moveCursor(-1, 0, false); app.layout.activeLineDiagIdx = 0; return true }
-    if keyName == "Down" { buf.moveCursor(1, 0, false); app.layout.activeLineDiagIdx = 0; return true }
-    if keyName == "Left" { buf.moveCursor(0, -1, false); return true }
-    if keyName == "Right" { buf.moveCursor(0, 1, false); return true }
+    if keyName == "Up" { buf.moveCursor(-1, 0, shiftMod); app.layout.activeLineDiagIdx = 0; return true }
+    if keyName == "Down" { buf.moveCursor(1, 0, shiftMod); app.layout.activeLineDiagIdx = 0; return true }
+    if keyName == "Left" { buf.moveCursor(0, -1, shiftMod); return true }
+    if keyName == "Right" { buf.moveCursor(0, 1, shiftMod); return true }
+    if keyName == "Home" { app.moveEditorHome(shiftMod); return true }
+    if keyName == "End" { app.moveEditorEnd(shiftMod); return true }
+    if keyName == "PageUp" || keyName == "Page_Up" { app.moveEditorPage(-16, shiftMod); return true }
+    if keyName == "PageDown" || keyName == "Page_Down" { app.moveEditorPage(16, shiftMod); return true }
     if keyName == "Return" { return buf.insertNewlineWithIndent() }
     if keyName == "BackSpace" { return buf.backspace() }
     if keyName == "Delete" { return buf.deleteForward() }

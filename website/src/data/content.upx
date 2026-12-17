@@ -261,8 +261,8 @@ export const BENCHMARK_ENV = {
 }
 
 export const BENCHMARKS = [
-    { ide: "UpStudio (-O3)", runtime: "upstudio 0.2.0 (up LLVM -O3 + GTK3/Cairo)", size: "2.52 MB", start: "378.4 ms", lsp: "70.7 ms", rss: "26.2 MB" },
-    { ide: "Neovim", runtime: "NVIM v0.13.0 (C + LuaJIT, headless)", size: "35.8 MB", start: "222.8 ms", lsp: "389.9 ms", rss: "22.1 MB" },
-    { ide: "Helix", runtime: "helix 25.07.1 (Rust TUI, PTY)", size: "202.3 MB", start: "275.8 ms", lsp: "1,000.5 ms", rss: "23.4 MB" },
-    { ide: "VS Code", runtime: "VS Code 1.151.0 (Electron CLI / ExtHost)", size: "953.4 MB", start: "945.3 ms", lsp: "688.5 ms", rss: "101.7 MB" }
+    { ide: "UpStudio (-O3)", runtime: "upstudio 0.2.0 (up LLVM -O3 + GTK3/Cairo)", size: "3.32 MB", start: "73.7 ms", lsp: "19.6 ms", rss: "22.6 MB" },
+    { ide: "Neovim", runtime: "NVIM v0.13.0 (C + LuaJIT, headless)", size: "35.8 MB", start: "79.1 ms", lsp: "171.5 ms", rss: "22.3 MB" },
+    { ide: "Helix", runtime: "helix 25.07.1 (Rust TUI, PTY)", size: "202.3 MB", start: "66.9 ms", lsp: "116.2 ms", rss: "24.0 MB" },
+    { ide: "VS Code", runtime: "VS Code 1.151.0 (Electron CLI / ExtHost)", size: "953.4 MB", start: "372.4 ms", lsp: "176.5 ms", rss: "106.4 MB" }
 ]

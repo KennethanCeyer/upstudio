@@ -4,6 +4,9 @@ import os
 import file
 import UpStudioApp from ide.studio_app
 import TextBuffer from core.buffer
+import StudioSettings, defaultUserSettingsPath from core.settings
+import LspClient from toolchain.lsp_client
+import DebugController from toolchain.debugger
 import planExtractVariable, planExtractFunction, planInlineVariable, planInlineFunction, planOptimizeImports, applyBufferRefactorPlan from core.refactor
 import parseParamSpecs, planSafeRename, planChangeSignature, planMoveFile, planMoveSymbol from core.refactor_ws
 import previewMigrationRecipe from core.migration
@@ -69,6 +72,38 @@ func main() {
             print("Supported languages (" + str(len(langs)) + "):", langs.join(", "))
             return
         }
+        if cmd == "--lsp" && len(args) >= 3 {
+            if !file.exists(args[2]) {
+                print("error: file not found:", args[2])
+                os.exit(1)
+            }
+            ln = 0
+            col = 0
+            if len(args) >= 4 { ln = args[3].toInt() }
+            if len(args) >= 5 { col = args[4].toInt() }
+            st = StudioSettings()
+            _ = st.loadLayered(defaultUserSettingsPath(), wsDir)
+            lsp = LspClient(st.lspBin)
+            msgs = lsp.probeLiveServerAt(wsDir, args[2], file.readAll(args[2]), ln, col)
+            hoverOneLine = lsp.hoverText.replace("\n", " ")
+            srvTag = lsp.capabilities.serverName
+            if lsp.capabilities.serverVersion != "" { srvTag = srvTag + "@" + lsp.capabilities.serverVersion }
+            print("lsp initialized=" + str(lsp.initialized) + " server=" + srvTag + " responses=" + str(len(msgs)) + " symbols=" + str(len(lsp.symbols)) + " diags=" + str(len(lsp.diagnostics)) + " latency=" + str(lsp.lastLatencyUs) + "us hover=" + hoverOneLine)
+            return
+        }
+        if cmd == "--dap" && len(args) >= 3 {
+            bpLine = 0
+            evalExpr = ""
+            if len(args) >= 4 { bpLine = args[3].toInt() }
+            if len(args) >= 5 { evalExpr = args[4] }
+            st = StudioSettings()
+            _ = st.loadLayered(defaultUserSettingsPath(), wsDir)
+            dbg = DebugController(st.debuggerEngine)
+            res = dbg.runLiveDapSession(args[2], bpLine, evalExpr)
+            print("dap ok=" + str(res.ok) + " reason=" + res.stoppedReason + " verifiedBp=" + str(res.verifiedBreakpoints) + " frames=" + str(res.frameCount) + " locals=" + str(res.localCount) + " eval=" + res.evalResult + " liveObj=" + str(res.liveObjects) + " liveStr=" + str(res.liveStrings) + " elapsed=" + str(res.elapsedMs) + "ms")
+            if !res.ok { os.exit(1) }
+            return
+        }
         if cmd == "--agent-run-json" && len(args) >= 3 {
             pFile = args[2]
             prof = "build"
@@ -98,12 +133,12 @@ func main() {
             if len(args) >= 3 && file.exists(args[2]) {
                 app = UpStudioApp(args[2], "dark", "gemini-4.0-neon")
             }
-            print("upstudio ready | os=" + app.host.nativePlatform() + " | project=" + app.workspace.manifest.name + " | files=" + str(app.workspace.fileCount()) + " | symbols=" + str(len(app.indexer.symbols)) + " | modules=" + str(app.modules.count()) + " | extensions=" + str(app.extensions.count()) + " | startup=" + str(app.startupUs) + "us")
+            print("upstudio ready | os=" + app.nativePlatform() + " | project=" + app.workspace.manifest.name + " | files=" + str(app.workspace.fileCount()) + " | symbols=" + str(len(app.indexer.symbols)) + " | modules=" + str(app.modules.count()) + " | extensions=" + str(app.extensions.count()) + " | startup=" + str(app.startupUs) + "us")
             return
         }
         if cmd == "--capture-e2e" && len(args) >= 3 {
             rc = captureUpStudioE2e(app, args[2])
-            print("capture-e2e | os=" + app.host.nativePlatform() + " | dir=" + args[2] + " | rc=" + str(rc))
+            print("capture-e2e | os=" + app.nativePlatform() + " | dir=" + args[2] + " | rc=" + str(rc))
             if rc != 0 { os.exit(1) }
             return
         }
@@ -118,7 +153,7 @@ func main() {
             sc = buildIdeScene(app, 1440, 900)
             clicked = handleIdeClick(app, sc, 720, 18)
             typed = handleIdeKey(app, "Escape", "", false)
-            print("native-test | os=" + app.host.nativePlatform() + " | drawCmds=" + str(len(sc.cmds)) + " | hitBoxes=" + str(len(sc.hits)) + " | clicked=" + str(clicked) + " | key=" + str(typed))
+            print("native-test | os=" + app.nativePlatform() + " | drawCmds=" + str(len(sc.cmds)) + " | hitBoxes=" + str(len(sc.hits)) + " | clicked=" + str(clicked) + " | key=" + str(typed))
             if len(sc.cmds) < 50 || !clicked || !typed { os.exit(1) }
             return
         }
@@ -341,32 +376,6 @@ func main() {
             }
             bMode = runBenchGuiFrame(app, tFile)
             print("UPSTUDIO_GUI_BENCH_OK mode=" + bMode + " startup=" + str(app.startupUs) + "us")
-            return
-        }
-        if cmd == "--dap" && len(args) >= 3 {
-            bpLine = 0
-            evalExpr = ""
-            if len(args) >= 4 { bpLine = args[3].toInt() }
-            if len(args) >= 5 { evalExpr = args[4] }
-            res = app.debugger.runLiveDapSession(args[2], bpLine, evalExpr)
-            print("dap ok=" + str(res.ok) + " reason=" + res.stoppedReason + " verifiedBp=" + str(res.verifiedBreakpoints) + " frames=" + str(res.frameCount) + " locals=" + str(res.localCount) + " eval=" + res.evalResult + " liveObj=" + str(res.liveObjects) + " liveStr=" + str(res.liveStrings) + " elapsed=" + str(res.elapsedMs) + "ms")
-            if !res.ok { os.exit(1) }
-            return
-        }
-        if cmd == "--lsp" && len(args) >= 3 {
-            if !file.exists(args[2]) {
-                print("error: file not found:", args[2])
-                os.exit(1)
-            }
-            ln = 0
-            col = 0
-            if len(args) >= 4 { ln = args[3].toInt() }
-            if len(args) >= 5 { col = args[4].toInt() }
-            msgs = app.lsp.probeLiveServerAt(wsDir, args[2], file.readAll(args[2]), ln, col)
-            hoverOneLine = app.lsp.hoverText.replace("\n", " ")
-            srvTag = app.lsp.capabilities.serverName
-            if app.lsp.capabilities.serverVersion != "" { srvTag = srvTag + "@" + app.lsp.capabilities.serverVersion }
-            print("lsp initialized=" + str(app.lsp.initialized) + " server=" + srvTag + " responses=" + str(len(msgs)) + " symbols=" + str(len(app.lsp.symbols)) + " diags=" + str(len(app.lsp.diagnostics)) + " latency=" + str(app.lsp.lastLatencyUs) + "us hover=" + hoverOneLine)
             return
         }
         if cmd == "--agent" && len(args) >= 3 {

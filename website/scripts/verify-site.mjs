@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { checkHtmlEntities } from "./check-html-entities.mjs";
 
 const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const distDir = path.join(rootDir, "dist");
@@ -87,7 +88,13 @@ if (css.includes("box-shadow") || css.includes("drop-shadow") || css.includes("t
   errors += 1;
 }
 
+const entityAudit = checkHtmlEntities(rootDir);
+for (const iss of entityAudit.issues) {
+  console.error("[verify][entities] FAIL:", iss);
+  errors += 1;
+}
+
 if (errors > 0) {
   process.exit(1);
 }
-console.log(`[verify] PASS: ${requiredRoutes.length} routes & native WebP captures verified, hero installers present, exact up logo present, 0 shadows, 0 errors.`);
+console.log(`[verify] PASS: ${requiredRoutes.length} routes & native WebP captures verified, ${entityAudit.htmlCount} HTML & ${entityAudit.jsCount} JS bundles entity-clean, hero installers present, exact up logo present, 0 shadows, 0 errors.`);

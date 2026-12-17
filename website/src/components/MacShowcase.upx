@@ -10,7 +10,7 @@ const CHAPTERS = [
         icon: "ri-code-s-slash-line",
         fileBase: "ide_editor",
         shortcut: "Cmd+O / F12",
-        metric: "70.7 ms LSP",
+        metric: "19.6 ms LSP",
         caption: "Live up lsp diagnostic underline, symbol references, and minimap viewport sync"
     },
     {
@@ -34,7 +34,7 @@ const CHAPTERS = [
         icon: "ri-pulse-line",
         fileBase: "ide_profile",
         shortcut: "Cmd+Shift+P",
-        metric: "26.2 MB RSS",
+        metric: "22.6 MB RSS",
         caption: "60fps CPU %, RSS MB, and LSP latency area sparklines with stacked flamegraph scan"
     },
     {
@@ -287,7 +287,7 @@ func drawEditorLspScene(ctx, w, h, t, pal, state, reduced) {
         "warn: unused binding 'prevSpan' (quick-fix)"
     ]
     const metas = [
-        "up lsp 3.17  |  70.7 ms  |  3 refs",
+        "up lsp 3.17  |  19.6 ms  |  3 refs",
         "Go to Definition (F12)  |  Safe Rename",
         "0 errors  |  1 hint  |  Cmd+."
     ]
@@ -360,7 +360,7 @@ func drawDebuggerScene(ctx, w, h, t, pal, state, reduced) {
         "line: 19  |  depth = 2, state = \"paused\"",
         "line: 20  |  hit = HitBox(id=\"debug\"), dt = 0.38ms",
         "line: 21  |  frames = 4, watches = 3 ok",
-        "line: 22  |  rss = 26.2 MB, bp_hits = 14"
+        "line: 22  |  rss = 22.6 MB, bp_hits = 14"
     ]
     const chipText = inlineVals[stepIdx]
     ctx.font = "500 9.5px \"Roboto Mono\", ui-monospace, Menlo, monospace"
@@ -684,9 +684,9 @@ func drawDualViewersScene(ctx, w, h, t, pal, state, reduced) {
     ctx.stroke()
 
     const queries = [
-        "CSV row 01  avg 70.7ms   <>   $.ide[0].lsp_ms = 70.7",
-        "CSV row 02  min 26.2MB   <>   $.ide[1].rss_mb = 26.2",
-        "CSV row 03  max 378ms    <>   $.ide[2].cold_ms = 378.4",
+        "CSV row 01  avg 19.6ms   <>   $.ide[0].lsp_ms = 19.6",
+        "CSV row 02  min 22.6MB   <>   $.ide[1].rss_mb = 22.6",
+        "CSV row 03  max 73.7ms   <>   $.ide[2].cold_ms = 73.7",
         "CSV row 04  bin 2.52MB   <>   $.ide[3].size_mb = 2.52"
     ]
     ctx.font = "500 9.5px \"Roboto Mono\", ui-monospace, Menlo, monospace"

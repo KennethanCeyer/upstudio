@@ -49,6 +49,7 @@ class IdeLayout {
     bottomDockHeight: int
     draggingSplitter: str
     paletteOpen: bool
+    paletteSelectedIdx: int
     navPopupOpen: bool
     navPopupMode: str
     navPopupQuery: str
@@ -107,6 +108,7 @@ class IdeLayout {
         this.bottomDockHeight = 224
         this.draggingSplitter = ""
         this.paletteOpen = false
+        this.paletteSelectedIdx = 0
         this.navPopupOpen = false
         this.navPopupMode = ""
         this.navPopupQuery = ""

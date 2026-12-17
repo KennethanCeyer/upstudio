@@ -6,7 +6,7 @@ import process
 import time
 import Workspace from core.workspace
 import isWordByte from core.buffer
-import shQuote, stderrNullRedir from core.git_client
+import shQuote, stderrNullRedir, hasGitRepo from core.git_client
 
 class IndexedSymbol {
     name: str
@@ -214,7 +214,7 @@ class ProjectIndexer {
         return added
     }
 
-    func rebuildIndex(ws: Workspace) -> int {
+    func rebuildSymbols(ws: Workspace) -> int {
         t0 = time.nowUs()
         this.symbols.clear()
         for i in range(len(ws.files)) {
@@ -225,6 +225,13 @@ class ProjectIndexer {
             if !file.exists(fe.fullPath) { continue }
             this.indexSourceFile(fe.relPath, file.readAll(fe.fullPath))
         }
+        this.indexElapsedUs = max(1, time.nowUs() - t0)
+        return len(this.symbols)
+    }
+
+    func rebuildIndex(ws: Workspace) -> int {
+        t0 = time.nowUs()
+        _ = this.rebuildSymbols(ws)
         this.refreshGitStatus(ws.rootDir)
         this.indexElapsedUs = max(1, time.nowUs() - t0)
         return len(this.symbols)
@@ -232,7 +239,7 @@ class ProjectIndexer {
 
     func refreshGitStatus(rootDir: str) -> int {
         this.gitChanges.clear()
-        if !file.exists(rootDir) { return 0 }
+        if !hasGitRepo(rootDir) { return 0 }
         out = process.capture("git -C " + shQuote(rootDir) + " status --porcelain " + stderrNullRedir())
         lines = out.split("\n")
         for i in range(len(lines)) {
@@ -248,7 +255,7 @@ class ProjectIndexer {
     }
 
     func gitDiffMarksForFile(rootDir: str, relPath: str) -> List<GutterDiffMark> {
-        if !file.exists(rootDir) || relPath == "" { return [] }
+        if relPath == "" || !hasGitRepo(rootDir) { return [] }
         diff = process.capture("git -C " + shQuote(rootDir) + " diff -U0 -- " + shQuote(relPath) + " " + stderrNullRedir())
         return parseUnifiedDiffHunks(diff)
     }

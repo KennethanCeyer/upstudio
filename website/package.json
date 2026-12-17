@@ -6,6 +6,7 @@
   "description": "Official upstudio.uplang.dev website for UpStudio IDE, built in .upx with React 19, uptrans web bundle, and static SSR/SEO pre-rendering.",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "check:entities": "node scripts/check-html-entities.mjs",
     "verify": "node scripts/verify-site.mjs",
     "test": "node scripts/verify-site.mjs"
   },

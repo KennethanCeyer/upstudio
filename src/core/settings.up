@@ -240,7 +240,12 @@ class StudioSettings {
     }
 
     func actionForCmdKey(keyName: str) -> str {
+        return this.actionForCmdKeyWithShift(keyName, false)
+    }
+
+    func actionForCmdKeyWithShift(keyName: str, shiftMod: bool) -> str {
         target = "cmd+" + keyName.toLower()
+        if shiftMod { target = "cmd+shift+" + keyName.toLower() }
         ids = keybindingActionIds()
         for i in range(len(ids)) {
             aid = ids[i]

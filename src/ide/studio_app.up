@@ -3,10 +3,10 @@
 import file
 import path
 import time
-import NativeHost from upkit.platform.native_host
+import platformCurrentOs from upkit.platform.platform
 import Workspace from core.workspace
 import TextBuffer from core.buffer
-import ProjectIndexer, GutterDiffMark from core.indexer
+import ProjectIndexer, GitFileStatus, GutterDiffMark from core.indexer
 import RefactorPlan, planExtractVariable, planExtractFunction, planInlineVariable, planInlineFunctionOpt, planOptimizeImports, applyBufferRefactorPlan from core.refactor
 import ParamSpec, parseParamSpecs, formatParamSpecs, parseFunctionSignature, planSafeRename, planChangeSignatureWithReturn, planInlineFunctionWorkspace, planMoveFile, planMoveSymbol from core.refactor_ws
 import MigrationManager, previewMigrationRecipe, initMigrationsTemplate from core.migration
@@ -103,7 +103,7 @@ class UpStudioApp {
     modules: ModuleBus
     remote: SshRemoteManager
     agent: AgentHarness
-    host: NativeHost
+    platformName: str
     startupUs: int
     editorScrollLine: int
     explorerScroll: int
@@ -163,7 +163,7 @@ class UpStudioApp {
         this.modules = ModuleBus()
         this.remote = SshRemoteManager(workspaceDir)
         this.agent = AgentHarness(workspaceDir, model, "auto")
-        this.host = NativeHost("native")
+        this.platformName = platformCurrentOs()
         this.editorScrollLine = 0
         this.explorerScroll = 0
         this.paletteQuery = ""
@@ -216,8 +216,9 @@ class UpStudioApp {
 
         this.loadBundledExtensions(workspaceDir)
         this.debugger.loadLaunchConfigs(workspaceDir)
-        this.indexer.rebuildIndex(this.workspace)
+        this.indexer.rebuildSymbols(this.workspace)
         this.git.refreshStatus()
+        this.syncIndexerGitChanges()
         this.git.refreshBranches()
         this.git.refreshLog(12)
         this.testExplorer.discoverAll(this.workspace, this.builder)
@@ -227,6 +228,18 @@ class UpStudioApp {
         _ = this.debugger.loadBreakpointsState(this.workspace.rootDir)
         _ = this.profiler.loadBaselineFromFile(this.workspace.rootDir)
         this.startupUs = max(1, time.nowUs() - t0)
+    }
+
+    func nativePlatform() -> str {
+        return this.platformName
+    }
+
+    func syncIndexerGitChanges() -> nil {
+        this.indexer.gitChanges.clear()
+        for i in range(len(this.git.entries)) {
+            e = this.git.entries[i]
+            this.indexer.gitChanges.push(GitFileStatus(e.relPath, e.badgeCode()))
+        }
     }
 
     func syncProfilerSources() -> nil {
@@ -351,6 +364,10 @@ class UpStudioApp {
     }
 
     func openFile(relPath: str) -> bool {
+        return this.openFileWithLint(relPath, true)
+    }
+
+    func openFileWithLint(relPath: str, allowLint: bool) -> bool {
         full = relPath
         isAbs = relPath.startsWith("/") || (len(relPath) >= 2 && relPath.byteAt(1) == 58)
         if !isAbs {
@@ -369,7 +386,7 @@ class UpStudioApp {
             _ = this.git.loadBlame(relPath)
         }
         this.extensions.dispatchHook("onOpen", relPath)
-        if lang == "up" && this.settings.lintOnOpen {
+        if allowLint && lang == "up" && this.settings.lintOnOpen {
             this.runDiagnosticsForFile(relPath, false, true)
         }
         this.statusMessage = "Opened " + relPath
@@ -907,6 +924,97 @@ class UpStudioApp {
         return count
     }
 
+    func jumpToFindMatch(delta: int) -> bool {
+        q = this.layout.findQuery
+        if q == "" {
+            this.statusMessage = "Find: empty query"
+            return false
+        }
+        buf = this.activeBuffer()
+        needle = q
+        if !this.layout.findCaseSensitive { needle = q.toLower() }
+        mLines: List<int> = []
+        mCols: List<int> = []
+        qLen = len(q)
+        for ln in range(1, buf.lineCount() + 1) {
+            raw = buf.lineAt(ln)
+            hay = raw
+            if !this.layout.findCaseSensitive { hay = raw.toLower() }
+            pos = 0
+            nHay = len(hay)
+            while pos + qLen <= nHay {
+                sub = hay.readN(pos, nHay - pos).toStr()
+                rel = sub.indexOf(needle)
+                if rel < 0 { break }
+                hitPos = pos + rel
+                mLines.push(ln)
+                mCols.push(hitPos + 1)
+                pos = hitPos + max(1, qLen)
+            }
+        }
+        total = len(mLines)
+        if total == 0 {
+            this.statusMessage = "Find: 0 matches for \"" + q + "\""
+            return false
+        }
+        curL = buf.cursorLine
+        curC = buf.cursorCol
+        chosen = 0
+        if delta >= 0 {
+            found = -1
+            for i in range(total) {
+                if mLines[i] > curL || (mLines[i] == curL && mCols[i] > curC) {
+                    found = i
+                    break
+                }
+            }
+            if found >= 0 { chosen = found } else { chosen = 0 }
+        } else {
+            found = -1
+            idx = total - 1
+            while idx >= 0 {
+                if mLines[idx] < curL || (mLines[idx] == curL && mCols[idx] + qLen < curC) {
+                    found = idx
+                    break
+                }
+                idx -= 1
+            }
+            if found >= 0 { chosen = found } else { chosen = total - 1 }
+        }
+        tLine = mLines[chosen]
+        tCol = mCols[chosen]
+        buf.setSelection(tLine, tCol, tLine, tCol + qLen)
+        this.editorScrollLine = max(0, tLine - 5)
+        this.statusMessage = "Find [" + str(chosen + 1) + "/" + str(total) + "] " + q
+        return true
+    }
+
+    func moveEditorHome(keepSelection: bool) -> nil {
+        buf = this.activeBuffer()
+        lnText = buf.lineAt(buf.cursorLine)
+        firstNonWs = 1
+        while firstNonWs <= len(lnText) {
+            b = lnText.byteAt(firstNonWs - 1)
+            if b == 32 || b == 9 { firstNonWs += 1 } else { break }
+        }
+        if firstNonWs > len(lnText) { firstNonWs = 1 }
+        targetCol = firstNonWs
+        if buf.cursorCol == firstNonWs { targetCol = 1 }
+        buf.moveCursor(0, targetCol - buf.cursorCol, keepSelection)
+    }
+
+    func moveEditorEnd(keepSelection: bool) -> nil {
+        buf = this.activeBuffer()
+        targetCol = len(buf.lineAt(buf.cursorLine)) + 1
+        buf.moveCursor(0, targetCol - buf.cursorCol, keepSelection)
+    }
+
+    func moveEditorPage(deltaLines: int, keepSelection: bool) -> nil {
+        buf = this.activeBuffer()
+        buf.moveCursor(deltaLines, 0, keepSelection)
+        this.editorScrollLine = clamp(this.editorScrollLine + deltaLines, 0, max(0, buf.lineCount() - 1))
+    }
+
     func createUntitledBuffer() -> str {
         this.untitledCounter += 1
         name = "untitled_" + str(this.untitledCounter) + ".up"
@@ -1252,7 +1360,7 @@ class UpStudioApp {
             return "help=shortcuts"
         }
         if actionId == "help.about" {
-            this.statusMessage = "UpStudio 0.2.0 · " + this.theme.name + " · " + this.host.nativePlatform()
+            this.statusMessage = "UpStudio 0.2.0 · " + this.theme.name + " · " + this.nativePlatform()
             return this.statusMessage
         }
         return ""
@@ -2611,12 +2719,21 @@ class UpStudioApp {
         }
         if actionId == "palette.toggle" {
             this.layout.paletteOpen = !this.layout.paletteOpen
+            this.layout.paletteSelectedIdx = 0
             this.layout.settingsOpen = false
             return "palette=" + str(this.layout.paletteOpen)
         }
         if actionId == "find.toggle" {
             this.layout.findBarOpen = !this.layout.findBarOpen
             return "find=" + str(this.layout.findBarOpen)
+        }
+        if actionId == "find.next" {
+            ok = this.jumpToFindMatch(1)
+            return "find.next=" + str(ok)
+        }
+        if actionId == "find.prev" {
+            ok = this.jumpToFindMatch(-1)
+            return "find.prev=" + str(ok)
         }
         if actionId == "find.case" {
             this.layout.findCaseSensitive = !this.layout.findCaseSensitive
@@ -3682,6 +3799,7 @@ class UpStudioApp {
         }
         if target == "palette" {
             this.paletteQuery = this.paletteQuery + committed
+            this.layout.paletteSelectedIdx = 0
             return true
         }
         if target == "refactorPreview" {

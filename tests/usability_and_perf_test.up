@@ -1,0 +1,176 @@
+# upstudio/tests/usability_and_perf_test.up - Tests for Command Palette keyboard nav, Find Bar Enter/Shift+Enter match jumping, Shift+Arrow/Undo/Redo/Home/End/PageUp/Down & non-git fast-path
+
+import file
+import os
+import path
+import time
+import hasGitRepo from core.git_client
+import UpStudioApp from ide.studio_app
+import buildIdeScene, handleIdeKeyFull from ide.ide_scene
+
+test "command palette keyboard navigation (Down/Up/wrap/reset/Return)" {
+    app = UpStudioApp(".", "dark", "gemini-4.0-neon")
+    assertEq(app.runAction("palette.toggle"), "palette=true")
+    assertEq(app.layout.paletteSelectedIdx, 0)
+
+    # Filter to commands with "toggle" and navigate with Down/Up
+    assertTrue(handleIdeKeyFull(app, "t", "t", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "o", "o", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "g", "g", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "g", "g", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "l", "l", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "e", "e", false, false, false, false))
+    assertEq(app.paletteQuery, "toggle")
+    assertEq(app.layout.paletteSelectedIdx, 0)
+
+    cmds = app.layout.searchCommands(app.paletteQuery)
+    assertGe(len(cmds), 2)
+
+    # Down moves selection to index 1, Up returns to 0, second Up wraps to last visible item
+    assertTrue(handleIdeKeyFull(app, "Down", "", false, false, false, false))
+    assertEq(app.layout.paletteSelectedIdx, 1)
+    assertTrue(handleIdeKeyFull(app, "Up", "", false, false, false, false))
+    assertEq(app.layout.paletteSelectedIdx, 0)
+    assertTrue(handleIdeKeyFull(app, "Up", "", false, false, false, false))
+    assertTrue(app.layout.paletteSelectedIdx > 0)
+
+    # BackSpace resets selection to 0
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    assertEq(app.layout.paletteSelectedIdx, 0)
+
+    # Pick "minimap.toggle" by querying "minimap"
+    app.paletteQuery = "minimap"
+    app.layout.paletteSelectedIdx = 0
+    beforeMinimap = app.layout.minimapVisible
+    sc = buildIdeScene(app, 1440, 900)
+    assertTrue(len(sc.cmds) > 50)
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    assertFalse(app.layout.paletteOpen)
+    assertTrue(app.layout.minimapVisible != beforeMinimap)
+}
+
+test "find bar Enter and Shift+Enter navigate matches without corrupting buffer" {
+    app = UpStudioApp(".", "dark", "gemini-4.0-neon")
+    sample = "alpha beta alpha\ngamma ALPHA delta\nepsilon alpha\n"
+    _ = app.openVirtualBuffer("find_demo.up", "find_demo.up", sample)
+    origText = app.activeBuffer().text()
+    origLines = app.activeBuffer().lineCount()
+    app.activeBuffer().setCursor(1, 1)
+
+    # Open Find bar (Cmd+F)
+    assertTrue(handleIdeKeyFull(app, "f", "f", true, false, false, false))
+    assertTrue(app.layout.findBarOpen)
+
+    # Empty query returns false cleanly
+    assertEq(app.runAction("find.next"), "find.next=false")
+
+    # Query "alpha" and press Return -> navigates without inserting newline
+    app.layout.findQuery = "alpha"
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    assertEq(app.activeBuffer().text(), origText)
+    assertEq(app.activeBuffer().lineCount(), origLines)
+    assertEq(app.activeBuffer().cursorLine, 1)
+    assertEq(app.activeBuffer().selectedText(), "alpha")
+    assertTrue(app.statusMessage.contains("[2/4]") || app.statusMessage.contains("[1/4]"))
+
+    # Next match jumps to line 2 ("ALPHA" case-insensitive)
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    assertEq(app.activeBuffer().cursorLine, 2)
+    assertEq(app.activeBuffer().selectedText(), "ALPHA")
+
+    # Next match jumps to line 3
+    assertEq(app.runAction("find.next"), "find.next=true")
+    assertEq(app.activeBuffer().cursorLine, 3)
+
+    # Wrap around forward back to line 1
+    assertEq(app.runAction("find.next"), "find.next=true")
+    assertEq(app.activeBuffer().cursorLine, 1)
+
+    # Shift+Enter jumps backward (wraps to line 3)
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, true))
+    assertEq(app.activeBuffer().cursorLine, 3)
+    assertEq(app.runAction("find.prev"), "find.prev=true")
+    assertEq(app.activeBuffer().cursorLine, 2)
+
+    # Case-sensitive search skips line 2 ("ALPHA")
+    app.layout.findCaseSensitive = true
+    app.activeBuffer().setCursor(1, 16)
+    assertTrue(app.jumpToFindMatch(1))
+    assertEq(app.activeBuffer().cursorLine, 3)
+
+    # No-match query reports 0 matches cleanly
+    app.layout.findQuery = "nonexistent_token_xyz"
+    assertFalse(app.jumpToFindMatch(1))
+    assertTrue(app.statusMessage.contains("0 matches"))
+    assertEq(app.activeBuffer().text(), origText)
+}
+
+test "editor Shift+Arrow selection, smart Home/End, PageUp/PageDown, and Cmd+Shift+Z redo" {
+    app = UpStudioApp(".", "dark", "gemini-4.0-neon")
+    sb = StrBuf()
+    sb.append("    hello world\n")
+    for i in range(2, 35) {
+        sb.append("line_" + str(i) + "\n")
+    }
+    _ = app.openVirtualBuffer("nav_demo.up", "nav_demo.up", sb.str())
+    buf = app.activeBuffer()
+    buf.setCursor(1, 10)
+
+    # Smart Home moves to first non-whitespace col (5), second Home moves to col 1
+    assertTrue(handleIdeKeyFull(app, "Home", "", false, false, false, false))
+    assertEq(buf.cursorCol, 5)
+    assertTrue(handleIdeKeyFull(app, "Home", "", false, false, false, false))
+    assertEq(buf.cursorCol, 1)
+
+    # End moves to end of line
+    assertTrue(handleIdeKeyFull(app, "End", "", false, false, false, false))
+    assertEq(buf.cursorCol, len("    hello world") + 1)
+
+    # Shift+Right extends selection across "hello"
+    buf.setCursor(1, 5)
+    assertTrue(handleIdeKeyFull(app, "Right", "", false, false, false, true))
+    assertTrue(handleIdeKeyFull(app, "Right", "", false, false, false, true))
+    assertTrue(handleIdeKeyFull(app, "Right", "", false, false, false, true))
+    assertTrue(handleIdeKeyFull(app, "Right", "", false, false, false, true))
+    assertTrue(handleIdeKeyFull(app, "Right", "", false, false, false, true))
+    assertEq(buf.selectedText(), "hello")
+
+    # PageDown / PageUp move cursor and update scroll line
+    assertTrue(handleIdeKeyFull(app, "PageDown", "", false, false, false, false))
+    assertGe(buf.cursorLine, 16)
+    assertGe(app.editorScrollLine, 10)
+    assertTrue(handleIdeKeyFull(app, "PageUp", "", false, false, false, false))
+    assertEq(buf.cursorLine, 1)
+
+    # Typing, Cmd+Z undo, Cmd+Shift+Z redo
+    buf.setCursor(1, 1)
+    assertTrue(handleIdeKeyFull(app, "x", "x", false, false, false, false))
+    assertTrue(buf.lineAt(1).startsWith("x"))
+    assertTrue(handleIdeKeyFull(app, "z", "z", true, false, false, false))
+    assertFalse(buf.lineAt(1).startsWith("x"))
+    assertTrue(handleIdeKeyFull(app, "z", "z", true, false, false, true))
+    assertTrue(buf.lineAt(1).startsWith("x"))
+}
+
+test "hasGitRepo non-git fast path and nativePlatform startup" {
+    tmp = path.join(file.tempDir(), "upstudio_nogit_" + str(os.pid()) + "_" + str(time.nowUs()))
+    file.mkdirAll(tmp)
+    file.writeAll(path.join(tmp, "main.up"), "func main() { print(1) }\n")
+
+    assertFalse(hasGitRepo(tmp))
+    assertFalse(hasGitRepo(""))
+
+    app = UpStudioApp(tmp, "dark", "gemini-4.0-neon")
+    assertTrue(app.nativePlatform() != "")
+    assertEq(len(app.git.entries), 0)
+    assertEq(len(app.indexer.gitChanges), 0)
+    assertTrue(app.openFile("main.up"))
+    assertEq(len(app.activeGutterDiffs), 0)
+
+    # Creating .git directory and nested subdir makes hasGitRepo return true
+    file.mkdirAll(path.join(tmp, ".git"))
+    nested = path.join(tmp, "src/sub")
+    file.mkdirAll(nested)
+    assertTrue(hasGitRepo(tmp))
+    assertTrue(hasGitRepo(nested))
+}

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { checkHtmlEntities } from "./check-html-entities.mjs";
 
 const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const distDir = path.join(rootDir, "dist");
@@ -114,7 +115,12 @@ async function main() {
     .map((r) => `  <url>\n    <loc>${SITE_URL}${r.path === "/" ? "/" : r.path}</loc>\n    <lastmod>${today}</lastmod>\n    <priority>${r.path === "/" ? "1.0" : "0.8"}</priority>\n  </url>`)
     .join("\n");
   fs.writeFileSync(path.join(distDir, "sitemap.xml"), `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${sitemapUrls}\n</urlset>\n`, "utf8");
-  console.log(`[build] pre-rendered ${routes.length} SSR/SEO route(s) into dist/`);
+  const entityAudit = checkHtmlEntities(rootDir);
+  if (entityAudit.issues.length > 0) {
+    for (const iss of entityAudit.issues) console.error("[build][entities] FAIL:", iss);
+    process.exit(1);
+  }
+  console.log(`[build] pre-rendered ${routes.length} SSR/SEO route(s) into dist/ (0 HTML entity issues across ${entityAudit.htmlCount} HTML & ${entityAudit.jsCount} JS files)`);
 }
 
 main().catch((err) => {

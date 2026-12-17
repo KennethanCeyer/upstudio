@@ -5,7 +5,7 @@ export func ModulesPage({ theme }) {
     const mode = theme === "light" ? "light" : "dark"
     return <div className="page-wrap">
         <section className="hero">
-            <h1>Built-In Tools &amp; Extensions.</h1>
+            <h1>Built-In Tools & Extensions.</h1>
             <p>UpStudio ships with 6 fast built-in tools for formatting, Git diffs, CSV and JSON viewing, telemetry, and terminal tasks, plus support for installable extension packages.</p>
         </section>
         <figure className="mac-frame" style={{ marginBottom: "36px" }}>

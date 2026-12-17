@@ -1,6 +1,7 @@
 # upstudio/src/ide/ide_gui.up - Pure up native desktop IDE renderer (macOS Cocoa/CoreText Retina 2x, Linux GTK3/Cairo/Pango, Windows Win32/DWM/GDI+)
 
 import c
+import os
 import file
 import path
 import time
@@ -696,6 +697,7 @@ func paintSceneCairo(cr: Ptr, fonts: LinuxIdeFonts, sc: IdeScene, scale: float) 
     xs = upLogoPointsX()
     ys = upLogoPointsY()
     lay = lxPangoCreateLayout(cr)
+    lastFontKind = ""
 
     for i in range(len(sc.cmds)) {
         cmd = sc.cmds[i]
@@ -773,7 +775,10 @@ func paintSceneCairo(cr: Ptr, fonts: LinuxIdeFonts, sc: IdeScene, scale: float) 
             }
         } else if cmd.kind == "text" {
             lxCairoSetHex(cr, cmd.color, 1.0)
-            lxPangoSetFontDesc(lay, fonts.fontFor(cmd.fontKind))
+            if cmd.fontKind != lastFontKind {
+                lxPangoSetFontDesc(lay, fonts.fontFor(cmd.fontKind))
+                lastFontKind = cmd.fontKind
+            }
             lxPangoSetText(lay, cmd.text, -1)
             lxCairoMoveTo(cr, cmd.x, cmd.y - 1.0)
             lxPangoShowLayout(cr, lay)
@@ -1098,9 +1103,9 @@ func launchNativeIdeWindow(app: UpStudioApp) -> int {
     title = "UpStudio — " + app.workspace.manifest.name
     if len(app.layout.tabs) == 0 {
         if file.exists(path.join(app.workspace.rootDir, "src/main.up")) {
-            app.openFile("src/main.up")
+            _ = app.openFileWithLint("src/main.up", false)
         } else if file.exists(path.join(app.workspace.rootDir, "src/ide/studio_app.up")) {
-            app.openFile("src/ide/studio_app.up")
+            _ = app.openFileWithLint("src/ide/studio_app.up", false)
         }
     }
     if plat == "macos" {
@@ -1110,7 +1115,8 @@ func launchNativeIdeWindow(app: UpStudioApp) -> int {
         return runWin32DesktopIde(app, title, 1440, 900, 0)
     }
     if plat == "linux" {
-        if lxGtkInitCheck(c.null(), c.null()) == 0 { return -1 }
+        hasDisplay = os.env("DISPLAY") != "" || os.env("WAYLAND_DISPLAY") != ""
+        if !hasDisplay || lxGtkInitCheck(c.null(), c.null()) == 0 { return -1 }
         win = lxGtkWindowNew(0)
         lxGtkWindowSetTitle(win, title)
         lxGtkWindowSetDefSize(win, 1440, 900)
@@ -1149,20 +1155,21 @@ func launchNativeIdeWindow(app: UpStudioApp) -> int {
         ctx.cleanup()
         return 0
     }
-    return app.host.desktopRun(title, app.workspace.rootDir, app.theme.mode, 1440, 900, 0, "UpStudio 0.2.0")
+    return -1
 }
 
 func runBenchGuiFrame(app: UpStudioApp, targetFile: str) -> str {
     if targetFile != "" && file.exists(targetFile) {
-        _ = app.openFile(targetFile)
+        _ = app.openFileWithLint(targetFile, false)
     } else if len(app.layout.tabs) == 0 && file.exists(path.join(app.workspace.rootDir, "src/main.up")) {
-        _ = app.openFile("src/main.up")
+        _ = app.openFileWithLint("src/main.up", false)
     }
     plat = platformCurrentOs()
     sc = buildIdeScene(app, 1280, 800)
     if plat == "linux" {
         mode = "cairo-headless"
-        if lxGtkInitCheck(c.null(), c.null()) != 0 {
+        hasDisplay = os.env("DISPLAY") != "" || os.env("WAYLAND_DISPLAY") != ""
+        if hasDisplay && lxGtkInitCheck(c.null(), c.null()) != 0 {
             win = lxGtkWindowNew(0)
             lxGtkWindowSetTitle(win, "UpStudio Bench")
             lxGtkWindowSetDefSize(win, 1280, 800)

@@ -1,11 +1,11 @@
-# Debugging &amp; Profiling Guide
+# Debugging & Profiling Guide
 
 <p align="center">
   <img src="./assets/mac_debug_dark.svg#gh-dark-mode-only" width="760" alt="UpStudio Debugger" />
   <img src="./assets/mac_debug_light.svg#gh-light-mode-only" width="760" alt="UpStudio Debugger" />
 </p>
 
-## Breakpoints &amp; `udb` / DAP Debugging
+## Breakpoints & `udb` / DAP Debugging
 
 UpStudio connects directly to standalone `up v0.3.0`'s `up debug` (`udb`) in `--native` (LLVM `-g` instrumented), `--vm` (`upx` bytecode), and `--dap` (Debug Adapter Protocol JSON-RPC stdio) modes:
 
@@ -19,7 +19,7 @@ UpStudio connects directly to standalone `up v0.3.0`'s `up debug` (`udb`) in `--
 upstudio --debug src/main.up main
 ```
 
-## Profiling &amp; Flamegraphs
+## Profiling & Flamegraphs
 
 <p align="center">
   <img src="./assets/mac_profile_dark.svg#gh-dark-mode-only" width="760" alt="UpStudio Profiler" />

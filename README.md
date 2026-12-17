@@ -110,10 +110,10 @@ Measured head-to-head by [benchmarks/run_benchmarks.up](./benchmarks/run_benchma
 
 | IDE | Version & Runtime | Installed Footprint | Cold Start | Live `up lsp` Hover | Peak Process-Tree RSS |
 | --- | --- | ---: | ---: | ---: | ---: |
-| **UpStudio (`-O3`)** | **`upstudio 0.2.0` (`up` LLVM `-O3` + GTK3/Cairo)** | **2.52 MB** | **378.4 ms** | **70.7 ms** | **26.2 MB** |
-| Neovim | `NVIM v0.13.0` (C + LuaJIT, headless) | 35.8 MB | 222.8 ms | 389.9 ms | 22.1 MB |
-| Helix | `helix 25.07.1` (Rust TUI, PTY) | 202.3 MB | 275.8 ms | 1,000.5 ms | 23.4 MB |
-| VS Code | `VS Code 1.151.0` (Electron CLI / ExtHost) | 953.4 MB | 945.3 ms | 688.5 ms | 101.7 MB |
+| **UpStudio (`-O3`)** | **`upstudio 0.2.0` (`up` LLVM `-O3` + GTK3/Cairo)** | **3.32 MB** | **73.7 ms** | **19.6 ms** | **22.6 MB** |
+| Neovim | `NVIM v0.13.0` (C + LuaJIT, headless) | 35.8 MB | 79.1 ms | 171.5 ms | 22.3 MB |
+| Helix | `helix 25.07.1` (Rust TUI, PTY) | 202.3 MB | 66.9 ms | 116.2 ms | 24.0 MB |
+| VS Code | `VS Code 1.151.0` (Electron CLI / ExtHost) | 953.4 MB | 372.4 ms | 176.5 ms | 106.4 MB |
 
 </details>
 

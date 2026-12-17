@@ -118,6 +118,18 @@ func stderrNullRedir() -> str {
     return "2>/dev/null"
 }
 
+func hasGitRepo(rootDir: str) -> bool {
+    if rootDir == "" || !file.exists(rootDir) { return false }
+    cur = rootDir
+    for _ in range(8) {
+        if file.exists(path.join(cur, ".git")) { return true }
+        parent = path.dir(cur)
+        if parent == "" || parent == cur { break }
+        cur = parent
+    }
+    return false
+}
+
 func parseHunkHeaderStart(hdr: str, prefix: str) -> int {
     pos = hdr.indexOf(prefix)
     if pos < 0 { return 1 }
@@ -338,6 +350,7 @@ class GitClient {
 
     func runGit(args: str) -> str {
         if this.rootDir == "" || !file.exists(this.rootDir) { return "" }
+        if !args.startsWith("init") && !hasGitRepo(this.rootDir) { return "" }
         return process.capture("git -C " + shQuote(this.rootDir) + " " + args + " 2>&1")
     }
 

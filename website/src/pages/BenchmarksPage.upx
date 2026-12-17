@@ -13,7 +13,7 @@ export func BenchmarksPage({ theme }) {
         </figure>
         <table className="data-table">
             <thead>
-                <tr><th>IDE</th><th>Version &amp; Runtime</th><th className="num">Installed Footprint</th><th className="num">Cold Start</th><th className="num">Live up lsp Hover</th><th className="num">Peak Tree RSS</th></tr>
+                <tr><th>IDE</th><th>Version & Runtime</th><th className="num">Installed Footprint</th><th className="num">Cold Start</th><th className="num">Live up lsp Hover</th><th className="num">Peak Tree RSS</th></tr>
             </thead>
             <tbody>
                 {BENCHMARKS.map((b) => (

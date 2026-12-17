@@ -98,7 +98,7 @@ class Workspace {
 
     func init(rootDir: str) {
         this.rootDir = rootDir
-        this.manifest = parseUpkgManifest(rootDir)
+        this.manifest = ProjectManifest(path.base(rootDir), "0.0.0", false)
         this.files = []
         this.gitBranch = ""
         this.refresh()
