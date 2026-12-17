@@ -7,6 +7,7 @@ import time
 import platformCurrentOs from upkit.platform.platform
 import writeRgbaPng from upkit.native.term_state
 import UpStudioApp, AgentTranscriptItem from ide.studio_app
+import SshHostConfig from remote.ssh_remote
 import IdeScene, DrawCmd from ide.scene_types
 import buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
 import drawVectorIconMac, drawVectorIconCairo from ide.ide_icons
@@ -227,6 +228,36 @@ class MacIdeCtx {
                 macCgFillPath(cg)
             } else if cmd.kind == "icon" {
                 drawVectorIconMac(cg, winH, cmd.text, cmd.x, cmd.y, cmd.w, cmd.color)
+            } else if cmd.kind == "area" || cmd.kind == "polyline" {
+                pts = cmd.text.split(" ")
+                if len(pts) >= 2 {
+                    macCgBeginPath(cg)
+                    started = false
+                    for p in range(len(pts)) {
+                        tk = pts[p]
+                        cm = tk.indexOf(",")
+                        if cm <= 0 { continue }
+                        px = float(tk.readN(0, cm).toStr().toInt()) * 0.1
+                        py = float(tk.readN(cm + 1, len(tk) - cm - 1).toStr().toInt()) * 0.1
+                        if !started {
+                            macCgMoveTo(cg, px, winH - py)
+                            started = true
+                        } else {
+                            macCgLineTo(cg, px, winH - py)
+                        }
+                    }
+                    if started {
+                        if cmd.kind == "area" {
+                            macSetHexFill(cg, cmd.color, cmd.alpha)
+                            macCgClosePath(cg)
+                            macCgFillPath(cg)
+                        } else {
+                            macSetHexStroke(cg, cmd.color, cmd.alpha)
+                            macCgSetLineWidth(cg, cmd.r)
+                            macCgStrokePath(cg)
+                        }
+                    }
+                }
             } else if cmd.kind == "text" {
                 this.drawTextTd(cg, winH, cmd.text, cmd.x, cmd.y, cmd.color, cmd.fontKind)
             }
@@ -272,6 +303,7 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
     dirty = true
     running = true
     startUs = time.nowUs()
+    lastLiveTickUs = startUs
     rectBuf = c.alloc(32)
     ptBuf = c.alloc(16)
     modeStr = macNsStr("kCFRunLoopDefaultMode")
@@ -346,6 +378,14 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
             running = false
         }
 
+        if running && app.layout.bottomDockOpen && app.layout.bottomDockPanel == "profile" {
+            nowUs = time.nowUs()
+            if nowUs - lastLiveTickUs >= 500000 {
+                lastLiveTickUs = nowUs
+                app.profiler.sampleLiveTelemetry()
+                dirty = true
+            }
+        }
         if running && dirty {
             dirty = false
             lastScene = buildIdeScene(app, winW, winH)
@@ -467,6 +507,36 @@ func paintSceneCairo(cr: Ptr, fonts: LinuxIdeFonts, sc: IdeScene, scale: float) 
             lxCairoFill(cr)
         } else if cmd.kind == "icon" {
             drawVectorIconCairo(cr, cmd.text, cmd.x, cmd.y, cmd.w, cmd.color)
+        } else if cmd.kind == "area" || cmd.kind == "polyline" {
+            pts = cmd.text.split(" ")
+            if len(pts) >= 2 {
+                lxCairoNewPath(cr)
+                started = false
+                for p in range(len(pts)) {
+                    tk = pts[p]
+                    cm = tk.indexOf(",")
+                    if cm <= 0 { continue }
+                    px = float(tk.readN(0, cm).toStr().toInt()) * 0.1
+                    py = float(tk.readN(cm + 1, len(tk) - cm - 1).toStr().toInt()) * 0.1
+                    if !started {
+                        lxCairoMoveTo(cr, px, py)
+                        started = true
+                    } else {
+                        lxCairoLineTo(cr, px, py)
+                    }
+                }
+                if started {
+                    if cmd.kind == "area" {
+                        lxCairoSetHex(cr, cmd.color, cmd.alpha)
+                        lxCairoClosePath(cr)
+                        lxCairoFill(cr)
+                    } else {
+                        lxCairoSetHex(cr, cmd.color, cmd.alpha)
+                        lxCairoLineWidth(cr, cmd.r)
+                        lxCairoStroke(cr)
+                    }
+                }
+            }
         } else if cmd.kind == "text" {
             lxCairoSetHex(cr, cmd.color, 1.0)
             lxPangoSetFontDesc(lay, fonts.fontFor(cmd.fontKind))
@@ -637,8 +707,7 @@ func setupCaptureScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
         app.layout.setDockPanel("bottom", "debug")
         app.layout.findBarOpen = false
         app.layout.completionOpen = false
-        app.debugger.state = "paused"
-        app.debugger.currentLine = 19
+        app.debugger.seedLivePause("src/ide/studio_app.up", 19)
         app.activeBuffer().setCursor(19, 9)
         app.statusMessage = "Paused at studio_app.up:19 (udb native)"
     } else if scenario == "profile" {
@@ -646,7 +715,8 @@ func setupCaptureScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
         app.layout.setDockPanel("bottom", "profile")
         app.layout.findBarOpen = false
         app.layout.completionOpen = false
-        app.statusMessage = "Profiled 3 runs · mean 8.2ms · Peak RSS 18.4MB"
+        app.profiler.sampleLiveTelemetry()
+        app.statusMessage = "Live Profiler · 2 Hz · 0 leaks"
     } else if scenario == "viewers" {
         app.layout.activeTabIdx = 1
         app.splitSecondaryPath = "extensions/up-fmt/extension.json"
@@ -657,7 +727,16 @@ func setupCaptureScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
         app.layout.setDockPanel("bottom", "terminal")
         app.statusMessage = "CSV Grid + JSON Inspector Split View"
     } else if scenario == "agent" {
-        app.layout.setDockPanel("left", "git")
+        h1 = SshHostConfig("prod-up", "10.24.0.18", "dev", 22)
+        h1.workspacePath = "/srv/upstudio"
+        h1.latencyMs = 11
+        h2 = SshHostConfig("gpu-node", "10.24.0.42", "ml", 2222)
+        h2.workspacePath = "/workspace/up"
+        h2.latencyMs = 18
+        app.remote.addOrUpdateHost(h1)
+        app.remote.addOrUpdateHost(h2)
+        app.remote.selectActiveHost("prod-up")
+        app.layout.setDockPanel("left", "remote")
         app.layout.setDockPanel("bottom", "terminal")
         app.layout.findBarOpen = false
         app.layout.completionOpen = false
@@ -668,7 +747,7 @@ func setupCaptureScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
         app.agentTranscript.push(AgentTranscriptItem("tool", "edit · src/core/indexer.up", "+42 lines · SHA-256 snapshot #4 saved"))
         app.agentTranscript.push(AgentTranscriptItem("tool", "bash · up test --coverage", "26/26 PASS · 97.9% line coverage · 0 warnings"))
         app.agentTranscript.push(AgentTranscriptItem("assistant", "Gemini 2.5 Flash (build)", "Safe rename & indexer implemented. All 26 tests pass at 97.9% coverage."))
-        app.statusMessage = "Agent completed in 4 steps (0 errors)"
+        app.statusMessage = "Connected SSH: prod-up · Agent 4 steps"
     } else if scenario == "palette" {
         app.layout.setDockPanel("left", "project")
         app.layout.setDockPanel("bottom", "problems")

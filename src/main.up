@@ -3,6 +3,7 @@
 import os
 import file
 import UpStudioApp from ide.studio_app
+import parseRemoteTargetSpec from remote.ssh_remote
 import launchNativeIdeWindow, launchScenarioWindow, captureUpStudioE2e, runBenchGuiFrame from ide.ide_gui
 import buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
 import supportedLanguages from core.syntax
@@ -27,6 +28,10 @@ func printUsage() -> nil {
     print("  upstudio --agent <prompt> [profile]     Run migrated OpenCode agent harness (Gemini API)")
     print("  upstudio --modules                      List built-in and registered IDE modules")
     print("  upstudio --module <id> <cmd> [payload]  Invoke a module over the zero-copy ModuleBus")
+    print("  upstudio ssh <user@host:/path>          Connect and save a Remote SSH workspace profile")
+    print("  upstudio --ssh-list                     List auto-discovered ~/.ssh/config and saved SSH hosts")
+    print("  upstudio --ssh-setup <user@host:/path>  Save SSH profile and print ~/.ssh/config + bootstrap command")
+    print("  upstudio --ssh-probe <alias>            Probe remote SSH host for up toolchain and latency")
     print("  upstudio --languages                    List all supported syntax highlighting languages")
     print("  upstudio --check-design                 Render Dark/Light IDE shells and audit design compliance")
     print("  upstudio --version                      Print version")
@@ -206,6 +211,32 @@ func main() {
         if cmd == "--modules" {
             ids = app.modules.listIds()
             print("Registered modules (" + str(len(ids)) + "):", ids.join(", "))
+            return
+        }
+        if cmd == "--ssh-list" {
+            print("SSH Remote hosts (" + str(len(app.remote.hosts)) + ") | active=" + app.remote.activeLabel())
+            for i in range(len(app.remote.hosts)) {
+                h = app.remote.hosts[i]
+                print("  " + h.alias + " -> " + h.displayAddress() + " [" + h.source + "] path=" + h.workspacePath)
+            }
+            return
+        }
+        if (cmd == "ssh" || cmd == "--ssh-setup") && len(args) >= 3 {
+            hc = parseRemoteTargetSpec(args[2])
+            app.remote.addOrUpdateHost(hc)
+            app.remote.saveProfiles(wsDir)
+            print("SSH remote saved: " + hc.alias + " (" + hc.displayAddress() + " -> " + hc.workspacePath + ")")
+            print("Bootstrap cmd: " + app.remote.buildBootstrapCommand(hc))
+            print(app.remote.generateSshConfigSnippet(hc))
+            return
+        }
+        if cmd == "--ssh-probe" && len(args) >= 3 {
+            ok = app.remote.probeHost(args[2])
+            print("ssh-probe | host=" + args[2] + " | ok=" + str(ok))
+            if !ok {
+                print("detail: " + app.remote.lastError)
+                os.exit(1)
+            }
             return
         }
         if cmd == "--module" && len(args) >= 4 {

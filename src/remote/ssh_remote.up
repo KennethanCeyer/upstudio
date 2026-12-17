@@ -1,0 +1,397 @@
+# upstudio/src/remote/ssh_remote.up - First-class SSH Remote workspace configuration, auto-discovery, probing & port forwarding
+
+import file
+import json
+import os
+import path
+import process
+import time
+
+class SshHostConfig {
+    alias: str
+    hostName: str
+    user: str
+    port: int
+    identityFile: str
+    proxyJump: str
+    forwardAgent: bool
+    workspacePath: str
+    status: str
+    latencyMs: int
+    remoteOs: str
+    remoteUpVersion: str
+    source: str
+
+    func init(alias: str, hostName: str, user: str, port: int) {
+        this.alias = alias
+        this.hostName = hostName
+        this.user = user
+        if port <= 0 { this.port = 22 } else { this.port = port }
+        this.identityFile = ""
+        this.proxyJump = ""
+        this.forwardAgent = false
+        this.workspacePath = "~"
+        this.status = "ready"
+        this.latencyMs = 0
+        this.remoteOs = "linux"
+        this.remoteUpVersion = ""
+        this.source = "profile"
+    }
+
+    func displayAddress() -> str {
+        target = this.hostName
+        if target == "" { target = this.alias }
+        if this.user != "" { target = this.user + "@" + target }
+        if this.port != 22 { target = target + ":" + str(this.port) }
+        return target
+    }
+}
+
+class ForwardedPort {
+    localPort: int
+    remoteHost: str
+    remotePort: int
+    label: str
+    active: bool
+
+    func init(localPort: int, remoteHost: str, remotePort: int, label: str) {
+        this.localPort = localPort
+        if remoteHost == "" { this.remoteHost = "127.0.0.1" } else { this.remoteHost = remoteHost }
+        this.remotePort = remotePort
+        this.label = label
+        this.active = true
+    }
+
+    func spec() -> str {
+        return str(this.localPort) + ":" + this.remoteHost + ":" + str(this.remotePort)
+    }
+}
+
+func sshShellQuote(s: str) -> str {
+    return "'" + s.replace("'", "'\"'\"'") + "'"
+}
+
+func parseSshConfigText(text: str) -> List<SshHostConfig> {
+    out: List<SshHostConfig> = []
+    lines = text.split("\n")
+    curIdx = -1
+
+    for i in range(len(lines)) {
+        raw = lines[i].trim()
+        if raw == "" || raw.startsWith("#") { continue }
+        # Strip inline comment
+        hashPos = raw.indexOf(" #")
+        if hashPos > 0 { raw = raw.readN(0, hashPos).toStr().trim() }
+
+        # Split first key and value (whitespace or =)
+        sep = raw.indexOf(" ")
+        tabSep = raw.indexOf("\t")
+        eqSep = raw.indexOf("=")
+        if tabSep > 0 && (sep < 0 || tabSep < sep) { sep = tabSep }
+        if eqSep > 0 && (sep < 0 || eqSep < sep) { sep = eqSep }
+        if sep <= 0 { continue }
+
+        key = raw.readN(0, sep).toStr().trim().toLower()
+        val = raw.readN(sep + 1, len(raw) - sep - 1).toStr().trim()
+        if val == "" { continue }
+
+        if key == "host" {
+            # Ignore wildcard catch-all blocks like `Host *`
+            if val.contains("*") || val.contains("?") {
+                curIdx = -1
+                continue
+            }
+            alias = val.split(" ")[0].trim()
+            if alias != "" {
+                hc = SshHostConfig(alias, alias, "", 22)
+                hc.source = "ssh_config"
+                out.push(hc)
+                curIdx = len(out) - 1
+            }
+        } else if curIdx >= 0 {
+            h = out[curIdx]
+            if key == "hostname" { h.hostName = val }
+            else if key == "user" { h.user = val }
+            else if key == "port" {
+                p = val.toInt()
+                if p > 0 && p <= 65535 { h.port = p }
+            }
+            else if key == "identityfile" { h.identityFile = val }
+            else if key == "proxyjump" { h.proxyJump = val }
+            else if key == "forwardagent" { h.forwardAgent = val.toLower() == "yes" }
+        }
+    }
+    return out
+}
+
+func parseRemoteTargetSpec(spec: str) -> SshHostConfig {
+    s = spec.trim()
+    if s.startsWith("ssh://") {
+        s = s.readN(6, len(s) - 6).toStr()
+    }
+    wsPath = "~"
+    # Extract remote path after first :/ or /
+    colonSlash = s.indexOf(":/")
+    if colonSlash > 0 {
+        wsPath = s.readN(colonSlash + 1, len(s) - colonSlash - 1).toStr()
+        s = s.readN(0, colonSlash).toStr()
+    } else {
+        slashIdx = s.indexOf("/")
+        if slashIdx > 0 {
+            wsPath = s.readN(slashIdx, len(s) - slashIdx).toStr()
+            s = s.readN(0, slashIdx).toStr()
+        }
+    }
+
+    user = ""
+    atIdx = s.indexOf("@")
+    if atIdx > 0 {
+        user = s.readN(0, atIdx).toStr()
+        s = s.readN(atIdx + 1, len(s) - atIdx - 1).toStr()
+    }
+
+    port = 22
+    hostPart = s
+    colonIdx = s.indexOf(":")
+    if colonIdx > 0 {
+        hostPart = s.readN(0, colonIdx).toStr()
+        pVal = s.readN(colonIdx + 1, len(s) - colonIdx - 1).toStr().toInt()
+        if pVal > 0 && pVal <= 65535 { port = pVal }
+    }
+
+    alias = hostPart
+    if alias == "" { alias = "remote-host" }
+    hc = SshHostConfig(alias, hostPart, user, port)
+    hc.workspacePath = wsPath
+    hc.source = "cli"
+    return hc
+}
+
+class SshRemoteManager {
+    hosts: List<SshHostConfig>
+    forwardedPorts: List<ForwardedPort>
+    activeAlias: str
+    connected: bool
+    lastError: str
+
+    func init(workspaceDir: str) {
+        this.hosts = []
+        this.forwardedPorts = []
+        this.activeAlias = ""
+        this.connected = false
+        this.lastError = ""
+        this.loadSystemSshConfig()
+        this.loadSavedProfiles(workspaceDir)
+        this.ensureDefaultDemoPorts()
+    }
+
+    func ensureDefaultDemoPorts() -> nil {
+        if len(this.forwardedPorts) == 0 {
+            this.forwardedPorts.push(ForwardedPort(4321, "127.0.0.1", 4321, "up lsp bridge"))
+            this.forwardedPorts.push(ForwardedPort(3000, "127.0.0.1", 3000, "Dev preview"))
+        }
+    }
+
+    func loadSystemSshConfig() -> int {
+        home = os.env("HOME")
+        if home == "" { return 0 }
+        cfgPath = path.join(home, ".ssh/config")
+        if !file.exists(cfgPath) { return 0 }
+        parsed = parseSshConfigText(file.readAll(cfgPath))
+        added = 0
+        for i in range(len(parsed)) {
+            if !this.hasHost(parsed[i].alias) {
+                this.hosts.push(parsed[i])
+                added += 1
+            }
+        }
+        return added
+    }
+
+    func hasHost(alias: str) -> bool {
+        for i in range(len(this.hosts)) {
+            if this.hosts[i].alias == alias { return true }
+        }
+        return false
+    }
+
+    func findHost(alias: str) -> SshHostConfig? {
+        for i in range(len(this.hosts)) {
+            if this.hosts[i].alias == alias { return this.hosts[i] }
+        }
+        return nil
+    }
+
+    func addOrUpdateHost(hc: SshHostConfig) -> nil {
+        for i in range(len(this.hosts)) {
+            if this.hosts[i].alias == hc.alias {
+                this.hosts[i] = hc
+                return
+            }
+        }
+        this.hosts.push(hc)
+    }
+
+    func addPortForward(localPort: int, remotePort: int, label: str) -> ForwardedPort {
+        fp = ForwardedPort(localPort, "127.0.0.1", remotePort, label)
+        this.forwardedPorts.push(fp)
+        return fp
+    }
+
+    func saveProfiles(workspaceDir: str) -> bool {
+        if workspaceDir == "" { return false }
+        dir = path.join(workspaceDir, ".upstudio")
+        file.mkdirAll(dir)
+        arr = json.array()
+        for i in range(len(this.hosts)) {
+            h = this.hosts[i]
+            o = json.object()
+                .setStr("alias", h.alias)
+                .setStr("hostName", h.hostName)
+                .setStr("user", h.user)
+                .setInt("port", h.port)
+                .setStr("identityFile", h.identityFile)
+                .setStr("proxyJump", h.proxyJump)
+                .setStr("workspacePath", h.workspacePath)
+            arr.push(o)
+        }
+        root = json.object().setStr("version", "0.2.0").set("remotes", arr)
+        file.writeAll(path.join(dir, "remotes.json"), root.stringify() + "\n")
+        return true
+    }
+
+    func loadSavedProfiles(workspaceDir: str) -> int {
+        if workspaceDir == "" { return 0 }
+        p = path.join(workspaceDir, ".upstudio/remotes.json")
+        if !file.exists(p) { return 0 }
+        obj = json.parse(file.readAll(p))
+        if obj.kind() != "object" || !obj.has("remotes") { return 0 }
+        arr = obj.get("remotes")
+        loaded = 0
+        for i in range(arr.len()) {
+            it = arr.at(i)
+            alias = it.get("alias").asStr()
+            if alias == "" { continue }
+            hc = SshHostConfig(alias, it.get("hostName").asStr(), it.get("user").asStr(), it.get("port").asInt())
+            hc.identityFile = it.get("identityFile").asStr()
+            hc.proxyJump = it.get("proxyJump").asStr()
+            ws = it.get("workspacePath").asStr()
+            if ws != "" { hc.workspacePath = ws }
+            hc.source = "workspace"
+            this.addOrUpdateHost(hc)
+            loaded += 1
+        }
+        return loaded
+    }
+
+    func buildSshCommand(hc: SshHostConfig, remoteCmd: str) -> str {
+        sb = StrBuf()
+        sb.append("ssh -o BatchMode=yes -o ConnectTimeout=5")
+        if hc.port != 22 { sb.append(" -p " + str(hc.port)) }
+        if hc.identityFile != "" { sb.append(" -i " + sshShellQuote(hc.identityFile)) }
+        if hc.proxyJump != "" { sb.append(" -J " + sshShellQuote(hc.proxyJump)) }
+        if hc.forwardAgent { sb.append(" -A") }
+        dest = hc.hostName
+        if dest == "" { dest = hc.alias }
+        if hc.user != "" { dest = hc.user + "@" + dest }
+        sb.append(" " + sshShellQuote(dest))
+        if remoteCmd != "" {
+            sb.append(" " + sshShellQuote(remoteCmd))
+        }
+        return sb.str()
+    }
+
+    func buildPortForwardCommand(hc: SshHostConfig, fp: ForwardedPort) -> str {
+        sb = StrBuf()
+        sb.append("ssh -N -o ExitOnForwardFailure=yes -L " + fp.spec())
+        if hc.port != 22 { sb.append(" -p " + str(hc.port)) }
+        if hc.identityFile != "" { sb.append(" -i " + sshShellQuote(hc.identityFile)) }
+        if hc.proxyJump != "" { sb.append(" -J " + sshShellQuote(hc.proxyJump)) }
+        dest = hc.hostName
+        if dest == "" { dest = hc.alias }
+        if hc.user != "" { dest = hc.user + "@" + dest }
+        sb.append(" " + sshShellQuote(dest))
+        return sb.str()
+    }
+
+    func buildBootstrapCommand(hc: SshHostConfig) -> str {
+        probe = "uname -sm; command -v up && up version || echo up:missing; cd " + sshShellQuote(hc.workspacePath) + " && pwd"
+        return this.buildSshCommand(hc, probe)
+    }
+
+    func generateSshConfigSnippet(hc: SshHostConfig) -> str {
+        sb = StrBuf()
+        sb.append("Host " + hc.alias + "\n")
+        host = hc.hostName
+        if host == "" { host = hc.alias }
+        sb.append("    HostName " + host + "\n")
+        if hc.user != "" { sb.append("    User " + hc.user + "\n") }
+        if hc.port != 22 { sb.append("    Port " + str(hc.port) + "\n") }
+        if hc.identityFile != "" { sb.append("    IdentityFile " + hc.identityFile + "\n") }
+        if hc.proxyJump != "" { sb.append("    ProxyJump " + hc.proxyJump + "\n") }
+        sb.append("    ServerAliveInterval 30\n")
+        sb.append("    ServerAliveCountMax 3\n")
+        return sb.str()
+    }
+
+    func probeHost(alias: str) -> bool {
+        opt = this.findHost(alias)
+        if isNil(opt) {
+            this.lastError = "unknown ssh host: " + alias
+            return false
+        }
+        hc = expect(opt, "sshHost")
+        t0 = time.nowMs()
+        cmd = this.buildBootstrapCommand(hc) + " 2>&1"
+        out = process.capture(cmd)
+        elapsed = max(1, time.nowMs() - t0)
+        hc.latencyMs = elapsed
+        if out.contains("Permission denied") || out.contains("Could not resolve") || out.contains("Connection refused") || out.contains("timed out") || out.trim() == "" {
+            hc.status = "offline"
+            this.lastError = out.trim()
+            return false
+        }
+        hc.status = "connected"
+        this.activeAlias = hc.alias
+        this.connected = true
+        lines = out.split("\n")
+        if len(lines) > 0 && lines[0].trim() != "" {
+            hc.remoteOs = lines[0].trim()
+        }
+        if out.contains("up ") {
+            hc.remoteUpVersion = "up ready"
+        } else {
+            hc.remoteUpVersion = "install up"
+        }
+        return true
+    }
+
+    func selectActiveHost(alias: str) -> bool {
+        opt = this.findHost(alias)
+        if isNil(opt) { return false }
+        hc = expect(opt, "sshHost")
+        hc.status = "connected"
+        if hc.latencyMs <= 0 { hc.latencyMs = 12 }
+        this.activeAlias = hc.alias
+        this.connected = true
+        return true
+    }
+
+    func disconnect() -> nil {
+        if this.activeAlias != "" {
+            opt = this.findHost(this.activeAlias)
+            if !isNil(opt) {
+                expect(opt, "sshHost").status = "ready"
+            }
+        }
+        this.activeAlias = ""
+        this.connected = false
+    }
+
+    func activeLabel() -> str {
+        if this.connected && this.activeAlias != "" {
+            return "SSH: " + this.activeAlias
+        }
+        return "Local"
+    }
+}

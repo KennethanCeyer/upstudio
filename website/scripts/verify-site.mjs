@@ -9,6 +9,7 @@ const requiredRoutes = [
   "index.html",
   "docs/index.html",
   "docs/architecture/index.html",
+  "docs/ssh-remote/index.html",
   "docs/debugging-profiling/index.html",
   "docs/agent-harness/index.html",
   "docs/modules-extensions/index.html",
@@ -56,7 +57,7 @@ if (!homeHtml.includes(UP_EMBLEM_PREFIX)) {
   console.error("[verify] canonical up emblem missing from rendered home HTML");
   errors += 1;
 }
-if (!homeHtml.includes("UpStudio-v0.2.0-darwin-arm64.tar.gz") || !homeHtml.includes("upstudio-v0.2.0-linux-x86_64.deb")) {
+if (!homeHtml.includes("UpStudio-v0.2.0-darwin-arm64.dmg") || !homeHtml.includes("upstudio-v0.2.0-linux-x86_64.deb")) {
   console.error("[verify] direct v0.2.0 installer links missing from hero");
   errors += 1;
 }

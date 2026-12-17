@@ -1,26 +1,309 @@
-import { INSTALLER_PACKAGES, RELEASE_TAG } from '../data/content.upx'
+import { useEffect, useState } from 'react'
+import { INSTALLER_PACKAGES, RELEASE_TAG, SHELL_INSTALL_UNIX, SHELL_INSTALL_WIN } from '../data/content.upx'
 import { highlightCode } from '../lib/syntax.upx'
+
+const OS_TABS = [
+    { id: "macos", label: "macOS (.dmg)", icon: "ri-apple-fill" },
+    { id: "windows", label: "Windows (.zip / .msi)", icon: "ri-windows-fill" },
+    { id: "linux", label: "Linux (.deb / .tar.gz)", icon: "ri-ubuntu-line" },
+    { id: "ssh", label: "Remote SSH", icon: "ri-server-line" }
+]
+
+const STEP_GUIDES = {
+    macos: {
+        title: "macOS Step-by-Step Installation (.dmg)",
+        lead: "Drag UpStudio.app from the Apple Silicon disk image into Applications, clear browser quarantine if needed, and launch natively on Cocoa/CoreText.",
+        steps: [
+            {
+                title: "Download & Mount the .dmg Disk Image",
+                body: "Download UpStudio-v0.2.0-darwin-arm64.dmg (Apple Silicon) or the Intel x64 archive, double-click to mount in Finder, and drag UpStudio.app into /Applications."
+            },
+            {
+                title: "Approve Gatekeeper & Install CLI",
+                body: "Clear the browser quarantine attribute if macOS prompts on first launch, and double-click Install UpStudio CLI.command inside the DMG to add upstudio to ~/.local/bin."
+            },
+            {
+                title: "Verify SHA-256 & Open Your Workspace",
+                body: "Check shasum -a 256 against SHA256SUMS.txt, then launch UpStudio from Spotlight or run upstudio . in Terminal."
+            }
+        ],
+        verifyLang: "bash",
+        verifyCode: `# 1. Optional: clear browser download quarantine before mounting
+/usr/bin/xattr -dr com.apple.quarantine ~/Downloads/UpStudio-v0.2.0-darwin-arm64.dmg
+
+# 2. Verify SHA-256 checksum
+shasum -a 256 ~/Downloads/UpStudio-v0.2.0-darwin-arm64.dmg
+
+# 3. Launch native Retina IDE or check workspace CLI
+/Applications/UpStudio.app/Contents/MacOS/upstudio --version
+upstudio .`
+    },
+    windows: {
+        title: "Windows Step-by-Step Installation (.zip / PowerShell / WiX .msi)",
+        lead: "Install into %LOCALAPPDATA%\\UpStudio with one PowerShell command, extract the portable x64 zip bundle, or build the WiX v4 .msi Setup Wizard from packaging/windows.",
+        steps: [
+            {
+                title: "Run PowerShell Installer or Extract .zip",
+                body: "Run irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex in PowerShell for automatic PATH setup, or extract upstudio-v0.2.0-windows-x86_64.zip."
+            },
+            {
+                title: "Optional: WiX v4 .msi Setup Wizard",
+                body: "Enterprise and GUI installer workflows can run UpStudio-v0.2.0-windows-x86_64.msi (defined in .github/workflows/release.yml) for per-user PATH registration and Settings > Apps uninstall."
+            },
+            {
+                title: "Verify File Hash & Start Developing",
+                body: "Open a fresh Windows Terminal or PowerShell window so PATH refreshes, verify Get-FileHash SHA256, and run upstudio --no-gui."
+            }
+        ],
+        verifyLang: "powershell",
+        verifyCode: `# 1. One-line PowerShell installer (registers PATH automatically)
+irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex
+
+# 2. Verify SHA-256 checksum of downloaded archive
+Get-FileHash .\\upstudio-v0.2.0-windows-x86_64.zip -Algorithm SHA256
+
+# 3. Confirm CLI and launch UpStudio
+where.exe upstudio
+upstudio --version
+upstudio .`
+    },
+    linux: {
+        title: "Linux Step-by-Step Installation (.deb / .tar.gz)",
+        lead: "Install system-wide on Debian/Ubuntu with apt and automatic desktop entry + icon registration, or extract the portable tarball on Fedora, Arch, and NixOS.",
+        steps: [
+            {
+                title: "Install the .deb Package or Tarball",
+                body: "Download upstudio-v0.2.0-linux-x86_64.deb (or aarch64) and run sudo apt install ./upstudio-v0.2.0-linux-x86_64.deb so GTK3/Cairo dependencies, /usr/local/bin/upstudio, and the .desktop icon install together."
+            },
+            {
+                title: "Verify Package Checksum",
+                body: "Run sha256sum on the downloaded .deb or .tar.gz and match it directly against the inline SHA-256 column below."
+            },
+            {
+                title: "Launch GUI or Headless Diagnostics",
+                body: "Open UpStudio from your desktop launcher or run upstudio . in any terminal. On headless servers, use --no-gui, --lsp, --debug, and --profile."
+            }
+        ],
+        verifyLang: "bash",
+        verifyCode: `# 1. Verify SHA-256 checksum
+sha256sum upstudio-v0.2.0-linux-x86_64.deb
+
+# 2. Install Debian/Ubuntu package (resolves GTK3/Cairo runtime automatically)
+sudo apt install ./upstudio-v0.2.0-linux-x86_64.deb
+
+# 3. Verify installation and launch UpStudio
+upstudio --version
+upstudio --no-gui
+upstudio .`
+    },
+    ssh: {
+        title: "Remote SSH Environment Step-by-Step Setup",
+        lead: "Develop seamlessly against remote Linux/macOS servers with automatic ~/.ssh/config discovery, remote up toolchain probes, and port forwarding.",
+        steps: [
+            {
+                title: "Register Your Remote Server in One Command",
+                body: "Run upstudio ssh dev@prod-up.internal:/srv/app to save a workspace profile in .upstudio/remotes.json and print a copy-ready ~/.ssh/config snippet."
+            },
+            {
+                title: "Verify Remote up Toolchain & Latency",
+                body: "Run upstudio --ssh-probe prod-up (or open the Remote SSH left rail panel ri-server-line) to verify remote OS, up compiler, and up lsp readiness over BatchMode SSH."
+            },
+            {
+                title: "Switch Hosts & Forward Ports from Status Bar",
+                body: "Click the bottom-left SSH pill in the UpStudio status bar to switch between Local and remote hosts, and tunnel LSP or preview ports (:4321, :3000)."
+            }
+        ],
+        verifyLang: "bash",
+        verifyCode: `# 1. Add and save a Remote SSH workspace profile
+upstudio ssh dev@10.24.0.18:/srv/upstudio
+
+# 2. List auto-discovered ~/.ssh/config & saved workspace hosts
+upstudio --ssh-list
+
+# 3. Probe remote OS, up compiler, and roundtrip latency
+upstudio --ssh-probe 10.24.0.18
+
+# 4. Optional: tunnel remote dev server port
+ssh -N -L 3000:127.0.0.1:3000 dev@10.24.0.18`
+    }
+}
+
+func shortSha(h) {
+    if !h || h.length <= 18 { return h || "" }
+    return h.slice(0, 10) + "..." + h.slice(h.length - 8)
+}
+
+func detectPlatform() {
+    if typeof navigator === "undefined" { return { os: "macos", arch: "arm64", detected: false } }
+    const ua = (navigator.userAgent || "").toLowerCase()
+    const plat = (navigator.platform || "").toLowerCase()
+    let os = "linux"
+    if ua.indexOf("mac") >= 0 || plat.indexOf("mac") >= 0 { os = "macos" }
+    else if ua.indexOf("win") >= 0 || plat.indexOf("win") >= 0 { os = "windows" }
+    let arch = os === "macos" ? "arm64" : "x86_64"
+    if os === "linux" && (ua.indexOf("aarch64") >= 0 || ua.indexOf("arm64") >= 0) { arch = "aarch64" }
+    return { os: os, arch: arch, detected: true }
+}
+
+func pickPkg(os, arch, rec) {
+    for (let i = 0; i < INSTALLER_PACKAGES.length; i = i + 1) {
+        const p = INSTALLER_PACKAGES[i]
+        if p.os === os && p.arch === arch && p.recommended === rec { return p }
+    }
+    for (let i = 0; i < INSTALLER_PACKAGES.length; i = i + 1) {
+        const p = INSTALLER_PACKAGES[i]
+        if p.os === os && p.recommended === rec { return p }
+    }
+    return null
+}
 
 export func InstallPage({ theme }) {
     const mode = theme === "light" ? "light" : "dark"
+    const [selectedOs, setSelectedOs] = useState("macos")
+    const [selectedArch, setSelectedArch] = useState("arm64")
+    const [detected, setDetected] = useState(null)
+    const [copiedCmd, setCopiedCmd] = useState(false)
+    const [copiedHashId, setCopiedHashId] = useState("")
+
+    useEffect(() => {
+        const det = detectPlatform()
+        setSelectedOs(det.os)
+        setSelectedArch(det.arch)
+        setDetected(det)
+    }, [])
+
+    const handleSelectOs = (osId) => {
+        setSelectedOs(osId)
+        if osId === "macos" { setSelectedArch("arm64") }
+        else if osId === "windows" { setSelectedArch("x86_64") }
+        else if osId === "linux" { setSelectedArch("x86_64") }
+    }
+
+    const copyText = (txt, kind) => {
+        if typeof navigator !== "undefined" && navigator.clipboard {
+            navigator.clipboard.writeText(txt).catch(() => {})
+        }
+        if kind === "cmd" {
+            setCopiedCmd(true)
+            setTimeout(() => { setCopiedCmd(false) }, 1600)
+        } else {
+            setCopiedHashId(kind)
+            setTimeout(() => { setCopiedHashId("") }, 1600)
+        }
+    }
+
+    const pkgOs = selectedOs === "ssh" ? "linux" : selectedOs
+    const primaryPkg = pickPkg(pkgOs, selectedArch, true) || INSTALLER_PACKAGES[0]
+    const secondaryPkg = pickPkg(pkgOs, selectedArch, false)
+    const shellCmd = selectedOs === "windows" ? SHELL_INSTALL_WIN : (selectedOs === "ssh" ? "upstudio ssh dev@your-server:/srv/project" : SHELL_INSTALL_UNIX)
+    const guide = STEP_GUIDES[selectedOs] || STEP_GUIDES.macos
+    const archChoices = selectedOs === "macos"
+        ? [{ id: "arm64", label: "Apple Silicon" }, { id: "x86_64", label: "Intel x64" }]
+        : (selectedOs === "linux"
+            ? [{ id: "x86_64", label: "x86_64" }, { id: "aarch64", label: "ARM64" }]
+            : (selectedOs === "windows" ? [{ id: "x86_64", label: "x64" }] : []))
+
     return <div className="page-wrap">
-        <section className="hero">
-            <p className="eyebrow tnum">UpStudio {RELEASE_TAG} | Direct Installers</p>
-            <h1>Download and Install UpStudio.</h1>
-            <p>Prebuilt desktop packages for macOS (Apple Silicon and Intel), Linux (.deb for x86_64 and ARM64), and Windows (.zip).</p>
+        <div className="dl-head">
+            <div>
+                <p className="eyebrow tnum">UpStudio {RELEASE_TAG} | Downloads & Remote Setup</p>
+                <h1 style={{ fontSize: "clamp(30px, 4.2vw, 44px)", lineHeight: 1.1, letterSpacing: "-0.03em", margin: "8px 0 12px" }}>
+                    Download & Install UpStudio
+                </h1>
+                <p className="section-sub" style={{ marginBottom: 0 }}>
+                    Direct desktop installers for macOS (.dmg), Windows (.zip / PowerShell / WiX .msi), Linux (.deb / .tar.gz), plus one-command Remote SSH workspace setup.
+                </p>
+            </div>
+            {detected && detected.detected && <span className="dl-detected-pill tnum">
+                <i className="ri-computer-line" aria-hidden="true" />
+                <span>Detected: {detected.os} ({detected.arch})</span>
+            </span>}
+        </div>
+
+        <div className="dl-tabs-bar">
+            <div className="dl-os-tabs" role="tablist" aria-label="Operating System">
+                {OS_TABS.map((t) => (
+                    <button
+                        key={t.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={selectedOs === t.id}
+                        className={selectedOs === t.id ? "tab-pill active" : "tab-pill"}
+                        onClick={() => { handleSelectOs(t.id) }}
+                    >
+                        <i className={t.icon} aria-hidden="true" />
+                        <span>{t.label}</span>
+                    </button>
+                ))}
+            </div>
+            {archChoices.length > 0 && <div className="dl-arch-pills">
+                {archChoices.map((a) => (
+                    <button
+                        key={a.id}
+                        type="button"
+                        className={selectedArch === a.id ? "tab-pill active" : "tab-pill"}
+                        onClick={() => { setSelectedArch(a.id) }}
+                    >
+                        <span className="tnum">{a.label}</span>
+                    </button>
+                ))}
+            </div>}
+        </div>
+
+        <section className="dl-primary-card" aria-label="Recommended Installer">
+            <div className="dl-primary-top">
+                <div className="dl-primary-meta">
+                    <div className="dl-primary-title">
+                        <i className={selectedOs === "ssh" ? "ri-server-line" : primaryPkg.icon} aria-hidden="true" />
+                        <span>{selectedOs === "ssh" ? "Remote SSH Workspace CLI & Auto-Discovery" : primaryPkg.label}</span>
+                    </div>
+                    <div className="dl-primary-sub tnum">
+                        {selectedOs === "ssh"
+                            ? "Parses ~/.ssh/config · Saves .upstudio/remotes.json · Forwards LSP & Dev ports"
+                            : (primaryPkg.format + " · " + primaryPkg.size + " · " + primaryPkg.file)}
+                    </div>
+                </div>
+                <div className="cta-row">
+                    {selectedOs !== "ssh" && <a href={primaryPkg.url} className="btn-primary">
+                        <i className="ri-download-2-line" aria-hidden="true" />
+                        <span>Download {primaryPkg.file}</span>
+                    </a>}
+                    {selectedOs !== "ssh" && secondaryPkg && <a href={secondaryPkg.url} className="btn-secondary">
+                        <i className="ri-archive-line" aria-hidden="true" />
+                        <span>Portable ({secondaryPkg.size})</span>
+                    </a>}
+                    {selectedOs === "ssh" && <a href="/docs/ssh-remote" className="btn-primary">
+                        <i className="ri-book-open-line" aria-hidden="true" />
+                        <span>Read SSH Remote Docs</span>
+                    </a>}
+                </div>
+            </div>
+            <div className="install-cmd-bar">
+                <code className="tnum">{shellCmd}</code>
+                <button type="button" className="copy-btn" onClick={() => { copyText(shellCmd, "cmd") }} aria-label="Copy install command">
+                    <i className={copiedCmd ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
+                </button>
+            </div>
         </section>
 
-        <h2 className="section-title">Quick Install (macOS and Linux)</h2>
-        <p>Downloads the SHA-256 verified prebuilt binary for your platform and installs `upstudio` to your PATH.</p>
-        <pre className="code-block"><code>{highlightCode("curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh", "bash")}</code></pre>
+        <h2 className="section-title">{guide.title}</h2>
+        <p className="section-sub">{guide.lead}</p>
+        <div className="dl-step-list">
+            {guide.steps.map((st, idx) => (
+                <article key={st.title} className="dl-step-card">
+                    <span className="dl-step-num">{idx + 1}</span>
+                    <h3>{st.title}</h3>
+                    <p>{st.body}</p>
+                </article>
+            ))}
+        </div>
 
-        <h2 className="section-title">Quick Install (Windows PowerShell)</h2>
-        <pre className="code-block"><code>{highlightCode("irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex", "powershell")}</code></pre>
+        <pre className="code-block"><code>{highlightCode(guide.verifyCode, guide.verifyLang)}</code></pre>
 
-        <h2 className="section-title">Direct Release Packages ({RELEASE_TAG})</h2>
+        <h2 className="section-title">All Release Packages & SHA-256 Checksums ({RELEASE_TAG})</h2>
         <table className="data-table">
             <thead>
-                <tr><th>Platform</th><th>Package Format</th><th className="num">Size</th><th>Download</th></tr>
+                <tr><th>Platform</th><th>Package Format</th><th className="num">Size</th><th>SHA-256</th><th>Download</th></tr>
             </thead>
             <tbody>
                 {INSTALLER_PACKAGES.map((pkg) => (
@@ -28,24 +311,27 @@ export func InstallPage({ theme }) {
                         <td><i className={pkg.icon} aria-hidden="true" /> {pkg.label}</td>
                         <td className="tnum">{pkg.format}</td>
                         <td className="num">{pkg.size}</td>
+                        <td>
+                            <button
+                                type="button"
+                                className="sha-pill"
+                                onClick={() => { copyText(pkg.sha256, pkg.id) }}
+                                title={pkg.sha256}
+                            >
+                                <span>{shortSha(pkg.sha256)}</span>
+                                <i className={copiedHashId === pkg.id ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
+                            </button>
+                        </td>
                         <td><a href={pkg.url} className="inline-link tnum">{pkg.file}</a></td>
                     </tr>
                 ))}
             </tbody>
         </table>
 
-        <h2 className="section-title">Debian and Ubuntu (.deb)</h2>
-        <pre className="code-block"><code>{highlightCode("curl -fLO https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.deb\nsudo dpkg -i upstudio-v0.2.0-linux-x86_64.deb\nupstudio .", "bash")}</code></pre>
-
-        <details style={{ marginTop: "24px" }}>
-            <summary>Build from source (contributors)</summary>
-            <pre className="code-block"><code>{highlightCode("git clone https://github.com/KennethanCeyer/upkit.git\ngit clone https://github.com/KennethanCeyer/upstudio.git\ncd upstudio\n./scripts/package_macos_and_capture.sh v0.2.0\n/Applications/UpStudio.app/Contents/MacOS/upstudio .", "bash")}</code></pre>
-        </details>
-
         <figure className="mac-frame">
             <img src={"/images/ide_debug_" + mode + ".webp"} alt="UpStudio Native Debugger Capture" />
             <figcaption className="frame-caption">
-                <span>UpStudio running an interactive udb debugging session with breakpoints and call stack.</span>
+                <span>UpStudio running a real-time udb debugging session with inline variable values, Remix Icons, and live execution trace.</span>
                 <span className="tnum">UpStudio {RELEASE_TAG}</span>
             </figcaption>
         </figure>

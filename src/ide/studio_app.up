@@ -18,6 +18,7 @@ import ModuleBus from extensions.modules
 import StudioTheme, themeByMode, themeById from ide.theme
 import IdeLayout from ide.layout
 import renderIdeDocument, auditDesignCompliance from ide.renderer
+import SshRemoteManager from remote.ssh_remote
 import AgentHarness from upstudio_agent.harness
 
 class AgentTranscriptItem {
@@ -44,6 +45,7 @@ class UpStudioApp {
     builder: BuildController
     extensions: ExtensionManager
     modules: ModuleBus
+    remote: SshRemoteManager
     agent: AgentHarness
     host: NativeHost
     startupUs: int
@@ -71,6 +73,7 @@ class UpStudioApp {
         this.builder = BuildController(workspaceDir)
         this.extensions = ExtensionManager()
         this.modules = ModuleBus()
+        this.remote = SshRemoteManager(workspaceDir)
         this.agent = AgentHarness(workspaceDir, model, "auto")
         this.host = NativeHost("native")
         this.editorScrollLine = 0
@@ -328,13 +331,51 @@ class UpStudioApp {
             return this.statusMessage
         }
         if actionId == "debug.stepOver" {
-            this.debugger.currentLine += 1
-            this.statusMessage = "Stepped to line " + str(this.debugger.currentLine)
+            this.debugger.stepOver()
+            this.statusMessage = "Step over -> line " + str(this.debugger.currentLine)
+            return this.statusMessage
+        }
+        if actionId == "debug.stepInto" {
+            this.debugger.stepInto()
+            this.statusMessage = "Step into -> line " + str(this.debugger.currentLine)
+            return this.statusMessage
+        }
+        if actionId == "debug.stepOut" {
+            this.debugger.stepOut()
+            this.statusMessage = "Step out -> line " + str(this.debugger.currentLine)
+            return this.statusMessage
+        }
+        if actionId == "debug.restart" {
+            this.debugger.restartSession()
+            this.statusMessage = "Debugger restarted (udb)"
             return this.statusMessage
         }
         if actionId == "debug.stop" {
             this.debugger.state = "idle"
             this.statusMessage = "Debugger stopped"
+            return this.statusMessage
+        }
+        if actionId == "remote.panel" {
+            this.layout.setDockPanel("left", "remote")
+            this.statusMessage = "Remote SSH (" + str(len(this.remote.hosts)) + " hosts)"
+            return this.statusMessage
+        }
+        if actionId.startsWith("remote.connect:") {
+            alias = actionId.readN(15, len(actionId) - 15).toStr()
+            if this.remote.selectActiveHost(alias) {
+                this.statusMessage = "Connected SSH: " + alias
+                return this.statusMessage
+            }
+            return "unknown ssh host"
+        }
+        if actionId == "remote.disconnect" {
+            this.remote.disconnect()
+            this.statusMessage = "Switched to Local workspace"
+            return this.statusMessage
+        }
+        if actionId == "profile.liveTick" {
+            this.profiler.sampleLiveTelemetry()
+            this.statusMessage = "Sampled live telemetry"
             return this.statusMessage
         }
         if actionId == "build.check" {
@@ -356,16 +397,16 @@ class UpStudioApp {
         }
         if actionId == "debug.start" {
             this.layout.setDockPanel("bottom", "debug")
-            this.debugger.state = "paused"
-            if this.debugger.currentLine <= 0 {
-                this.debugger.currentLine = this.activeBuffer().cursorLine
-            }
+            ln = this.debugger.currentLine
+            if ln <= 0 { ln = this.activeBuffer().cursorLine }
+            this.debugger.seedLivePause(this.activeRelPath(), ln)
             this.statusMessage = "Debugger paused (udb)"
             return this.statusMessage
         }
         if actionId == "profile.run" {
             this.layout.setDockPanel("bottom", "profile")
-            this.statusMessage = "Profiler flamegraph ready"
+            this.profiler.sampleLiveTelemetry()
+            this.statusMessage = "Live profiler active"
             return this.statusMessage
         }
         if actionId == "format.active" {

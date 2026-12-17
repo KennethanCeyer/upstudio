@@ -93,6 +93,8 @@ class IdeLayout {
         this.commands.push(PaletteCommand("split.vertical", "Split Editor Right", "Cmd+\\", "View"))
         this.commands.push(PaletteCommand("settings.toggle", "Open Settings & Themes", "Cmd+,", "Prefs"))
         this.commands.push(PaletteCommand("modules.list", "Manage Extensions & Modules", "Cmd+Shift+M", "Modules"))
+        this.commands.push(PaletteCommand("remote.panel", "Remote SSH: Connect to Host", "Cmd+Shift+R", "Remote"))
+        this.commands.push(PaletteCommand("profile.liveTick", "Profiler: Capture Live Sample", "Cmd+Shift+L", "Profile"))
     }
 
     func openTab(id: str, title: str, relPath: str, langId: str, viewerKind: str) -> int {

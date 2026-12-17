@@ -1,0 +1,146 @@
+# upstudio/tests/remote_and_live_test.up - Tests for SSH Remote subsystem, authentic Remix Icons & live Debug/Profile visualizations
+
+import os
+import file
+import path
+import SshHostConfig, ForwardedPort, SshRemoteManager, parseSshConfigText, parseRemoteTargetSpec, sshShellQuote from remote.ssh_remote
+import remixIconPolys, remixIconClass from ide.remix_paths
+import UpStudioApp from ide.studio_app
+import buildIdeScene from ide.ide_scene
+
+func mkRemTmp(tag: str) -> str {
+    d = path.join(file.tempDir(), "upstudio_rem_test_" + tag + "_" + str(os.pid()))
+    file.mkdirAll(d)
+    return d
+}
+
+test "SSH config parsing, remote target specs, persistence, and command builders" {
+    sampleCfg = "# Personal SSH config\nHost *\n    ServerAliveInterval 60\n\nHost prod-up\n    HostName 10.24.0.18\n    User dev\n    Port 2222\n    IdentityFile ~/.ssh/id_ed25519\n    ProxyJump bastion\n    ForwardAgent yes\n\nHost gpu-box\n    HostName 192.168.1.50 # lab\n    User ml\n"
+    parsed = parseSshConfigText(sampleCfg)
+    assertEq(len(parsed), 2)
+    assertEq(parsed[0].alias, "prod-up")
+    assertEq(parsed[0].hostName, "10.24.0.18")
+    assertEq(parsed[0].user, "dev")
+    assertEq(parsed[0].port, 2222)
+    assertEq(parsed[0].identityFile, "~/.ssh/id_ed25519")
+    assertEq(parsed[0].proxyJump, "bastion")
+    assertTrue(parsed[0].forwardAgent)
+    assertEq(parsed[0].displayAddress(), "dev@10.24.0.18:2222")
+    assertEq(parsed[1].alias, "gpu-box")
+    assertEq(parsed[1].hostName, "192.168.1.50")
+
+    t1 = parseRemoteTargetSpec("ssh://alice@build.internal:2200/srv/app")
+    assertEq(t1.user, "alice")
+    assertEq(t1.hostName, "build.internal")
+    assertEq(t1.port, 2200)
+    assertEq(t1.workspacePath, "/srv/app")
+
+    t2 = parseRemoteTargetSpec("dev@10.0.0.5:/home/dev/up")
+    assertEq(t2.user, "dev")
+    assertEq(t2.hostName, "10.0.0.5")
+    assertEq(t2.port, 22)
+    assertEq(t2.workspacePath, "/home/dev/up")
+
+    assertTrue(sshShellQuote("a'b").contains("'\"'\"'"))
+
+    dir = mkRemTmp("ssh")
+    mgr = SshRemoteManager(dir)
+    mgr.addOrUpdateHost(parsed[0])
+    mgr.addOrUpdateHost(parsed[1])
+    assertTrue(mgr.hasHost("prod-up"))
+    assertFalse(mgr.hasHost("missing-host"))
+    assertTrue(mgr.saveProfiles(dir))
+
+    mgr2 = SshRemoteManager(dir)
+    assertGe(mgr2.loadSavedProfiles(dir), 2)
+    assertTrue(mgr2.selectActiveHost("prod-up"))
+    assertEq(mgr2.activeLabel(), "SSH: prod-up")
+
+    fp = mgr2.addPortForward(8080, 8080, "API")
+    assertEq(fp.spec(), "8080:127.0.0.1:8080")
+    sshCmd = mgr2.buildSshCommand(parsed[0], "up version")
+    assertTrue(sshCmd.contains("-p 2222"))
+    assertTrue(sshCmd.contains("-J 'bastion'"))
+    assertTrue(sshCmd.contains("-A"))
+    fwdCmd = mgr2.buildPortForwardCommand(parsed[0], fp)
+    assertTrue(fwdCmd.contains("-L 8080:127.0.0.1:8080"))
+    bootCmd = mgr2.buildBootstrapCommand(parsed[0])
+    assertTrue(bootCmd.contains("command -v up"))
+    snip = mgr2.generateSshConfigSnippet(parsed[0])
+    assertTrue(snip.contains("Host prod-up"))
+    assertTrue(snip.contains("ServerAliveInterval 30"))
+
+    assertFalse(mgr2.probeHost("does-not-exist"))
+    mgr2.disconnect()
+    assertEq(mgr2.activeLabel(), "Local")
+}
+
+test "authentic Remix Icons geometry and zero weird abbreviations" {
+    required = [
+        "folder", "search", "git", "debug", "outline", "modules", "remote", "settings",
+        "play", "continue", "pause", "stop", "restart", "check", "check-circle", "warn",
+        "flame", "pulse", "split", "sparkle", "sun", "moon", "terminal", "close",
+        "chevron-down", "chevron-right", "file-code", "file-json", "file-csv",
+        "file-image", "file-text", "sym-func", "sym-class", "sym-enum",
+        "step-over", "step-into", "step-out", "links", "cpu", "code"
+    ]
+    for i in range(len(required)) {
+        nm = required[i]
+        assertTrue(remixIconClass(nm).startsWith("ri-"))
+        assertGt(len(remixIconPolys(nm)), 20)
+    }
+    assertEq(remixIconClass("unknown-icon-fallback"), "ri-code-s-slash-line")
+    assertEq(remixIconPolys("unknown-icon-fallback"), "")
+}
+
+test "live debugger inline values, trace timeline, and real-time profiler area/polyline telemetry charts" {
+    dir = mkRemTmp("live")
+    file.mkdirAll(path.join(dir, "src"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"liveproj\"\nversion = \"0.1.0\"\n")
+    file.writeAll(path.join(dir, "src/main.up"), "func main() {\n    x = 1\n    y = 2\n    z = x + y\n    print(z)\n}\n")
+
+    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    assertTrue(app.openFile("src/main.up"))
+
+    # Connect SSH remote host and verify remote dock + status bar pill
+    hc = SshHostConfig("prod-up", "10.24.0.18", "dev", 22)
+    hc.latencyMs = 11
+    app.remote.addOrUpdateHost(hc)
+    assertTrue(app.runAction("remote.connect:prod-up").contains("Connected SSH"))
+    app.layout.setDockPanel("left", "remote")
+    scRem = buildIdeScene(app, 1440, 900)
+    hasSshText = false
+    for i in range(len(scRem.cmds)) {
+        if scRem.cmds[i].text.contains("SSH: prod-up") { hasSshText = true }
+    }
+    assertTrue(hasSshText)
+    assertTrue(app.runAction("remote.disconnect").contains("Local"))
+
+    # Live Debugger pause with inline values & execution trace
+    app.debugger.seedLivePause("src/main.up", 2)
+    assertTrue(app.debugger.inlineHintForLine(2) != "")
+    assertEq(app.debugger.inlineHintForLine(999), "")
+    app.layout.setDockPanel("bottom", "debug")
+    scDbg = buildIdeScene(app, 1440, 900)
+    hasInline = false
+    for i in range(len(scDbg.cmds)) {
+        if scDbg.cmds[i].text.contains("workspaceDir") { hasInline = true }
+    }
+    assertTrue(hasInline)
+
+    # Live Profiler with real-time area & polyline sparklines
+    s1 = app.profiler.sampleLiveTelemetry()
+    assertGt(s1.cpuPct, 0.0)
+    assertGt(app.profiler.latestMemMb(), 0.0)
+    assertGt(app.profiler.latestFrameMs(), 0.0)
+    app.layout.setDockPanel("bottom", "profile")
+    scProf = buildIdeScene(app, 1440, 900)
+    areaCount = 0
+    polyCount = 0
+    for i in range(len(scProf.cmds)) {
+        if scProf.cmds[i].kind == "area" { areaCount += 1 }
+        if scProf.cmds[i].kind == "polyline" { polyCount += 1 }
+    }
+    assertEq(areaCount, 3)
+    assertEq(polyCount, 3)
+}

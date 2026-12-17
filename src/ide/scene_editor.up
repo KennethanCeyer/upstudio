@@ -2,7 +2,7 @@
 
 import TextBuffer from core.buffer
 import UpStudioApp from ide.studio_app
-import IdeScene, IdePalette, truncateText, padLineNum from ide.scene_types
+import IdeScene, IdePalette, truncateText, padLineNum, iconForFile from ide.scene_types
 import tokenizeLine from core.syntax
 import parseCsvTable, inspectJsonText, inspectImageFile from core.viewer
 
@@ -70,20 +70,20 @@ func paintInlineFindBar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, edX: in
 
 func paintAutocompletePopup(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int) -> nil {
     if !app.layout.completionOpen { return }
-    pw = 296
+    pw = 304
     ph = 128
     sc.popover(float(x), float(y), float(pw), float(ph), 9.0, pal.bgSubtle, pal.borderFocus)
     items = ["openFile(relPath: str) -> bool", "setThemeId(id: str) -> str", "probeLiveServer(...) -> LspStatus", "toggleLineBreakpoint(path, ln)"]
-    kinds = ["fn", "fn", "mt", "mt"]
+    symIcons = ["sym-func", "sym-func", "sym-class", "sym-enum"]
     cols = [pal.tokFn, pal.tokFn, pal.tokType, pal.tokKeyword]
     ry = y + 8
     for i in range(len(items)) {
         if i == 0 {
             sc.surface(float(x + 6), float(ry), float(pw - 12), 26.0, 6.0, pal.bgActive)
         }
-        sc.surface(float(x + 12), float(ry + 4), 22.0, 18.0, 4.0, pal.bgElevated)
-        sc.text(kinds[i], float(x + 16), float(ry + 7), cols[i], "monoSm")
-        sc.text(truncateText(items[i], 30), float(x + 42), float(ry + 7), pal.textPrimary, "monoSm")
+        sc.surface(float(x + 12), float(ry + 4), 20.0, 18.0, 5.0, pal.bgElevated)
+        sc.icon(symIcons[i], float(x + 16), float(ry + 7), 12.0, cols[i])
+        sc.text(truncateText(items[i], 30), float(x + 40), float(ry + 7), pal.textPrimary, "monoSm")
         ry += 28
     }
 }
@@ -189,6 +189,21 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
                 caretPy = ry + 22
             }
         }
+
+        # Real-time inline debugger variable values (JetBrains inline values)
+        if isPrimary && app.debugger.state == "paused" {
+            hint = app.debugger.inlineHintForLine(lineNo)
+            if hint != "" {
+                hx = x + gutterW + 18 + min(len(srcLine), maxChars - 14) * 8
+                availPx = (x + w - miniW - 12) - hx
+                if availPx >= 96 {
+                    lbl = truncateText(hint, availPx / 7 - 2)
+                    pw = min(float(availPx), float(len(lbl) * 7 + 14))
+                    sc.roundRect(float(hx), float(ry), pw, 16.0, 4.0, pal.accentSoft, 0.82)
+                    sc.text(lbl, float(hx + 7), float(ry + 2), pal.tokProperty, "monoSm")
+                }
+            }
+        }
         if isPrimary {
             sc.addHit("editorLine", str(lineNo), x + gutterW, ry - 2, w - gutterW - miniW, lineH)
         }
@@ -289,39 +304,42 @@ func paintCenterWorkspace(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: in
     # Clean flat rounded editor canvas (ZERO outer border clutter!)
     sc.surface(float(x), float(y), float(w), float(h), 10.0, pal.bgCanvas)
 
-    # Tonal Editor Tab Strip (36px)
+    # Tonal Editor Tab Strip (36px) with authentic Remix file icons + subtle active accent bar
     sc.roundRect(float(x), float(y), float(w), 36.0, 10.0, pal.bgSubtle, 1.0)
     sc.fillRect(float(x), float(y + 26), float(w), 10.0, pal.bgSubtle, 1.0)
     tx = x + 8
     for i in range(len(app.layout.tabs)) {
         tab = app.layout.tabs[i]
-        tw = clamp(len(tab.title) * 8 + 46, 114, 210)
+        tw = clamp(len(tab.title) * 8 + 52, 120, 214)
         if tx + tw > x + w - 8 { break }
         active = i == app.layout.activeTabIdx
         if active {
             sc.surface(float(tx), float(y + 6), float(tw), 24.0, 6.0, pal.bgCanvas)
+            sc.roundRect(float(tx + 10), float(y + 6), float(tw - 20), 2.0, 1.0, pal.accent, 0.95)
         }
-        sc.circle(float(tx + 12), float(y + 18), 3.2, pal.colorForFileLang(tab.langId, tab.viewerKind), 0.95)
+        icName = iconForFile(tab.langId, tab.viewerKind)
+        sc.icon(icName, float(tx + 9), float(y + 12), 12.0, pal.colorForFileLang(tab.langId, tab.viewerKind))
         tCol = pal.textMuted
         if active { tCol = pal.textPrimary }
         lbl = tab.title
         if tab.dirty { lbl = lbl + " •" }
-        sc.text(truncateText(lbl, (tw - 36) / 8), float(tx + 21), float(y + 11), tCol, "uiSm")
-        sc.icon("close", float(tx + tw - 17), float(y + 13), 8.5, pal.textMuted)
+        sc.text(truncateText(lbl, (tw - 42) / 8), float(tx + 26), float(y + 11), tCol, "uiSm")
+        sc.icon("close", float(tx + tw - 17), float(y + 13), 10.0, pal.textMuted)
         sc.addHit("selectTab", str(i), tx, y + 6, tw - 22, 24)
         sc.addHit("closeTab", str(i), tx + tw - 22, y + 6, 22, 24)
         tx += tw + 4
     }
 
-    # Clean Breadcrumb Bar with active symbol context (24px)
+    # Clean Breadcrumb Bar with Remix Icons (24px)
     by = y + 38
     syms = app.indexer.fileOutline(app.activeRelPath())
     symTail = ""
-    if len(syms) > 0 { symTail = "  ›  " + syms[0].name }
-    crumb = app.workspace.manifest.name + "  ›  " + app.activeRelPath().replace("/", "  ›  ") + symTail
-    sc.text(truncateText(crumb, max(20, (w - 170) / 7)), float(x + 14), float(by + 4), pal.textMuted, "monoSm")
-    sc.circle(float(x + w - 122), float(by + 10), 3.2, pal.diffAdd, 1.0)
-    sc.text("LSP Ready · 0E", float(x + w - 112), float(by + 4), pal.textSecondary, "monoSm")
+    if len(syms) > 0 { symTail = "  /  " + syms[0].name }
+    crumb = app.workspace.manifest.name + "  /  " + app.activeRelPath().replace("/", "  /  ") + symTail
+    sc.icon("file-code", float(x + 12), float(by + 4), 11.0, pal.textMuted)
+    sc.text(truncateText(crumb, max(20, (w - 180) / 7)), float(x + 28), float(by + 4), pal.textMuted, "monoSm")
+    sc.icon("check-circle", float(x + w - 102), float(by + 4), 11.0, pal.diffAdd)
+    sc.text("LSP Ready", float(x + w - 87), float(by + 4), pal.textSecondary, "monoSm")
 
     edY = by + 22
     edH = max(80, h - 62)

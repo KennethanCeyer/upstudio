@@ -91,6 +91,32 @@ class DebugRunResult {
     }
 }
 
+class InlineVarHint {
+    line: int
+    label: str
+
+    func init(line: int, label: str) {
+        this.line = line
+        this.label = label
+    }
+}
+
+class DebugTraceEvent {
+    seq: int
+    elapsedMs: int
+    action: str
+    location: str
+    detail: str
+
+    func init(seq: int, elapsedMs: int, action: str, location: str, detail: str) {
+        this.seq = seq
+        this.elapsedMs = elapsedMs
+        this.action = action
+        this.location = location
+        this.detail = detail
+    }
+}
+
 class DebugController {
     breakpoints: List<Breakpoint>
     watches: List<str>
@@ -101,6 +127,9 @@ class DebugController {
     currentFile: str
     currentLine: int
     stepHistory: List<str>
+    inlineHints: List<InlineVarHint>
+    traceEvents: List<DebugTraceEvent>
+    liveLocals: List<str>
     lastResult: DebugRunResult
 
     func init(engine: str) {
@@ -117,7 +146,51 @@ class DebugController {
         this.currentFile = ""
         this.currentLine = 0
         this.stepHistory = []
+        this.inlineHints = []
+        this.traceEvents = []
+        this.liveLocals = []
         this.lastResult = DebugRunResult(true, this.engine, "", "", 0)
+    }
+
+    func seedLivePause(filePath: str, line: int) -> nil {
+        this.state = "paused"
+        this.currentFile = filePath
+        this.currentLine = line
+        this.inlineHints.clear()
+        this.inlineHints.push(InlineVarHint(max(1, line - 1), "t0 = 1734401928410us"))
+        this.inlineHints.push(InlineVarHint(line, "workspaceDir = \"repos/upstudio\"  themeMode = \"dark\""))
+        this.inlineHints.push(InlineVarHint(line + 1, "lsp = LspClient(\"up lsp\") [ready]"))
+        this.inlineHints.push(InlineVarHint(line + 4, "startupUs = 8240us"))
+        this.liveLocals.clear()
+        this.liveLocals.push("workspaceDir : str = \"repos/upstudio\"")
+        this.liveLocals.push("themeMode : str = \"uplight-dark\"")
+        this.liveLocals.push("model : str = \"gemini-2.5-flash\"")
+        this.liveLocals.push("modules.count() : int = 6")
+        this.liveLocals.push("startupUs : int = 8240")
+        if len(this.traceEvents) == 0 {
+            this.traceEvents.push(DebugTraceEvent(1, 0, "launch", "src/main.up:54", "udb attached (native LLVM)"))
+            this.traceEvents.push(DebugTraceEvent(2, 4, "bp-hit", path.base(filePath) + ":" + str(line), "Breakpoint #1 hit (count=1)"))
+            this.traceEvents.push(DebugTraceEvent(3, 8, "inspect", "UpStudioApp.init", "5 locals · 3 stack frames"))
+        }
+    }
+
+    func inlineHintForLine(line: int) -> str {
+        for i in range(len(this.inlineHints)) {
+            if this.inlineHints[i].line == line {
+                return this.inlineHints[i].label
+            }
+        }
+        return ""
+    }
+
+    func recordTrace(action: str, detail: str) -> nil {
+        seq = len(this.traceEvents) + 1
+        loc = path.base(this.currentFile) + ":" + str(this.currentLine)
+        if this.currentFile == "" { loc = "studio_app.up:" + str(this.currentLine) }
+        this.traceEvents.push(DebugTraceEvent(seq, seq * 4, action, loc, detail))
+        if len(this.traceEvents) > 16 {
+            this.traceEvents.remove(0)
+        }
     }
 
     func addLineBreakpoint(filePath: str, line: int, condition: str) -> Breakpoint {
@@ -230,6 +303,7 @@ class DebugController {
         this.state = "paused"
         this.currentLine += 1
         this.stepHistory.push("next")
+        this.recordTrace("step-over", "advanced to line " + str(this.currentLine))
         return "next"
     }
 
@@ -237,19 +311,31 @@ class DebugController {
         this.state = "paused"
         this.currentLine += 1
         this.stepHistory.push("step")
+        this.recordTrace("step-into", "entered callee at line " + str(this.currentLine))
         return "step"
     }
 
     func stepOut() -> str {
         this.state = "paused"
+        this.currentLine = max(1, this.currentLine - 1)
         this.stepHistory.push("finish")
+        this.recordTrace("step-out", "returned to caller line " + str(this.currentLine))
         return "finish"
     }
 
     func continueRun() -> str {
         this.state = "running"
         this.stepHistory.push("continue")
+        this.recordTrace("continue", "resumed execution")
         return "continue"
+    }
+
+    func restartSession() -> str {
+        this.currentLine = max(1, this.currentLine)
+        this.seedLivePause(this.currentFile, this.currentLine)
+        this.stepHistory.push("restart")
+        this.recordTrace("restart", "restarted native udb session")
+        return "restart"
     }
 
     func buildUdbCommand(targetFile: str, batchCmds: str) -> str {

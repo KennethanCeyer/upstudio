@@ -44,22 +44,32 @@ irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 |
 
 | Platform | Package | Size | Download |
 | --- | --- | ---: | --- |
-| macOS Apple Silicon (`arm64`) | `UpStudio.app` + CLI (`.tar.gz`) | 645 KB | [UpStudio-v0.2.0-darwin-arm64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.tar.gz) |
+| macOS Apple Silicon (`arm64`) | Disk Image (`.dmg` · `UpStudio.app`) | 1.1 MB | [UpStudio-v0.2.0-darwin-arm64.dmg](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.dmg) |
+| macOS Apple Silicon (`arm64`) | Portable Bundle (`.tar.gz`) | 645 KB | [UpStudio-v0.2.0-darwin-arm64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.tar.gz) |
 | macOS Intel (`x86_64`) | `UpStudio.app` + CLI (`.tar.gz`) | 643 KB | [UpStudio-v0.2.0-darwin-x86_64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-x86_64.tar.gz) |
 | Linux `x86_64` | Debian / Ubuntu (`.deb`) | 671 KB | [upstudio-v0.2.0-linux-x86_64.deb](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.deb) |
 | Linux `aarch64` | Debian / Ubuntu (`.deb`) | 603 KB | [upstudio-v0.2.0-linux-aarch64.deb](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-aarch64.deb) |
-| Windows `x86_64` | Portable Bundle (`.zip`) | 773 KB | [upstudio-v0.2.0-windows-x86_64.zip](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-windows-x86_64.zip) |
+| Windows `x86_64` | Portable Bundle (`.zip` · WiX `.msi` ready) | 773 KB | [upstudio-v0.2.0-windows-x86_64.zip](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-windows-x86_64.zip) |
 | Checksums | SHA-256 Manifest | 1.4 KB | [SHA256SUMS.txt](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/SHA256SUMS.txt) |
+
+### Step-by-Step Platform Setup
+
+- **macOS (`.dmg`):** Download `UpStudio-v0.2.0-darwin-arm64.dmg` → mount in Finder → drag `UpStudio.app` into `/Applications` → run `Install UpStudio CLI.command` inside the DMG (or clear quarantine with `/usr/bin/xattr -dr com.apple.quarantine ~/Downloads/UpStudio-v0.2.0-darwin-arm64.dmg`).
+- **Linux (`.deb` / `.tar.gz`):** Download `upstudio-v0.2.0-linux-x86_64.deb` → verify `sha256sum` → install with `sudo apt install ./upstudio-v0.2.0-linux-x86_64.deb` → launch `upstudio .`.
+- **Windows (`.zip` / PowerShell / `.msi`):** Run `irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex` (auto-registers `PATH`), extract `.zip`, or run the WiX v4 `.msi` Setup Wizard.
+- **Remote SSH:** Run `upstudio ssh dev@your-server:/srv/project` or open the **Remote SSH** panel (`ri-server-line`) to auto-discover `~/.ssh/config`, probe remote `up` toolchains, and forward ports.
 
 ## Quick Start
 
-Open any `up` project in the desktop IDE, or run diagnostics, debugging, and profiling from the terminal:
+Open any `up` project in the desktop IDE, connect over SSH, or run diagnostics, debugging, and profiling from the terminal:
 
 ```bash
-upstudio .                              # open the current project in UpStudio
-upstudio --lsp src/main.up              # check live diagnostics and completion
-upstudio --debug src/main.up main       # start an interactive udb debugging session
-upstudio --profile examples/fib.up      # measure runtime latency and generate a flamegraph
+upstudio .                                    # open the current project in UpStudio
+upstudio ssh dev@prod-up.internal:/srv/app    # connect & save a Remote SSH workspace
+upstudio --ssh-list                           # list ~/.ssh/config and saved SSH targets
+upstudio --lsp src/main.up                    # check live diagnostics and completion
+upstudio --debug src/main.up main             # start an interactive udb debugging session
+upstudio --profile examples/fib.up            # measure runtime latency and generate a flamegraph
 ```
 
 ## Screenshots
@@ -108,7 +118,8 @@ Measured head-to-head by [benchmarks/run_benchmarks.up](./benchmarks/run_benchma
 
 | Guide | What it covers |
 | --- | --- |
-| [Debugging and Profiling](./docs/DEBUGGING_PROFILING.md) | `udb` breakpoints, memory allocation tracking, `up profile` latency metrics, and call-tree flamegraphs |
+| [Remote SSH Workspaces](./docs/SSH_REMOTE.md) | Auto-discovering `~/.ssh/config`, `upstudio ssh user@host:/path`, remote toolchain probes, and port forwarding |
+| [Debugging and Profiling](./docs/DEBUGGING_PROFILING.md) | `udb` breakpoints, inline variable hints, live execution trace, `up profile` telemetry charts, and call-tree flamegraphs |
 | [Viewers and Syntax](./docs/VIEWERS_SYNTAX.md) | Syntax highlighting across 21 languages, image header viewer, JSONPath inspector, and CSV grid |
 | [AI Coding Assistant](./docs/AGENT_HARNESS.md) | Assistant modes (`build`, `plan`, `explore`, `debug`, `review`), permissions, snapshots, and safety checks |
 | [Keyboard Shortcuts](./docs/SHORTCUTS.md) | macOS, Linux, and Windows keybindings for navigation, debugging, profiling, splits, and assistant focus |

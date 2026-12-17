@@ -1,28 +1,26 @@
 import { useEffect, useState } from 'react'
 import { MacShowcase } from '../components/MacShowcase.upx'
-import { BENCHMARKS, BUILTIN_MODULES, IDE_CAPABILITIES, INSTALLER_PACKAGES, RELEASE_TAG } from '../data/content.upx'
-
-const QUICK_INSTALL_SH = "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh"
+import { BENCHMARKS, BUILTIN_MODULES, HERO_PACKAGES, IDE_CAPABILITIES, RELEASE_TAG, SHELL_INSTALL_UNIX } from '../data/content.upx'
 
 func detectDefaultPkgId() {
-    if typeof navigator === "undefined" { return "macos-arm64" }
+    if typeof navigator === "undefined" { return "macos-arm64-dmg" }
     const ua = (navigator.userAgent || "").toLowerCase()
     if ua.indexOf("win") >= 0 { return "windows-x86_64" }
     if ua.indexOf("linux") >= 0 { return "linux-x86_64-deb" }
-    return "macos-arm64"
+    return "macos-arm64-dmg"
 }
 
 export func HomePage({ theme, onNavigate }) {
-    const [selectedPkgId, setSelectedPkgId] = useState("macos-arm64")
+    const [selectedPkgId, setSelectedPkgId] = useState("macos-arm64-dmg")
     const [copied, setCopied] = useState(false)
 
     useEffect(() => {
         setSelectedPkgId(detectDefaultPkgId())
     }, [])
 
-    let activePkg = INSTALLER_PACKAGES[0]
-    for (let i = 0; i < INSTALLER_PACKAGES.length; i = i + 1) {
-        if INSTALLER_PACKAGES[i].id === selectedPkgId { activePkg = INSTALLER_PACKAGES[i] }
+    let activePkg = HERO_PACKAGES[0]
+    for (let i = 0; i < HERO_PACKAGES.length; i = i + 1) {
+        if HERO_PACKAGES[i].id === selectedPkgId { activePkg = HERO_PACKAGES[i] }
     }
 
     const copyCmd = (cmd) => {
@@ -34,12 +32,12 @@ export func HomePage({ theme, onNavigate }) {
     }
 
     const features = [
-        { icon: "ri-flashlight-line", title: "Native Cocoa & GTK3 Speed", body: "645 KB macOS bundle, 8.2 ms cold start, and native Retina CoreText and Cairo rendering with no Electron or JVM." },
-        { icon: "ri-git-branch-line", title: "Project Index & Safe Rename", body: "Indexes classes, methods, functions, and enums across your workspace in milliseconds with Go to Definition, Find Usages, and Safe Rename." },
-        { icon: "ri-terminal-box-line", title: "Live LSP & Quick Fixes", body: "Connects directly to up lsp for real-time diagnostics, hover types, dot-member completion, formatting, and quick fixes." },
-        { icon: "ri-bug-line", title: "Interactive udb Debugger", body: "Click-to-set gutter breakpoints, conditional and logpoint rules, stepping controls, call stack inspection, watches, and launch.json configs." },
-        { icon: "ri-pulse-line", title: "Flamegraph Profiler & Tests", body: "Visualizes CPU flamegraphs from up profile and up trace alongside peak memory tracking, regression alerts, and a Test Explorer." },
-        { icon: "ri-sparkling-line", title: "AI Assistant & Built-In Viewers", body: "Includes a native AI coding assistant with 5 modes and SHA-256 file rollback, 21 highlighted languages, and built-in CSV, JSON, and image viewers." }
+        { icon: "ri-flashlight-line", title: "Commercial Native Speed & Remix Icons", body: "1.1 MB macOS .dmg with 40 authentic Remix Icons, UpLight color themes, flat rounded panels, and zero Electron or JVM bloat." },
+        { icon: "ri-server-line", title: "Built-In Remote SSH Workspaces", body: "Auto-discovers ~/.ssh/config hosts, probes remote up toolchains, forwards ports, and switches Local/SSH targets from the status bar." },
+        { icon: "ri-bug-line", title: "Real-Time Debugger Visualization", body: "Inline editor variable values, gutter breakpoints, step toolbar with Remix Icons, live call stack, watches, and execution trace timeline." },
+        { icon: "ri-pulse-line", title: "Live Profiler Charts & Flamegraph", body: "Real-time CPU %, RSS memory MB, and frame/LSP latency area sparklines paired with stacked calltree flamegraphs and regression checks." },
+        { icon: "ri-git-branch-line", title: "Project Index, LSP & Safe Rename", body: "Indexes classes, methods, functions, and enums across your workspace with live up lsp diagnostics, hover types, and safe rename." },
+        { icon: "ri-sparkling-2-line", title: "AI Coding Assistant & Rich Viewers", body: "Integrated OpenCode agent harness on Gemini API with 5 modes, SHA-256 rollback, 21 highlighted languages, and CSV/JSON/Image viewers." }
     ]
 
     return <div className="page-wrap">
@@ -48,7 +46,7 @@ export func HomePage({ theme, onNavigate }) {
                 <p className="eyebrow tnum">UpStudio {RELEASE_TAG} | Native Desktop IDE</p>
                 <h1>The native desktop IDE for the up language.</h1>
                 <p className="hero-lead">
-                    Fast editing, project-wide refactoring, live up lsp diagnostics, interactive udb debugging, CPU flamegraphs, built-in file viewers, and an AI coding assistant in a single native binary.
+                    Commercial-grade editing, Remote SSH workspaces, live up lsp diagnostics, real-time udb debugging with inline values, live CPU/RAM profiler charts, and an AI coding assistant in a single native binary.
                 </p>
 
                 <div className="cta-row">
@@ -58,17 +56,17 @@ export func HomePage({ theme, onNavigate }) {
                     </a>
                     <a href="/install" className="btn-secondary" onClick={(e) => { e.preventDefault(); onNavigate("/install") }}>
                         <i className="ri-download-2-line" aria-hidden="true" />
-                        <span>All Installers</span>
+                        <span>Step-by-Step Guide</span>
                     </a>
-                    <a href="/docs" className="btn-secondary" onClick={(e) => { e.preventDefault(); onNavigate("/docs") }}>
-                        <i className="ri-book-open-line" aria-hidden="true" />
-                        <span>Docs</span>
+                    <a href="/docs/ssh-remote" className="btn-secondary" onClick={(e) => { e.preventDefault(); onNavigate("/docs/ssh-remote") }}>
+                        <i className="ri-server-line" aria-hidden="true" />
+                        <span>Remote SSH</span>
                     </a>
                 </div>
 
                 <div className="install-cmd-bar">
-                    <code className="tnum">{QUICK_INSTALL_SH}</code>
-                    <button type="button" className="copy-btn" onClick={() => { copyCmd(QUICK_INSTALL_SH) }} aria-label="Copy install command">
+                    <code className="tnum">{SHELL_INSTALL_UNIX}</code>
+                    <button type="button" className="copy-btn" onClick={() => { copyCmd(SHELL_INSTALL_UNIX) }} aria-label="Copy install command">
                         <i className={copied ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
                     </button>
                 </div>
@@ -76,11 +74,11 @@ export func HomePage({ theme, onNavigate }) {
 
             <aside className="download-card" aria-label="Installable Releases">
                 <div className="download-card-hdr">
-                    <span className="download-card-title">Release Downloads</span>
+                    <span className="download-card-title">Direct Installers</span>
                     <span className="version-pill tnum">{RELEASE_TAG}</span>
                 </div>
                 <div className="pkg-list">
-                    {INSTALLER_PACKAGES.map((pkg) => (
+                    {HERO_PACKAGES.map((pkg) => (
                         <div
                             key={pkg.id}
                             className={pkg.id === activePkg.id ? "pkg-row active" : "pkg-row"}
@@ -105,22 +103,22 @@ export func HomePage({ theme, onNavigate }) {
                     <span>/</span>
                     <a href="https://github.com/KennethanCeyer/upstudio/releases/tag/v0.2.0">Release Notes</a>
                     <span>/</span>
-                    <a href="/install" onClick={(e) => { e.preventDefault(); onNavigate("/install") }}>All Platforms</a>
+                    <a href="/install" onClick={(e) => { e.preventDefault(); onNavigate("/install") }}>All Platforms & SSH</a>
                 </div>
             </aside>
         </section>
 
         <section className="kpi-strip" aria-label="Key metrics">
-            <div className="kpi-item"><div className="kpi-label">macOS Package</div><div className="kpi-val tnum">645 KB</div></div>
-            <div className="kpi-item"><div className="kpi-label">Cold Start</div><div className="kpi-val tnum">8.2 ms</div></div>
-            <div className="kpi-item"><div className="kpi-label">Live up lsp</div><div className="kpi-val tnum">8.5 ms</div></div>
+            <div className="kpi-item"><div className="kpi-label">macOS .dmg</div><div className="kpi-val tnum">1.1 MB</div></div>
+            <div className="kpi-item"><div className="kpi-label">Live up lsp</div><div className="kpi-val tnum">70.7 ms</div></div>
+            <div className="kpi-item"><div className="kpi-label">Remix Icons</div><div className="kpi-val tnum">40</div></div>
             <div className="kpi-item"><div className="kpi-label">Syntax Languages</div><div className="kpi-val tnum">21</div></div>
         </section>
 
         <MacShowcase theme={theme} />
 
-        <h2 className="section-title">Desktop IDE ergonomics with native startup speed</h2>
-        <p className="section-sub">Compiled ahead of time to native machine code without Electron, Chromium, or JVM pauses.</p>
+        <h2 className="section-title">Commercial IDE ergonomics with native speed</h2>
+        <p className="section-sub">Compiled ahead of time to native machine code with authentic Remix Icons, UpLight syntax colors, Remote SSH, and live debugging/profiling visualizations.</p>
         <section className="grid-3">
             {features.map((f) => (
                 <article key={f.title} className="feature-tile">

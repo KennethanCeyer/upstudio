@@ -1,62 +1,129 @@
 export const RELEASE_TAG = "v0.2.0"
 export const RELEASE_BASE = "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0"
+export const SHELL_INSTALL_UNIX = "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh"
+export const SHELL_INSTALL_WIN = "irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex"
 
 export const INSTALLER_PACKAGES = [
     {
-        id: "macos-arm64",
+        id: "macos-arm64-dmg",
         os: "macos",
+        arch: "arm64",
+        recommended: true,
         label: "macOS Apple Silicon",
-        format: "UpStudio.app (.tar.gz)",
+        format: "Disk Image (.dmg · UpStudio.app)",
+        size: "1.1 MB",
+        icon: "ri-apple-fill",
+        file: "UpStudio-v0.2.0-darwin-arm64.dmg",
+        url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.dmg",
+        sha256: "verified-via-SHA256SUMS",
+        cmd: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh"
+    },
+    {
+        id: "macos-arm64-tar",
+        os: "macos",
+        arch: "arm64",
+        recommended: false,
+        label: "macOS Apple Silicon (Archive)",
+        format: "Portable Bundle (.tar.gz)",
         size: "645 KB",
         icon: "ri-apple-fill",
         file: "UpStudio-v0.2.0-darwin-arm64.tar.gz",
         url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.tar.gz",
+        sha256: "efd86e75aefb0dad0ccb0d7086dfe937a3c557015501b6ffe4d91a3314490926",
         cmd: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh"
     },
     {
         id: "macos-x86_64",
-        os: "macos-intel",
-        label: "macOS Intel",
+        os: "macos",
+        arch: "x86_64",
+        recommended: true,
+        label: "macOS Intel (x64)",
         format: "UpStudio.app (.tar.gz)",
         size: "643 KB",
         icon: "ri-apple-fill",
         file: "UpStudio-v0.2.0-darwin-x86_64.tar.gz",
         url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-x86_64.tar.gz",
+        sha256: "e3d18ce20ba446d613494fae90279453bb64064130668cbb6179f360f26981fc",
         cmd: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh"
     },
     {
         id: "linux-x86_64-deb",
         os: "linux",
-        label: "Linux x86_64",
-        format: "Debian / Ubuntu (.deb)",
+        arch: "x86_64",
+        recommended: true,
+        label: "Linux x86_64 (.deb)",
+        format: "Debian / Ubuntu Package (.deb)",
         size: "671 KB",
         icon: "ri-ubuntu-line",
         file: "upstudio-v0.2.0-linux-x86_64.deb",
         url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.deb",
-        cmd: "sudo dpkg -i upstudio-v0.2.0-linux-x86_64.deb"
+        sha256: "a54ce1a5de956967d8504f59f766bbd952643ab540562dc8277f05c01f71619b",
+        cmd: "sudo apt install ./upstudio-v0.2.0-linux-x86_64.deb"
+    },
+    {
+        id: "linux-x86_64-tar",
+        os: "linux",
+        arch: "x86_64",
+        recommended: false,
+        label: "Linux x86_64 (Archive)",
+        format: "Portable Tarball (.tar.gz)",
+        size: "841 KB",
+        icon: "ri-terminal-box-line",
+        file: "upstudio-v0.2.0-linux-x86_64.tar.gz",
+        url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.tar.gz",
+        sha256: "5e5aecb646fe72e133a6b9dafde74ea904d9842b01e478dd439d102e66bdfdad",
+        cmd: "tar -xzf upstudio-v0.2.0-linux-x86_64.tar.gz"
     },
     {
         id: "linux-aarch64-deb",
-        os: "linux-arm",
-        label: "Linux ARM64",
-        format: "Debian / Ubuntu (.deb)",
+        os: "linux",
+        arch: "aarch64",
+        recommended: true,
+        label: "Linux ARM64 (.deb)",
+        format: "Debian / Ubuntu Package (.deb)",
         size: "603 KB",
-        icon: "ri-terminal-box-line",
+        icon: "ri-ubuntu-line",
         file: "upstudio-v0.2.0-linux-aarch64.deb",
         url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-aarch64.deb",
-        cmd: "sudo dpkg -i upstudio-v0.2.0-linux-aarch64.deb"
+        sha256: "67060999deb4ba38fda29aaf076b87d947afbed714f71f2960e7fd33d0134bd4",
+        cmd: "sudo apt install ./upstudio-v0.2.0-linux-aarch64.deb"
+    },
+    {
+        id: "linux-aarch64-tar",
+        os: "linux",
+        arch: "aarch64",
+        recommended: false,
+        label: "Linux ARM64 (Archive)",
+        format: "Portable Tarball (.tar.gz)",
+        size: "755 KB",
+        icon: "ri-terminal-box-line",
+        file: "upstudio-v0.2.0-linux-aarch64.tar.gz",
+        url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-aarch64.tar.gz",
+        sha256: "a7628f81fdc9ba34d955360dc85c2759372d02af00b47ab5fcccf82c367d5d7a",
+        cmd: "tar -xzf upstudio-v0.2.0-linux-aarch64.tar.gz"
     },
     {
         id: "windows-x86_64",
         os: "windows",
+        arch: "x86_64",
+        recommended: true,
         label: "Windows x64",
-        format: "Portable Bundle (.zip)",
+        format: "Portable Bundle (.zip) · WiX .msi ready",
         size: "773 KB",
         icon: "ri-windows-fill",
         file: "upstudio-v0.2.0-windows-x86_64.zip",
         url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-windows-x86_64.zip",
+        sha256: "c2d92adc3d83e3ce5c86bc17bbfbe5cb7ef85c96e2cd2ba0fdd15fd39ff33a6b",
         cmd: "irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex"
     }
+]
+
+export const HERO_PACKAGES = [
+    INSTALLER_PACKAGES[0],
+    INSTALLER_PACKAGES[2],
+    INSTALLER_PACKAGES[3],
+    INSTALLER_PACKAGES[5],
+    INSTALLER_PACKAGES[7]
 ]
 
 export const DOC_CHAPTERS = [
@@ -67,29 +134,40 @@ export const DOC_CHAPTERS = [
         imageBase: "ide_editor",
         code: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh\nupstudio .\nupstudio --index UpStudioApp\nupstudio --lsp src/main.up\nupstudio --debug src/main.up main",
         sections: [
-            { heading: "Single Native Desktop Executable", body: "UpStudio compiles with up and LLVM into a 645 KB macOS arm64 archive (2.52 MB Linux -O3 binary) with native Cocoa/CoreText Retina rendering on macOS, GTK3/Cairo on Linux, and no JVM or browser runtime overhead." },
+            { heading: "Single Native Desktop Executable", body: "UpStudio compiles with up and LLVM into a 1.1 MB macOS Apple Silicon .dmg (2.52 MB Linux -O3 binary) with authentic Remix Icons, UpLight color themes, native Cocoa/CoreText Retina rendering on macOS, GTK3/Cairo on Linux, and zero Electron or JVM overhead." },
             { heading: "Instant Project Indexing", body: "Opening any workspace parses upkg.toml, indexes classes, methods, functions, and enums across the project in milliseconds, tracks Git gutter diff markers, and loads 6 built-in productivity tools." }
+        ]
+    },
+    {
+        slug: "ssh-remote",
+        title: "Remote SSH",
+        description: "Auto-discover ~/.ssh/config hosts, save remote profiles, probe toolchains, and forward ports.",
+        imageBase: "ide_agent",
+        code: "upstudio ssh dev@prod-up.internal:/srv/upstudio\nupstudio --ssh-list\nupstudio --ssh-probe prod-up\nupstudio --ssh-setup dev@10.24.0.18:/srv/upstudio",
+        sections: [
+            { heading: "Zero-Friction ~/.ssh/config Discovery", body: "UpStudio automatically parses Host, HostName, User, Port, IdentityFile, ProxyJump, and ForwardAgent entries from ~/.ssh/config and shows them in the left Remote SSH panel (ri-server-line) and bottom-left SSH status bar pill." },
+            { heading: "Port Forwarding & Workspace Profiles", body: "Save team-safe aliases in .upstudio/remotes.json, verify remote up/up lsp availability with a single probe, and manage forwarded ports (:4321 up lsp bridge, :3000 dev preview) directly inside the IDE." }
         ]
     },
     {
         slug: "debugging-profiling",
         title: "Debugging & Profiling",
-        description: "Interactive udb breakpoints, stepping, watches, launch.json configs, and CPU flamegraphs.",
+        description: "Real-time inline debugger variable hints, execution trace timeline, CPU flamegraphs, and live telemetry charts.",
         imageBase: "ide_debug",
         code: "upstudio --debug src/main.up main\nupstudio --profile src/main.up\nupstudio --test tests/\nup trace calltree src/main.up",
         sections: [
-            { heading: "Interactive udb Breakpoints and Stepping", body: "Toggle line, function, conditional (if n == 10), and logpoint breakpoints directly in the editor gutter. Inspect call stack frames, local variables, watches, and save .upstudio/launch.json run configurations." },
-            { heading: "Flamegraphs and Performance Checks", body: "Parses up profile and up trace calltree output into hierarchical flamegraph bars with mean, p95, peak memory usage (RSS), and baseline regression alerts." }
+            { heading: "Real-Time udb Debugger Visualization", body: "Toggle gutter breakpoints, conditional rules, and logpoints. When paused, UpStudio displays inline variable values directly beside executed lines in the editor, alongside live Call Stack frames, typed Variables & Watches, step controls, and an execution trace timeline." },
+            { heading: "Live CPU, Memory & Latency Telemetry Charts", body: "Combines a hierarchical flamegraph from up profile and up trace calltree with live vector area sparklines for CPU utilization %, RSS memory (MB), and frame/LSP latency (ms) with automatic baseline regression alerts." }
         ]
     },
     {
         slug: "viewers-syntax",
         title: "Viewers & Syntax",
-        description: "Syntax highlighting for 21 languages plus built-in Image, JSON, CSV, and plain text viewers.",
+        description: "UpLight syntax highlighting for 21 languages plus built-in Image, JSON, CSV, and plain text viewers.",
         imageBase: "ide_viewers",
         code: "upstudio --languages\nupstudio --open docs/assets/upstudio.png\nupstudio --open extensions/up-fmt/extension.json",
         sections: [
-            { heading: "21 Highlighted Languages", body: "Fast syntax highlighter covering up, upx, Rust, Go, Python, TypeScript, JavaScript, C/C++, Swift, Zig, SQL, YAML, TOML, HTML, CSS, Markdown, JSON, CSV, Shell, and plain text." },
+            { heading: "21 Highlighted Languages with UpLight", body: "Fast syntax highlighter aligned with repos/uplight (Dark, Light, Dusk, Paper) covering up, upx, Rust, Go, Python, TypeScript, JavaScript, C/C++, Swift, Zig, SQL, YAML, TOML, HTML, CSS, Markdown, JSON, CSV, Shell, and plain text." },
             { heading: "Built-In Image, JSON, and CSV Panes", body: "Reads PNG, JPEG, WebP, GIF, and SVG headers for dimensions and file size, validates and queries JSON with JSONPath expressions, and renders CSV tables with min, max, and average statistics for numeric columns." }
         ]
     },
@@ -98,9 +176,9 @@ export const DOC_CHAPTERS = [
         title: "Keyboard Shortcuts",
         description: "Familiar desktop keybindings across macOS, Linux, and Windows.",
         imageBase: "ide_palette",
-        code: "Cmd+K / Shift+Shift   Search Everywhere & Command Palette\nCmd+Shift+O           Go to File (Fuzzy)\nCmd+O                 Go to Symbol\nCmd+S                 Save Active Buffer\nCmd+F9                Build Project (-O3)\nCtrl+D                Debug with udb\nCmd+F8                Toggle Breakpoint\nCmd+Shift+P           Profile & Flamegraph\nCmd+B / Cmd+J / Cmd+I Toggle Left / Bottom / Assistant Docks\nCmd+Shift+T           Toggle Light / Dark Theme",
+        code: "Cmd+K / Shift+Shift   Search Everywhere & Command Palette\nCmd+Shift+R           Open Remote SSH Panel\nCmd+Shift+O           Go to File (Fuzzy)\nCmd+O                 Go to Symbol\nCmd+F                 Inline Find & Replace\nCmd+S                 Save Active Buffer\nCmd+F9                Build Project (-O3)\nCtrl+D                Debug with udb\nCmd+F8                Toggle Breakpoint\nCmd+Shift+P           Live Profiler & Flamegraph\nCmd+B / Cmd+J / Cmd+I Toggle Left / Bottom / Assistant Docks\nCmd+,                 Preferences & UpLight Themes",
         sections: [
-            { heading: "Keyboard-First Navigation", body: "Sub-millisecond fuzzy file search, project symbol indexing, and Search Everywhere keep daily navigation fast without leaving the keyboard." }
+            { heading: "Keyboard-First Navigation", body: "Sub-millisecond fuzzy file search, project symbol indexing, Remote SSH switching, and Search Everywhere keep daily navigation fast without leaving the keyboard." }
         ]
     },
     {
@@ -128,11 +206,11 @@ export const DOC_CHAPTERS = [
     {
         slug: "architecture",
         title: "Architecture (Contributors)",
-        description: "Internal 5 layer source structure, text buffer, symbol indexer, and native Cocoa/GTK3 rendering.",
+        description: "Internal modular source structure, authentic Remix Icons vector engine, SSH remote manager, and Cocoa/GTK3 rendering.",
         imageBase: "ide_editor",
-        code: "src/\n  core/       # TextBuffer, ProjectIndexer (def/refs/rename/git), syntax (21 langs), viewers\n  toolchain/  # LSP 3.17 client, udb debugger + launch.json, flamegraph profiler, test explorer\n  extensions/ # extension manager + in-process ModuleBus (6 built-in tools)\n  ide/        # monochrome theme tokens, scene graph, Cocoa/CoreText & GTK3/Cairo native GUI\nagent/        # native up AI coding assistant (Gemini API + safety checks)",
+        code: "src/\n  core/       # TextBuffer, ProjectIndexer (def/refs/rename/git), syntax (21 langs), viewers\n  remote/     # SshRemoteManager (~/.ssh/config parser, remotes.json, port forwarding, probes)\n  toolchain/  # LSP 3.17 client, udb live debugger + inline hints, live telemetry profiler\n  extensions/ # extension manager + in-process ModuleBus (6 built-in tools)\n  ide/        # UpLight themes, Remix Icons vector geometry, scene chrome/editor/bottom, Cocoa & GTK3 GUI\nagent/        # native up AI coding assistant (Gemini API + safety checks)",
         sections: [
-            { heading: "Editing and Symbol Indexing", body: "Includes a line-indexed text buffer with auto-indent, bracket matching, comment toggling, project-wide go-to-definition, find usages, safe rename previews, split views, and Search Everywhere (Cmd+K)." },
+            { heading: "Authentic Remix Icons & Flat Tonal Design", body: "Renders official 24x24 Remix Icon vector geometry directly in CoreGraphics and Cairo without external icon fonts or cryptic text abbreviations." },
             { heading: "Native OS Graphics via upkit", body: "Calls Apple Cocoa/AppKit and CoreText at Retina 2x on macOS and GTK3 and Cairo/Pango on Linux directly without a webview or Electron wrapper." }
         ]
     },
@@ -166,11 +244,11 @@ export const AGENT_PROFILES = [
 ]
 
 export const IDE_CAPABILITIES = [
-    { area: "Code Editor", feature: "Auto-indent, bracket matching, comment toggle, line move and duplicate, grouped undo/redo, code folding" },
-    { area: "Navigation & Refactor", feature: "Project-wide symbol index (489 symbols in 11 ms), Go to Definition, Find Usages, Safe Rename preview and apply" },
-    { area: "Language Server (LSP)", feature: "Live up lsp diagnostics, hover types, dot-member completion, formatting, and quick fixes" },
-    { area: "Debugger (udb)", feature: "Gutter breakpoints, conditional and logpoint rules, stepping, call stack, watches, .upstudio/launch.json" },
-    { area: "Profiler & Tests", feature: "CPU flamegraph bars, p95 latency and memory HUD, baseline regression checks, Test Explorer with coverage" },
+    { area: "Commercial UI & Icons", feature: "Flat borderless rounded panels, 40 authentic Remix Icons (zero text abbreviations), minimap, inline find, and UpLight 4-theme suite" },
+    { area: "Remote SSH Workspaces", feature: "Auto-parses ~/.ssh/config, one-command upstudio ssh user@host:/path, remote up/LSP probes, forwarded ports, and status bar SSH pill" },
+    { area: "Code Editor & Refactor", feature: "Auto-indent, bracket match, folding, symbol index (596 symbols), Go to Definition, Find Usages, Safe Rename, and dual-buffer splits" },
+    { area: "Live Debugger (udb)", feature: "Inline editor variable values, gutter breakpoints, conditional/logpoints, step controls, call stack, watches, and live trace timeline" },
+    { area: "Live Profiler & Telemetry", feature: "Real-time CPU %, RSS Memory MB, and Frame/LSP Latency vector area charts paired with stacked CPU flamegraphs and regression alerts" },
     { area: "Viewers & Syntax", feature: "21 highlighted languages plus built-in Image viewer (PNG, JPG, GIF, WebP, SVG), JSONPath inspector, and CSV grid" },
     { area: "AI Coding Assistant", feature: "Native up assistant inside the right dock with Gemini API support, 5 modes, shell safety checks, and SHA-256 rollback" },
     { area: "Tools & Extensions", feature: "6 built-in in-process tools plus installable extension.json packages with lifecycle hooks" }

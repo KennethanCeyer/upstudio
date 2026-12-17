@@ -304,6 +304,16 @@ class IdeScene {
         this.cmds.push(DrawCmd("icon", x, y, sz, sz, 1.5, col, 1.0, name, ""))
     }
 
+    func areaPoly(pointsSpec: str, col: int, alpha: float) -> nil {
+        if pointsSpec == "" { return }
+        this.cmds.push(DrawCmd("area", 0.0, 0.0, 0.0, 0.0, 0.0, col, alpha, pointsSpec, ""))
+    }
+
+    func polyline(pointsSpec: str, col: int, thick: float) -> nil {
+        if pointsSpec == "" { return }
+        this.cmds.push(DrawCmd("polyline", 0.0, 0.0, 0.0, 0.0, thick, col, 1.0, pointsSpec, ""))
+    }
+
     func text(s: str, x: float, y: float, col: int, fontKind: str) -> nil {
         if s == "" { return }
         this.cmds.push(DrawCmd("text", x, y, 0.0, 0.0, 0.0, col, 1.0, s, fontKind))
@@ -344,4 +354,20 @@ func padLineNum(n: int) -> str {
     if len(s) == 1 { return "  " + s }
     if len(s) == 2 { return " " + s }
     return s
+}
+
+func iconForFile(langId: str, viewerKind: str) -> str {
+    if viewerKind == "csv" { return "file-csv" }
+    if viewerKind == "json" { return "file-json" }
+    if viewerKind == "image" { return "file-image" }
+    if langId == "markdown" || viewerKind == "text" { return "file-text" }
+    return "file-code"
+}
+
+func fmtOneDecimal(v: float) -> str {
+    t = int(v * 10.0 + 0.5)
+    whole = t / 10
+    frac = t - whole * 10
+    if frac < 0 { frac = 0 - frac }
+    return str(whole) + "." + str(frac)
 }

@@ -1,8 +1,8 @@
-# upstudio/src/ide/scene_chrome.up - Seamless borderless icon-first toolbar, left activity rail & docks, right AI agent dock & status bar
+# upstudio/src/ide/scene_chrome.up - Commercial-grade icon-first toolbar, left activity rail & docks (incl. Remote SSH), right AI agent dock & status bar
 
 import path
 import UpStudioApp from ide.studio_app
-import IdeScene, IdePalette, truncateText from ide.scene_types
+import IdeScene, IdePalette, truncateText, iconForFile, fmtOneDecimal from ide.scene_types
 
 func paintToolbar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int) -> nil {
     sc.fillRect(0.0, 0.0, float(w), 42.0, pal.bgChrome, 1.0)
@@ -12,33 +12,33 @@ func paintToolbar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int) -> ni
     sc.circle(38.0, 21.0, 5.5, 0xFFBD2E, 0.92)
     sc.circle(56.0, 21.0, 5.5, 0x27C93F, 0.92)
 
-    # Exact canonical `up` wing logo + clean brand title
+    # Exact canonical `up` wing logo + brand title
     sc.upLogo(78.0, 13.0, 24.0, 16.0, pal.textPrimary)
     sc.text("UpStudio", 109.0, 14.0, pal.textPrimary, "uiBold")
 
-    # Quiet tonal project + branch pill (NO heavy borders!)
+    # Quiet tonal project + Git branch pill
     projName = app.workspace.manifest.name
     if projName == "" { projName = "upstudio" }
     br = app.workspace.gitBranch
     if br == "" { br = "main" }
-    sc.surface(182.0, 9.0, 152.0, 24.0, 7.0, pal.bgSubtle)
+    sc.surface(182.0, 9.0, 158.0, 24.0, 7.0, pal.bgSubtle)
     sc.icon("git", 190.0, 14.0, 13.0, pal.tokKeyword)
-    sc.text(truncateText(projName + " / " + br, 18), 208.0, 14.0, pal.textSecondary, "monoSm")
+    sc.text(truncateText(projName + " / " + br, 19), 208.0, 14.0, pal.textSecondary, "monoSm")
 
-    # Center Search Everywhere (Cmd+K) — sleek quiet tonal pill
-    searchW = clamp(w / 4, 224, 340)
+    # Center Search Everywhere (Cmd+K)
+    searchW = clamp(w / 4, 224, 348)
     searchX = (w - searchW) / 2
     sc.surface(float(searchX), 8.0, float(searchW), 26.0, 8.0, pal.bgSubtle)
     sc.icon("search", float(searchX + 10), 14.0, 13.0, pal.textMuted)
-    sc.text("Search files, symbols, actions…", float(searchX + 30), 14.0, pal.textMuted, "uiSm")
+    sc.text("Search files, symbols, SSH, actions…", float(searchX + 30), 14.0, pal.textMuted, "uiSm")
     sc.surface(float(searchX + searchW - 50), 12.0, 42.0, 18.0, 5.0, pal.bgElevated)
     sc.text("Cmd+K", float(searchX + searchW - 45), 14.0, pal.textSecondary, "monoSm")
     sc.addHit("action", "palette.toggle", searchX, 8, searchW, 26)
 
-    # Right icon-only action cluster — ZERO bordered text boxes!
+    # Right Remix Icon action cluster
     themeIcon = "sun"
     if !pal.isDark { themeIcon = "moon" }
-    icons = ["check", "play", "debug", "flame", "split", "sparkle", themeIcon, "settings"]
+    icons = ["check", "play", "debug", "pulse", "split", "sparkle", themeIcon, "settings"]
     ids = ["build.check", "build.run", "debug.start", "profile.run", "split.vertical", "agent.focus", "theme.toggle", "settings.toggle"]
     rx = w - (len(icons) * 34) - 12
     for i in range(len(icons)) {
@@ -56,46 +56,103 @@ func paintToolbar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int) -> ni
         if isAct { col = pal.accent }
         else if icons[i] == "play" { col = pal.diffAdd }
         else if icons[i] == "debug" { col = pal.bpRed }
-        else if icons[i] == "flame" { col = pal.tokNumber }
+        else if icons[i] == "pulse" { col = pal.tokNumber }
         sc.icon(icons[i], float(bx + 7), 14.0, 14.0, col)
         sc.addHit("action", ids[i], bx, 7, 28, 28)
     }
 }
 
+func paintRemoteSshDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, dockX: int, yStart: int, dockW: int, maxBottom: int) -> nil {
+    y = yStart
+    # Active connection banner
+    bannerBg = pal.bgElevated
+    if app.remote.connected { bannerBg = pal.accentSoft }
+    sc.surface(float(dockX + 10), float(y), float(dockW - 20), 34.0, 8.0, bannerBg)
+    sc.icon("links", float(dockX + 18), float(y + 10), 13.0, pal.accent)
+    lbl = app.remote.activeLabel()
+    sc.text(truncateText(lbl, 22), float(dockX + 37), float(y + 10), pal.textPrimary, "uiSm")
+    if app.remote.connected {
+        sc.addHit("action", "remote.disconnect", dockX + 10, y, dockW - 20, 34)
+    }
+    y += 44
+
+    sc.text("SSH TARGETS (~/.ssh/config)", float(dockX + 14), float(y), pal.textMuted, "monoSm")
+    y += 20
+    if len(app.remote.hosts) == 0 {
+        sc.surface(float(dockX + 10), float(y), float(dockW - 20), 46.0, 8.0, pal.bgElevated)
+        sc.text("upstudio ssh user@host:/app", float(dockX + 18), float(y + 9), pal.tokFn, "monoSm")
+        sc.text("Auto-loads ~/.ssh/config", float(dockX + 18), float(y + 25), pal.textMuted, "uiSm")
+        y += 56
+    } else {
+        for i in range(min(len(app.remote.hosts), 4)) {
+            if y + 42 > maxBottom - 70 { break }
+            h = app.remote.hosts[i]
+            isConn = app.remote.connected && app.remote.activeAlias == h.alias
+            bg = pal.bgElevated
+            if isConn { bg = pal.bgActive }
+            sc.surface(float(dockX + 10), float(y), float(dockW - 20), 40.0, 8.0, bg)
+            icCol = pal.textSecondary
+            if isConn { icCol = pal.diffAdd }
+            sc.icon("remote", float(dockX + 18), float(y + 8), 13.0, icCol)
+            sc.text(truncateText(h.alias, 15), float(dockX + 36), float(y + 7), pal.textPrimary, "uiSm")
+            sc.text(truncateText(h.displayAddress(), 22), float(dockX + 18), float(y + 23), pal.textMuted, "monoSm")
+            if h.latencyMs > 0 {
+                sc.text(str(h.latencyMs) + "ms", float(dockX + dockW - 44), float(y + 7), pal.diffAdd, "monoSm")
+            }
+            sc.addHit("action", "remote.connect:" + h.alias, dockX + 10, y, dockW - 20, 40)
+            y += 46
+        }
+    }
+
+    if y + 48 < maxBottom {
+        y += 6
+        sc.text("FORWARDED PORTS", float(dockX + 14), float(y), pal.textMuted, "monoSm")
+        y += 20
+        for i in range(min(len(app.remote.forwardedPorts), 3)) {
+            if y + 24 > maxBottom { break }
+            fp = app.remote.forwardedPorts[i]
+            sc.circle(float(dockX + 18), float(y + 8), 3.2, pal.diffAdd, 1.0)
+            sc.text(":" + str(fp.localPort) + " · " + truncateText(fp.label, 14), float(dockX + 28), float(y + 2), pal.textSecondary, "monoSm")
+            y += 22
+        }
+    }
+}
+
 func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY: int, bodyH: int) -> int {
-    # Flat tonal rounded Activity Rail (icon-only, zero text clutter!)
+    # Flat tonal rounded Activity Rail — 100% authentic Remix Icons (ZERO weird text abbreviations!)
     railX = 8
-    railW = 42
+    railW = 44
     sc.surface(float(railX), float(topY), float(railW), float(bodyH), 10.0, pal.bgSubtle)
 
-    railPanels = ["project", "search", "git", "debug", "outline", "modules"]
-    railIcons = ["folder", "search", "git", "debug", "outline", "modules"]
+    railPanels = ["project", "search", "git", "debug", "outline", "remote", "modules"]
+    railIcons = ["folder", "search", "git", "debug", "outline", "remote", "modules"]
     for i in range(len(railPanels)) {
         ry = topY + 10 + i * 38
         active = app.layout.leftDockOpen && app.layout.leftDockPanel == railPanels[i]
         if active {
-            sc.surface(float(railX + 5), float(ry), 32.0, 32.0, 8.0, pal.bgActive)
-            sc.roundRect(float(railX + 1), float(ry + 8), 2.5, 16.0, 1.2, pal.accent, 1.0)
+            sc.surface(float(railX + 6), float(ry), 32.0, 32.0, 8.0, pal.bgActive)
+            sc.roundRect(float(railX + 1), float(ry + 7), 3.0, 18.0, 1.5, pal.accent, 1.0)
         }
         col = pal.textMuted
         if active { col = pal.accent }
-        sc.icon(railIcons[i], float(railX + 14), float(ry + 9), 15.0, col)
-        sc.addHit("leftPanel", railPanels[i], railX + 4, ry, 34, 32)
+        else if railPanels[i] == "remote" && app.remote.connected { col = pal.diffAdd }
+        sc.icon(railIcons[i], float(railX + 14), float(ry + 8), 16.0, col)
+        sc.addHit("leftPanel", railPanels[i], railX + 4, ry, 36, 32)
     }
 
     # Bottom Settings gear icon on rail
     gearY = topY + bodyH - 42
     if app.layout.settingsOpen {
-        sc.surface(float(railX + 5), float(gearY), 32.0, 32.0, 8.0, pal.bgActive)
+        sc.surface(float(railX + 6), float(gearY), 32.0, 32.0, 8.0, pal.bgActive)
     }
     gearCol = pal.textMuted
     if app.layout.settingsOpen { gearCol = pal.accent }
-    sc.icon("settings", float(railX + 14), float(gearY + 9), 15.0, gearCol)
-    sc.addHit("action", "settings.toggle", railX + 4, gearY, 34, 32)
+    sc.icon("settings", float(railX + 14), float(gearY + 8), 16.0, gearCol)
+    sc.addHit("action", "settings.toggle", railX + 4, gearY, 36, 32)
 
     if !app.layout.leftDockOpen { return railX + railW + 8 }
 
-    dockW = 236
+    dockW = 240
     dockX = railX + railW + 8
     sc.surface(float(dockX), float(topY), float(dockW), float(bodyH), 10.0, pal.bgSubtle)
 
@@ -104,6 +161,7 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
     else if app.layout.leftDockPanel == "search" { hdr = "SEARCH" }
     else if app.layout.leftDockPanel == "git" { hdr = "SOURCE CONTROL" }
     else if app.layout.leftDockPanel == "debug" { hdr = "RUN & DEBUG" }
+    else if app.layout.leftDockPanel == "remote" { hdr = "REMOTE SSH" }
     else if app.layout.leftDockPanel == "modules" { hdr = "MODULES" }
     sc.text(hdr, float(dockX + 14), float(topY + 12), pal.textMuted, "monoSm")
 
@@ -112,21 +170,29 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
     activeRp = app.activeRelPath()
 
     if app.layout.leftDockPanel == "project" {
+        # Root workspace folder header
+        sc.icon("chevron-down", float(dockX + 10), float(y + 2), 13.0, pal.textMuted)
+        sc.icon("folder", float(dockX + 24), float(y + 2), 13.0, pal.accent)
+        sc.text(app.workspace.manifest.name, float(dockX + 42), float(y + 2), pal.textPrimary, "uiBold")
+        y += 26
         startIdx = clamp(app.explorerScroll, 0, max(0, len(app.workspace.files) - 1))
-        for i in range(startIdx, min(len(app.workspace.files), startIdx + maxRows)) {
+        for i in range(startIdx, min(len(app.workspace.files), startIdx + maxRows - 1)) {
             fe = app.workspace.files[i]
             isSel = fe.relPath == activeRp
             if isSel {
                 sc.surface(float(dockX + 8), float(y - 2), float(dockW - 16), 22.0, 6.0, pal.bgActive)
             }
-            dotCol = pal.colorForFileLang(fe.langId, fe.viewerKind)
-            sc.circle(float(dockX + 18), float(y + 9), 3.5, dotCol, 0.95)
+            icName = iconForFile(fe.langId, fe.viewerKind)
+            icCol = pal.colorForFileLang(fe.langId, fe.viewerKind)
+            sc.icon(icName, float(dockX + 18), float(y + 3), 13.0, icCol)
             col = pal.textSecondary
             if isSel { col = pal.textPrimary }
-            sc.text(truncateText(fe.relPath, 24), float(dockX + 29), float(y + 3), col, "uiSm")
+            sc.text(truncateText(fe.relPath, 23), float(dockX + 36), float(y + 3), col, "uiSm")
             sc.addHit("openFile", fe.relPath, dockX + 6, y - 2, dockW - 12, 22)
             y += 24
         }
+    } else if app.layout.leftDockPanel == "remote" {
+        paintRemoteSshDock(sc, app, pal, dockX, y, dockW, topY + bodyH - 8)
     } else if app.layout.leftDockPanel == "outline" {
         syms = app.indexer.fileOutline(activeRp)
         if len(syms) == 0 {
@@ -134,21 +200,22 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
         }
         for i in range(min(len(syms), maxRows)) {
             s = syms[i]
-            dotCol = pal.tokFn
-            if s.kind == "class" { dotCol = pal.tokType }
-            else if s.kind == "enum" { dotCol = pal.tokKeyword }
-            sc.circle(float(dockX + 18), float(y + 9), 3.5, dotCol, 1.0)
-            sc.text(truncateText(s.name, 19), float(dockX + 29), float(y + 3), pal.textPrimary, "uiSm")
+            symIc = "sym-func"
+            symCol = pal.tokFn
+            if s.kind == "class" { symIc = "sym-class"; symCol = pal.tokType }
+            else if s.kind == "enum" { symIc = "sym-enum"; symCol = pal.tokKeyword }
+            sc.icon(symIc, float(dockX + 14), float(y + 3), 13.0, symCol)
+            sc.text(truncateText(s.name, 18), float(dockX + 32), float(y + 3), pal.textPrimary, "uiSm")
             sc.text(":" + str(s.line), float(dockX + dockW - 36), float(y + 3), pal.textMuted, "monoSm")
             sc.addHit("jumpLine", str(s.line), dockX + 6, y - 2, dockW - 12, 22)
             y += 24
         }
     } else if app.layout.leftDockPanel == "debug" {
-        sc.surface(float(dockX + 10), float(y), float(dockW - 20), 28.0, 7.0, pal.bgElevated)
-        sc.icon("play", float(dockX + 18), float(y + 7), 13.0, pal.diffAdd)
-        sc.text("Launch UpStudio (udb)", float(dockX + 38), float(y + 7), pal.textPrimary, "uiSm")
-        sc.addHit("action", "debug.start", dockX + 10, y, dockW - 20, 28)
-        y += 40
+        sc.surface(float(dockX + 10), float(y), float(dockW - 20), 30.0, 7.0, pal.bgElevated)
+        sc.icon("play", float(dockX + 18), float(y + 8), 13.0, pal.diffAdd)
+        sc.text("Launch UpStudio (udb)", float(dockX + 38), float(y + 8), pal.textPrimary, "uiSm")
+        sc.addHit("action", "debug.start", dockX + 10, y, dockW - 20, 30)
+        y += 42
         sc.text("BREAKPOINTS (" + str(len(app.debugger.breakpoints)) + ")", float(dockX + 14), float(y), pal.textMuted, "monoSm")
         y += 20
         for i in range(min(len(app.debugger.breakpoints), maxRows - 4)) {
@@ -163,20 +230,21 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
             mid = ids[i]
             md = app.modules.modules.get(mid)
             sc.surface(float(dockX + 10), float(y), float(dockW - 20), 38.0, 8.0, pal.bgElevated)
-            sc.text(truncateText(md.name, 19), float(dockX + 18), float(y + 7), pal.textPrimary, "uiSm")
-            sc.text(md.kind + " · v" + md.version, float(dockX + 18), float(y + 21), pal.textMuted, "monoSm")
-            sc.circle(float(dockX + dockW - 22), float(y + 19), 3.5, pal.diffAdd, 1.0)
+            sc.icon("modules", float(dockX + 16), float(y + 12), 13.0, pal.accent)
+            sc.text(truncateText(md.name, 17), float(dockX + 35), float(y + 7), pal.textPrimary, "uiSm")
+            sc.text(md.kind + " · v" + md.version, float(dockX + 35), float(y + 21), pal.textMuted, "monoSm")
+            sc.circle(float(dockX + dockW - 20), float(y + 19), 3.2, pal.diffAdd, 1.0)
             y += 44
             if y + 40 > topY + bodyH { break }
         }
     } else if app.layout.leftDockPanel == "git" {
-        sc.surface(float(dockX + 10), float(y), float(dockW - 20), 26.0, 7.0, pal.bgElevated)
-        sc.icon("git", float(dockX + 18), float(y + 6), 13.0, pal.tokKeyword)
-        sc.text(app.workspace.gitBranch, float(dockX + 36), float(y + 6), pal.textPrimary, "monoSm")
-        y += 36
+        sc.surface(float(dockX + 10), float(y), float(dockW - 20), 28.0, 7.0, pal.bgElevated)
+        sc.icon("git", float(dockX + 18), float(y + 7), 13.0, pal.tokKeyword)
+        sc.text(app.workspace.gitBranch, float(dockX + 36), float(y + 7), pal.textPrimary, "monoSm")
+        y += 38
         if len(app.indexer.gitChanges) == 0 {
-            sc.circle(float(dockX + 18), float(y + 8), 3.5, pal.diffAdd, 1.0)
-            sc.text("Working tree clean", float(dockX + 28), float(y + 2), pal.diffAdd, "uiSm")
+            sc.icon("check-circle", float(dockX + 14), float(y + 2), 13.0, pal.diffAdd)
+            sc.text("Working tree clean", float(dockX + 32), float(y + 2), pal.diffAdd, "uiSm")
         } else {
             for i in range(min(len(app.indexer.gitChanges), maxRows - 2)) {
                 gc = app.indexer.gitChanges[i]
@@ -186,14 +254,15 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
             }
         }
     } else {
-        sc.surface(float(dockX + 10), float(y), float(dockW - 20), 26.0, 7.0, pal.bgCanvas)
-        sc.icon("search", float(dockX + 17), float(y + 6), 12.0, pal.textMuted)
-        sc.text("UpStudioApp", float(dockX + 34), float(y + 6), pal.textPrimary, "monoSm")
-        y += 34
+        sc.surface(float(dockX + 10), float(y), float(dockW - 20), 28.0, 7.0, pal.bgCanvas)
+        sc.icon("search", float(dockX + 17), float(y + 7), 12.0, pal.textMuted)
+        sc.text("UpStudioApp", float(dockX + 34), float(y + 7), pal.textPrimary, "monoSm")
+        y += 36
         hits = app.indexer.findInFiles(app.workspace, "UpStudioApp", false, maxRows - 2)
         for i in range(min(len(hits), maxRows - 2)) {
             h = hits[i]
-            sc.text(truncateText(path.base(h.relPath) + ":" + str(h.line), 25), float(dockX + 14), float(y + 3), pal.textSecondary, "monoSm")
+            sc.icon("file-code", float(dockX + 14), float(y + 3), 12.0, pal.accent)
+            sc.text(truncateText(path.base(h.relPath) + ":" + str(h.line), 23), float(dockX + 30), float(y + 3), pal.textSecondary, "monoSm")
             sc.addHit("openFile", h.relPath, dockX + 6, y - 2, dockW - 12, 22)
             y += 22
         }
@@ -207,13 +276,11 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
     x = w - dockW - 8
     sc.surface(float(x), float(topY), float(dockW), float(bodyH), 10.0, pal.bgSubtle)
 
-    # Clean Icon + Title Header (zero heavy lines)
-    sc.icon("sparkle", float(x + 14), float(topY + 12), 14.0, pal.tokKeyword)
-    sc.text("Agent", float(x + 34), float(topY + 12), pal.textPrimary, "uiBold")
+    sc.icon("sparkle", float(x + 14), float(topY + 11), 15.0, pal.tokKeyword)
+    sc.text("Agent", float(x + 35), float(topY + 12), pal.textPrimary, "uiBold")
     sc.surface(float(x + dockW - 116), float(topY + 9), 104.0, 20.0, 6.0, pal.bgElevated)
     sc.text(truncateText(app.agent.provider.model, 14), float(x + dockW - 108), float(topY + 12), pal.textSecondary, "monoSm")
 
-    # Compact Profile Selector Pills
     profs = ["build", "plan", "explore", "debug", "review"]
     px = x + 12
     for i in range(len(profs)) {
@@ -230,7 +297,6 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
         px += pw + 3
     }
 
-    # Borderless Tonal Transcript Cards
     y = topY + 70
     maxY = topY + bodyH - 70
     for i in range(len(app.agentTranscript)) {
@@ -258,14 +324,13 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
         y += cardH + 7
     }
 
-    # Clean Tonal Prompt Composer
     inY = topY + bodyH - 58
     sc.surface(float(x + 12), float(inY), float(dockW - 24), 46.0, 9.0, pal.bgCanvas)
     promptTxt = app.agentPromptInput
     if promptTxt == "" { promptTxt = "Ask OpenCode agent (@file, refactor, debug)…" }
     sc.text(truncateText(promptTxt, 34), float(x + 20), float(inY + 10), pal.textMuted, "uiSm")
-    sc.circle(float(x + 24), float(inY + 33), 3.0, pal.diffAdd, 1.0)
-    sc.text("Guardrails · SHA-256 Snapshots", float(x + 32), float(inY + 28), pal.textMuted, "monoSm")
+    sc.icon("check-circle", float(x + 18), float(inY + 27), 11.0, pal.diffAdd)
+    sc.text("Guardrails · SHA-256 Snapshots", float(x + 33), float(inY + 27), pal.textMuted, "monoSm")
     return dockW + 16
 }
 
@@ -273,11 +338,37 @@ func paintStatusBar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, h: 
     sy = h - 26
     sc.fillRect(0.0, float(sy), float(w), 26.0, pal.bgChrome, 1.0)
 
+    # Bottom-left VS Code-style SSH Remote Pill
+    sshLbl = app.remote.activeLabel()
+    sshW = max(72, len(sshLbl) * 7 + 30)
+    sshBg = pal.bgSubtle
+    sshFg = pal.textSecondary
+    if app.remote.connected {
+        sshBg = pal.accentSoft
+        sshFg = pal.accent
+    }
+    sc.surface(8.0, float(sy + 3), float(sshW), 20.0, 6.0, sshBg)
+    sc.icon("links", 15.0, float(sy + 7), 11.0, sshFg)
+    sc.text(sshLbl, 30.0, float(sy + 7), sshFg, "monoSm")
+    sc.addHit("action", "remote.panel", 8, sy + 3, sshW, 20)
+
+    cx = 8 + sshW + 12
     br = app.workspace.gitBranch
     if br == "" { br = "main" }
-    sc.icon("git", 14.0, float(sy + 7), 11.0, pal.tokKeyword)
-    left = br + "   LSP 8.5ms   0E 0W   " + str(app.modules.count()) + " modules   " + app.statusMessage
-    sc.text(truncateText(left, max(20, (w - 380) / 7)), 30.0, float(sy + 7), pal.textSecondary, "monoSm")
+    sc.icon("git", float(cx), float(sy + 7), 11.0, pal.tokKeyword)
+    sc.text(br, float(cx + 15), float(sy + 7), pal.textSecondary, "monoSm")
+    cx += len(br) * 7 + 28
+
+    # Clean diagnostics with Remix Icons (no crude "0E 0W" shorthand)
+    diagCount = len(app.lsp.diagnostics)
+    sc.icon("check-circle", float(cx), float(sy + 7), 11.0, pal.diffAdd)
+    sc.text(str(diagCount), float(cx + 15), float(sy + 7), pal.textSecondary, "monoSm")
+    cx += 34
+
+    # Live telemetry mini indicator
+    sc.icon("pulse", float(cx), float(sy + 7), 11.0, pal.tokType)
+    tel = fmtOneDecimal(app.profiler.latestCpuPct()) + "% · " + fmtOneDecimal(app.profiler.latestMemMb()) + " MB · " + app.statusMessage
+    sc.text(truncateText(tel, max(16, (w - cx - 340) / 7)), float(cx + 15), float(sy + 7), pal.textSecondary, "monoSm")
 
     buf = app.activeBuffer()
     right = "Ln " + str(buf.cursorLine) + ", Col " + str(buf.cursorCol) + "   UTF-8   " + app.activeLanguage().toUpper() + "   " + app.theme.name

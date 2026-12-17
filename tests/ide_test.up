@@ -159,18 +159,23 @@ test "flat minimal-border icon-first IDE scene, JetBrains/VS Code components & s
     assertTrue(app.runAction("build.check").contains("ok="))
     assertTrue(app.runAction("build.run").contains("Build"))
     assertTrue(app.runAction("debug.start").contains("paused"))
-    assertTrue(app.runAction("debug.stepOver").contains("Stepped"))
+    assertTrue(app.runAction("debug.stepOver").contains("Step over"))
+    assertTrue(app.runAction("debug.stepInto").contains("Step into"))
+    assertTrue(app.runAction("debug.stepOut").contains("Step out"))
+    assertTrue(app.runAction("debug.restart").contains("restarted"))
     assertTrue(app.runAction("debug.stop").contains("stopped"))
-    assertTrue(app.runAction("profile.run").contains("Profiler"))
+    assertTrue(app.runAction("profile.run").contains("Live profiler"))
+    assertTrue(app.runAction("profile.liveTick").contains("Sampled"))
+    assertTrue(app.runAction("remote.panel").contains("Remote SSH"))
     assertTrue(app.runAction("format.active").contains("Formatted"))
     assertTrue(app.runAction("unknown.act").contains("noop"))
 
-    # Verify flat borderless tonal design + native vector icons across all 6 left panels & 4 bottom docks
+    # Verify flat borderless tonal design + authentic Remix icons across all 7 left panels & 4 bottom docks
     app.layout.findBarOpen = false
     app.layout.completionOpen = false
     app.layout.paletteOpen = false
     app.layout.settingsOpen = false
-    panels = ["project", "search", "git", "debug", "outline", "modules"]
+    panels = ["project", "search", "git", "debug", "outline", "remote", "modules"]
     bottoms = ["problems", "debug", "profile", "terminal"]
     for i in range(len(panels)) {
         app.layout.setDockPanel("left", panels[i])

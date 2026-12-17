@@ -1,149 +1,16 @@
-# upstudio/src/ide/ide_scene.up - Unified JetBrains/VS Code native IDE scene builder (flat minimal-border UpLight design system)
+# upstudio/src/ide/ide_scene.up - Unified JetBrains/VS Code native IDE scene builder (UpLight flat design + Remix Icons)
 
-import path
 import UpStudioApp from ide.studio_app
-import DrawCmd, HitBox, IdePalette, IdeScene, truncateText from ide.scene_types
+import DrawCmd, HitBox, IdePalette, IdeScene from ide.scene_types
 import paintToolbar, paintLeftRailAndDock, paintRightAgentDock, paintStatusBar from ide.scene_chrome
 import paintCenterWorkspace from ide.scene_editor
-
-func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
-    # Flat tonal rounded bottom dock (NO outer box border!)
-    sc.surface(float(x), float(y), float(w), float(h), 10.0, pal.bgSubtle)
-
-    tabs = ["problems", "debug", "profile", "terminal"]
-    labels = ["Problems", "Debugger", "Profiler", "Terminal"]
-    icons = ["check", "debug", "flame", "terminal"]
-    tx = x + 10
-    for i in range(len(tabs)) {
-        active = app.layout.bottomDockPanel == tabs[i]
-        tw = len(labels[i]) * 7 + 34
-        if active {
-            sc.surface(float(tx), float(y + 6), float(tw), 24.0, 6.0, pal.bgActive)
-        }
-        iCol = pal.textMuted
-        if active { iCol = pal.accent }
-        tCol = pal.textMuted
-        if active { tCol = pal.textPrimary }
-        sc.icon(icons[i], float(tx + 9), float(y + 12), 12.0, iCol)
-        sc.text(labels[i], float(tx + 26), float(y + 11), tCol, "uiSm")
-        sc.addHit("bottomPanel", tabs[i], tx, y + 6, tw, 24)
-        tx += tw + 5
-    }
-
-    # JetBrains-grade Debugger Step Toolbar (right side of bottom dock header when debug active)
-    if app.layout.bottomDockPanel == "debug" {
-        dbgIcons = ["continue", "step-over", "step-into", "step-out", "stop"]
-        dbgActs = ["debug.start", "debug.stepOver", "debug.stepOver", "debug.stepOver", "debug.stop"]
-        dx = x + w - 166
-        for i in range(len(dbgIcons)) {
-            sc.surface(float(dx), float(y + 6), 26.0, 24.0, 6.0, pal.bgElevated)
-            col = pal.accent
-            if dbgIcons[i] == "continue" { col = pal.diffAdd }
-            else if dbgIcons[i] == "stop" { col = pal.bpRed }
-            sc.icon(dbgIcons[i], float(dx + 7), float(y + 12), 12.0, col)
-            sc.addHit("action", dbgActs[i], dx, y + 6, 26, 24)
-            dx += 31
-        }
-    }
-
-    cy = y + 40
-    if app.layout.bottomDockPanel == "debug" {
-        colW = max(150, (w - 32) / 3)
-        sc.text("BREAKPOINTS", float(x + 14), float(cy), pal.textMuted, "monoSm")
-        by = cy + 20
-        for i in range(min(len(app.debugger.breakpoints), 6)) {
-            bp = app.debugger.breakpoints[i]
-            sc.circle(float(x + 20), float(by + 6), 4.0, pal.bpRed, 1.0)
-            sc.text(truncateText(bp.toSpec(), 24), float(x + 30), float(by), pal.textPrimary, "monoSm")
-            by += 20
-        }
-        c2x = x + 14 + colW
-        sc.text("CALL STACK (udb)", float(c2x), float(cy), pal.textMuted, "monoSm")
-        fy = cy + 20
-        frames = ["#0 UpStudioApp.openFile (studio_app.up:19)", "#1 ProjectIndexer.rebuildIndex (indexer.up:212)", "#2 main (src/main.up:54)"]
-        if len(app.debugger.lastResult.frames) > 0 {
-            for i in range(min(len(app.debugger.lastResult.frames), 5)) {
-                sc.text(truncateText(app.debugger.lastResult.frames[i].funcName, 34), float(c2x), float(fy), pal.textPrimary, "monoSm")
-                fy += 20
-            }
-        } else {
-            for i in range(len(frames)) {
-                col = pal.textSecondary
-                if i == 0 { col = pal.textPrimary }
-                sc.text(truncateText(frames[i], 34), float(c2x), float(fy), col, "monoSm")
-                fy += 20
-            }
-        }
-        c3x = x + 14 + colW * 2
-        sc.text("VARIABLES & WATCHES", float(c3x), float(cy), pal.textMuted, "monoSm")
-        vy = cy + 20
-        vars = ["relPath = \"src/ide/studio_app.up\"", "theme = \"" + app.theme.id + "\"", "modules.count() = " + str(app.modules.count()), "startupUs = " + str(app.startupUs) + "us"]
-        for i in range(len(vars)) {
-            sc.text(truncateText(vars[i], 32), float(c3x), float(vy), pal.tokProperty, "monoSm")
-            vy += 20
-        }
-    } else if app.layout.bottomDockPanel == "profile" {
-        flameW = max(240, w - 238)
-        sc.text("CPU FLAMEGRAPH (up profile · calltree)", float(x + 14), float(cy), pal.textMuted, "monoSm")
-        bars = [
-            "main()  8.20 ms  100.0%",
-            "UpStudioApp.init()  5.40 ms  65.8%",
-            "ProjectIndexer.rebuildIndex()  2.90 ms  35.4%",
-            "LspClient.probeLiveServer()  1.85 ms  22.6%",
-            "ModuleBus.registerBuiltins()  0.02 ms  0.3%"
-        ]
-        widths = [1.0, 0.72, 0.48, 0.34, 0.22]
-        offsets = [0.0, 0.04, 0.08, 0.56, 0.76]
-        fCols = [pal.flame0, pal.flame1, pal.flame2, pal.flame3, pal.flame4]
-        by = cy + 20
-        for i in range(len(bars)) {
-            bx = float(x + 14) + float(flameW) * offsets[i]
-            bw = max(124.0, float(flameW) * widths[i])
-            if bx + bw > float(x + 14 + flameW) { bw = float(x + 14 + flameW) - bx }
-            sc.surface(bx, float(by), bw, 22.0, 6.0, fCols[i])
-            sc.text(truncateText(bars[i], int(bw / 7.0)), bx + 8.0, float(by + 5), pal.textPrimary, "monoSm")
-            by += 26
-        }
-        kx = x + flameW + 24
-        sc.surface(float(kx), float(cy), 196.0, 146.0, 8.0, pal.bgElevated)
-        sc.text("METRICS", float(kx + 12), float(cy + 10), pal.textMuted, "monoSm")
-        sc.text("Mean:     8.2 ms", float(kx + 12), float(cy + 32), pal.textPrimary, "monoSm")
-        sc.text("p95:      9.4 ms", float(kx + 12), float(cy + 52), pal.textPrimary, "monoSm")
-        sc.text("Peak RSS: 18.4 MB", float(kx + 12), float(cy + 72), pal.tokType, "monoSm")
-        sc.text("Binary:   1.8 MB (-O3)", float(kx + 12), float(cy + 92), pal.tokFn, "monoSm")
-        sc.text("Delta:    -4.1% PASS", float(kx + 12), float(cy + 114), pal.diffAdd, "monoSm")
-    } else if app.layout.bottomDockPanel == "problems" {
-        if len(app.lsp.diagnostics) == 0 {
-            sc.circle(float(x + 20), float(cy + 7), 4.2, pal.diffAdd, 1.0)
-            sc.text("0 errors, 0 warnings — up check & up lint passed cleanly.", float(x + 32), float(cy), pal.textPrimary, "uiSm")
-            sc.text("LSP: up lsp (JSON-RPC 2.0) · Indexed symbols: " + str(len(app.indexer.symbols)) + " · Theme: " + app.theme.name, float(x + 32), float(cy + 24), pal.textSecondary, "monoSm")
-        } else {
-            dy = cy
-            for i in range(min(len(app.lsp.diagnostics), 6)) {
-                d = app.lsp.diagnostics[i]
-                sc.circle(float(x + 20), float(dy + 6), 4.0, pal.bpRed, 1.0)
-                sc.text(path.base(d.filePath) + ":" + str(d.line) + " " + d.message, float(x + 32), float(dy), pal.textPrimary, "monoSm")
-                dy += 22
-            }
-        }
-    } else {
-        ty = cy
-        for i in range(min(len(app.terminalLines), 7)) {
-            ln = app.terminalLines[i]
-            col = pal.textSecondary
-            if ln.startsWith("$ ") { col = pal.tokFn }
-            else if ln.startsWith("PASS") || ln.contains("passed") { col = pal.diffAdd }
-            sc.text(truncateText(ln, max(20, (w - 32) / 8)), float(x + 14), float(ty), col, "monoSm")
-            ty += 20
-        }
-    }
-}
+import paintBottomDock from ide.scene_bottom
 
 func paintCommandPalette(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, h: int) -> nil {
     if !app.layout.paletteOpen { return }
     sc.fillRect(0.0, 0.0, float(w), float(h), 0x000000, 0.42)
     mw = clamp(w / 2, 460, 600)
-    mh = 356
+    mh = 368
     mx = (w - mw) / 2
     my = 74
     sc.popover(float(mx), float(my), float(mw), float(mh), 12.0, pal.bgSubtle, pal.borderFocus)
@@ -151,12 +18,12 @@ func paintCommandPalette(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
     sc.surface(float(mx + 12), float(my + 12), float(mw - 24), 34.0, 8.0, pal.bgCanvas)
     sc.icon("search", float(mx + 22), float(my + 22), 14.0, pal.textMuted)
     q = app.paletteQuery
-    if q == "" { q = "Type a command, file, symbol, or theme…" }
+    if q == "" { q = "Type a command, file, symbol, SSH host, or theme…" }
     sc.text(q, float(mx + 44), float(my + 22), pal.textPrimary, "ui")
 
     cmds = app.layout.searchCommands(app.paletteQuery)
     ry = my + 56
-    for i in range(min(len(cmds), 9)) {
+    for i in range(min(len(cmds), 10)) {
         c = cmds[i]
         if i == 0 {
             sc.surface(float(mx + 12), float(ry), float(mw - 24), 28.0, 7.0, pal.bgActive)
@@ -183,7 +50,6 @@ func paintSettingsModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int,
     sc.icon("close", float(mx + mw - 28), float(my + 18), 11.0, pal.textMuted)
     sc.addHit("action", "settings.toggle", mx + mw - 36, my + 12, 24, 24)
 
-    # 4 UpLight Theme Swatch Cards
     sc.text("UPLIGHT STANDARD THEMES", float(mx + 18), float(my + 52), pal.textMuted, "monoSm")
     tids = ["uplight-dark", "uplight-light", "uplight-dusk", "uplight-paper"]
     tnames = ["Dark", "Light", "Dusk", "Paper"]
@@ -204,7 +70,6 @@ func paintSettingsModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int,
         cx += 122
     }
 
-    # Editor feature switches
     sc.text("EDITOR COMPONENTS", float(mx + 18), float(my + 158), pal.textMuted, "monoSm")
     mLbl = "Minimap & Overview Ruler: OFF"
     if app.layout.minimapVisible { mLbl = "Minimap & Overview Ruler: ON" }
@@ -239,7 +104,7 @@ func buildIdeScene(app: UpStudioApp, winW: int, winH: int) -> IdeScene {
     bottomH = 0
     gap = 0
     if app.layout.bottomDockOpen {
-        bottomH = clamp(bodyH / 3, 180, 234)
+        bottomH = clamp(bodyH / 3, 196, 248)
         gap = 8
     }
     editorH = max(120, bodyH - bottomH - gap)

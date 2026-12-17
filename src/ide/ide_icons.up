@@ -1,278 +1,89 @@
-# upstudio/src/ide/ide_icons.up - Crisp 1.5px native geometric vector icons for macOS CoreGraphics and Linux Cairo
+# upstudio/src/ide/ide_icons.up - Authentic Remix Icons 24x24 vector renderer for macOS CoreGraphics and Linux Cairo
 
-import macCgSetLineWidth, macCgBeginPath, macCgMoveTo, macCgLineTo, macCgAddArc, macCgClosePath, macCgStrokePath, macCgFillPath, macSetHexStroke, macSetHexFill, macStrokeRectTd, macFillRectTd from upkit.native.macos_api
-import lxCairoSetHex, lxCairoLineWidth, lxCairoNewPath, lxCairoMoveTo, lxCairoLineTo, lxCairoArc, lxCairoClosePath, lxCairoStroke, lxCairoFill, lxCairoRect from upkit.native.linux_api
+import remixIconPolys, remixIconClass from ide.remix_paths
+import macCgBeginPath, macCgMoveTo, macCgLineTo, macCgClosePath, macCgFillPath, macSetHexFill from upkit.native.macos_api
+import lxCairoSetHex, lxCairoNewPath, lxCairoMoveTo, lxCairoLineTo, lxCairoClosePath, lxCairoFill from upkit.native.linux_api
 
-func macSeg(cg: Ptr, winH: float, x0: float, y0: float, x1: float, y1: float) -> nil {
-    macCgBeginPath(cg)
-    macCgMoveTo(cg, x0, winH - y0)
-    macCgLineTo(cg, x1, winH - y1)
-    macCgStrokePath(cg)
+func hasRemixIcon(name: str) -> bool {
+    return remixIconPolys(name) != ""
 }
 
-func macRing(cg: Ptr, winH: float, cx: float, cy: float, r: float) -> nil {
-    macCgBeginPath(cg)
-    macCgAddArc(cg, cx, winH - cy, r, 0.0, 6.283185307179586, 0)
-    macCgStrokePath(cg)
-}
-
-func macDot(cg: Ptr, winH: float, cx: float, cy: float, r: float) -> nil {
-    macCgBeginPath(cg)
-    macCgAddArc(cg, cx, winH - cy, r, 0.0, 6.283185307179586, 0)
-    macCgFillPath(cg)
+func remixClassName(name: str) -> str {
+    return remixIconClass(name)
 }
 
 func drawVectorIconMac(cg: Ptr, winH: float, name: str, x: float, y: float, sz: float, col: int) -> nil {
-    macSetHexStroke(cg, col, 1.0)
-    macSetHexFill(cg, col, 1.0)
-    macCgSetLineWidth(cg, 1.45)
-    u = sz / 14.0
-
-    if name == "folder" {
-        macCgBeginPath(cg)
-        macCgMoveTo(cg, x + 1.0 * u, winH - (y + 3.0 * u))
-        macCgLineTo(cg, x + 5.5 * u, winH - (y + 3.0 * u))
-        macCgLineTo(cg, x + 7.0 * u, winH - (y + 4.8 * u))
-        macCgLineTo(cg, x + 13.0 * u, winH - (y + 4.8 * u))
-        macCgLineTo(cg, x + 13.0 * u, winH - (y + 11.8 * u))
-        macCgLineTo(cg, x + 1.0 * u, winH - (y + 11.8 * u))
-        macCgClosePath(cg)
-        macCgStrokePath(cg)
-    } else if name == "search" {
-        macRing(cg, winH, x + 6.0 * u, y + 6.0 * u, 4.2 * u)
-        macSeg(cg, winH, x + 9.2 * u, y + 9.2 * u, x + 12.8 * u, y + 12.8 * u)
-    } else if name == "git" {
-        macRing(cg, winH, x + 4.0 * u, y + 3.2 * u, 1.8 * u)
-        macRing(cg, winH, x + 4.0 * u, y + 11.2 * u, 1.8 * u)
-        macRing(cg, winH, x + 10.5 * u, y + 5.5 * u, 1.8 * u)
-        macSeg(cg, winH, x + 4.0 * u, y + 5.0 * u, x + 4.0 * u, y + 9.4 * u)
-        macSeg(cg, winH, x + 4.0 * u, y + 9.2 * u, x + 10.5 * u, y + 7.3 * u)
-    } else if name == "debug" {
-        macRing(cg, winH, x + 7.0 * u, y + 8.0 * u, 3.6 * u)
-        macSeg(cg, winH, x + 5.2 * u, y + 3.2 * u, x + 8.8 * u, y + 3.2 * u)
-        macSeg(cg, winH, x + 1.8 * u, y + 6.5 * u, x + 3.6 * u, y + 7.0 * u)
-        macSeg(cg, winH, x + 10.4 * u, y + 7.0 * u, x + 12.2 * u, y + 6.5 * u)
-        macSeg(cg, winH, x + 1.8 * u, y + 10.0 * u, x + 3.8 * u, y + 9.4 * u)
-        macSeg(cg, winH, x + 10.2 * u, y + 9.4 * u, x + 12.2 * u, y + 10.0 * u)
-    } else if name == "outline" {
-        macSeg(cg, winH, x + 2.0 * u, y + 3.2 * u, x + 12.0 * u, y + 3.2 * u)
-        macSeg(cg, winH, x + 4.5 * u, y + 7.0 * u, x + 12.0 * u, y + 7.0 * u)
-        macSeg(cg, winH, x + 4.5 * u, y + 10.8 * u, x + 10.5 * u, y + 10.8 * u)
-        macDot(cg, winH, x + 2.2 * u, y + 7.0 * u, 1.1 * u)
-        macDot(cg, winH, x + 2.2 * u, y + 10.8 * u, 1.1 * u)
-    } else if name == "modules" {
-        macStrokeRectTd(cg, winH, x + 1.6 * u, y + 1.6 * u, 4.4 * u, 4.4 * u)
-        macStrokeRectTd(cg, winH, x + 8.0 * u, y + 1.6 * u, 4.4 * u, 4.4 * u)
-        macStrokeRectTd(cg, winH, x + 1.6 * u, y + 8.0 * u, 4.4 * u, 4.4 * u)
-        macStrokeRectTd(cg, winH, x + 8.0 * u, y + 8.0 * u, 4.4 * u, 4.4 * u)
-    } else if name == "play" || name == "continue" {
-        macCgBeginPath(cg)
-        macCgMoveTo(cg, x + 3.5 * u, winH - (y + 2.2 * u))
-        macCgLineTo(cg, x + 12.0 * u, winH - (y + 7.0 * u))
-        macCgLineTo(cg, x + 3.5 * u, winH - (y + 11.8 * u))
-        macCgClosePath(cg)
-        macCgFillPath(cg)
-    } else if name == "stop" {
-        macFillRectTd(cg, winH, x + 3.2 * u, y + 3.2 * u, 7.6 * u, 7.6 * u)
-    } else if name == "check" {
-        macCgBeginPath(cg)
-        macCgMoveTo(cg, x + 2.2 * u, winH - (y + 7.2 * u))
-        macCgLineTo(cg, x + 5.6 * u, winH - (y + 10.6 * u))
-        macCgLineTo(cg, x + 12.0 * u, winH - (y + 3.4 * u))
-        macCgStrokePath(cg)
-    } else if name == "flame" {
-        macCgBeginPath(cg)
-        macCgMoveTo(cg, x + 7.5 * u, winH - (y + 1.5 * u))
-        macCgLineTo(cg, x + 11.5 * u, winH - (y + 7.5 * u))
-        macCgLineTo(cg, x + 7.0 * u, winH - (y + 12.5 * u))
-        macCgLineTo(cg, x + 2.5 * u, winH - (y + 7.5 * u))
-        macCgClosePath(cg)
-        macCgStrokePath(cg)
-    } else if name == "split" {
-        macStrokeRectTd(cg, winH, x + 1.6 * u, y + 2.2 * u, 10.8 * u, 9.6 * u)
-        macSeg(cg, winH, x + 7.0 * u, y + 2.2 * u, x + 7.0 * u, y + 11.8 * u)
-    } else if name == "sun" {
-        macRing(cg, winH, x + 7.0 * u, y + 7.0 * u, 2.8 * u)
-        macSeg(cg, winH, x + 7.0 * u, y + 1.4 * u, x + 7.0 * u, y + 2.8 * u)
-        macSeg(cg, winH, x + 7.0 * u, y + 11.2 * u, x + 7.0 * u, y + 12.6 * u)
-        macSeg(cg, winH, x + 1.4 * u, y + 7.0 * u, x + 2.8 * u, y + 7.0 * u)
-        macSeg(cg, winH, x + 11.2 * u, y + 7.0 * u, x + 12.6 * u, y + 7.0 * u)
-    } else if name == "moon" {
-        macRing(cg, winH, x + 7.0 * u, y + 7.0 * u, 4.4 * u)
-    } else if name == "sparkle" {
-        macSeg(cg, winH, x + 7.0 * u, y + 1.5 * u, x + 7.0 * u, y + 12.5 * u)
-        macSeg(cg, winH, x + 1.5 * u, y + 7.0 * u, x + 12.5 * u, y + 7.0 * u)
-        macSeg(cg, winH, x + 3.5 * u, y + 3.5 * u, x + 10.5 * u, y + 10.5 * u)
-        macSeg(cg, winH, x + 10.5 * u, y + 3.5 * u, x + 3.5 * u, y + 10.5 * u)
-    } else if name == "terminal" {
-        macCgBeginPath(cg)
-        macCgMoveTo(cg, x + 2.2 * u, winH - (y + 3.4 * u))
-        macCgLineTo(cg, x + 6.0 * u, winH - (y + 7.0 * u))
-        macCgLineTo(cg, x + 2.2 * u, winH - (y + 10.6 * u))
-        macCgStrokePath(cg)
-        macSeg(cg, winH, x + 7.0 * u, y + 10.6 * u, x + 12.0 * u, y + 10.6 * u)
-    } else if name == "settings" {
-        macRing(cg, winH, x + 7.0 * u, y + 7.0 * u, 2.5 * u)
-        macRing(cg, winH, x + 7.0 * u, y + 7.0 * u, 5.2 * u)
-    } else if name == "close" {
-        macSeg(cg, winH, x + 2.5 * u, y + 2.5 * u, x + 11.5 * u, y + 11.5 * u)
-        macSeg(cg, winH, x + 11.5 * u, y + 2.5 * u, x + 2.5 * u, y + 11.5 * u)
-    } else if name == "chevron-down" {
-        macCgBeginPath(cg)
-        macCgMoveTo(cg, x + 2.4 * u, winH - (y + 4.5 * u))
-        macCgLineTo(cg, x + 7.0 * u, winH - (y + 9.5 * u))
-        macCgLineTo(cg, x + 11.6 * u, winH - (y + 4.5 * u))
-        macCgStrokePath(cg)
-    } else if name == "step-over" {
-        macSeg(cg, winH, x + 2.5 * u, y + 6.5 * u, x + 11.5 * u, y + 6.5 * u)
-        macSeg(cg, winH, x + 8.5 * u, y + 3.5 * u, x + 11.5 * u, y + 6.5 * u)
-        macDot(cg, winH, x + 7.0 * u, y + 11.2 * u, 1.4 * u)
-    } else if name == "step-into" {
-        macSeg(cg, winH, x + 7.0 * u, y + 2.0 * u, x + 7.0 * u, y + 9.2 * u)
-        macSeg(cg, winH, x + 4.2 * u, y + 6.6 * u, x + 7.0 * u, y + 9.4 * u)
-        macSeg(cg, winH, x + 9.8 * u, y + 6.6 * u, x + 7.0 * u, y + 9.4 * u)
-        macDot(cg, winH, x + 7.0 * u, y + 11.8 * u, 1.3 * u)
-    } else if name == "step-out" {
-        macSeg(cg, winH, x + 7.0 * u, y + 2.4 * u, x + 7.0 * u, y + 9.6 * u)
-        macSeg(cg, winH, x + 4.2 * u, y + 5.2 * u, x + 7.0 * u, y + 2.4 * u)
-        macSeg(cg, winH, x + 9.8 * u, y + 5.2 * u, x + 7.0 * u, y + 2.4 * u)
-        macDot(cg, winH, x + 7.0 * u, y + 11.8 * u, 1.3 * u)
+    data = remixIconPolys(name)
+    if data == "" {
+        data = remixIconPolys("code")
     }
-}
+    if data == "" { return }
+    scale = sz / 240.0
+    macSetHexFill(cg, col, 1.0)
+    macCgBeginPath(cg)
 
-func cxSeg(cr: Ptr, x0: float, y0: float, x1: float, y1: float) -> nil {
-    lxCairoNewPath(cr)
-    lxCairoMoveTo(cr, x0, y0)
-    lxCairoLineTo(cr, x1, y1)
-    lxCairoStroke(cr)
-}
-
-func cxRing(cr: Ptr, cx: float, cy: float, r: float) -> nil {
-    lxCairoNewPath(cr)
-    lxCairoArc(cr, cx, cy, r, 0.0, 6.283185307179586)
-    lxCairoStroke(cr)
-}
-
-func cxDot(cr: Ptr, cx: float, cy: float, r: float) -> nil {
-    lxCairoNewPath(cr)
-    lxCairoArc(cr, cx, cy, r, 0.0, 6.283185307179586)
-    lxCairoFill(cr)
+    subpaths = data.split(";")
+    for s in range(len(subpaths)) {
+        sp = subpaths[s]
+        if sp == "" { continue }
+        pts = sp.split(" ")
+        started = false
+        for p in range(len(pts)) {
+            tok = pts[p]
+            comma = tok.indexOf(",")
+            if comma <= 0 { continue }
+            ix = tok.readN(0, comma).toStr().toInt()
+            iy = tok.readN(comma + 1, len(tok) - comma - 1).toStr().toInt()
+            px = x + float(ix) * scale
+            py = winH - (y + float(iy) * scale)
+            if !started {
+                macCgMoveTo(cg, px, py)
+                started = true
+            } else {
+                macCgLineTo(cg, px, py)
+            }
+        }
+        if started {
+            macCgClosePath(cg)
+        }
+    }
+    macCgFillPath(cg)
 }
 
 func drawVectorIconCairo(cr: Ptr, name: str, x: float, y: float, sz: float, col: int) -> nil {
-    lxCairoSetHex(cr, col, 1.0)
-    lxCairoLineWidth(cr, 1.45)
-    u = sz / 14.0
-
-    if name == "folder" {
-        lxCairoNewPath(cr)
-        lxCairoMoveTo(cr, x + 1.0 * u, y + 3.0 * u)
-        lxCairoLineTo(cr, x + 5.5 * u, y + 3.0 * u)
-        lxCairoLineTo(cr, x + 7.0 * u, y + 4.8 * u)
-        lxCairoLineTo(cr, x + 13.0 * u, y + 4.8 * u)
-        lxCairoLineTo(cr, x + 13.0 * u, y + 11.8 * u)
-        lxCairoLineTo(cr, x + 1.0 * u, y + 11.8 * u)
-        lxCairoClosePath(cr)
-        lxCairoStroke(cr)
-    } else if name == "search" {
-        cxRing(cr, x + 6.0 * u, y + 6.0 * u, 4.2 * u)
-        cxSeg(cr, x + 9.2 * u, y + 9.2 * u, x + 12.8 * u, y + 12.8 * u)
-    } else if name == "git" {
-        cxRing(cr, x + 4.0 * u, y + 3.2 * u, 1.8 * u)
-        cxRing(cr, x + 4.0 * u, y + 11.2 * u, 1.8 * u)
-        cxRing(cr, x + 10.5 * u, y + 5.5 * u, 1.8 * u)
-        cxSeg(cr, x + 4.0 * u, y + 5.0 * u, x + 4.0 * u, y + 9.4 * u)
-        cxSeg(cr, x + 4.0 * u, y + 9.2 * u, x + 10.5 * u, y + 7.3 * u)
-    } else if name == "debug" {
-        cxRing(cr, x + 7.0 * u, y + 8.0 * u, 3.6 * u)
-        cxSeg(cr, x + 5.2 * u, y + 3.2 * u, x + 8.8 * u, y + 3.2 * u)
-        cxSeg(cr, x + 1.8 * u, y + 6.5 * u, x + 3.6 * u, y + 7.0 * u)
-        cxSeg(cr, x + 10.4 * u, y + 7.0 * u, x + 12.2 * u, y + 6.5 * u)
-        cxSeg(cr, x + 1.8 * u, y + 10.0 * u, x + 3.8 * u, y + 9.4 * u)
-        cxSeg(cr, x + 10.2 * u, y + 9.4 * u, x + 12.2 * u, y + 10.0 * u)
-    } else if name == "outline" {
-        cxSeg(cr, x + 2.0 * u, y + 3.2 * u, x + 12.0 * u, y + 3.2 * u)
-        cxSeg(cr, x + 4.5 * u, y + 7.0 * u, x + 12.0 * u, y + 7.0 * u)
-        cxSeg(cr, x + 4.5 * u, y + 10.8 * u, x + 10.5 * u, y + 10.8 * u)
-        cxDot(cr, x + 2.2 * u, y + 7.0 * u, 1.1 * u)
-        cxDot(cr, x + 2.2 * u, y + 10.8 * u, 1.1 * u)
-    } else if name == "modules" {
-        lxCairoRect(cr, x + 1.6 * u, y + 1.6 * u, 4.4 * u, 4.4 * u); lxCairoStroke(cr)
-        lxCairoRect(cr, x + 8.0 * u, y + 1.6 * u, 4.4 * u, 4.4 * u); lxCairoStroke(cr)
-        lxCairoRect(cr, x + 1.6 * u, y + 8.0 * u, 4.4 * u, 4.4 * u); lxCairoStroke(cr)
-        lxCairoRect(cr, x + 8.0 * u, y + 8.0 * u, 4.4 * u, 4.4 * u); lxCairoStroke(cr)
-    } else if name == "play" || name == "continue" {
-        lxCairoNewPath(cr)
-        lxCairoMoveTo(cr, x + 3.5 * u, y + 2.2 * u)
-        lxCairoLineTo(cr, x + 12.0 * u, y + 7.0 * u)
-        lxCairoLineTo(cr, x + 3.5 * u, y + 11.8 * u)
-        lxCairoClosePath(cr)
-        lxCairoFill(cr)
-    } else if name == "stop" {
-        lxCairoRect(cr, x + 3.2 * u, y + 3.2 * u, 7.6 * u, 7.6 * u)
-        lxCairoFill(cr)
-    } else if name == "check" {
-        lxCairoNewPath(cr)
-        lxCairoMoveTo(cr, x + 2.2 * u, y + 7.2 * u)
-        lxCairoLineTo(cr, x + 5.6 * u, y + 10.6 * u)
-        lxCairoLineTo(cr, x + 12.0 * u, y + 3.4 * u)
-        lxCairoStroke(cr)
-    } else if name == "flame" {
-        lxCairoNewPath(cr)
-        lxCairoMoveTo(cr, x + 7.5 * u, y + 1.5 * u)
-        lxCairoLineTo(cr, x + 11.5 * u, y + 7.5 * u)
-        lxCairoLineTo(cr, x + 7.0 * u, y + 12.5 * u)
-        lxCairoLineTo(cr, x + 2.5 * u, y + 7.5 * u)
-        lxCairoClosePath(cr)
-        lxCairoStroke(cr)
-    } else if name == "split" {
-        lxCairoRect(cr, x + 1.6 * u, y + 2.2 * u, 10.8 * u, 9.6 * u); lxCairoStroke(cr)
-        cxSeg(cr, x + 7.0 * u, y + 2.2 * u, x + 7.0 * u, y + 11.8 * u)
-    } else if name == "sun" {
-        cxRing(cr, x + 7.0 * u, y + 7.0 * u, 2.8 * u)
-        cxSeg(cr, x + 7.0 * u, y + 1.4 * u, x + 7.0 * u, y + 2.8 * u)
-        cxSeg(cr, x + 7.0 * u, y + 11.2 * u, x + 7.0 * u, y + 12.6 * u)
-        cxSeg(cr, x + 1.4 * u, y + 7.0 * u, x + 2.8 * u, y + 7.0 * u)
-        cxSeg(cr, x + 11.2 * u, y + 7.0 * u, x + 12.6 * u, y + 7.0 * u)
-    } else if name == "moon" {
-        cxRing(cr, x + 7.0 * u, y + 7.0 * u, 4.4 * u)
-    } else if name == "sparkle" {
-        cxSeg(cr, x + 7.0 * u, y + 1.5 * u, x + 7.0 * u, y + 12.5 * u)
-        cxSeg(cr, x + 1.5 * u, y + 7.0 * u, x + 12.5 * u, y + 7.0 * u)
-        cxSeg(cr, x + 3.5 * u, y + 3.5 * u, x + 10.5 * u, y + 10.5 * u)
-        cxSeg(cr, x + 10.5 * u, y + 3.5 * u, x + 3.5 * u, y + 10.5 * u)
-    } else if name == "terminal" {
-        lxCairoNewPath(cr)
-        lxCairoMoveTo(cr, x + 2.2 * u, y + 3.4 * u)
-        lxCairoLineTo(cr, x + 6.0 * u, y + 7.0 * u)
-        lxCairoLineTo(cr, x + 2.2 * u, y + 10.6 * u)
-        lxCairoStroke(cr)
-        cxSeg(cr, x + 7.0 * u, y + 10.6 * u, x + 12.0 * u, y + 10.6 * u)
-    } else if name == "settings" {
-        cxRing(cr, x + 7.0 * u, y + 7.0 * u, 2.5 * u)
-        cxRing(cr, x + 7.0 * u, y + 7.0 * u, 5.2 * u)
-    } else if name == "close" {
-        cxSeg(cr, x + 2.5 * u, y + 2.5 * u, x + 11.5 * u, y + 11.5 * u)
-        cxSeg(cr, x + 11.5 * u, y + 2.5 * u, x + 2.5 * u, y + 11.5 * u)
-    } else if name == "chevron-down" {
-        lxCairoNewPath(cr)
-        lxCairoMoveTo(cr, x + 2.4 * u, y + 4.5 * u)
-        lxCairoLineTo(cr, x + 7.0 * u, y + 9.5 * u)
-        lxCairoLineTo(cr, x + 11.6 * u, y + 4.5 * u)
-        lxCairoStroke(cr)
-    } else if name == "step-over" {
-        cxSeg(cr, x + 2.5 * u, y + 6.5 * u, x + 11.5 * u, y + 6.5 * u)
-        cxSeg(cr, x + 8.5 * u, y + 3.5 * u, x + 11.5 * u, y + 6.5 * u)
-        cxDot(cr, x + 7.0 * u, y + 11.2 * u, 1.4 * u)
-    } else if name == "step-into" {
-        cxSeg(cr, x + 7.0 * u, y + 2.0 * u, x + 7.0 * u, y + 9.2 * u)
-        cxSeg(cr, x + 4.2 * u, y + 6.6 * u, x + 7.0 * u, y + 9.4 * u)
-        cxSeg(cr, x + 9.8 * u, y + 6.6 * u, x + 7.0 * u, y + 9.4 * u)
-        cxDot(cr, x + 7.0 * u, y + 11.8 * u, 1.3 * u)
-    } else if name == "step-out" {
-        cxSeg(cr, x + 7.0 * u, y + 2.4 * u, x + 7.0 * u, y + 9.6 * u)
-        cxSeg(cr, x + 4.2 * u, y + 5.2 * u, x + 7.0 * u, y + 2.4 * u)
-        cxSeg(cr, x + 9.8 * u, y + 5.2 * u, x + 7.0 * u, y + 2.4 * u)
-        cxDot(cr, x + 7.0 * u, y + 11.8 * u, 1.3 * u)
+    data = remixIconPolys(name)
+    if data == "" {
+        data = remixIconPolys("code")
     }
+    if data == "" { return }
+    scale = sz / 240.0
+    lxCairoSetHex(cr, col, 1.0)
+    lxCairoNewPath(cr)
+
+    subpaths = data.split(";")
+    for s in range(len(subpaths)) {
+        sp = subpaths[s]
+        if sp == "" { continue }
+        pts = sp.split(" ")
+        started = false
+        for p in range(len(pts)) {
+            tok = pts[p]
+            comma = tok.indexOf(",")
+            if comma <= 0 { continue }
+            ix = tok.readN(0, comma).toStr().toInt()
+            iy = tok.readN(comma + 1, len(tok) - comma - 1).toStr().toInt()
+            px = x + float(ix) * scale
+            py = y + float(iy) * scale
+            if !started {
+                lxCairoMoveTo(cr, px, py)
+                started = true
+            } else {
+                lxCairoLineTo(cr, px, py)
+            }
+        }
+        if started {
+            lxCairoClosePath(cr)
+        }
+    }
+    lxCairoFill(cr)
 }
