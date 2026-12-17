@@ -1,5 +1,6 @@
 # upstudio/src/toolchain/test_explorer.up - Test Explorer controller (discover, run single/all/failed, failure output & live LLVM line coverage overlay)
 
+import os
 import file
 import path
 import process
@@ -320,7 +321,9 @@ class TestExplorerController {
         this.selectedIdx = idx
         t = this.tests[idx]
         t0 = time.nowMs()
-        cmd = "cd '" + ws.rootDir + "' && up test '" + t.filePath + "' --filter '" + t.name + "' 2>&1"
+        cdFlag = ""
+        if os.platform() == "windows" { cdFlag = "/d " }
+        cmd = "cd " + cdFlag + "\"" + ws.rootDir + "\" && up test \"" + t.filePath + "\" --filter \"" + t.name + "\" 2>&1"
         out = process.capture(cmd)
         t.durationMs = max(1, time.nowMs() - t0)
         this.lastRunMs = t.durationMs

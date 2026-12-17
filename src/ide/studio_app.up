@@ -332,7 +332,8 @@ class UpStudioApp {
 
     func openFile(relPath: str) -> bool {
         full = relPath
-        if !relPath.startsWith("/") {
+        isAbs = relPath.startsWith("/") || (len(relPath) >= 2 && relPath.byteAt(1) == 58)
+        if !isAbs {
             full = path.join(this.workspace.rootDir, relPath)
         }
         if !file.exists(full) { return false }

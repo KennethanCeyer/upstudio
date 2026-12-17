@@ -18,7 +18,8 @@ func truncateToolOutput(text: str, maxBytes: int) -> str {
 func resolveSafePath(workspaceDir: str, relPath: str) -> str {
     if relPath == "" { return workspaceDir }
     clean = relPath.trim()
-    if clean.startsWith("/") {
+    isAbs = clean.startsWith("/") || (len(clean) >= 2 && clean.byteAt(1) == 58)
+    if isAbs {
         if clean.startsWith(workspaceDir) { return clean }
         return ""
     }
@@ -35,6 +36,29 @@ func resolveSafePath(workspaceDir: str, relPath: str) -> str {
         }
     }
     return path.join(workspaceDir, clean)
+}
+
+func collectFilesWalk(rootDir: str, curDir: str, depth: int, out: List<str>) -> nil {
+    if depth > 5 { return }
+    entries = file.listDir(curDir)
+    for i in range(len(entries)) {
+        nm = entries[i]
+        if nm == "" || nm == "." || nm == ".." || nm == ".git" || nm == "node_modules" || nm == "dist" { continue }
+        full = path.join(curDir, nm)
+        if file.isDir(full) {
+            collectFilesWalk(rootDir, full, depth + 1, out)
+        } else {
+            rel = full
+            pfx = rootDir + "/"
+            pfxWin = rootDir + "\\"
+            if rel.startsWith(pfx) {
+                rel = rel.readN(len(pfx), len(rel) - len(pfx)).toStr()
+            } else if rel.startsWith(pfxWin) {
+                rel = rel.readN(len(pfxWin), len(rel) - len(pfxWin)).toStr()
+            }
+            out.push(rel.replace("\\", "/"))
+        }
+    }
 }
 
 func shellQuoteArg(s: str) -> str {
@@ -243,24 +267,17 @@ class ToolRegistry {
         if full == "" || !file.exists(full) {
             return ToolResult(callId, "list", false, "", "directory not found: " + rel, false, max(0, time.nowMs() - t0))
         }
-        out = process.capture("ls -1 " + shellQuoteArg(full) + " 2>/dev/null")
-        return ToolResult(callId, "list", true, out.trim(), "", false, max(0, time.nowMs() - t0))
+        entries = file.listDir(full)
+        return ToolResult(callId, "list", true, entries.join("\n"), "", false, max(0, time.nowMs() - t0))
     }
 
     func toolGlob(callId: str, argsObj: Json, t0: int) -> ToolResult {
         pat = argsObj.get("pattern").asStr()
-        raw = process.capture("find " + shellQuoteArg(this.workspaceDir) + " -maxdepth 5 -type f 2>/dev/null | sort")
-        lines = raw.split("\n")
+        files: List<str> = []
+        collectFilesWalk(this.workspaceDir, this.workspaceDir, 0, files)
         sb = StrBuf()
-        prefix = this.workspaceDir + "/"
-        for i in range(len(lines)) {
-            ln = lines[i].trim()
-            if ln == "" { continue }
-            rel = ln
-            if ln.startsWith(prefix) {
-                rel = ln.readN(len(prefix), len(ln) - len(prefix)).toStr()
-            }
-            if rel.contains("/.git/") || rel.startsWith(".git/") { continue }
+        for i in range(len(files)) {
+            rel = files[i]
             if globMatch(pat, rel) || globMatch(pat, path.base(rel)) {
                 sb.append(rel + "\n")
             }
@@ -273,14 +290,31 @@ class ToolRegistry {
         if query == "" {
             return ToolResult(callId, "grep", false, "", "empty grep query", false, max(0, time.nowMs() - t0))
         }
-        cmd = "grep -rn --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=dist -F " + shellQuoteArg(query) + " " + shellQuoteArg(this.workspaceDir) + " 2>/dev/null | head -n 60"
-        out = process.capture(cmd)
-        return ToolResult(callId, "grep", true, out.trim(), "", false, max(0, time.nowMs() - t0))
+        files: List<str> = []
+        collectFilesWalk(this.workspaceDir, this.workspaceDir, 0, files)
+        sb = StrBuf()
+        hits = 0
+        for fi in range(len(files)) {
+            if hits >= 60 { break }
+            full = path.join(this.workspaceDir, files[fi])
+            if !file.exists(full) { continue }
+            lines = file.readAll(full).split("\n")
+            for li in range(len(lines)) {
+                if lines[li].contains(query) {
+                    sb.append(files[fi] + ":" + str(li + 1) + ":" + lines[li] + "\n")
+                    hits += 1
+                    if hits >= 60 { break }
+                }
+            }
+        }
+        return ToolResult(callId, "grep", true, sb.str().trim(), "", false, max(0, time.nowMs() - t0))
     }
 
     func toolBash(callId: str, argsObj: Json, t0: int) -> ToolResult {
         cmd = argsObj.get("command").asStr()
-        wrapped = "cd " + shellQuoteArg(this.workspaceDir) + " && " + cmd + " 2>&1"
+        cdFlag = ""
+        if os.platform() == "windows" { cdFlag = "/d " }
+        wrapped = "cd " + cdFlag + "\"" + this.workspaceDir + "\" && " + cmd + " 2>&1"
         out = process.capture(wrapped)
         return ToolResult(callId, "bash", true, out, "", false, max(0, time.nowMs() - t0))
     }
@@ -317,7 +351,7 @@ class ToolRegistry {
         if full == "" || !file.exists(full) {
             return ToolResult(callId, "lsp_check", false, "", "file not found: " + rel, false, max(0, time.nowMs() - t0))
         }
-        out = process.capture("up check " + shellQuoteArg(full) + " 2>&1")
+        out = process.capture("up check \"" + full + "\" 2>&1")
         return ToolResult(callId, "lsp_check", true, out.trim(), "", false, max(0, time.nowMs() - t0))
     }
 

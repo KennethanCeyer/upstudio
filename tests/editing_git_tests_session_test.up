@@ -1,5 +1,6 @@
 # upstudio/tests/editing_git_tests_session_test.up - Comprehensive tests for M8/9: Multi-cursor, folding, workspace Find&Replace, fast nav, full Git, Test Explorer + coverage & resizable session persistence
 
+import os
 import file
 import path
 import process
@@ -13,11 +14,18 @@ import TestExplorerController, parseLineCoverageReport from toolchain.test_explo
 import UpStudioApp from ide.studio_app
 import buildIdeScene, handleIdeClick, handleIdeClickWithMods, handleIdeKeyFull, dispatchIdeMouseWithMods, dispatchMacMouseWithMods, updateSplitterDrag, endSplitterDrag from ide.ide_scene
 
-func makeM8TempDir(tag: str) -> str {
-    dir = "/tmp/upstudio_m8_" + tag
-    if file.exists(dir) {
-        _ = process.capture("rm -rf '" + dir + "'")
+func rmM8TempDir(dir: str) -> nil {
+    if !file.exists(dir) { return }
+    if os.platform() == "windows" {
+        _ = process.capture("rmdir /s /q \"" + dir + "\" 2>nul")
+    } else {
+        _ = process.capture("rm -rf \"" + dir + "\"")
     }
+}
+
+func makeM8TempDir(tag: str) -> str {
+    dir = path.join(file.tempDir(), "upstudio_m8_" + tag + "_" + str(os.pid()))
+    rmM8TempDir(dir)
     file.mkdirAll(dir)
     return dir
 }
@@ -129,7 +137,7 @@ test "interactive code folding collapses/expands real FoldRegions & renders summ
     assertTrue(app.runAction("edit.unfoldAll").contains("unfolded=2"))
     assertFalse(buf.isFoldCollapsed(1))
     assertFalse(buf.isFoldCollapsed(6))
-    _ = process.capture("rm -rf '" + dir + "'")
+    rmM8TempDir(dir)
 }
 
 test "workspace Find & Replace: regex, case-sensitive, whole-word, preview & Replace All" {
@@ -179,7 +187,7 @@ test "workspace Find & Replace: regex, case-sensitive, whole-word, preview & Rep
     assertTrue(file.readAll(path.join(dir, "a.up")).contains("val12 = 300"))
     assertTrue(file.readAll(path.join(dir, "b.up")).contains("total = n1 + 99"))
     assertTrue(app.activeBuffer().lineAt(1).contains("n1 = 100"))
-    _ = process.capture("rm -rf '" + dir + "'")
+    rmM8TempDir(dir)
 }
 
 test "fast navigation popups: Cmd+G, Cmd+Shift+O, Cmd+T, Cmd+E & Alt+Click multi-cursor" {
@@ -255,14 +263,14 @@ test "fast navigation popups: Cmd+G, Cmd+Shift+O, Cmd+T, Cmd+E & Alt+Click multi
     assertTrue(len(scMulti.cmds) > 60)
     assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
     assertFalse(app.activeBuffer().hasMultiCursor())
-    _ = process.capture("rm -rf '" + dir + "'")
+    rmM8TempDir(dir)
 }
 
 test "full Git Source Control on real temp repo: stage/unstage file & hunk, commit, branches, stash, blame, log & side-by-side diff" {
     dir = makeM8TempDir("gitrepo")
     file.writeAll(path.join(dir, "upkg.toml"), "name = \"gitproj\"\nversion = \"0.1.0\"\n")
     file.writeAll(path.join(dir, "app.up"), "line1 = 1\nline2 = 2\nline3 = 3\nline4 = 4\nline5 = 5\nline6 = 6\nline7 = 7\nline8 = 8\nline9 = 9\nline10 = 10\n")
-    _ = process.capture("git -C '" + dir + "' init -b main && git -C '" + dir + "' config user.email 'dev@up.test' && git -C '" + dir + "' config user.name 'UpDev' && git -C '" + dir + "' add -A && git -C '" + dir + "' commit -m 'initial commit'")
+    _ = process.capture("git -C \"" + dir + "\" init -b main && git -C \"" + dir + "\" config user.email \"dev@up.test\" && git -C \"" + dir + "\" config user.name \"UpDev\" && git -C \"" + dir + "\" add -A && git -C \"" + dir + "\" commit -m \"initial commit\"")
 
     app = UpStudioApp(dir, "dark", "gemini-2.5-flash")
     assertTrue(app.openFile("app.up"))
@@ -336,7 +344,7 @@ test "full Git Source Control on real temp repo: stage/unstage file & hunk, comm
     bl = parseBlamePorcelain("1234567890abcdef 1 1 1\nauthor Alice\nauthor-time 1700000000\nsummary init\n\tcode\n")
     assertEq(len(bl), 1)
     assertTrue(bl[0].annotation().contains("Alice"))
-    _ = process.capture("rm -rf '" + dir + "'")
+    rmM8TempDir(dir)
 }
 
 test "Test Explorer & live LLVM line-coverage gutter overlay" {
@@ -387,7 +395,7 @@ test "Test Explorer & live LLVM line-coverage gutter overlay" {
     assertTrue(app.runAction("tests.rerunFailed").contains("tests.rerunFailed=1"))
     assertEq(app.testExplorer.passedCount(), 2)
     assertEq(app.testExplorer.failedCount(), 0)
-    _ = process.capture("rm -rf '" + dir + "'")
+    rmM8TempDir(dir)
 }
 
 test "resizable dock splitters & full workspace session persistence (.upstudio/session.json)" {
@@ -459,7 +467,7 @@ test "resizable dock splitters & full workspace session persistence (.upstudio/s
     assertTrue(saveSessionToWorkspace(dir, st))
     loadedOpt = loadSessionFromWorkspace(dir)
     assertFalse(isNil(loadedOpt))
-    _ = process.capture("rm -rf '" + dir + "'")
+    rmM8TempDir(dir)
 }
 
 test "M8 edge cases: multi-line selection replace, nav/search/git keyboard edits, staged+stash UI & test runAll" {
@@ -485,7 +493,7 @@ test "M8 edge cases: multi-line selection replace, nav/search/git keyboard edits
     file.writeAll(path.join(dir, "upkg.toml"), "name = \"edgeproj\"\nversion = \"0.1.0\"\n")
     file.writeAll(path.join(dir, "main.up"), "func run() -> int {\n    return 1\n}\n")
     file.writeAll(path.join(dir, "tests/ok_test.up"), "test \"ok\" {\n    assertEq(1, 1)\n}\n")
-    _ = process.capture("git -C '" + dir + "' init -b main && git -C '" + dir + "' config user.email 'e@up.test' && git -C '" + dir + "' config user.name 'Edge' && git -C '" + dir + "' add -A && git -C '" + dir + "' commit -m 'init'")
+    _ = process.capture("git -C \"" + dir + "\" init -b main && git -C \"" + dir + "\" config user.email \"e@up.test\" && git -C \"" + dir + "\" config user.name \"Edge\" && git -C \"" + dir + "\" add -A && git -C \"" + dir + "\" commit -m \"init\"")
 
     app = UpStudioApp(dir, "dark", "gemini-2.5-flash")
     assertTrue(app.openFile("main.up"))
@@ -543,5 +551,5 @@ test "M8 edge cases: multi-line selection replace, nav/search/git keyboard edits
     assertEq(app.runAction("edit.clearExtraCursors"), "cursors=1")
     assertEq(app.runAction("edit.toggleFold:1"), "toggleFold=true")
     assertEq(app.runAction("session.restore"), "session.restore=false")
-    _ = process.capture("rm -rf '" + dir + "'")
+    rmM8TempDir(dir)
 }

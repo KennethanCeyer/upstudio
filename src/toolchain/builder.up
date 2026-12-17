@@ -345,11 +345,18 @@ class BuildController {
         return tests
     }
 
+    func cdPrefix() -> str {
+        if os.platform() == "windows" {
+            return "cd /d \"" + this.workspaceDir + "\" && "
+        }
+        return "cd \"" + this.workspaceDir + "\" && "
+    }
+
     func checkFileWithBin(upBin: str, filePath: str) -> BuildResult {
         t0 = time.nowMs()
         bin = upBin.trim()
         if bin == "" { bin = "up" }
-        cmd = "cd '" + this.workspaceDir + "' && " + bin + " check '" + filePath + "' 2>&1"
+        cmd = this.cdPrefix() + bin + " check \"" + filePath + "\" 2>&1"
         out = process.capture(cmd)
         elapsed = max(1, time.nowMs() - t0)
         diags = parseDiagnostics(out)
@@ -371,12 +378,13 @@ class BuildController {
     func buildTarget(entryFile: str, outPath: str, profile: str) -> BuildResult {
         t0 = time.nowMs()
         flags = optFlagForProfile(profile)
-        cmd = "cd '" + this.workspaceDir + "' && up build " + flags + " -o '" + outPath + "' '" + entryFile + "' 2>&1"
+        cmd = this.cdPrefix() + "up build " + flags + " -o \"" + outPath + "\" \"" + entryFile + "\" 2>&1"
         out = process.capture(cmd)
         elapsed = max(1, time.nowMs() - t0)
         diags = parseDiagnostics(out)
         fullOut = outPath
-        if !outPath.startsWith("/") {
+        isAbs = outPath.startsWith("/") || (len(outPath) >= 2 && outPath.byteAt(1) == 58)
+        if !isAbs {
             fullOut = path.join(this.workspaceDir, outPath)
         }
         ok = file.exists(fullOut) && len(diags) == 0
@@ -390,7 +398,7 @@ class BuildController {
         t0 = time.nowMs()
         covFlag = ""
         if withCoverage { covFlag = "--coverage " }
-        cmd = "cd '" + this.workspaceDir + "' && up test " + covFlag + "'" + testDir + "' 2>&1"
+        cmd = this.cdPrefix() + "up test " + covFlag + "\"" + testDir + "\" 2>&1"
         out = process.capture(cmd)
         elapsed = max(1, time.nowMs() - t0)
         ok = out.contains("0 failed")
@@ -411,7 +419,7 @@ class BuildController {
         t0 = time.nowMs()
         tool = lintCmd.trim()
         if tool == "" { tool = "up lint" }
-        cmd = "cd '" + this.workspaceDir + "' && " + tool + " '" + targetPath + "' 2>&1"
+        cmd = this.cdPrefix() + tool + " \"" + targetPath + "\" 2>&1"
         out = process.capture(cmd)
         elapsed = max(1, time.nowMs() - t0)
         diags = parseDiagnostics(out)
@@ -436,7 +444,7 @@ class BuildController {
         if tool == "" { tool = "up lint" }
         tmpFile = path.join(file.tempDir(), "upstudio_dirty_lint_" + str(os.pid()) + "_" + str(time.nowUs()) + ".up")
         file.writeAll(tmpFile, content)
-        cmd = tool + " '" + tmpFile + "' 2>&1"
+        cmd = tool + " \"" + tmpFile + "\" 2>&1"
         out = process.capture(cmd)
         if file.exists(tmpFile) { file.remove(tmpFile) }
         elapsed = max(1, time.nowMs() - t0)

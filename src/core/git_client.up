@@ -1,5 +1,6 @@
 # upstudio/src/core/git_client.up - Full interactive Git Source Control client (stage/unstage file & hunk, commit, branches, stash, blame, log & side-by-side diff)
 
+import os
 import file
 import path
 import process
@@ -106,6 +107,9 @@ class DiffRow {
 }
 
 func shQuote(s: str) -> str {
+    if os.platform() == "windows" {
+        return "\"" + s.replace("\"", "\\\"") + "\""
+    }
     return "'" + s.replace("'", "'\\''") + "'"
 }
 
@@ -539,7 +543,7 @@ class GitClient {
     func refreshLog(limit: int) -> int {
         this.commits.clear()
         cap = max(1, limit)
-        out = this.runGit("log -n " + str(cap) + " --pretty=format:'%H|%h|%an|%cs|%s'")
+        out = this.runGit("log -n " + str(cap) + " --pretty=format:" + shQuote("%H|%h|%an|%cs|%s"))
         lines = out.split("\n")
         for i in range(len(lines)) {
             ln = lines[i].trim()

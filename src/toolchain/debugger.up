@@ -1037,14 +1037,14 @@ class DebugController {
         for i in range(len(this.breakpoints)) {
             bp = this.breakpoints[i]
             if bp.enabled && !bp.isException() {
-                sb.append(" -b '" + bp.toSpec() + "'")
+                sb.append(" -b \"" + bp.toSpec() + "\"")
             }
         }
         cmds = batchCmds
         if cmds == "" {
             cmds = "bt; lv; continue"
         }
-        sb.append(" --batch '" + cmds + "' '" + targetFile + "' 2>&1")
+        sb.append(" --batch \"" + cmds + "\" \"" + targetFile + "\" 2>&1")
         return sb.str()
     }
 
