@@ -17,6 +17,7 @@ class LspDiagnostic {
     code: str
     source: str
     message: str
+    helpHint: str
 
     func init(filePath: str, line: int, col: int, severity: str, code: str, message: str) {
         this.filePath = filePath
@@ -32,6 +33,7 @@ class LspDiagnostic {
             this.source = "lsp"
         }
         this.message = message
+        this.helpHint = ""
     }
 }
 
@@ -69,6 +71,7 @@ func buildDiagsToLsp(buildDiags: List<BuildDiagnostic>, workspaceRoot: str) -> L
         rel = normalizeDiagPath(bd.filePath, workspaceRoot)
         d = LspDiagnostic(rel, max(1, bd.line), max(1, bd.col), bd.severity, bd.code, bd.message)
         if bd.source != "" { d.source = bd.source }
+        d.helpHint = bd.helpHint
         out.push(d)
     }
     return out

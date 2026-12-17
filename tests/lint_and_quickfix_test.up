@@ -6,9 +6,9 @@ import path
 import TextBuffer from core.buffer
 import parseDiagnostics, parseFileLineColPrefix, BuildController from toolchain.builder
 import LspDiagnostic, buildDiagsToLsp, mergeDiagnostics, normalizeDiagPath, isSameDiagFile from toolchain.lsp_client
-import toCamelCase, toPascalCase, extractQuotedIdent, containsWholeWord, qfReplaceWholeWord, extractImportedNames, isUnusedImportLine, simplifyRedundantCondition, convertVarStyle, organizeImportsText, quickFixesForBuffer, applyQuickFix from toolchain.quickfix
-import UpStudioApp from ide.studio_app
-import buildIdeScene, handleIdeClick, handleIdeKeyWithMods from ide.ide_scene
+import toCamelCase, toPascalCase, extractQuotedIdent, containsWholeWord, qfReplaceWholeWord, extractImportedNames, isUnusedImportLine, simplifyRedundantCondition, convertVarStyle, organizeImportsText, rewriteSliceToReadN, emptyBlockKind, quickFixesForBuffer, planFixAllInBuffer, fixAllInBuffer, applyQuickFix from toolchain.quickfix
+import UpStudioApp, groupProblemsByFile from ide.studio_app
+import buildIdeScene, handleIdeClick, handleIdeKeyWithMods, handleIdeKeyFull from ide.ide_scene
 
 func mkQfTmp(tag: str) -> str {
     d = path.join(file.tempDir(), "upstudio_qf_test_" + tag + "_" + str(os.pid()))
@@ -299,4 +299,258 @@ test "live up lint check problems dock filtering quickfix popover and shortcuts"
     assertFalse(app.layout.quickFixOpen)
 
     file.remove(badFile)
+}
+
+test "parseDiagnostics help hints, prefer-read-n, empty-block, suppress-rule and atomic fixAll" {
+    # 1. Parse `up check` help: hint lines (including multi-help concatenation)
+    chkOut = "error[E_TYPE_MISMATCH]: cannot assign str to int\n" +
+        "  --> /ws/src/a.up:2:14\n" +
+        "note: variable `x` declared here with type int\n" +
+        "help: change the value to int\n" +
+        "help: or update annotation on `x`\n"
+    parsed = parseDiagnostics(chkOut)
+    assertEq(len(parsed), 1)
+    assertEq(parsed[0].filePath, "/ws/src/a.up")
+    assertEq(parsed[0].line, 2)
+    assertEq(parsed[0].col, 14)
+    assertTrue(parsed[0].helpHint.contains("change the value to int"))
+    assertTrue(parsed[0].helpHint.contains("or update annotation"))
+    lspParsed = buildDiagsToLsp(parsed, "/ws")
+    assertEq(lspParsed[0].helpHint, parsed[0].helpHint)
+
+    # 2. [perf/prefer-read-n] slice(start, end) -> readN(start, end - start)
+    assertEq(rewriteSliceToReadN("a = s.slice(1, 4)"), "a = s.readN(1, 3)")
+    assertEq(rewriteSliceToReadN("a = s.slice(0, n)"), "a = s.readN(0, n)")
+    assertEq(rewriteSliceToReadN("a = s.slice(lo, hi)"), "a = s.readN(lo, hi - lo)")
+    assertEq(rewriteSliceToReadN("a = s.slice(i + 1, len(s))"), "a = s.readN(i + 1, len(s) - (i + 1))")
+    assertEq(rewriteSliceToReadN("plain = s.trim()"), "plain = s.trim()")
+
+    bufSlice = TextBuffer("p.up", "func f(s: str) -> str {\n    return s.slice(2, 7)\n}\n")
+    diagSlice = [LspDiagnostic("p.up", 2, 12, "warning", "perf/prefer-read-n", "prefer readN")]
+    fxSlice = quickFixesForBuffer(bufSlice, 2, diagSlice)
+    foundReadN = false
+    foundSuppress = false
+    for i in range(len(fxSlice)) {
+        if fxSlice[i].id == "qf.preferReadN" {
+            foundReadN = true
+            assertTrue(applyQuickFix(bufSlice, fxSlice[i]))
+            assertTrue(bufSlice.lineAt(2).contains("s.readN(2, 5)"))
+            assertTrue(bufSlice.undo())
+            assertTrue(bufSlice.lineAt(2).contains("s.slice(2, 7)"))
+        }
+        if fxSlice[i].id == "qf.suppressRule:perf/prefer-read-n" {
+            foundSuppress = true
+        }
+    }
+    assertTrue(foundReadN)
+    assertTrue(foundSuppress)
+
+    # Apply suppress rule and verify no duplicate suggestion once present
+    for i in range(len(fxSlice)) {
+        if fxSlice[i].id == "qf.suppressRule:perf/prefer-read-n" {
+            assertTrue(applyQuickFix(bufSlice, fxSlice[i]))
+            assertEq(bufSlice.lineAt(2).trim(), "# up-lint: ignore perf/prefer-read-n")
+            fxAgain = quickFixesForBuffer(bufSlice, 3, diagSlice)
+            dupFound = false
+            for k in range(len(fxAgain)) {
+                if fxAgain[k].id == "qf.suppressRule:perf/prefer-read-n" { dupFound = true }
+            }
+            assertFalse(dupFound)
+            assertTrue(bufSlice.undo())
+        }
+    }
+
+    # 3. [style/empty-block] inline & multiline empty block fixes + single Undo
+    bufEb1 = TextBuffer("eb1.up", "func f(ok: bool) -> nil {\n    if ok {}\n}\n")
+    assertEq(emptyBlockKind(bufEb1, 2), "inline")
+    fxEb1 = quickFixesForBuffer(bufEb1, 2, [LspDiagnostic("eb1.up", 2, 5, "warning", "style/empty-block", "empty block")])
+    gotEbComment = false
+    gotEbRemove = false
+    for i in range(len(fxEb1)) {
+        if fxEb1[i].id == "qf.emptyBlockComment" {
+            gotEbComment = true
+            assertTrue(applyQuickFix(bufEb1, fxEb1[i]))
+            assertTrue(bufEb1.text().contains("# intentionally empty"))
+            assertTrue(bufEb1.undo())
+            assertTrue(bufEb1.lineAt(2).contains("if ok {}"))
+        }
+        if fxEb1[i].id == "qf.removeEmptyBlock" {
+            gotEbRemove = true
+            assertTrue(applyQuickFix(bufEb1, fxEb1[i]))
+            assertFalse(bufEb1.text().contains("if ok {}"))
+            assertTrue(bufEb1.undo())
+            assertTrue(bufEb1.text().contains("if ok {}"))
+        }
+    }
+    assertTrue(gotEbComment)
+    assertTrue(gotEbRemove)
+
+    bufEb2 = TextBuffer("eb2.up", "func f(ok: bool) -> nil {\n    while ok {\n    }\n}\n")
+    assertEq(emptyBlockKind(bufEb2, 2), "multiline")
+    fxEb2 = quickFixesForBuffer(bufEb2, 2, [])
+    for i in range(len(fxEb2)) {
+        if fxEb2[i].id == "qf.emptyBlockComment" {
+            assertTrue(applyQuickFix(bufEb2, fxEb2[i]))
+            assertTrue(bufEb2.text().contains("# intentionally empty"))
+            assertTrue(bufEb2.undo())
+        } else if fxEb2[i].id == "qf.removeEmptyBlock" {
+            assertTrue(applyQuickFix(bufEb2, fxEb2[i]))
+            assertFalse(bufEb2.text().contains("while ok"))
+            assertTrue(bufEb2.undo())
+        }
+    }
+
+    # 4. Atomic fixAllInBuffer (all safe fixes in ONE Undo step)
+    messySrc = "import math\nimport os\n\nfunc BadFn(s: str, ok: bool) -> str {  \n    var part = s.slice(1, 4)\n    if ok == true {\n        return part + str(os.pid())\n    }\n    return part\n}\n"
+    bufAll = TextBuffer("messy.up", messySrc)
+    messyDiags = [
+        LspDiagnostic("messy.up", 4, 6, "warning", "naming/camel-case", "function 'BadFn' should use camelCase"),
+        LspDiagnostic("messy.up", 5, 16, "warning", "perf/prefer-read-n", "prefer readN")
+    ]
+    plan = planFixAllInBuffer(bufAll, messyDiags)
+    assertTrue(plan.applied)
+    assertGe(plan.fixCount, 5)
+    res = fixAllInBuffer(bufAll, messyDiags)
+    assertTrue(res.applied)
+    assertFalse(bufAll.text().contains("import math"))
+    assertTrue(bufAll.text().contains("func badFn("))
+    assertFalse(bufAll.text().contains("var part"))
+    assertTrue(bufAll.text().contains("s.readN(1, 3)"))
+    assertTrue(bufAll.text().contains("if ok {"))
+    assertFalse(bufAll.lineAt(3).endsWith(" "))
+    # Single atomic undo restores entire original source!
+    assertTrue(bufAll.undo())
+    assertEq(bufAll.text(), messySrc)
+
+    # Clean buffer reports no auto-fixable problems
+    bufClean = TextBuffer("clean.up", "func main() -> int {\n    return 0\n}\n")
+    resClean = fixAllInBuffer(bufClean, [])
+    assertFalse(resClean.applied)
+    assertEq(resClean.fixCount, 0)
+}
+
+test "F8/Shift+F8 problem navigation, multi-diag [1/N] stepper, lintDirtyBuffer, Problems search & file grouping" {
+    ws = mkQfTmp("nav")
+    file.mkdirAll(path.join(ws, "src"))
+    fileA = path.join(ws, "src/alpha.up")
+    fileB = path.join(ws, "src/beta.up")
+    file.writeAll(fileA, "func main() -> int {\n    var x = 1  \n    return x\n}\n")
+    file.writeAll(fileB, "func helper(s: str) -> str {\n    return s.slice(0, 3)\n}\n")
+
+    app = UpStudioApp(ws, "dark", "gemini-2.5-flash")
+    app.settings.lintOnOpen = false
+    assertTrue(app.openFile("src/alpha.up"))
+
+    # Seed multi-file diagnostics including two diagnostics on src/alpha.up line 2 with helpHint
+    d1 = LspDiagnostic("src/alpha.up", 2, 5, "error", "E_TYPE", "type mismatch on x")
+    d1.helpHint = "annotate x as int"
+    d2 = LspDiagnostic("src/alpha.up", 2, 12, "warning", "style/trailing-space", "trailing whitespace")
+    d3 = LspDiagnostic("src/beta.up", 2, 12, "warning", "perf/prefer-read-n", "use readN instead of slice")
+    app.lsp.diagnostics = [d1, d2, d3]
+    app.layout.setDockPanel("bottom", "problems")
+
+    # F8 cycles forward across files and wraps; Shift+F8 cycles backward
+    assertTrue(handleIdeKeyFull(app, "F8", "", false, false, false, false))
+    assertEq(app.layout.problemsActiveIdx, 0)
+    assertEq(app.activeRelPath(), "src/alpha.up")
+    assertEq(app.activeBuffer().cursorLine, 2)
+
+    assertTrue(handleIdeKeyFull(app, "F8", "", false, false, false, false))
+    assertEq(app.layout.problemsActiveIdx, 1)
+    assertEq(app.layout.activeLineDiagIdx, 1)
+
+    assertTrue(handleIdeKeyFull(app, "F8", "", false, false, false, false))
+    assertEq(app.layout.problemsActiveIdx, 2)
+    assertEq(app.activeRelPath(), "src/beta.up")
+    assertEq(app.activeBuffer().cursorLine, 2)
+
+    # Shift+F8 steps back to alpha.up
+    assertTrue(handleIdeKeyFull(app, "F8", "", false, false, false, true))
+    assertEq(app.layout.problemsActiveIdx, 1)
+    assertEq(app.activeRelPath(), "src/alpha.up")
+
+    # Multi-diagnostic [1/2] stepper & helpHint inside active-line detail bar
+    app.layout.activeLineDiagIdx = 0
+    scMulti = buildIdeScene(app, 1440, 900)
+    hasStepperBadge = false
+    hasHelpHint = false
+    hasDiagPrevHit = false
+    hasDiagNextHit = false
+    hasFixAllHdrHit = false
+    hasSearchHit = false
+    hasGroupHit = false
+    for i in range(len(scMulti.cmds)) {
+        c = scMulti.cmds[i]
+        if c.kind == "text" && c.text == "[1/2]" { hasStepperBadge = true }
+        if c.kind == "text" && c.text.contains("help: annotate x as int") { hasHelpHint = true }
+    }
+    for i in range(len(scMulti.hits)) {
+        h = scMulti.hits[i]
+        if h.id == "action" && h.arg == "problems.lineDiag.prev" { hasDiagPrevHit = true }
+        if h.id == "action" && h.arg == "problems.lineDiag.next" { hasDiagNextHit = true }
+        if h.id == "action" && h.arg == "edit.fixAll" { hasFixAllHdrHit = true }
+        if h.id == "action" && h.arg == "problems.search.focus" { hasSearchHit = true }
+        if h.id == "action" && h.arg == "problems.group.toggle" { hasGroupHit = true }
+    }
+    flagsSummary = str(hasStepperBadge) + "," + str(hasHelpHint) + "," + str(hasDiagPrevHit) + "," + str(hasDiagNextHit) + "," + str(hasFixAllHdrHit) + "," + str(hasSearchHit) + "," + str(hasGroupHit)
+    assertEq(flagsSummary, "true,true,true,true,true,true,true")
+
+    assertEq(app.runAction("problems.lineDiag.next"), "problems.lineDiag=1")
+    assertEq(app.runAction("problems.lineDiag.prev"), "problems.lineDiag=0")
+
+    # Problems dock search filter (including IME commit + UTF-8 BackSpace) & per-file grouping
+    assertEq(app.runAction("problems.search.focus"), "problems.search=focused")
+    assertEq(app.activeImeTarget(), "problemsSearch")
+    assertTrue(handleIdeKeyFull(app, "r", "r", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "e", "e", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "a", "a", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "d", "d", false, false, false, false))
+    assertEq(len(app.filteredProblems()), 1)
+    assertEq(app.filteredProblems()[0].code, "perf/prefer-read-n")
+    assertTrue(app.routeImeCommit("한"))
+    assertTrue(app.layout.problemsSearchQuery.endsWith("한"))
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    assertEq(app.layout.problemsSearchQuery, "read")
+    scFiltered = buildIdeScene(app, 1440, 900)
+    assertGt(len(scFiltered.cmds), 80)
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    assertFalse(app.layout.problemsSearchFocused)
+    assertEq(app.runAction("problems.search.clear"), "problems.search=cleared")
+    assertEq(len(app.filteredProblems()), 3)
+
+    # Toggle group-by-file and verify per-file counts
+    groups = groupProblemsByFile(app.filteredProblems())
+    assertEq(len(groups), 2)
+    assertEq(groups[0].totalCount(), 2)
+    assertEq(groups[0].errorCount, 1)
+    assertEq(groups[0].warningCount, 1)
+    assertEq(groups[1].totalCount(), 1)
+    assertEq(app.runAction("problems.group.toggle"), "problems.group=true")
+    scGrouped = buildIdeScene(app, 1440, 900)
+    hasGroupHeader = false
+    for i in range(len(scGrouped.cmds)) {
+        if scGrouped.cmds[i].kind == "text" && scGrouped.cmds[i].text.contains("1E · 1W (2)") {
+            hasGroupHeader = true
+        }
+    }
+    assertTrue(hasGroupHeader)
+
+    # Cmd+Shift+. triggers edit.fixAll on active buffer
+    assertTrue(app.openFile("src/alpha.up"))
+    assertTrue(handleIdeKeyFull(app, ".", ".", true, false, false, true))
+    assertFalse(app.activeBuffer().text().contains("var x"))
+
+    # lintDirtyBuffer() lints unsaved in-memory buffer edits without saving to disk!
+    app.activeBuffer().replaceAllText("func BadUnsaved(ok: bool) -> nil {\n    if ok {}\n}\n")
+    dirtyCnt = app.lintDirtyBuffer()
+    assertGe(dirtyCnt, 2)
+    # Also test via build.lintBuffer action
+    assertTrue(app.runAction("build.lintBuffer").startsWith("lintBuffer="))
+
+    # Empty diagnostics F8 returns false cleanly
+    app.lsp.diagnostics = []
+    assertEq(app.runAction("problems.next"), "problems.next=false")
+
+    file.remove(fileA)
+    file.remove(fileB)
 }

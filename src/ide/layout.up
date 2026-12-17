@@ -64,6 +64,11 @@ class IdeLayout {
     refactorSelectedIdx: int
     refactorPreviewOpen: bool
     problemsFilter: str
+    problemsSearchQuery: str
+    problemsSearchFocused: bool
+    problemsGroupByFile: bool
+    problemsActiveIdx: int
+    activeLineDiagIdx: int
     settingsOpen: bool
     settingsCategory: str
     settingsScope: str
@@ -115,6 +120,11 @@ class IdeLayout {
         this.refactorSelectedIdx = 0
         this.refactorPreviewOpen = false
         this.problemsFilter = "all"
+        this.problemsSearchQuery = ""
+        this.problemsSearchFocused = false
+        this.problemsGroupByFile = false
+        this.problemsActiveIdx = -1
+        this.activeLineDiagIdx = 0
         this.settingsOpen = false
         this.settingsCategory = "editor"
         this.settingsScope = "workspace"
@@ -144,6 +154,10 @@ class IdeLayout {
         this.commands.push(PaletteCommand("find.toggle", "Find & Replace in File", "Cmd+F", "Edit"))
         this.commands.push(PaletteCommand("completion.toggle", "Trigger Autocomplete", "Ctrl+Space", "Edit"))
         this.commands.push(PaletteCommand("edit.quickFix", "Quick Fix & Code Actions", "Alt+Enter", "Edit"))
+        this.commands.push(PaletteCommand("edit.fixAll", "Quick Fix: Fix All Auto-Fixable in File", "Cmd+Shift+.", "Edit"))
+        this.commands.push(PaletteCommand("problems.next", "Problems: Go to Next Problem", "F8", "Navigate"))
+        this.commands.push(PaletteCommand("problems.prev", "Problems: Go to Previous Problem", "Shift+F8", "Navigate"))
+        this.commands.push(PaletteCommand("build.lintBuffer", "Lint Active Buffer (Unsaved)", "", "Lint"))
         this.commands.push(PaletteCommand("refactor.popup", "Refactor This…", "Ctrl+T", "Refactor"))
         this.commands.push(PaletteCommand("refactor.rename", "Refactor: Safe Rename Symbol", "F2", "Refactor"))
         this.commands.push(PaletteCommand("refactor.extractVar", "Refactor: Extract Variable", "Cmd+Alt+V", "Refactor"))

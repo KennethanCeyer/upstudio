@@ -31,6 +31,186 @@ class QuickFixAction {
     }
 }
 
+class FixAllResult {
+    applied: bool
+    fixCount: int
+    summary: str
+    fixedRules: List<str>
+    newText: str
+
+    func init(applied: bool, fixCount: int, summary: str, newText: str) {
+        this.applied = applied
+        this.fixCount = fixCount
+        this.summary = summary
+        this.fixedRules = []
+        this.newText = newText
+    }
+}
+
+func qfIsDigits(s: str) -> bool {
+    if len(s) == 0 { return false }
+    for i in range(len(s)) {
+        b = s.byteAt(i)
+        if b < 48 || b > 57 { return false }
+    }
+    return true
+}
+
+func rewriteSliceToReadN(line: str) -> str {
+    needle = ".slice("
+    if !line.contains(needle) { return line }
+    n = len(line)
+    sb = StrBuf()
+    pos = 0
+    while pos < n {
+        sub = line.readN(pos, n - pos).toStr()
+        rel = sub.indexOf(needle)
+        if rel < 0 {
+            sb.append(sub)
+            break
+        }
+        idx = pos + rel
+        argStart = idx + len(needle)
+        depth = 1
+        inStr = false
+        commaPos = -1
+        closePos = -1
+        cur = argStart
+        while cur < n {
+            b = line.byteAt(cur)
+            if b == 34 && (cur == argStart || line.byteAt(cur - 1) != 92) {
+                inStr = !inStr
+            } else if !inStr {
+                if b == 40 || b == 91 { depth += 1 }
+                else if b == 41 || b == 93 {
+                    depth -= 1
+                    if depth == 0 && b == 41 {
+                        closePos = cur
+                        break
+                    }
+                } else if b == 44 && depth == 1 && commaPos < 0 {
+                    commaPos = cur
+                }
+            }
+            cur += 1
+        }
+        if commaPos > argStart && closePos > commaPos {
+            sArg = line.readN(argStart, commaPos - argStart).toStr().trim()
+            eArg = line.readN(commaPos + 1, closePos - commaPos - 1).toStr().trim()
+            if sArg != "" && eArg != "" {
+                lenExpr = ""
+                if qfIsDigits(sArg) && qfIsDigits(eArg) {
+                    diff = eArg.toInt() - sArg.toInt()
+                    if diff >= 0 { lenExpr = str(diff) }
+                }
+                if lenExpr == "" {
+                    if sArg == "0" {
+                        lenExpr = eArg
+                    } else if sArg.contains("+") || sArg.contains("-") || sArg.contains(" ") {
+                        lenExpr = eArg + " - (" + sArg + ")"
+                    } else {
+                        lenExpr = eArg + " - " + sArg
+                    }
+                }
+                if rel > 0 { sb.append(line.readN(pos, rel).toStr()) }
+                sb.append(".readN(" + sArg + ", " + lenExpr + ")")
+                pos = closePos + 1
+                continue
+            }
+        }
+        sb.append(line.readN(pos, rel + len(needle)).toStr())
+        pos = argStart
+    }
+    return sb.str()
+}
+
+func isControlFlowBlockStart(tr: str) -> bool {
+    return tr.startsWith("if ") || tr.startsWith("else if ") || tr.startsWith("else") || tr.startsWith("while ") || tr.startsWith("for ")
+}
+
+func emptyBlockKind(buf: TextBuffer, lineNo: int) -> str {
+    if lineNo < 1 || lineNo > buf.lineCount() { return "" }
+    tr = buf.lineAt(lineNo).trim()
+    if !isControlFlowBlockStart(tr) { return "" }
+    if tr.endsWith("{}") || tr.endsWith("{ }") {
+        return "inline"
+    }
+    if tr.endsWith("{") && lineNo + 1 <= buf.lineCount() {
+        if buf.lineAt(lineNo + 1).trim() == "}" {
+            return "multiline"
+        }
+    }
+    return ""
+}
+
+func joinLinesList(lines: List<str>, hadTrailingNewline: bool) -> str {
+    sb = StrBuf()
+    for i in range(len(lines)) {
+        if i > 0 { sb.append("\n") }
+        sb.append(lines[i])
+    }
+    out = sb.str()
+    if hadTrailingNewline && !out.endsWith("\n") && out != "" {
+        out = out + "\n"
+    }
+    return out
+}
+
+func buildEmptyBlockCommentText(buf: TextBuffer, lineNo: int, kind: str) -> str {
+    hadNl = buf.text().endsWith("\n")
+    outLines: List<str> = []
+    for i in range(1, buf.lineCount() + 1) {
+        ln = buf.lineAt(i)
+        if i == lineNo {
+            ind = leadingSpaces(ln)
+            if kind == "inline" {
+                trEnd = ln.trimEnd()
+                openBrace = trEnd
+                if trEnd.endsWith("{}") {
+                    openBrace = trEnd.readN(0, len(trEnd) - 2).toStr() + "{"
+                } else if trEnd.endsWith("{ }") {
+                    openBrace = trEnd.readN(0, len(trEnd) - 3).toStr() + "{"
+                }
+                outLines.push(openBrace)
+                outLines.push(ind + "    # intentionally empty")
+                outLines.push(ind + "}")
+            } else {
+                outLines.push(ln)
+                outLines.push(ind + "    # intentionally empty")
+            }
+        } else {
+            outLines.push(ln)
+        }
+    }
+    return joinLinesList(outLines, hadNl)
+}
+
+func buildRemoveEmptyBlockText(buf: TextBuffer, lineNo: int, kind: str) -> str {
+    hadNl = buf.text().endsWith("\n")
+    outLines: List<str> = []
+    for i in range(1, buf.lineCount() + 1) {
+        if i == lineNo { continue }
+        if kind == "multiline" && i == lineNo + 1 { continue }
+        outLines.push(buf.lineAt(i))
+    }
+    if len(outLines) == 0 { outLines.push("") }
+    return joinLinesList(outLines, hadNl)
+}
+
+func buildSuppressRuleText(buf: TextBuffer, lineNo: int, ruleCode: str) -> str {
+    hadNl = buf.text().endsWith("\n")
+    ind = leadingSpaces(buf.lineAt(lineNo))
+    comment = ind + "# up-lint: ignore " + ruleCode
+    outLines: List<str> = []
+    for i in range(1, buf.lineCount() + 1) {
+        if i == lineNo {
+            outLines.push(comment)
+        }
+        outLines.push(buf.lineAt(i))
+    }
+    return joinLinesList(outLines, hadNl)
+}
+
 func isUpperAscii(b: int) -> bool {
     return b >= 65 && b <= 90
 }
@@ -528,6 +708,52 @@ func quickFixesForBuffer(buf: TextBuffer, lineNo: int, lineDiags: List<LspDiagno
         ))
     }
 
+    # 7b. [perf/prefer-read-n] Replace slice(start, end) with zero-copy readN(start, end - start)
+    rwSlice = rewriteSliceToReadN(lineText)
+    if rwSlice != lineText {
+        fixes.push(QuickFixAction(
+            "qf.preferReadN",
+            "Replace slice() with zero-copy readN()",
+            "quickfix",
+            "perf/prefer-read-n",
+            lineNo,
+            "Converts slice(start, end) to readN(start, end - start)",
+            "replaceLine",
+            rwSlice,
+            "",
+            ""
+        ))
+    }
+
+    # 7c. [style/empty-block] Insert explicit comment or remove empty block
+    ebKind = emptyBlockKind(buf, lineNo)
+    if ebKind != "" {
+        fixes.push(QuickFixAction(
+            "qf.emptyBlockComment",
+            "Insert explicit comment in empty block",
+            "quickfix",
+            "style/empty-block",
+            lineNo,
+            "Documents intentionally empty control-flow block",
+            "replaceAll",
+            buildEmptyBlockCommentText(buf, lineNo, ebKind),
+            "",
+            ""
+        ))
+        fixes.push(QuickFixAction(
+            "qf.removeEmptyBlock",
+            "Remove empty block",
+            "quickfix",
+            "style/empty-block",
+            lineNo,
+            "Deletes empty control-flow block",
+            "replaceAll",
+            buildRemoveEmptyBlockText(buf, lineNo, ebKind),
+            "",
+            ""
+        ))
+    }
+
     # 8. Organize & deduplicate imports (when on an import line and order/duplicates can improve)
     if tr.startsWith("import ") {
         org = optimizeImportsSource(buf.text())
@@ -641,7 +867,148 @@ func quickFixesForBuffer(buf: TextBuffer, lineNo: int, lineDiags: List<LspDiagno
         ))
     }
 
+    # 11. Suppress lint rule (`# up-lint: ignore <rule>`) for active-line lint diagnostics
+    prevLine = ""
+    if lineNo > 1 { prevLine = buf.lineAt(lineNo - 1).trim() }
+    seenSup = Map<str, bool>()
+    for i in range(len(lineDiags)) {
+        d = lineDiags[i]
+        rc = d.code.trim()
+        if rc == "" || rc == "lsp" || rc == "check" { continue }
+        if d.source != "lint" && !rc.contains("/") { continue }
+        if seenSup.has(rc) { continue }
+        seenSup.set(rc, true)
+        if prevLine.contains("up-lint: ignore " + rc) { continue }
+        fixes.push(QuickFixAction(
+            "qf.suppressRule:" + rc,
+            "Suppress lint rule '" + rc + "'",
+            "quickfix",
+            rc,
+            lineNo,
+            "Inserts '# up-lint: ignore " + rc + "' above line " + str(lineNo),
+            "replaceAll",
+            buildSuppressRuleText(buf, lineNo, rc),
+            "",
+            ""
+        ))
+    }
+
     return fixes
+}
+
+func planFixAllInBuffer(buf: TextBuffer, diags: List<LspDiagnostic>) -> FixAllResult {
+    origText = buf.text()
+    hadNl = origText.endsWith("\n")
+    lines: List<str> = []
+    for i in range(1, buf.lineCount() + 1) {
+        lines.push(buf.lineAt(i))
+    }
+
+    fixCount = 0
+    fixedRules: List<str> = []
+    seenRule = Map<str, bool>()
+
+    # Track lines that explicitly have perf/prefer-read-n diagnostics
+    sliceLines = Map<int, bool>()
+    for i in range(len(diags)) {
+        if diags[i].code == "perf/prefer-read-n" {
+            sliceLines.set(diags[i].line, true)
+        }
+    }
+
+    # Pass 1: safe per-line fixes (var/let binding, redundant condition, slice->readN, trailing whitespace)
+    for i in range(len(lines)) {
+        ln = lines[i]
+        lnNo = i + 1
+
+        c1 = convertVarStyle(ln)
+        if c1 != ln {
+            ln = c1
+            fixCount += 1
+            if !seenRule.has("style/var-binding") { seenRule.set("style/var-binding", true); fixedRules.push("style/var-binding") }
+        }
+
+        c2 = simplifyRedundantCondition(ln)
+        if c2 != ln {
+            ln = c2
+            fixCount += 1
+            if !seenRule.has("style/redundant-cond") { seenRule.set("style/redundant-cond", true); fixedRules.push("style/redundant-cond") }
+        }
+
+        if sliceLines.has(lnNo) || ln.contains(".slice(") {
+            c3 = rewriteSliceToReadN(ln)
+            if c3 != ln {
+                ln = c3
+                fixCount += 1
+                if !seenRule.has("perf/prefer-read-n") { seenRule.set("perf/prefer-read-n", true); fixedRules.push("perf/prefer-read-n") }
+            }
+        }
+
+        c4 = ln.trimEnd()
+        if c4 != ln {
+            ln = c4
+            fixCount += 1
+            if !seenRule.has("style/trailing-space") { seenRule.set("style/trailing-space", true); fixedRules.push("style/trailing-space") }
+        }
+
+        lines[i] = ln
+    }
+
+    workText = joinLinesList(lines, hadNl)
+
+    # Pass 2: safe naming fixes reported by diagnostics (avoid renaming onto an existing identifier)
+    for i in range(len(diags)) {
+        d = diags[i]
+        if d.code == "naming/camel-case" || d.code == "naming/pascal-case" {
+            ident = extractQuotedIdent(d.message)
+            if ident == "" { continue }
+            fixedId = ident
+            if d.code == "naming/camel-case" { fixedId = toCamelCase(ident) }
+            else { fixedId = toPascalCase(ident) }
+            if fixedId != ident && containsWholeWord(workText, ident) && !containsWholeWord(workText, fixedId) {
+                nextText = qfReplaceWholeWord(workText, ident, fixedId)
+                if nextText != workText {
+                    workText = nextText
+                    fixCount += 1
+                    if !seenRule.has(d.code) { seenRule.set(d.code, true); fixedRules.push(d.code) }
+                }
+            }
+        }
+    }
+
+    # Pass 3: remove unused imports & organize imports
+    orgText = optimizeImportsSource(workText)
+    if orgText != workText {
+        workText = orgText
+        fixCount += 1
+        if !seenRule.has("style/unused-import") { seenRule.set("style/unused-import", true); fixedRules.push("style/unused-import") }
+        if !seenRule.has("source/organize-imports") { seenRule.set("source/organize-imports", true); fixedRules.push("source/organize-imports") }
+    }
+
+    # Pass 4: up-fmt document formatting
+    fmtText = formatUpSource(workText)
+    if fmtText != workText {
+        workText = fmtText
+        fixCount += 1
+        if !seenRule.has("style/format") { seenRule.set("style/format", true); fixedRules.push("style/format") }
+    }
+
+    if workText == origText || fixCount == 0 {
+        return FixAllResult(false, 0, "No auto-fixable problems in file", origText)
+    }
+    res = FixAllResult(true, fixCount, "Fixed " + str(fixCount) + " auto-fixable problem(s) in file", workText)
+    res.fixedRules = fixedRules
+    return res
+}
+
+func fixAllInBuffer(buf: TextBuffer, diags: List<LspDiagnostic>) -> FixAllResult {
+    plan = planFixAllInBuffer(buf, diags)
+    if !plan.applied { return plan }
+    ok = buf.replaceAllText(plan.newText)
+    if !ok {
+        return FixAllResult(false, 0, "Fix All failed to update buffer", buf.text())
+    }
+    return plan
 }
 
 func applyQuickFix(buf: TextBuffer, fix: QuickFixAction) -> bool {

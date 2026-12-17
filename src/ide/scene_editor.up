@@ -501,9 +501,10 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
         paintMinimap(sc, app, pal, buf, lang, relPath, x + w - miniW, y, miniW, h, startLn, visLines)
     }
     if isPrimary {
-        # Active-line diagnostic detail bar (hover/cursor inspection + one-click Quick Fix)
+        # Active-line diagnostic detail bar (hover/cursor inspection, [1/N] multi-diag stepper, help hint & one-click Quick Fix)
         if len(cursorDiags) > 0 && h >= 110 {
-            d0 = cursorDiags[0]
+            diagIdx = clamp(app.layout.activeLineDiagIdx, 0, len(cursorDiags) - 1)
+            d0 = cursorDiags[diagIdx]
             barW = max(220, w - miniW - 24)
             barX = x + 12
             barY = y + h - 34
@@ -513,10 +514,35 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
             if d0.severity == "error" { icNm = "error-circle"; icC = pal.bpRed }
             else if d0.severity == "info" { icNm = "info"; icC = pal.tokKeyword }
             sc.icon(icNm, float(barX + 9), float(barY + 7), 12.0, icC)
-            detail = "[" + d0.code + "] " + d0.message + "  (Ln " + str(d0.line) + ", Col " + str(d0.col) + ")"
+
+            textStartX = barX + 27
+            if len(cursorDiags) > 1 {
+                cntLbl = "[" + str(diagIdx + 1) + "/" + str(len(cursorDiags)) + "]"
+                cntW = len(cntLbl) * 7 + 4
+                # Compact < [1/N] > stepper
+                sc.surface(float(textStartX), float(barY + 4), 18.0, 18.0, 4.0, pal.bgElevated)
+                sc.icon("arrow-left", float(textStartX + 4), float(barY + 8), 10.0, pal.textPrimary)
+                sc.addHit("action", "problems.lineDiag.prev", textStartX, barY + 3, 18, 20)
+
+                sc.text(cntLbl, float(textStartX + 21), float(barY + 7), pal.textSecondary, "monoSm")
+
+                nxtX = textStartX + 21 + cntW
+                sc.surface(float(nxtX), float(barY + 4), 18.0, 18.0, 4.0, pal.bgElevated)
+                sc.icon("arrow-right", float(nxtX + 4), float(barY + 8), 10.0, pal.textPrimary)
+                sc.addHit("action", "problems.lineDiag.next", nxtX, barY + 3, 18, 20)
+
+                textStartX = nxtX + 24
+            }
+
+            detail = "[" + d0.code + "] " + d0.message
+            if d0.helpHint != "" {
+                detail = detail + " · help: " + d0.helpHint
+            }
+            detail = detail + "  (Ln " + str(d0.line) + ", Col " + str(d0.col) + ")"
             reserveFix = 0
             if len(cursorFixes) > 0 { reserveFix = 132 }
-            sc.text(truncateText(detail, max(16, (barW - 36 - reserveFix) / 7)), float(barX + 27), float(barY + 7), pal.textPrimary, "monoSm")
+            availW = max(90, (barX + barW - reserveFix - 10) - textStartX)
+            sc.text(truncateText(detail, max(12, availW / 7)), float(textStartX), float(barY + 7), pal.textPrimary, "monoSm")
             if len(cursorFixes) > 0 {
                 fxBtnX = barX + barW - 126
                 sc.surface(float(fxBtnX), float(barY + 3), 120.0, 20.0, 5.0, pal.bgActive)

@@ -2,10 +2,53 @@
 
 import path
 import UpStudioApp from ide.studio_app
+import LspDiagnostic from toolchain.lsp_client
 import TerminalTab, shellProfileLabel, shellProfileIcon from toolchain.terminal_mgr
 import IdeScene, IdePalette, truncateText, estimateTextWidthPx, paintImePreedit from ide.scene_types
 import paintLiveDebuggerPane from ide.debug_ui
 import paintLiveProfilerPane from ide.profiler_ui
+
+func paintProblemRow(sc: IdeScene, pal: IdePalette, d: LspDiagnostic, probIdx: int, isActive: bool, zebra: bool, x: int, dy: int, w: int, indentX: int) -> nil {
+    if isActive {
+        sc.surface(float(x + 10), float(dy - 2), float(w - 20), 22.0, 5.0, pal.bgActive)
+    } else if zebra {
+        sc.roundRect(float(x + 10), float(dy - 2), float(w - 20), 22.0, 5.0, pal.bgElevated, 0.55)
+    }
+    ic = "warn"
+    icCol = pal.warnYellow
+    if d.severity == "error" { ic = "error-circle"; icCol = pal.bpRed }
+    else if d.severity == "info" { ic = "info"; icCol = pal.tokKeyword }
+    baseX = x + 14 + indentX
+    sc.icon(ic, float(baseX), float(dy + 2), 12.0, icCol)
+
+    codeStr = "[" + d.code + "]"
+    sc.text(truncateText(codeStr, 22), float(baseX + 18), float(dy + 2), pal.textMuted, "monoSm")
+    codeW = min(len(codeStr), 22) * 7 + 10
+
+    locStr = path.base(d.filePath) + ":" + str(d.line) + ":" + str(d.col)
+    if indentX > 0 {
+        locStr = "Ln " + str(d.line) + ":" + str(d.col)
+    }
+    locW = len(locStr) * 7 + 12
+    fixBtnW = 72
+    msgX = baseX + 18 + codeW
+    msgAvail = max(60, (x + w - fixBtnW - locW - 18) - msgX)
+    msgTxt = d.message
+    if d.helpHint != "" {
+        msgTxt = msgTxt + " · " + d.helpHint
+    }
+    sc.text(truncateText(msgTxt, max(10, msgAvail / 7)), float(msgX), float(dy + 2), pal.textPrimary, "monoSm")
+
+    locX = x + w - fixBtnW - locW - 14
+    sc.text(locStr, float(locX), float(dy + 2), pal.textSecondary, "monoSm")
+    sc.addHit("action", "problems.jump:" + str(probIdx), x + 10, dy - 2, max(80, w - fixBtnW - 28), 22)
+
+    qfx = x + w - fixBtnW - 12
+    sc.surface(float(qfx), float(dy - 1), float(fixBtnW), 20.0, 5.0, pal.bgElevated)
+    sc.icon("lightbulb", float(qfx + 7), float(dy + 3), 11.0, pal.warnYellow)
+    sc.text("Fix", float(qfx + 22), float(dy + 2), pal.textPrimary, "monoSm")
+    sc.addHit("action", "problems.fix:" + str(probIdx), qfx, dy - 1, fixBtnW, 20)
+}
 
 func paintProblemsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, cy: int, w: int, h: int) -> nil {
     # Filter bar: All / Errors / Warnings / Lint
@@ -19,7 +62,7 @@ func paintProblemsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, 
     fx = x + 12
     for i in range(len(fIds)) {
         act = app.layout.problemsFilter == fIds[i]
-        fw = len(fLbls[i]) * 7 + 18
+        fw = len(fLbls[i]) * 7 + 16
         bg = pal.bgElevated
         fg = pal.textSecondary
         if act {
@@ -27,17 +70,88 @@ func paintProblemsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, 
             fg = pal.textPrimary
         }
         sc.surface(float(fx), float(cy - 2), float(fw), 22.0, 6.0, bg)
-        sc.text(fLbls[i], float(fx + 9), float(cy + 3), fg, "monoSm")
+        sc.text(fLbls[i], float(fx + 8), float(cy + 3), fg, "monoSm")
         sc.addHit("action", "problems.filter:" + fIds[i], fx, cy - 2, fw, 22)
-        fx += fw + 6
+        fx += fw + 5
     }
 
     probs = app.filteredProblems()
+    groups = app.problemFileGroups()
+
+    # Right-side controls on filter bar: compact Search box + Group by File toggle + Prev/Next (F8) steppers
+    navW = 50
+    grpLbl = "Files (" + str(len(groups)) + ")"
+    grpW = len(grpLbl) * 7 + 28
+    rightReserved = grpW + navW + 24
+    searchAvail = (x + w - rightReserved) - (fx + 4)
+    if searchAvail >= 110 {
+        sw = min(220, searchAvail)
+        sx = fx + 4
+        sBg = pal.bgCanvas
+        if app.layout.problemsSearchFocused { sBg = pal.bgActive }
+        sc.surface(float(sx), float(cy - 2), float(sw), 22.0, 6.0, sBg)
+        sc.icon("search", float(sx + 7), float(cy + 3), 11.0, pal.textMuted)
+        pPre = ""
+        if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "problemsSearch" {
+            pPre = app.imePreedit
+        }
+        qTxt = app.layout.problemsSearchQuery
+        if qTxt == "" && pPre == "" {
+            sc.text(truncateText("Filter problems…", max(8, (sw - 34) / 7)), float(sx + 22), float(cy + 3), pal.textMuted, "monoSm")
+            if app.layout.problemsSearchFocused {
+                app.setImeCaret(float(sx + 22), float(cy + 1), 16.0)
+            }
+        } else {
+            shownQ = truncateText(qTxt, max(6, (sw - 42) / 7))
+            sc.text(shownQ, float(sx + 22), float(cy + 3), pal.textPrimary, "monoSm")
+            cxPos = float(sx + 22) + estimateTextWidthPx(shownQ, 7.0)
+            if pPre != "" {
+                pw = paintImePreedit(sc, pPre, cxPos, float(cy + 3), 14.0, 7.0, pal.textPrimary, "monoSm")
+                app.setImeCaret(cxPos + pw, float(cy + 1), 16.0)
+            } else if app.layout.problemsSearchFocused {
+                sc.line(cxPos, float(cy + 2), cxPos, float(cy + 16), pal.textPrimary, 1.5)
+                app.setImeCaret(cxPos, float(cy + 1), 16.0)
+            }
+            sc.icon("close", float(sx + sw - 16), float(cy + 4), 10.0, pal.textMuted)
+            sc.addHit("action", "problems.search.clear", sx + sw - 20, cy - 2, 20, 22)
+        }
+        hitW = sw
+        if qTxt != "" { hitW = max(24, sw - 20) }
+        sc.addHit("action", "problems.search.focus", sx, cy - 2, hitW, 22)
+    }
+
+    # Group-by-file toggle pill
+    gx = x + w - navW - grpW - 16
+    if gx > fx {
+        gBg = pal.bgElevated
+        gFg = pal.textSecondary
+        if app.layout.problemsGroupByFile {
+            gBg = pal.bgActive
+            gFg = pal.textPrimary
+        }
+        sc.surface(float(gx), float(cy - 2), float(grpW), 22.0, 6.0, gBg)
+        sc.icon("folder", float(gx + 7), float(cy + 3), 11.0, gFg)
+        sc.text(grpLbl, float(gx + 22), float(cy + 3), gFg, "monoSm")
+        sc.addHit("action", "problems.group.toggle", gx, cy - 2, grpW, 22)
+
+        # Prev / Next problem stepper buttons (Shift+F8 / F8)
+        px = x + w - navW - 12
+        sc.surface(float(px), float(cy - 2), 22.0, 22.0, 6.0, pal.bgElevated)
+        sc.icon("arrow-left", float(px + 5), float(cy + 3), 11.0, pal.textPrimary)
+        sc.addHit("action", "problems.prev", px, cy - 2, 22, 22)
+
+        sc.surface(float(px + 26), float(cy - 2), 22.0, 22.0, 6.0, pal.bgElevated)
+        sc.icon("arrow-right", float(px + 31), float(cy + 3), 11.0, pal.textPrimary)
+        sc.addHit("action", "problems.next", px + 26, cy - 2, 22, 22)
+    }
+
     listY = cy + 28
     if len(probs) == 0 {
         sc.icon("check-circle", float(x + 14), float(listY + 2), 13.0, pal.diffAdd)
         if len(app.lsp.diagnostics) == 0 {
             sc.text("0 errors, 0 warnings — up check, up lint & up lsp passed cleanly.", float(x + 33), float(listY + 1), pal.textPrimary, "uiSm")
+        } else if app.layout.problemsSearchQuery.trim() != "" {
+            sc.text("No diagnostics match '" + app.layout.problemsSearchQuery.trim() + "' (filter: " + app.layout.problemsFilter + ").", float(x + 33), float(listY + 1), pal.textSecondary, "uiSm")
         } else {
             sc.text("No diagnostics match filter '" + app.layout.problemsFilter + "'.", float(x + 33), float(listY + 1), pal.textSecondary, "uiSm")
         }
@@ -47,39 +161,35 @@ func paintProblemsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, 
 
     maxRows = max(1, (h - 32) / 24)
     dy = listY
-    for i in range(min(len(probs), maxRows)) {
-        d = probs[i]
-        if i % 2 == 1 {
-            sc.roundRect(float(x + 10), float(dy - 2), float(w - 20), 22.0, 5.0, pal.bgElevated, 0.55)
+    rowsUsed = 0
+    if app.layout.problemsGroupByFile {
+        for gi in range(len(groups)) {
+            if rowsUsed >= maxRows { break }
+            g = groups[gi]
+            # Per-file group header row with error/warning count summary
+            sc.surface(float(x + 10), float(dy - 2), float(w - 20), 22.0, 5.0, pal.bgElevated)
+            sc.icon("file-code", float(x + 16), float(dy + 3), 11.0, pal.textSecondary)
+            sc.text(truncateText(g.filePath, max(16, (w - 140) / 7)), float(x + 32), float(dy + 2), pal.textPrimary, "monoBold")
+            cntSummary = str(g.totalCount())
+            if g.errorCount > 0 || g.warningCount > 0 {
+                cntSummary = str(g.errorCount) + "E · " + str(g.warningCount) + "W (" + str(g.totalCount()) + ")"
+            }
+            sc.text(cntSummary, float(x + w - len(cntSummary) * 7 - 20), float(dy + 2), pal.textSecondary, "monoSm")
+            dy += 24
+            rowsUsed += 1
+            for k in range(len(g.indices)) {
+                if rowsUsed >= maxRows { break }
+                pIdx = g.indices[k]
+                paintProblemRow(sc, pal, probs[pIdx], pIdx, pIdx == app.layout.problemsActiveIdx, k % 2 == 1, x, dy, w, 14)
+                dy += 24
+                rowsUsed += 1
+            }
         }
-        ic = "warn"
-        icCol = pal.warnYellow
-        if d.severity == "error" { ic = "error-circle"; icCol = pal.bpRed }
-        else if d.severity == "info" { ic = "info"; icCol = pal.tokKeyword }
-        sc.icon(ic, float(x + 14), float(dy + 2), 12.0, icCol)
-
-        codeStr = "[" + d.code + "]"
-        sc.text(truncateText(codeStr, 22), float(x + 32), float(dy + 2), pal.textMuted, "monoSm")
-        codeW = min(len(codeStr), 22) * 7 + 10
-
-        locStr = path.base(d.filePath) + ":" + str(d.line) + ":" + str(d.col)
-        locW = len(locStr) * 7 + 12
-        fixBtnW = 80
-        msgX = x + 32 + codeW
-        msgAvail = max(60, w - (msgX - x) - locW - fixBtnW - 22)
-        sc.text(truncateText(d.message, max(10, msgAvail / 7)), float(msgX), float(dy + 2), pal.textPrimary, "monoSm")
-
-        locX = x + w - fixBtnW - locW - 14
-        sc.text(locStr, float(locX), float(dy + 2), pal.textSecondary, "monoSm")
-        sc.addHit("action", "problems.jump:" + str(i), x + 10, dy - 2, max(80, w - fixBtnW - 28), 22)
-
-        # One-click Quick Fix button
-        qfx = x + w - fixBtnW - 12
-        sc.surface(float(qfx), float(dy - 1), float(fixBtnW), 20.0, 5.0, pal.bgElevated)
-        sc.icon("lightbulb", float(qfx + 7), float(dy + 3), 11.0, pal.warnYellow)
-        sc.text("Fix", float(qfx + 22), float(dy + 2), pal.textPrimary, "monoSm")
-        sc.addHit("action", "problems.fix:" + str(i), qfx, dy - 1, fixBtnW, 20)
-        dy += 24
+    } else {
+        for i in range(min(len(probs), maxRows)) {
+            paintProblemRow(sc, pal, probs[i], i, i == app.layout.problemsActiveIdx, i % 2 == 1, x, dy, w, 0)
+            dy += 24
+        }
     }
 }
 
@@ -260,6 +370,14 @@ func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y:
         sc.text("Live 2 Hz", float(px + 162), float(y + 11), pal.textPrimary, "monoSm")
         sc.addHit("action", "profile.liveTick", px + 140, y + 6, 102, 24)
     } else if app.layout.bottomDockPanel == "problems" {
+        # Fix All + Lint Buffer + Lint Workspace controls on right header
+        fixAllX = x + w - 210
+        if w >= 660 {
+            sc.surface(float(fixAllX), float(y + 6), 78.0, 24.0, 6.0, pal.bgElevated)
+            sc.icon("wand", float(fixAllX + 7), float(y + 12), 11.0, pal.textPrimary)
+            sc.text("Fix All", float(fixAllX + 22), float(y + 11), pal.textPrimary, "monoSm")
+            sc.addHit("action", "edit.fixAll", fixAllX, y + 6, 78, 24)
+        }
         sc.surface(float(x + w - 126), float(y + 6), 114.0, 24.0, 6.0, pal.bgElevated)
         sc.icon("check-circle", float(x + w - 118), float(y + 12), 11.0, pal.textPrimary)
         sc.text("Lint Workspace", float(x + w - 102), float(y + 11), pal.textPrimary, "monoSm")

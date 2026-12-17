@@ -1,6 +1,7 @@
 # upstudio/src/toolchain/builder.up - Build, check, test explorer, coverage parser & live lint runner for `up` projects
 
 import file
+import os
 import path
 import process
 import time
@@ -13,6 +14,7 @@ class BuildDiagnostic {
     code: str
     source: str
     message: str
+    helpHint: str
 
     func init(filePath: str, line: int, col: int, severity: str, code: str, source: str, message: str) {
         this.filePath = filePath
@@ -22,6 +24,7 @@ class BuildDiagnostic {
         this.code = code
         this.source = source
         this.message = message
+        this.helpHint = ""
     }
 }
 
@@ -179,6 +182,22 @@ func parseDiagnostics(output: str) -> List<BuildDiagnostic> {
                         prev.filePath = loc.filePath
                         prev.line = loc.line
                         prev.col = loc.col
+                    }
+                }
+            }
+            continue
+        }
+
+        # Case 1b: `help: ...` hint line from `up check` attaching to preceding diagnostic
+        if ln.startsWith("help:") {
+            if len(diags) > 0 {
+                hint = ln.readN(5, len(ln) - 5).toStr().trim()
+                if hint != "" {
+                    prev = diags[len(diags) - 1]
+                    if prev.helpHint == "" {
+                        prev.helpHint = hint
+                    } else {
+                        prev.helpHint = prev.helpHint + "; " + hint
                     }
                 }
             }
@@ -409,5 +428,27 @@ class BuildController {
 
     func lintPaths(targetPath: str) -> BuildResult {
         return this.lintPathsWithBin("up lint", targetPath)
+    }
+
+    func lintBufferContent(lintCmd: str, virtualRelPath: str, content: str) -> BuildResult {
+        t0 = time.nowMs()
+        tool = lintCmd.trim()
+        if tool == "" { tool = "up lint" }
+        tmpFile = path.join(file.tempDir(), "upstudio_dirty_lint_" + str(os.pid()) + "_" + str(time.nowUs()) + ".up")
+        file.writeAll(tmpFile, content)
+        cmd = tool + " '" + tmpFile + "' 2>&1"
+        out = process.capture(cmd)
+        if file.exists(tmpFile) { file.remove(tmpFile) }
+        elapsed = max(1, time.nowMs() - t0)
+        diags = parseDiagnostics(out)
+        for i in range(len(diags)) {
+            diags[i].filePath = virtualRelPath
+            diags[i].source = "lint"
+        }
+        ok = out.contains("0 issues") && len(diags) == 0
+        res = BuildResult(ok, cmd, "lint-dirty", "", out, elapsed)
+        res.diagnostics = diags
+        this.lastResult = res
+        return res
     }
 }

@@ -263,8 +263,9 @@ func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
 func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, altMod: bool) -> bool {
     hitOpt = sc.hitTest(px, py)
     if isNil(hitOpt) {
-        if app.agentComposer.focused || app.layout.paletteOpen || app.layout.navPopupOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.refactorPopupOpen || app.layout.refactorPreviewOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen || app.debugger.editingBpId >= 0 {
+        if app.agentComposer.focused || app.layout.problemsSearchFocused || app.layout.paletteOpen || app.layout.navPopupOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.refactorPopupOpen || app.layout.refactorPreviewOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen || app.debugger.editingBpId >= 0 {
             app.agentComposer.focused = false
+            app.layout.problemsSearchFocused = false
             app.layout.paletteOpen = false
             app.layout.closeNavPopup()
             app.layout.settingsOpen = false
@@ -288,6 +289,10 @@ func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, al
     keepAgentFocus = (h.id == "agentProfile") || (h.id == "action" && (h.arg == "agent.composer.focus" || h.arg == "agent.send" || h.arg == "agent.focus"))
     if !keepAgentFocus && app.agentComposer.focused {
         app.agentComposer.focused = false
+    }
+    keepProbSearch = (h.id == "action" && (h.arg == "problems.search.focus" || h.arg == "problems.search.clear"))
+    if !keepProbSearch && app.layout.problemsSearchFocused {
+        app.layout.problemsSearchFocused = false
     }
     if h.id == "splitter" {
         app.layout.draggingSplitter = h.arg
@@ -366,6 +371,7 @@ func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, al
         }
         buf.clearExtraCursors()
         buf.setCursor(ln, col)
+        app.layout.activeLineDiagIdx = 0
         if app.debugger.state == "paused" {
             _ = app.inspectDataTipAtCursor()
         }
@@ -585,9 +591,13 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         }
         return false
     }
-    # Quick Fix triggers: Alt+Enter and Cmd+.
+    # Quick Fix triggers: Alt+Enter, Cmd+., and Cmd+Shift+. (Fix All)
     if altMod && keyName == "Return" {
         app.runAction("edit.quickFix")
+        return true
+    }
+    if cmdMod && shiftMod && (keyName == "." || ch == "." || ch == ">") {
+        app.runAction("edit.fixAll")
         return true
     }
     if cmdMod && (keyName == "." || ch == ".") {
@@ -666,11 +676,23 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         if low == "j" { app.runAction("dock.bottom"); return true }
         if low == "i" { app.runAction("dock.right"); return true }
     }
+    if keyName == "F8" && !cmdMod && !altMod {
+        if shiftMod {
+            app.runAction("problems.prev")
+        } else {
+            app.runAction("problems.next")
+        }
+        return true
+    }
     if keyName == "F10" { app.runAction("debug.stepOver"); return true }
     if keyName == "F11" { app.runAction("debug.stepInto"); return true }
     if keyName == "Escape" {
         if app.agentComposer.focused {
             app.agentComposer.focused = false
+            return true
+        }
+        if app.layout.problemsSearchFocused {
+            app.layout.problemsSearchFocused = false
             return true
         }
         if app.activeBuffer().hasMultiCursor() {
@@ -797,6 +819,28 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
             return true
         }
     }
+    # Focused Problems Dock search filter input
+    if app.layout.bottomDockOpen && app.layout.bottomDockPanel == "problems" && app.layout.problemsSearchFocused && !app.layout.paletteOpen && !app.layout.settingsOpen {
+        if keyName == "Return" {
+            app.layout.problemsSearchFocused = false
+            if len(app.filteredProblems()) > 0 {
+                _ = app.jumpToDiagnostic(0)
+            }
+            return true
+        }
+        if keyName == "BackSpace" {
+            if len(app.layout.problemsSearchQuery) > 0 {
+                app.layout.problemsSearchQuery = utf8PopLastChar(app.layout.problemsSearchQuery)
+                app.layout.problemsActiveIdx = -1
+            }
+            return true
+        }
+        if ch != "" && !cmdMod && !ctrlMod {
+            app.layout.problemsSearchQuery = app.layout.problemsSearchQuery + ch
+            app.layout.problemsActiveIdx = -1
+            return true
+        }
+    }
     # Focused AI Agent Composer input (typing, BackSpace, Delete, arrows, Home/End, Enter to send, Shift+Enter newline)
     if app.layout.rightDockOpen && app.agentComposer.focused && !app.layout.paletteOpen && !app.layout.settingsOpen && !app.layout.findBarOpen && !app.layout.quickFixOpen {
         if keyName == "Return" {
@@ -835,8 +879,8 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         }
     }
     buf = app.activeBuffer()
-    if keyName == "Up" { buf.moveCursor(-1, 0, false); return true }
-    if keyName == "Down" { buf.moveCursor(1, 0, false); return true }
+    if keyName == "Up" { buf.moveCursor(-1, 0, false); app.layout.activeLineDiagIdx = 0; return true }
+    if keyName == "Down" { buf.moveCursor(1, 0, false); app.layout.activeLineDiagIdx = 0; return true }
     if keyName == "Left" { buf.moveCursor(0, -1, false); return true }
     if keyName == "Right" { buf.moveCursor(0, 1, false); return true }
     if keyName == "Return" { return buf.insertNewlineWithIndent() }

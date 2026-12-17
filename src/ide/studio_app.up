@@ -17,7 +17,7 @@ import StudioSettings, defaultUserSettingsPath from core.settings
 import detectLanguageId from core.syntax
 import detectViewerKind, inspectImageFile, inspectJsonText, parseCsvTable from core.viewer
 import LspClient, LspDiagnostic, buildDiagsToLsp, mergeDiagnostics, isSameDiagFile, normalizeDiagPath from toolchain.lsp_client
-import QuickFixAction, quickFixesForBuffer, applyQuickFix from toolchain.quickfix
+import QuickFixAction, FixAllResult, quickFixesForBuffer, planFixAllInBuffer, fixAllInBuffer, applyQuickFix from toolchain.quickfix
 import DebugController from toolchain.debugger
 import ProfilerController from toolchain.profiler
 import BuildController from toolchain.builder
@@ -42,6 +42,50 @@ class AgentTranscriptItem {
         this.title = title
         this.body = body
     }
+}
+
+class ProblemFileGroup {
+    filePath: str
+    errorCount: int
+    warningCount: int
+    infoCount: int
+    indices: List<int>
+
+    func init(filePath: str) {
+        this.filePath = filePath
+        this.errorCount = 0
+        this.warningCount = 0
+        this.infoCount = 0
+        this.indices = []
+    }
+
+    func totalCount() -> int {
+        return len(this.indices)
+    }
+}
+
+func groupProblemsByFile(probs: List<LspDiagnostic>) -> List<ProblemFileGroup> {
+    groups: List<ProblemFileGroup> = []
+    byFile = Map<str, int>()
+    for i in range(len(probs)) {
+        d = probs[i]
+        fp = d.filePath
+        if fp == "" { fp = "<workspace>" }
+        gIdx = -1
+        if byFile.has(fp) {
+            gIdx = byFile.get(fp)
+        } else {
+            gIdx = len(groups)
+            byFile.set(fp, gIdx)
+            groups.push(ProblemFileGroup(fp))
+        }
+        g = groups[gIdx]
+        g.indices.push(i)
+        if d.severity == "error" { g.errorCount += 1 }
+        else if d.severity == "warning" { g.warningCount += 1 }
+        else { g.infoCount += 1 }
+    }
+    return groups
 }
 
 class UpStudioApp {
@@ -291,7 +335,7 @@ class UpStudioApp {
             _ = this.git.loadBlame(relPath)
         }
         this.extensions.dispatchHook("onOpen", relPath)
-        if lang == "up" && this.settings.lintOnSave {
+        if lang == "up" && this.settings.lintOnOpen {
             this.runDiagnosticsForFile(relPath, false, true)
         }
         this.statusMessage = "Opened " + relPath
@@ -464,15 +508,40 @@ class UpStudioApp {
 
     func filteredProblems() -> List<LspDiagnostic> {
         flt = this.layout.problemsFilter
+        q = this.layout.problemsSearchQuery.trim().toLower()
         out: List<LspDiagnostic> = []
         for i in range(len(this.lsp.diagnostics)) {
             d = this.lsp.diagnostics[i]
-            if flt == "all" { out.push(d) }
-            else if flt == "error" && d.severity == "error" { out.push(d) }
-            else if flt == "warning" && d.severity == "warning" { out.push(d) }
-            else if flt == "lint" && d.source == "lint" { out.push(d) }
+            matchSev = false
+            if flt == "all" { matchSev = true }
+            else if flt == "error" && d.severity == "error" { matchSev = true }
+            else if flt == "warning" && d.severity == "warning" { matchSev = true }
+            else if flt == "lint" && d.source == "lint" { matchSev = true }
+            if !matchSev { continue }
+            if q != "" {
+                hit = d.message.toLower().contains(q) || d.code.toLower().contains(q) || d.filePath.toLower().contains(q) || d.source.toLower().contains(q) || d.helpHint.toLower().contains(q)
+                if !hit { continue }
+            }
+            out.push(d)
         }
         return out
+    }
+
+    func problemFileGroups() -> List<ProblemFileGroup> {
+        return groupProblemsByFile(this.filteredProblems())
+    }
+
+    func lintDirtyBuffer() -> int {
+        buf = this.activeBuffer()
+        rp = this.activeRelPath()
+        if rp == "" { rp = buf.filePath }
+        normTarget = normalizeDiagPath(rp, this.workspace.rootDir)
+        res = this.builder.lintBufferContent(this.settings.lintBin, normTarget, buf.text())
+        lntDiags = buildDiagsToLsp(res.diagnostics, this.workspace.rootDir)
+        this.lsp.diagnostics = mergeDiagnostics(this.lsp.diagnostics, lntDiags, "lint", normTarget, this.workspace.rootDir)
+        cnt = len(this.diagnosticsForFile(normTarget))
+        this.statusMessage = "Live lint " + path.base(normTarget) + ": " + str(cnt) + " issue(s) (" + str(res.elapsedMs) + "ms)"
+        return cnt
     }
 
     func runDiagnosticsForFile(relPath: str, runCheck: bool, runLint: bool) -> int {
@@ -511,14 +580,66 @@ class UpStudioApp {
 
     func activeQuickFixes() -> List<QuickFixAction> {
         buf = this.activeBuffer()
-        lineDiags = this.diagnosticsForLine(this.activeRelPath(), buf.cursorLine)
-        return quickFixesForBuffer(buf, buf.cursorLine, lineDiags)
+        rp = this.activeRelPath()
+        lineDiags = this.diagnosticsForLine(rp, buf.cursorLine)
+        fixes = quickFixesForBuffer(buf, buf.cursorLine, lineDiags)
+        fileDiags = this.diagnosticsForFile(rp)
+        plan = planFixAllInBuffer(buf, fileDiags)
+        if plan.applied && plan.fixCount > 0 {
+            fixes.push(QuickFixAction(
+                "qf.fixAll",
+                "Fix All auto-fixable problems in file (" + str(plan.fixCount) + ")",
+                "source",
+                "source/fix-all",
+                buf.cursorLine,
+                plan.summary,
+                "replaceAll",
+                plan.newText,
+                "",
+                ""
+            ))
+        }
+        return fixes
+    }
+
+    func fixAllActiveBuffer() -> int {
+        buf = this.activeBuffer()
+        rp = this.activeRelPath()
+        fileDiags = this.diagnosticsForFile(rp)
+        res = fixAllInBuffer(buf, fileDiags)
+        this.layout.quickFixOpen = false
+        this.layout.quickFixSelectedIdx = 0
+        if !res.applied {
+            this.statusMessage = res.summary
+            return 0
+        }
+        if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
+            this.layout.tabs[this.layout.activeTabIdx].dirty = true
+        }
+        fixedSet = Map<str, bool>()
+        for i in range(len(res.fixedRules)) {
+            fixedSet.set(res.fixedRules[i], true)
+        }
+        kept: List<LspDiagnostic> = []
+        for i in range(len(this.lsp.diagnostics)) {
+            d = this.lsp.diagnostics[i]
+            if isSameDiagFile(d.filePath, rp, this.workspace.rootDir) && fixedSet.has(d.code) {
+                continue
+            }
+            kept.push(d)
+        }
+        this.lsp.diagnostics = kept
+        this.statusMessage = res.summary
+        return res.fixCount
     }
 
     func applyQuickFixAt(idx: int) -> bool {
         fixes = this.activeQuickFixes()
         if idx < 0 || idx >= len(fixes) { return false }
         fix = fixes[idx]
+        if fix.id == "qf.fixAll" {
+            return this.fixAllActiveBuffer() > 0
+        }
         buf = this.activeBuffer()
         ok = applyQuickFix(buf, fix)
         this.layout.quickFixOpen = false
@@ -556,8 +677,78 @@ class UpStudioApp {
         col = max(1, d.col)
         buf.setCursor(ln, col)
         this.editorScrollLine = max(0, ln - 6)
-        this.statusMessage = path.base(d.filePath) + ":" + str(ln) + ":" + str(col) + " [" + d.code + "]"
+        this.layout.problemsActiveIdx = idx
+        lineDiags = this.diagnosticsForLine(this.activeRelPath(), ln)
+        matchedLineIdx = 0
+        for li in range(len(lineDiags)) {
+            ld = lineDiags[li]
+            if ld.code == d.code && ld.message == d.message && ld.col == d.col {
+                matchedLineIdx = li
+                break
+            }
+        }
+        this.layout.activeLineDiagIdx = matchedLineIdx
+        this.statusMessage = "[" + str(idx + 1) + "/" + str(len(probs)) + "] " + path.base(d.filePath) + ":" + str(ln) + ":" + str(col) + " [" + d.code + "]"
         return true
+    }
+
+    func stepDiagnostic(delta: int) -> bool {
+        probs = this.filteredProblems()
+        n = len(probs)
+        if n == 0 {
+            this.statusMessage = "No problems to navigate"
+            return false
+        }
+        step = 1
+        if delta < 0 { step = -1 }
+        nextIdx = 0
+        curIdx = this.layout.problemsActiveIdx
+        if curIdx >= 0 && curIdx < n {
+            nextIdx = (curIdx + step + n) % n
+        } else {
+            # Pick nearest diagnostic relative to active file & cursor line
+            rp = this.activeRelPath()
+            curLn = this.activeBuffer().cursorLine
+            found = -1
+            if step > 0 {
+                for i in range(n) {
+                    if isSameDiagFile(probs[i].filePath, rp, this.workspace.rootDir) && probs[i].line > curLn {
+                        found = i
+                        break
+                    }
+                }
+                if found < 0 { found = 0 }
+            } else {
+                idx = n - 1
+                while idx >= 0 {
+                    if isSameDiagFile(probs[idx].filePath, rp, this.workspace.rootDir) && probs[idx].line < curLn {
+                        found = idx
+                        break
+                    }
+                    idx -= 1
+                }
+                if found < 0 { found = n - 1 }
+            }
+            nextIdx = found
+        }
+        return this.jumpToDiagnostic(nextIdx)
+    }
+
+    func stepActiveLineDiag(delta: int) -> int {
+        lineDiags = this.diagnosticsForLine(this.activeRelPath(), this.activeBuffer().cursorLine)
+        n = len(lineDiags)
+        if n <= 1 {
+            this.layout.activeLineDiagIdx = 0
+            return 0
+        }
+        step = 1
+        if delta < 0 { step = -1 }
+        cur = clamp(this.layout.activeLineDiagIdx, 0, n - 1)
+        nxt = (cur + step + n) % n
+        this.layout.activeLineDiagIdx = nxt
+        d = lineDiags[nxt]
+        this.statusMessage = "Line diagnostic [" + str(nxt + 1) + "/" + str(n) + "] [" + d.code + "] " + d.message
+        return nxt
     }
 
     func openVirtualBuffer(relPath: str, title: str, content: str) -> int {
@@ -793,6 +984,10 @@ class UpStudioApp {
             }
             return this.statusMessage
         }
+        if actionId == "edit.fixAll" {
+            cnt = this.fixAllActiveBuffer()
+            return "edit.fixAll=" + str(cnt)
+        }
         if actionId == "quickfix.close" {
             this.layout.quickFixOpen = false
             return "quickfix=closed"
@@ -802,10 +997,48 @@ class UpStudioApp {
             ok = this.applyQuickFixAt(idx)
             return "quickfix.apply=" + str(ok)
         }
+        if actionId == "problems.next" {
+            ok = this.stepDiagnostic(1)
+            return "problems.next=" + str(ok)
+        }
+        if actionId == "problems.prev" {
+            ok = this.stepDiagnostic(-1)
+            return "problems.prev=" + str(ok)
+        }
+        if actionId == "problems.lineDiag.next" {
+            idx = this.stepActiveLineDiag(1)
+            return "problems.lineDiag=" + str(idx)
+        }
+        if actionId == "problems.lineDiag.prev" {
+            idx = this.stepActiveLineDiag(-1)
+            return "problems.lineDiag=" + str(idx)
+        }
+        if actionId == "problems.search.focus" {
+            this.layout.setDockPanel("bottom", "problems")
+            this.layout.problemsSearchFocused = true
+            this.agentComposer.focused = false
+            this.profiler.filterFocused = false
+            this.wsSearch.focusedField = ""
+            this.git.focusedInput = ""
+            this.statusMessage = "Filter problems by message, code, or file…"
+            return "problems.search=focused"
+        }
+        if actionId == "problems.search.clear" {
+            this.layout.problemsSearchQuery = ""
+            this.layout.problemsActiveIdx = -1
+            this.statusMessage = "Cleared problems filter"
+            return "problems.search=cleared"
+        }
+        if actionId == "problems.group.toggle" {
+            this.layout.problemsGroupByFile = !this.layout.problemsGroupByFile
+            this.layout.setDockPanel("bottom", "problems")
+            return "problems.group=" + str(this.layout.problemsGroupByFile)
+        }
         if actionId.startsWith("problems.filter:") {
             flt = actionId.readN(16, len(actionId) - 16).toStr()
             if flt == "all" || flt == "error" || flt == "warning" || flt == "lint" {
                 this.layout.problemsFilter = flt
+                this.layout.problemsActiveIdx = -1
                 this.layout.setDockPanel("bottom", "problems")
             }
             return "problems.filter=" + this.layout.problemsFilter
@@ -1954,6 +2187,13 @@ class UpStudioApp {
             this.profiler.recordEvent("build", "Lint", str(cnt) + " issue(s)", float(max(1, time.nowMs() - tLnt)))
             return "lint=" + str(cnt)
         }
+        if actionId == "build.lintBuffer" {
+            tLnt = time.nowMs()
+            cnt = this.lintDirtyBuffer()
+            this.profiler.recordEvent("build", "LintBuf", str(cnt) + " issue(s)", float(max(1, time.nowMs() - tLnt)))
+            this.layout.setDockPanel("bottom", "problems")
+            return "lintBuffer=" + str(cnt)
+        }
         if actionId == "build.run" {
             this.layout.setDockPanel("bottom", "terminal")
             this.terminals.appendActiveLine("$ up build -O3 src/main.up")
@@ -2759,6 +2999,9 @@ class UpStudioApp {
         if this.layout.bottomDockOpen && this.layout.bottomDockPanel == "profile" && this.profiler.filterFocused {
             return "profilerFilter"
         }
+        if this.layout.bottomDockOpen && this.layout.bottomDockPanel == "problems" && this.layout.problemsSearchFocused {
+            return "problemsSearch"
+        }
         if this.layout.rightDockOpen && this.agentComposer.focused {
             return "agentComposer"
         }
@@ -2830,6 +3073,11 @@ class UpStudioApp {
         }
         if target == "profilerFilter" {
             this.profiler.flameFilter = this.profiler.flameFilter + committed
+            return true
+        }
+        if target == "problemsSearch" {
+            this.layout.problemsSearchQuery = this.layout.problemsSearchQuery + committed
+            this.layout.problemsActiveIdx = -1
             return true
         }
         if target == "agentComposer" {

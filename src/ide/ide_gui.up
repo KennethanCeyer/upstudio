@@ -380,6 +380,7 @@ func handleMacStudioKey(app: UpStudioApp, ev: Ptr, allowRawChars: bool) -> bool 
     else if kc == 115 { kn = "Home"; ch = ""; isSpecial = true }
     else if kc == 119 { kn = "End"; ch = ""; isSpecial = true }
     else if kc == 120 { kn = "F2"; ch = ""; isSpecial = true }
+    else if kc == 100 { kn = "F8"; ch = ""; isSpecial = true }
     else if kc == 109 { kn = "F10"; ch = ""; isSpecial = true }
     else if kc == 103 { kn = "F11"; ch = ""; isSpecial = true }
     else if kc == 126 { kn = "Up"; ch = ""; isSpecial = true }
@@ -1004,6 +1005,7 @@ func lxStudioOnKey(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
     else if kv == 65360 { kn = "Home" }
     else if kv == 65367 { kn = "End" }
     else if kv == 65471 { kn = "F2" }
+    else if kv == 65477 { kn = "F8" }
     else if kv == 65479 { kn = "F10" }
     else if kv == 65480 { kn = "F11" }
     else if kv == 65362 { kn = "Up" }

@@ -71,6 +71,9 @@ func keybindingActionIds() -> List<str> {
         "edit.redo",
         "find.toggle",
         "edit.quickFix",
+        "edit.fixAll",
+        "problems.next",
+        "problems.prev",
         "palette.toggle",
         "settings.toggle",
         "minimap.toggle",
@@ -198,6 +201,9 @@ class StudioSettings {
         this.keybindings.set("edit.redo", "Cmd+Shift+Z")
         this.keybindings.set("find.toggle", "Cmd+F")
         this.keybindings.set("edit.quickFix", "Alt+Enter")
+        this.keybindings.set("edit.fixAll", "Cmd+Shift+.")
+        this.keybindings.set("problems.next", "F8")
+        this.keybindings.set("problems.prev", "Shift+F8")
         this.keybindings.set("palette.toggle", "Cmd+K")
         this.keybindings.set("settings.toggle", "Cmd+,")
         this.keybindings.set("minimap.toggle", "Cmd+M")
