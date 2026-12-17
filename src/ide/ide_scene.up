@@ -607,25 +607,56 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         }
         return false
     }
-    # Refactor / Migration Diff Preview modal input
+    # Refactor / Migration Diff Preview modal input & scrollable viewport
     if app.layout.refactorPreviewOpen {
         if keyName == "Escape" {
             app.layout.refactorPreviewOpen = false
+            app.pendingForceRollbackId = ""
+            app.checkpointWarningMsg = ""
             return true
         }
         if keyName == "Return" {
             app.runAction("refactor.apply")
             return true
         }
+        if keyName == "Down" {
+            _ = app.scrollRefactorDiff(1)
+            return true
+        }
+        if keyName == "Up" {
+            _ = app.scrollRefactorDiff(-1)
+            return true
+        }
+        if keyName == "PageDown" || keyName == "Page_Down" {
+            _ = app.scrollRefactorDiff(4)
+            return true
+        }
+        if keyName == "PageUp" || keyName == "Page_Up" {
+            _ = app.scrollRefactorDiff(-4)
+            return true
+        }
+        if keyName == "Tab" && app.refactorMode == "changeSignature" {
+            app.changeSigEditingReturn = !app.changeSigEditingReturn
+            return true
+        }
         if keyName == "BackSpace" && app.refactorMode != "migration" && app.refactorMode != "optimizeImports" {
-            if len(app.refactorInputDraft) > 0 {
+            if app.refactorMode == "changeSignature" && app.changeSigEditingReturn {
+                if len(app.changeSigReturnType) > 0 {
+                    app.changeSigReturnType = utf8PopLastChar(app.changeSigReturnType)
+                    _ = app.refreshActiveRefactorPlan()
+                }
+            } else if len(app.refactorInputDraft) > 0 {
                 app.refactorInputDraft = utf8PopLastChar(app.refactorInputDraft)
                 _ = app.refreshActiveRefactorPlan()
             }
             return true
         }
         if ch != "" && app.refactorMode != "migration" && app.refactorMode != "optimizeImports" {
-            app.refactorInputDraft = app.refactorInputDraft + ch
+            if app.refactorMode == "changeSignature" && app.changeSigEditingReturn {
+                app.changeSigReturnType = app.changeSigReturnType + ch
+            } else {
+                app.refactorInputDraft = app.refactorInputDraft + ch
+            }
             _ = app.refreshActiveRefactorPlan()
             return true
         }

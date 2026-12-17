@@ -6,7 +6,7 @@ import json
 import path
 import time
 import Workspace from core.workspace
-import FileEdit, RefactorConflict, RefactorPlan, replaceIdentCodeAware, codeContainsIdent from core.refactor
+import FileEdit, RefactorConflict, RefactorPlan, replaceIdentCodeAware, codeContainsIdent, strLexGreater from core.refactor
 
 class MigrationRule {
     id: str
@@ -88,6 +88,20 @@ class MigrationCheckpoint {
     }
 }
 
+class CheckpointVerifyResult {
+    clean: bool
+    checkpointId: str
+    tamperedFiles: List<str>
+    message: str
+
+    func init(clean: bool, checkpointId: str, message: str) {
+        this.clean = clean
+        this.checkpointId = checkpointId
+        this.tamperedFiles = []
+        this.message = message
+    }
+}
+
 class MigrationApplyResult {
     ok: bool
     checkpointId: str
@@ -95,6 +109,7 @@ class MigrationApplyResult {
     filesModified: int
     editsApplied: int
     message: str
+    tamperDetected: bool
 
     func init(ok: bool, checkpointId: str, manifestSha256: str, filesModified: int, editsApplied: int, message: str) {
         this.ok = ok
@@ -103,7 +118,41 @@ class MigrationApplyResult {
         this.filesModified = filesModified
         this.editsApplied = editsApplied
         this.message = message
+        this.tamperDetected = false
     }
+}
+
+func initMigrationsTemplate(rootDir: str) -> str {
+    cfgDir = path.join(rootDir, ".upstudio")
+    if !file.exists(cfgDir) {
+        file.mkdirAll(cfgDir)
+    }
+    cfgPath = path.join(cfgDir, "migrations.json")
+    if file.exists(cfgPath) && file.tryReadAll(cfgPath).trim() != "" {
+        return cfgPath
+    }
+    tmpl = "{\n"
+        + "  \"recipes\": [\n"
+        + "    {\n"
+        + "      \"id\": \"workspace-custom-v1\",\n"
+        + "      \"name\": \"Workspace Custom API Upgrade\",\n"
+        + "      \"version\": \"1.0.0\",\n"
+        + "      \"description\": \"Custom workspace migration ruleset (edit rules below and reload).\",\n"
+        + "      \"rules\": [\n"
+        + "        {\n"
+        + "          \"id\": \"rename-legacy-helper\",\n"
+        + "          \"kind\": \"replaceSymbol\",\n"
+        + "          \"from\": \"legacyHelper\",\n"
+        + "          \"to\": \"modernHelper\",\n"
+        + "          \"description\": \"legacyHelper -> modernHelper\",\n"
+        + "          \"deprecatedSince\": \"1.0.0\"\n"
+        + "        }\n"
+        + "      ]\n"
+        + "    }\n"
+        + "  ]\n"
+        + "}\n"
+    file.writeAll(cfgPath, tmpl)
+    return cfgPath
 }
 
 func builtinMigrationRecipes() -> List<MigrationRecipe> {
@@ -307,6 +356,7 @@ func serializeCheckpointJson(cp: MigrationCheckpoint) -> str {
         .setStr("manifestSha256", cp.manifestSha256)
         .setStr("movedFrom", cp.movedFrom)
         .setStr("movedTo", cp.movedTo)
+        .setBool("rolledBack", cp.rolledBack)
         .set("files", farr)
     return root.stringify() + "\n"
 }
@@ -315,15 +365,22 @@ func deserializeCheckpointJson(raw: str) -> MigrationCheckpoint? {
     if raw.trim() == "" { return nil }
     root = json.parse(raw)
     if !root.has("id") { return nil }
+    createdUs = 0
+    if root.has("createdAtUs") && root.get("createdAtUs").kind() == "number" {
+        createdUs = root.get("createdAtUs").asInt()
+    }
     cp = MigrationCheckpoint(
         jsonFieldStr(root, "id", ""),
         jsonFieldStr(root, "recipeId", ""),
         jsonFieldStr(root, "title", ""),
-        0
+        createdUs
     )
     cp.manifestSha256 = jsonFieldStr(root, "manifestSha256", "")
     cp.movedFrom = jsonFieldStr(root, "movedFrom", "")
     cp.movedTo = jsonFieldStr(root, "movedTo", "")
+    if root.has("rolledBack") && root.get("rolledBack").kind() == "bool" {
+        cp.rolledBack = root.get("rolledBack").asBool()
+    }
     if root.has("files") {
         farr = root.get("files")
         if farr.kind() == "array" {
@@ -357,6 +414,7 @@ class MigrationManager {
         this.checkpoints = []
         this.lastCheckpointId = ""
         this.reloadRecipes(rootDir)
+        _ = this.loadAllCheckpoints(rootDir)
     }
 
     func reloadRecipes(rootDir: str) -> int {
@@ -366,6 +424,66 @@ class MigrationManager {
         customs = loadWorkspaceMigrationRecipes(rootDir)
         for i in range(len(customs)) { this.recipes.push(customs[i]) }
         return len(this.recipes)
+    }
+
+    func loadAllCheckpoints(rootDir: str) -> int {
+        this.checkpoints.clear()
+        cpDir = path.join(rootDir, ".upstudio/checkpoints")
+        if !file.exists(cpDir) || !file.isDir(cpDir) {
+            return 0
+        }
+        entries = file.listDir(cpDir)
+        rawList: List<str> = []
+        tsList: List<int> = []
+        idList: List<str> = []
+        for i in range(len(entries)) {
+            nm = entries[i]
+            if !nm.endsWith(".json") { continue }
+            full = path.join(cpDir, nm)
+            if !file.exists(full) { continue }
+            raw = file.tryReadAll(full)
+            cpOpt = deserializeCheckpointJson(raw)
+            if !isNil(cpOpt) {
+                cp = expect(cpOpt, "cp")
+                rawList.push(raw)
+                tsList.push(cp.createdAtUs)
+                idList.push(cp.id)
+            }
+        }
+        # Sort parallel primitive lists newest-first by createdAtUs descending (tie-break by id descending)
+        for i in range(1, len(rawList)) {
+            kRaw = rawList[i]
+            kTs = tsList[i]
+            kId = idList[i]
+            j = i - 1
+            while j >= 0 && (tsList[j] < kTs || (tsList[j] == kTs && strLexGreater(kId, idList[j]))) {
+                rawList[j + 1] = rawList[j]
+                tsList[j + 1] = tsList[j]
+                idList[j + 1] = idList[j]
+                j -= 1
+            }
+            rawList[j + 1] = kRaw
+            tsList[j + 1] = kTs
+            idList[j + 1] = kId
+        }
+        for i in range(len(rawList)) {
+            cpOpt2 = deserializeCheckpointJson(rawList[i])
+            if !isNil(cpOpt2) {
+                this.checkpoints.push(expect(cpOpt2, "cp2"))
+            }
+        }
+        if len(this.checkpoints) > 0 {
+            picked = ""
+            for i in range(len(this.checkpoints)) {
+                if !this.checkpoints[i].rolledBack {
+                    picked = this.checkpoints[i].id
+                    break
+                }
+            }
+            if picked == "" { picked = this.checkpoints[0].id }
+            this.lastCheckpointId = picked
+        }
+        return len(this.checkpoints)
     }
 
     func findRecipe(recipeId: str) -> MigrationRecipe? {
@@ -405,6 +523,9 @@ class MigrationManager {
         if len(plan.edits) == 0 && plan.moveFromPath == "" {
             return MigrationApplyResult(true, "", "", 0, 0, "No edits required.")
         }
+        if len(plan.edits) > 0 && plan.includedEditCount() == 0 && plan.moveFromPath == "" {
+            return MigrationApplyResult(false, "", "", 0, 0, "No edits selected to apply.")
+        }
 
         nowUs = time.nowUs()
         cpId = "chk_" + crypto.sha256(recipeId + "|" + str(nowUs) + "|" + plan.summary).readN(0, 12).toStr()
@@ -412,13 +533,14 @@ class MigrationManager {
         cp.movedFrom = plan.moveFromPath
         cp.movedTo = plan.moveToPath
 
-        # Stage all file transformations in memory first for atomic apply
+        # Stage all included file transformations in memory first for atomic apply
         stagedPaths: List<str> = []
         stagedContents: List<str> = []
         seen = Map<str, bool>()
         editsApplied = 0
 
         for i in range(len(plan.edits)) {
+            if !plan.edits[i].included { continue }
             rp = plan.edits[i].relPath
             if rp == "" || seen.has(rp) { continue }
             seen.set(rp, true)
@@ -427,12 +549,12 @@ class MigrationManager {
             before = ""
             if existed { before = file.readAll(full) }
 
-            # Compute updated file content
+            # Compute updated file content from included edits for this file
             after = before
             replacedWhole = false
             for j in range(len(plan.edits)) {
                 ed = plan.edits[j]
-                if ed.relPath == rp && ed.kind == "replaceFile" {
+                if ed.included && ed.relPath == rp && ed.kind == "replaceFile" {
                     after = ed.newLine
                     replacedWhole = true
                     editsApplied += 1
@@ -441,18 +563,30 @@ class MigrationManager {
             }
             if !replacedWhole {
                 lines = before.split("\n")
+                deletedLines = Map<int, bool>()
                 for j in range(len(plan.edits)) {
                     ed = plan.edits[j]
-                    if ed.relPath != rp { continue }
+                    if !ed.included || ed.relPath != rp { continue }
                     if ed.kind == "replace" && ed.line >= 1 && ed.line <= len(lines) {
                         lines[ed.line - 1] = ed.newLine
+                        editsApplied += 1
+                    } else if ed.kind == "delete" && ed.line >= 1 && ed.line <= len(lines) {
+                        deletedLines.set(ed.line - 1, true)
                         editsApplied += 1
                     } else if ed.kind == "append" {
                         lines.push(ed.newLine)
                         editsApplied += 1
                     }
                 }
-                after = lines.join("\n")
+                if len(deletedLines) > 0 {
+                    kept: List<str> = []
+                    for k in range(len(lines)) {
+                        if !deletedLines.has(k) { kept.push(lines[k]) }
+                    }
+                    after = kept.join("\n")
+                } else {
+                    after = lines.join("\n")
+                }
             }
 
             beforeHash = crypto.sha256(before)
@@ -493,20 +627,59 @@ class MigrationManager {
             file.writeAll(stagedPaths[i], stagedContents[i])
         }
 
-        this.checkpoints.push(cp)
-        this.lastCheckpointId = cp.id
+        # Reload checkpoints cleanly from persisted directory (newest-first, zero aliasing)
+        fileCnt = len(cp.files)
+        manifestHash = cp.manifestSha256
+        _ = this.loadAllCheckpoints(ws.rootDir)
+        this.lastCheckpointId = cpId
         ws.refresh()
         return MigrationApplyResult(
             true,
-            cp.id,
-            cp.manifestSha256,
-            len(cp.files),
+            cpId,
+            manifestHash,
+            fileCnt,
             editsApplied,
-            "Applied " + plan.title + " (" + str(editsApplied) + " edit(s), checkpoint " + cp.id + ")"
+            "Applied " + plan.title + " (" + str(editsApplied) + " edit(s), checkpoint " + cpId + ")"
         )
     }
 
-    func rollbackCheckpoint(ws: Workspace, cpId: str) -> MigrationApplyResult {
+    func verifyCheckpointIntegrity(ws: Workspace, cpId: str) -> CheckpointVerifyResult {
+        targetId = cpId
+        if targetId == "" { targetId = this.lastCheckpointId }
+        cpOpt = this.loadCheckpointById(ws.rootDir, targetId)
+        if isNil(cpOpt) {
+            return CheckpointVerifyResult(false, targetId, "Checkpoint not found: " + targetId)
+        }
+        cp = expect(cpOpt, "checkpoint")
+        res = CheckpointVerifyResult(true, cp.id, "")
+        for i in range(len(cp.files)) {
+            cf = cp.files[i]
+            full = path.join(ws.rootDir, cf.relPath)
+            if cf.afterSha256 == "" {
+                if file.exists(full) {
+                    res.tamperedFiles.push(cf.relPath)
+                }
+            } else {
+                if !file.exists(full) {
+                    res.tamperedFiles.push(cf.relPath)
+                } else {
+                    curHash = crypto.sha256(file.readAll(full))
+                    if curHash != cf.afterSha256 {
+                        res.tamperedFiles.push(cf.relPath)
+                    }
+                }
+            }
+        }
+        if len(res.tamperedFiles) > 0 {
+            res.clean = false
+            res.message = "External edits detected in " + str(len(res.tamperedFiles)) + " file(s): " + res.tamperedFiles.join(", ")
+        } else {
+            res.message = "All " + str(len(cp.files)) + " file(s) match checkpoint SHA-256."
+        }
+        return res
+    }
+
+    func rollbackCheckpointSafe(ws: Workspace, cpId: str, forceOnTamper: bool) -> MigrationApplyResult {
         targetId = cpId
         if targetId == "" { targetId = this.lastCheckpointId }
         if targetId == "" {
@@ -517,6 +690,19 @@ class MigrationManager {
             return MigrationApplyResult(false, targetId, "", 0, 0, "Checkpoint not found: " + targetId)
         }
         cp = expect(cpOpt, "checkpoint")
+        ver = this.verifyCheckpointIntegrity(ws, cp.id)
+        if !ver.clean && !forceOnTamper {
+            warnRes = MigrationApplyResult(
+                false,
+                cp.id,
+                cp.manifestSha256,
+                0,
+                0,
+                "Tamper warning: " + ver.message + " (use Force Rollback to overwrite)"
+            )
+            warnRes.tamperDetected = true
+            return warnRes
+        }
         restored = 0
         for i in range(len(cp.files)) {
             cf = cp.files[i]
@@ -532,19 +718,26 @@ class MigrationManager {
             }
         }
         cp.rolledBack = true
+        _ = this.persistCheckpoint(ws.rootDir, cp)
         for i in range(len(this.checkpoints)) {
             if this.checkpoints[i].id == cp.id {
                 this.checkpoints[i].rolledBack = true
             }
         }
         ws.refresh()
+        suffix = "SHA-256 verified"
+        if !ver.clean { suffix = "forced over external edits" }
         return MigrationApplyResult(
             true,
             cp.id,
             cp.manifestSha256,
             restored,
             restored,
-            "Rolled back checkpoint " + cp.id + " (" + str(restored) + " file(s) restored, SHA-256 verified)"
+            "Rolled back checkpoint " + cp.id + " (" + str(restored) + " file(s) restored, " + suffix + ")"
         )
+    }
+
+    func rollbackCheckpoint(ws: Workspace, cpId: str) -> MigrationApplyResult {
+        return this.rollbackCheckpointSafe(ws, cpId, false)
     }
 }

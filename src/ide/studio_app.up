@@ -7,9 +7,9 @@ import NativeHost from upkit.platform.native_host
 import Workspace from core.workspace
 import TextBuffer from core.buffer
 import ProjectIndexer, GutterDiffMark from core.indexer
-import RefactorPlan, planExtractVariable, planExtractFunction, planInlineVariable, planInlineFunction, planOptimizeImports, applyBufferRefactorPlan from core.refactor
-import parseParamSpecs, planSafeRename, planChangeSignature, planMoveFile, planMoveSymbol from core.refactor_ws
-import MigrationManager, previewMigrationRecipe from core.migration
+import RefactorPlan, planExtractVariable, planExtractFunction, planInlineVariable, planInlineFunctionOpt, planOptimizeImports, applyBufferRefactorPlan from core.refactor
+import ParamSpec, parseParamSpecs, formatParamSpecs, parseFunctionSignature, planSafeRename, planChangeSignatureWithReturn, planInlineFunctionWorkspace, planMoveFile, planMoveSymbol from core.refactor_ws
+import MigrationManager, previewMigrationRecipe, initMigrationsTemplate from core.migration
 import WorkspaceSearchState, searchWorkspace, replaceAllWorkspace from core.ws_search
 import GitClient from core.git_client
 import WorkspaceSessionState, SavedBreakpoint, saveSessionToWorkspace, loadSessionFromWorkspace from core.session
@@ -126,7 +126,16 @@ class UpStudioApp {
     refactorMode: str
     refactorInputDraft: str
     refactorTargetDraft: str
+    refactorDiffScroll: int
+    refactorInlineKeepDecl: bool
+    changeSigParams: List<ParamSpec>
+    changeSigReturnType: str
+    changeSigSelectedIdx: int
+    changeSigEditingReturn: bool
     activeMigrationRecipeId: str
+    migrationTab: str
+    pendingForceRollbackId: str
+    checkpointWarningMsg: str
     git: GitClient
     gitBlameVisible: bool
     wsSearch: WorkspaceSearchState
@@ -176,7 +185,16 @@ class UpStudioApp {
         this.refactorMode = ""
         this.refactorInputDraft = ""
         this.refactorTargetDraft = ""
+        this.refactorDiffScroll = 0
+        this.refactorInlineKeepDecl = false
+        this.changeSigParams = []
+        this.changeSigReturnType = ""
+        this.changeSigSelectedIdx = 0
+        this.changeSigEditingReturn = false
         this.activeMigrationRecipeId = "up-03-stdlib-camel"
+        this.migrationTab = "preview"
+        this.pendingForceRollbackId = ""
+        this.checkpointWarningMsg = ""
         this.git = GitClient(workspaceDir)
         this.gitBlameVisible = false
         this.wsSearch = WorkspaceSearchState()
@@ -1569,6 +1587,18 @@ class UpStudioApp {
         return reloaded
     }
 
+    func scrollRefactorDiff(delta: int) -> int {
+        total = 0
+        if this.refactorMode == "migration" && this.migrationTab == "history" {
+            total = len(this.migrations.checkpoints)
+        } else if !isNil(this.activeRefactorPlan) {
+            total = len(expect(this.activeRefactorPlan, "plan").edits)
+        }
+        maxOff = max(0, total - 1)
+        this.refactorDiffScroll = clamp(this.refactorDiffScroll + delta, 0, maxOff)
+        return this.refactorDiffScroll
+    }
+
     func refreshActiveRefactorPlan() -> RefactorPlan? {
         buf = this.activeBuffer()
         mode = this.refactorMode
@@ -1598,7 +1628,12 @@ class UpStudioApp {
             return p
         }
         if mode == "inlineFunc" {
-            p = planInlineFunction(buf, this.refactorInputDraft)
+            wsPlan = planInlineFunctionWorkspace(this.workspace, this.indexer, this.refactorInputDraft, this.refactorInlineKeepDecl)
+            if wsPlan.valid && wsPlan.filesAffected > 1 {
+                this.activeRefactorPlan = wsPlan
+                return wsPlan
+            }
+            p = planInlineFunctionOpt(buf, this.refactorInputDraft, this.refactorInlineKeepDecl)
             this.activeRefactorPlan = p
             return p
         }
@@ -1618,7 +1653,11 @@ class UpStudioApp {
             fnNm = this.refactorTargetDraft
             if fnNm == "" { fnNm = buf.wordAtCursor() }
             specs = parseParamSpecs(this.refactorInputDraft)
-            p = planChangeSignature(this.workspace, this.indexer, fnNm, specs)
+            this.changeSigParams = specs
+            if this.changeSigSelectedIdx >= len(specs) {
+                this.changeSigSelectedIdx = max(0, len(specs) - 1)
+            }
+            p = planChangeSignatureWithReturn(this.workspace, this.indexer, fnNm, specs, this.changeSigReturnType)
             this.activeRefactorPlan = p
             return p
         }
@@ -1655,6 +1694,29 @@ class UpStudioApp {
         this.refactorMode = mode
         this.refactorInputDraft = inputDraft
         this.refactorTargetDraft = targetDraft
+        this.refactorDiffScroll = 0
+        this.changeSigEditingReturn = false
+        this.pendingForceRollbackId = ""
+        this.checkpointWarningMsg = ""
+        if mode == "changeSignature" {
+            fnNm = targetDraft
+            if fnNm == "" { fnNm = this.activeBuffer().wordAtCursor() }
+            sig = parseFunctionSignature(this.workspace, this.indexer, fnNm)
+            if sig.found {
+                this.changeSigParams = sig.params
+                this.changeSigReturnType = sig.returnType
+                if inputDraft == "" {
+                    this.refactorInputDraft = formatParamSpecs(sig.params)
+                }
+            } else {
+                this.changeSigParams = parseParamSpecs(inputDraft)
+                this.changeSigReturnType = ""
+            }
+            this.changeSigSelectedIdx = 0
+        }
+        if mode == "migration" {
+            _ = this.migrations.loadAllCheckpoints(this.workspace.rootDir)
+        }
         this.layout.refactorPopupOpen = false
         this.layout.paletteOpen = false
         this.layout.settingsOpen = false
@@ -1677,6 +1739,10 @@ class UpStudioApp {
         if !plan.valid {
             this.statusMessage = "Refactor blocked: " + str(plan.errorCount()) + " conflict(s)"
             return "refactor.apply=blocked"
+        }
+        if len(plan.edits) > 0 && plan.includedEditCount() == 0 && plan.moveFromPath == "" {
+            this.statusMessage = "No edits selected to apply."
+            return "refactor.apply=empty"
         }
         # Buffer-level refactorings use single-step TextBuffer Undo
         if plan.kind == "extractVar" || plan.kind == "extractConst" || plan.kind == "extractFunc" || plan.kind == "extractMethod" || plan.kind == "inlineVar" || plan.kind == "inlineFunc" || plan.kind == "optimizeImports" {
@@ -1707,16 +1773,28 @@ class UpStudioApp {
         return "refactor.apply=failed"
     }
 
-    func rollbackLastRefactor() -> str {
-        res = this.migrations.rollbackCheckpoint(this.workspace, this.migrations.lastCheckpointId)
+    func rollbackCheckpointById(cpId: str, forceOnTamper: bool) -> str {
+        res = this.migrations.rollbackCheckpointSafe(this.workspace, cpId, forceOnTamper)
         if res.ok {
+            this.pendingForceRollbackId = ""
+            this.checkpointWarningMsg = ""
             this.reloadOpenBuffersFromDisk()
             this.indexer.rebuildIndex(this.workspace)
             this.statusMessage = res.message
             return "refactor.rollback=ok:" + res.checkpointId
         }
+        if res.tamperDetected {
+            this.pendingForceRollbackId = res.checkpointId
+            this.checkpointWarningMsg = res.message
+            this.statusMessage = res.message
+            return "refactor.rollback=tampered:" + res.checkpointId
+        }
         this.statusMessage = res.message
         return "refactor.rollback=none"
+    }
+
+    func rollbackLastRefactor() -> str {
+        return this.rollbackCheckpointById(this.migrations.lastCheckpointId, false)
     }
 
     func runRefactorAction(actionId: str) -> str {
@@ -1732,6 +1810,8 @@ class UpStudioApp {
         if actionId == "refactor.close" {
             this.layout.refactorPopupOpen = false
             this.layout.refactorPreviewOpen = false
+            this.pendingForceRollbackId = ""
+            this.checkpointWarningMsg = ""
             return "refactor.close=ok"
         }
         if actionId == "refactor.rename" {
@@ -1759,10 +1839,117 @@ class UpStudioApp {
             w = this.activeBuffer().wordAtCursor()
             return this.openRefactorPreview("inlineFunc", w, "")
         }
+        if actionId == "refactor.toggleKeepDecl" {
+            this.refactorInlineKeepDecl = !this.refactorInlineKeepDecl
+            _ = this.refreshActiveRefactorPlan()
+            return "refactor.keepDecl=" + str(this.refactorInlineKeepDecl)
+        }
         if actionId == "refactor.changeSig" {
             w = this.activeBuffer().wordAtCursor()
             if w == "" { w = "main" }
             return this.openRefactorPreview("changeSignature", "", w)
+        }
+        if actionId.startsWith("refactor.cs.select:") {
+            idx = actionId.readN(19, len(actionId) - 19).toStr().toInt()
+            if len(this.changeSigParams) > 0 {
+                this.changeSigSelectedIdx = clamp(idx, 0, len(this.changeSigParams) - 1)
+            }
+            return "refactor.cs.select=" + str(this.changeSigSelectedIdx)
+        }
+        if actionId == "refactor.cs.add" {
+            nextNum = len(this.changeSigParams) + 1
+            this.changeSigParams.push(ParamSpec("", "arg" + str(nextNum), "int", "0"))
+            this.changeSigSelectedIdx = len(this.changeSigParams) - 1
+            this.refactorInputDraft = formatParamSpecs(this.changeSigParams)
+            _ = this.refreshActiveRefactorPlan()
+            return "refactor.cs.add=" + str(len(this.changeSigParams))
+        }
+        if actionId == "refactor.cs.remove" {
+            n = len(this.changeSigParams)
+            if n > 0 {
+                remIdx = clamp(this.changeSigSelectedIdx, 0, n - 1)
+                nextList: List<ParamSpec> = []
+                for i in range(n) {
+                    if i != remIdx {
+                        sp = this.changeSigParams[i]
+                        nextList.push(ParamSpec(sp.oldName, sp.newName, sp.typeName, sp.defaultVal))
+                    }
+                }
+                this.changeSigParams = nextList
+                this.changeSigSelectedIdx = max(0, min(remIdx, len(this.changeSigParams) - 1))
+                this.refactorInputDraft = formatParamSpecs(this.changeSigParams)
+                _ = this.refreshActiveRefactorPlan()
+            }
+            return "refactor.cs.remove=" + str(len(this.changeSigParams))
+        }
+        if actionId == "refactor.cs.up" {
+            idx = this.changeSigSelectedIdx
+            n = len(this.changeSigParams)
+            if idx > 0 && idx < n {
+                nextList: List<ParamSpec> = []
+                for i in range(n) {
+                    srcIdx = i
+                    if i == idx - 1 { srcIdx = idx }
+                    else if i == idx { srcIdx = idx - 1 }
+                    sp = this.changeSigParams[srcIdx]
+                    nextList.push(ParamSpec(sp.oldName, sp.newName, sp.typeName, sp.defaultVal))
+                }
+                this.changeSigParams = nextList
+                this.changeSigSelectedIdx = idx - 1
+                this.refactorInputDraft = formatParamSpecs(this.changeSigParams)
+                _ = this.refreshActiveRefactorPlan()
+            }
+            return "refactor.cs.up=" + str(this.changeSigSelectedIdx)
+        }
+        if actionId == "refactor.cs.down" {
+            idx = this.changeSigSelectedIdx
+            n = len(this.changeSigParams)
+            if idx >= 0 && idx + 1 < n {
+                nextList: List<ParamSpec> = []
+                for i in range(n) {
+                    srcIdx = i
+                    if i == idx { srcIdx = idx + 1 }
+                    else if i == idx + 1 { srcIdx = idx }
+                    sp = this.changeSigParams[srcIdx]
+                    nextList.push(ParamSpec(sp.oldName, sp.newName, sp.typeName, sp.defaultVal))
+                }
+                this.changeSigParams = nextList
+                this.changeSigSelectedIdx = idx + 1
+                this.refactorInputDraft = formatParamSpecs(this.changeSigParams)
+                _ = this.refreshActiveRefactorPlan()
+            }
+            return "refactor.cs.down=" + str(this.changeSigSelectedIdx)
+        }
+        if actionId == "refactor.cs.focusRet" {
+            this.changeSigEditingReturn = true
+            return "refactor.cs.focus=return"
+        }
+        if actionId == "refactor.cs.focusParams" {
+            this.changeSigEditingReturn = false
+            return "refactor.cs.focus=params"
+        }
+        if actionId.startsWith("refactor.diffScroll:") {
+            delta = actionId.readN(20, len(actionId) - 20).toStr().toInt()
+            off = this.scrollRefactorDiff(delta)
+            return "refactor.diffScroll=" + str(off)
+        }
+        if actionId.startsWith("refactor.toggleEdit:") {
+            idx = actionId.readN(20, len(actionId) - 20).toStr().toInt()
+            if !isNil(this.activeRefactorPlan) {
+                p = expect(this.activeRefactorPlan, "plan")
+                inc = p.toggleEditIncluded(idx)
+                return "refactor.edit=" + str(idx) + ":" + str(inc)
+            }
+            return "refactor.edit=none"
+        }
+        if actionId == "refactor.toggleAllEdits" {
+            if !isNil(this.activeRefactorPlan) {
+                p = expect(this.activeRefactorPlan, "plan")
+                nextVal = !p.allEditsIncluded()
+                p.setAllEditsIncluded(nextVal)
+                return "refactor.allEdits=" + str(nextVal)
+            }
+            return "refactor.allEdits=none"
         }
         if actionId == "refactor.moveFile" {
             cur = this.activeRelPath()
@@ -1788,12 +1975,37 @@ class UpStudioApp {
         }
         if actionId == "refactor.migrate" {
             this.migrations.reloadRecipes(this.workspace.rootDir)
+            _ = this.migrations.loadAllCheckpoints(this.workspace.rootDir)
+            this.migrationTab = "preview"
             return this.openRefactorPreview("migration", "", "")
         }
         if actionId.startsWith("refactor.migrateRecipe:") {
             rid = actionId.readN(23, len(actionId) - 23).toStr()
             this.activeMigrationRecipeId = rid
+            this.migrationTab = "preview"
             return this.openRefactorPreview("migration", "", "")
+        }
+        if actionId == "refactor.migTab:preview" {
+            this.migrationTab = "preview"
+            this.refactorDiffScroll = 0
+            return "refactor.migTab=preview"
+        }
+        if actionId == "refactor.migTab:history" {
+            _ = this.migrations.loadAllCheckpoints(this.workspace.rootDir)
+            this.migrationTab = "history"
+            this.refactorDiffScroll = 0
+            return "refactor.migTab=history:" + str(len(this.migrations.checkpoints))
+        }
+        if actionId == "refactor.initMigrations" {
+            _ = initMigrationsTemplate(this.workspace.rootDir)
+            nRec = this.migrations.reloadRecipes(this.workspace.rootDir)
+            this.workspace.refresh()
+            _ = this.openFile(".upstudio/migrations.json")
+            this.statusMessage = "Initialized .upstudio/migrations.json (" + str(nRec) + " recipe(s))"
+            if this.layout.refactorPreviewOpen && this.refactorMode == "migration" {
+                _ = this.refreshActiveRefactorPlan()
+            }
+            return "refactor.initMigrations=ok:" + str(nRec)
         }
         if actionId == "refactor.refreshPreview" {
             _ = this.refreshActiveRefactorPlan()
@@ -1804,6 +2016,14 @@ class UpStudioApp {
         }
         if actionId == "refactor.rollback" {
             return this.rollbackLastRefactor()
+        }
+        if actionId.startsWith("refactor.rollbackId:") {
+            cpId = actionId.readN(20, len(actionId) - 20).toStr()
+            return this.rollbackCheckpointById(cpId, false)
+        }
+        if actionId.startsWith("refactor.forceRollback:") {
+            cpId = actionId.readN(23, len(actionId) - 23).toStr()
+            return this.rollbackCheckpointById(cpId, true)
         }
         return ""
     }
@@ -3366,7 +3586,11 @@ class UpStudioApp {
             return true
         }
         if target == "refactorPreview" {
-            this.refactorInputDraft = this.refactorInputDraft + committed
+            if this.refactorMode == "changeSignature" && this.changeSigEditingReturn {
+                this.changeSigReturnType = this.changeSigReturnType + committed
+            } else {
+                this.refactorInputDraft = this.refactorInputDraft + committed
+            }
             _ = this.refreshActiveRefactorPlan()
             return true
         }

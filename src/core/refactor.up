@@ -35,6 +35,7 @@ class FileEdit {
     oldLine: str
     newLine: str
     kind: str
+    included: bool
 
     func init(relPath: str, line: int, oldLine: str, newLine: str, kind: str) {
         this.relPath = relPath
@@ -42,6 +43,7 @@ class FileEdit {
         this.oldLine = oldLine
         this.newLine = newLine
         this.kind = kind
+        this.included = true
     }
 }
 
@@ -101,6 +103,33 @@ class RefactorPlan {
             if this.conflicts[i].severity == "error" { c += 1 }
         }
         return c
+    }
+
+    func includedEditCount() -> int {
+        c = 0
+        for i in range(len(this.edits)) {
+            if this.edits[i].included { c += 1 }
+        }
+        return c
+    }
+
+    func allEditsIncluded() -> bool {
+        for i in range(len(this.edits)) {
+            if !this.edits[i].included { return false }
+        }
+        return true
+    }
+
+    func toggleEditIncluded(idx: int) -> bool {
+        if idx < 0 || idx >= len(this.edits) { return false }
+        this.edits[idx].included = !this.edits[idx].included
+        return this.edits[idx].included
+    }
+
+    func setAllEditsIncluded(v: bool) -> nil {
+        for i in range(len(this.edits)) {
+            this.edits[i].included = v
+        }
     }
 }
 
@@ -196,6 +225,57 @@ func replaceIdentCodeAware(line: str, oldName: str, newName: str) -> str {
         }
         if i + on <= n && line.readN(i, on).toStr() == oldName {
             leftOk = i == 0 || !isWordByte(line.byteAt(i - 1))
+            rightOk = (i + on == n) || !isWordByte(line.byteAt(i + on))
+            if leftOk && rightOk {
+                sb.append(newName)
+                i += on
+                continue
+            }
+        }
+        sb.append(line.readN(i, 1).toStr())
+        i += 1
+    }
+    return sb.str()
+}
+
+func replaceLocalIdentCodeAware(line: str, oldName: str, newName: str) -> str {
+    if oldName == "" || oldName == newName || !line.contains(oldName) { return line }
+    n = len(line)
+    on = len(oldName)
+    sb = StrBuf()
+    inStr = false
+    quoteCh = 0
+    i = 0
+    while i < n {
+        b = line.byteAt(i)
+        if !inStr && b == 35 {
+            sb.append(line.readN(i, n - i).toStr())
+            break
+        }
+        if !inStr && b == 47 && i + 1 < n && line.byteAt(i + 1) == 47 {
+            sb.append(line.readN(i, n - i).toStr())
+            break
+        }
+        if inStr {
+            sb.append(line.readN(i, 1).toStr())
+            if b == 92 && i + 1 < n {
+                sb.append(line.readN(i + 1, 1).toStr())
+                i += 2
+                continue
+            }
+            if b == quoteCh { inStr = false }
+            i += 1
+            continue
+        }
+        if b == 34 || b == 39 {
+            inStr = true
+            quoteCh = b
+            sb.append(line.readN(i, 1).toStr())
+            i += 1
+            continue
+        }
+        if i + on <= n && line.readN(i, on).toStr() == oldName {
+            leftOk = i == 0 || (!isWordByte(line.byteAt(i - 1)) && line.byteAt(i - 1) != 46)
             rightOk = (i + on == n) || !isWordByte(line.byteAt(i + on))
             if leftOk && rightOk {
                 sb.append(newName)
@@ -578,7 +658,7 @@ func planExtractFunction(buf: TextBuffer, startLineIn: int, endLineIn: int, func
         }
     }
 
-    # Infer return variable / expression
+    # Infer return variable / expression & detect multi-output conflicts
     lastTr = lines[eIdx].trim()
     returnsDirectly = lastTr.startsWith("return ")
     returnVar = ""
@@ -587,18 +667,35 @@ func planExtractFunction(buf: TextBuffer, startLineIn: int, endLineIn: int, func
         retExpr = lastTr.readN(7, len(lastTr) - 7).toStr().trim()
         returnType = inferVarType(retExpr)
     } else {
-        # Check if any variable assigned in selection is used after eIdx inside enclosing function
+        # Collect ALL variables assigned inside selection that are read afterward in enclosing function
+        liveOuts: List<str> = []
+        liveOutSeen = Map<str, bool>()
         for i in range(sIdx, eIdx + 1) {
             lhs = parseAssignLhs(lines[i])
-            if lhs == "" { continue }
+            if lhs == "" || liveOutSeen.has(lhs) { continue }
             for j in range(eIdx + 1, min(len(lines), fnEnd + 1)) {
+                nextLhs = parseAssignLhs(lines[j])
+                if nextLhs == lhs {
+                    if codeContainsIdent(parseAssignRhs(lines[j]), lhs) {
+                        liveOutSeen.set(lhs, true)
+                        liveOuts.push(lhs)
+                    }
+                    break
+                }
                 if codeContainsIdent(lines[j], lhs) {
-                    returnVar = lhs
-                    if definedInSel.has(lhs) { returnType = definedInSel.get(lhs) }
+                    liveOutSeen.set(lhs, true)
+                    liveOuts.push(lhs)
                     break
                 }
             }
-            if returnVar != "" { break }
+        }
+        if len(liveOuts) > 1 {
+            plan.addConflict("error", buf.filePath, sLine, "Cannot extract: selection assigns multiple output variables read afterward (" + liveOuts.join(", ") + ").")
+            return plan
+        }
+        if len(liveOuts) == 1 {
+            returnVar = liveOuts[0]
+            if definedInSel.has(returnVar) { returnType = definedInSel.get(returnVar) }
         }
     }
 
@@ -884,7 +981,186 @@ func substituteFunctionCallsInLine(line: str, funcName: str, paramNames: List<st
     return sb.str()
 }
 
-func planInlineFunction(buf: TextBuffer, funcNameIn: str) -> RefactorPlan {
+class ParsedInlineBody {
+    valid: bool
+    errorMsg: str
+    paramNames: List<str>
+    preludeStmts: List<str>
+    returnExpr: str
+    hasReturn: bool
+    isSingleExpr: bool
+
+    func init() {
+        this.valid = false
+        this.errorMsg = ""
+        this.paramNames = []
+        this.preludeStmts = []
+        this.returnExpr = ""
+        this.hasReturn = false
+        this.isSingleExpr = false
+    }
+}
+
+func parseInlineFunctionBody(lines: List<str>, defStart: int, defEnd: int, fnName: str) -> ParsedInlineBody {
+    body = ParsedInlineBody()
+    header = lines[defStart].trim()
+    p1 = header.indexOf("(")
+    p2 = findMatchingParen(header, p1)
+    if p1 >= 0 && p2 > p1 + 1 {
+        rawParams = splitBalancedArgs(header.readN(p1 + 1, p2 - p1 - 1).toStr())
+        for k in range(len(rawParams)) {
+            rp = rawParams[k]
+            col = rp.indexOf(":")
+            if col > 0 { rp = rp.readN(0, col).toStr().trim() }
+            if rp != "" { body.paramNames.push(rp) }
+        }
+    }
+
+    bodyStmts: List<str> = []
+    for i in range(defStart + 1, defEnd) {
+        tr = lines[i].trim()
+        if tr == "" || tr.startsWith("#") { continue }
+        bodyStmts.push(tr)
+    }
+    if len(bodyStmts) == 0 {
+        body.errorMsg = "Cannot inline empty function '" + fnName + "'."
+        return body
+    }
+
+    for i in range(len(bodyStmts)) {
+        st = bodyStmts[i]
+        if st.contains(fnName + "(") {
+            body.errorMsg = "Cannot inline recursive function '" + fnName + "'."
+            return body
+        }
+        if i < len(bodyStmts) - 1 {
+            if st.startsWith("return ") || st == "return" || st.contains(" return ") || st.contains("{ return ") {
+                body.errorMsg = "Cannot inline '" + fnName + "': early return statements are not supported."
+                return body
+            }
+        }
+    }
+
+    last = bodyStmts[len(bodyStmts) - 1]
+    if len(bodyStmts) == 1 && last.startsWith("return ") {
+        body.isSingleExpr = true
+        body.hasReturn = true
+        body.returnExpr = last.readN(7, len(last) - 7).toStr().trim()
+        body.valid = true
+        return body
+    }
+
+    if last.startsWith("return ") {
+        body.hasReturn = true
+        body.returnExpr = last.readN(7, len(last) - 7).toStr().trim()
+        for i in range(len(bodyStmts) - 1) {
+            body.preludeStmts.push(bodyStmts[i])
+        }
+    } else if last == "return" {
+        body.hasReturn = false
+        for i in range(len(bodyStmts) - 1) {
+            body.preludeStmts.push(bodyStmts[i])
+        }
+    } else {
+        body.hasReturn = false
+        for i in range(len(bodyStmts)) {
+            body.preludeStmts.push(bodyStmts[i])
+        }
+    }
+    body.valid = true
+    return body
+}
+
+func findFreeCallSite(line: str, funcName: str) -> int {
+    n = len(line)
+    fnLen = len(funcName)
+    inStr = false
+    quoteCh = 0
+    i = 0
+    while i < n {
+        b = line.byteAt(i)
+        if !inStr && b == 35 { break }
+        if inStr {
+            if b == 92 && i + 1 < n { i += 2; continue }
+            if b == quoteCh { inStr = false }
+            i += 1
+            continue
+        }
+        if b == 34 || b == 39 { inStr = true; quoteCh = b; i += 1; continue }
+        if i + fnLen < n && line.readN(i, fnLen).toStr() == funcName && line.byteAt(i + fnLen) == 40 {
+            leftOk = i == 0 || (!isWordByte(line.byteAt(i - 1)) && line.byteAt(i - 1) != 46)
+            if leftOk { return i }
+        }
+        i += 1
+    }
+    return -1
+}
+
+func expandInlineCallLine(ln: str, fnName: str, body: ParsedInlineBody) -> List<str> {
+    if !ln.contains(fnName + "(") { return [ln] }
+    if body.isSingleExpr {
+        return [substituteFunctionCallsInLine(ln, fnName, body.paramNames, body.returnExpr)]
+    }
+    callStart = findFreeCallSite(ln, fnName)
+    if callStart < 0 { return [ln] }
+    openPos = callStart + len(fnName)
+    closePos = findMatchingParen(ln, openPos)
+    if closePos <= openPos { return [ln] }
+    argSlice = ln.readN(openPos + 1, closePos - openPos - 1).toStr()
+    args = splitBalancedArgs(argSlice)
+    if len(args) != len(body.paramNames) { return [ln] }
+
+    ind = leadingSpaces(ln)
+    tr = ln.trim()
+    callText = ln.readN(callStart, closePos + 1 - callStart).toStr()
+
+    subPrelude: List<str> = []
+    for i in range(len(body.preludeStmts)) {
+        st = body.preludeStmts[i]
+        for k in range(len(body.paramNames)) {
+            st = replaceLocalIdentCodeAware(st, body.paramNames[k], wrapInlineExpr(args[k]))
+        }
+        subPrelude.push(ind + st)
+    }
+
+    subRet = body.returnExpr
+    if body.hasReturn {
+        for k in range(len(body.paramNames)) {
+            subRet = replaceLocalIdentCodeAware(subRet, body.paramNames[k], wrapInlineExpr(args[k]))
+        }
+    }
+
+    out: List<str> = []
+    if tr == callText {
+        for i in range(len(subPrelude)) { out.push(subPrelude[i]) }
+        if body.hasReturn && subRet != "" {
+            out.push(ind + "_ = " + subRet)
+        }
+        return out
+    }
+    if tr == "return " + callText {
+        for i in range(len(subPrelude)) { out.push(subPrelude[i]) }
+        if body.hasReturn { out.push(ind + "return " + subRet) }
+        else { out.push(ind + "return") }
+        return out
+    }
+    lhs = parseAssignLhs(tr)
+    if lhs != "" && parseAssignRhs(tr) == callText && body.hasReturn {
+        for i in range(len(subPrelude)) { out.push(subPrelude[i]) }
+        out.push(ind + lhs + " = " + subRet)
+        return out
+    }
+    if body.hasReturn {
+        tmpVar = "_inlined_" + fnName
+        for i in range(len(subPrelude)) { out.push(subPrelude[i]) }
+        out.push(ind + tmpVar + " = " + subRet)
+        out.push(ln.readN(0, callStart).toStr() + tmpVar + ln.readN(closePos + 1, len(ln) - closePos - 1).toStr())
+        return out
+    }
+    return [ln]
+}
+
+func planInlineFunctionOpt(buf: TextBuffer, funcNameIn: str, keepDeclaration: bool) -> RefactorPlan {
     plan = RefactorPlan("inlineFunc", "Inline Function", buf.filePath)
     plan.previewOld = buf.text()
     lines = buf.text().split("\n")
@@ -910,34 +1186,9 @@ func planInlineFunction(buf: TextBuffer, funcNameIn: str) -> RefactorPlan {
     }
 
     defEnd = findBlockEnd(lines, defStart)
-    header = lines[defStart].trim()
-    p1 = header.indexOf("(")
-    p2 = header.indexOf(")")
-    paramNames: List<str> = []
-    if p1 >= 0 && p2 > p1 + 1 {
-        rawParams = splitBalancedArgs(header.readN(p1 + 1, p2 - p1 - 1).toStr())
-        for k in range(len(rawParams)) {
-            rp = rawParams[k]
-            col = rp.indexOf(":")
-            if col > 0 { rp = rp.readN(0, col).toStr().trim() }
-            if rp != "" { paramNames.push(rp) }
-        }
-    }
-
-    # Extract single return expression body
-    bodyStmts: List<str> = []
-    for i in range(defStart + 1, defEnd) {
-        tr = lines[i].trim()
-        if tr == "" || tr.startsWith("#") { continue }
-        bodyStmts.push(tr)
-    }
-    if len(bodyStmts) != 1 || !bodyStmts[0].startsWith("return ") {
-        plan.addConflict("error", buf.filePath, defStart + 1, "Inline Function supports single-return expression functions.")
-        return plan
-    }
-    retExpr = bodyStmts[0].readN(7, len(bodyStmts[0]) - 7).toStr().trim()
-    if retExpr.contains(fnName + "(") {
-        plan.addConflict("error", buf.filePath, defStart + 1, "Cannot inline recursive function '" + fnName + "'.")
+    body = parseInlineFunctionBody(lines, defStart, defEnd, fnName)
+    if !body.valid {
+        plan.addConflict("error", buf.filePath, defStart + 1, body.errorMsg)
         return plan
     }
 
@@ -946,7 +1197,11 @@ func planInlineFunction(buf: TextBuffer, funcNameIn: str) -> RefactorPlan {
     skipBlankAfterDef = false
     for i in range(len(lines)) {
         if i >= defStart && i <= defEnd {
-            skipBlankAfterDef = true
+            if keepDeclaration {
+                newLines.push(lines[i])
+            } else {
+                skipBlankAfterDef = true
+            }
             continue
         }
         if skipBlankAfterDef && lines[i].trim() == "" {
@@ -955,16 +1210,26 @@ func planInlineFunction(buf: TextBuffer, funcNameIn: str) -> RefactorPlan {
         }
         skipBlankAfterDef = false
         ln = lines[i]
-        updated = substituteFunctionCallsInLine(ln, fnName, paramNames, retExpr)
-        if updated != ln { callsInlined += 1 }
-        newLines.push(updated)
+        expanded = expandInlineCallLine(ln, fnName, body)
+        if len(expanded) != 1 || expanded[0] != ln {
+            callsInlined += 1
+        }
+        for k in range(len(expanded)) {
+            newLines.push(expanded[k])
+        }
     }
 
     plan.previewNew = newLines.join("\n")
     plan.edits = computeLineDiffEdits(buf.filePath, plan.previewOld, plan.previewNew)
     plan.filesAffected = 1
-    plan.summary = "Inline Function '" + fnName + "' (" + str(callsInlined) + " call site(s))"
+    keepLbl = ""
+    if keepDeclaration { keepLbl = ", kept decl" }
+    plan.summary = "Inline Function '" + fnName + "' (" + str(callsInlined) + " call site(s)" + keepLbl + ")"
     return plan
+}
+
+func planInlineFunction(buf: TextBuffer, funcNameIn: str) -> RefactorPlan {
+    return planInlineFunctionOpt(buf, funcNameIn, false)
 }
 
 func isStdlibModuleName(modName: str) -> bool {
@@ -1082,6 +1347,34 @@ func planOptimizeImports(buf: TextBuffer) -> RefactorPlan {
 
 func applyBufferRefactorPlan(buf: TextBuffer, plan: RefactorPlan) -> bool {
     if !plan.valid || plan.previewNew == "" { return false }
-    if plan.previewNew == buf.text() { return true }
-    return buf.replaceAllText(plan.previewNew)
+    if len(plan.edits) > 0 && plan.includedEditCount() == 0 { return false }
+    if plan.allEditsIncluded() {
+        if plan.previewNew == buf.text() { return true }
+        return buf.replaceAllText(plan.previewNew)
+    }
+    # Reconstruct partial edit selection cleanly from previewOld + included FileEdits
+    oldLines = plan.previewOld.split("\n")
+    newLines = plan.previewNew.split("\n")
+    editByLine = Map<int, FileEdit>()
+    for i in range(len(plan.edits)) {
+        editByLine.set(plan.edits[i].line, plan.edits[i])
+    }
+    maxN = max(len(oldLines), len(newLines))
+    out: List<str> = []
+    for i in range(maxN) {
+        lnNo = i + 1
+        if editByLine.has(lnNo) {
+            ed = editByLine.get(lnNo)
+            if ed.included {
+                if ed.kind != "delete" { out.push(ed.newLine) }
+            } else {
+                if ed.kind != "insert" && i < len(oldLines) { out.push(oldLines[i]) }
+            }
+        } else if i < len(oldLines) {
+            out.push(oldLines[i])
+        }
+    }
+    filtered = out.join("\n")
+    if filtered == buf.text() { return true }
+    return buf.replaceAllText(filtered)
 }

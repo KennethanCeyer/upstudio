@@ -5,7 +5,7 @@ import path
 import Workspace from core.workspace
 import ProjectIndexer from core.indexer
 import isWordByte from core.buffer
-import FileEdit, RefactorPlan, isValidIdent, replaceIdentCodeAware, codeContainsIdent, findBlockEnd, splitBalancedArgs, findMatchingParen, parseAssignLhs from core.refactor
+import FileEdit, RefactorPlan, isValidIdent, replaceIdentCodeAware, replaceLocalIdentCodeAware, codeContainsIdent, findBlockEnd, splitBalancedArgs, findMatchingParen, parseAssignLhs, parseInlineFunctionBody, expandInlineCallLine from core.refactor
 
 class ParamSpec {
     oldName: str
@@ -19,6 +19,123 @@ class ParamSpec {
         this.typeName = typeName
         this.defaultVal = defaultVal
     }
+}
+
+class ParsedSignature {
+    found: bool
+    funcName: str
+    relPath: str
+    line: int
+    kind: str
+    params: List<ParamSpec>
+    returnType: str
+
+    func init(funcName: str) {
+        this.found = false
+        this.funcName = funcName
+        this.relPath = ""
+        this.line = 0
+        this.kind = ""
+        this.params = []
+        this.returnType = ""
+    }
+}
+
+func parseReturnTypeFromHeader(hdr: str) -> str {
+    p1 = hdr.indexOf("(")
+    if p1 < 0 { return "" }
+    p2 = findMatchingParen(hdr, p1)
+    if p2 < p1 { return "" }
+    tail = hdr.readN(p2 + 1, len(hdr) - p2 - 1).toStr()
+    arr = tail.indexOf("->")
+    if arr < 0 { return "" }
+    afterArr = tail.readN(arr + 2, len(tail) - arr - 2).toStr()
+    brace = afterArr.indexOf("{")
+    if brace >= 0 {
+        return afterArr.readN(0, brace).toStr().trim()
+    }
+    return afterArr.trim()
+}
+
+func applyReturnTypeToHeader(hdr: str, newReturnTypeIn: str) -> str {
+    newRet = newReturnTypeIn.trim()
+    if newRet == "" { return hdr }
+    p1 = hdr.indexOf("(")
+    if p1 < 0 { return hdr }
+    p2 = findMatchingParen(hdr, p1)
+    if p2 < p1 { return hdr }
+    prefix = hdr.readN(0, p2 + 1).toStr()
+    tail = hdr.readN(p2 + 1, len(hdr) - p2 - 1).toStr()
+    brace = tail.indexOf("{")
+    if brace >= 0 {
+        afterBrace = tail.readN(brace, len(tail) - brace).toStr()
+        return prefix + " -> " + newRet + " " + afterBrace
+    }
+    return prefix + " -> " + newRet
+}
+
+func formatParamSpecs(specs: List<ParamSpec>) -> str {
+    parts: List<str> = []
+    for i in range(len(specs)) {
+        sp = specs[i]
+        s = sp.newName
+        if sp.oldName != "" && sp.oldName != sp.newName {
+            s = sp.oldName + "->" + sp.newName
+        }
+        if sp.typeName != "" {
+            s = s + ": " + sp.typeName
+        }
+        if sp.defaultVal != "" {
+            s = s + "=" + sp.defaultVal
+        }
+        parts.push(s)
+    }
+    return parts.join(", ")
+}
+
+func parseFunctionSignature(ws: Workspace, indexer: ProjectIndexer, fnNameIn: str) -> ParsedSignature {
+    fnName = fnNameIn.trim()
+    res = ParsedSignature(fnName)
+    if fnName == "" || !isValidIdent(fnName) { return res }
+    defs = indexer.findDefinition(fnName)
+    for i in range(len(defs)) {
+        if defs[i].kind == "function" || defs[i].kind == "method" {
+            res.relPath = defs[i].relPath
+            res.line = defs[i].line
+            res.kind = defs[i].kind
+            break
+        }
+    }
+    if res.relPath == "" { return res }
+    defFull = path.join(ws.rootDir, res.relPath)
+    if !file.exists(defFull) { return res }
+    defLines = file.readAll(defFull).split("\n")
+    defIdx = clamp(res.line - 1, 0, len(defLines) - 1)
+    hdr = defLines[defIdx]
+    p1 = hdr.indexOf("(")
+    if p1 < 0 { return res }
+    p2 = findMatchingParen(hdr, p1)
+    if p2 < p1 { return res }
+    if p2 > p1 + 1 {
+        rawOld = splitBalancedArgs(hdr.readN(p1 + 1, p2 - p1 - 1).toStr())
+        for i in range(len(rawOld)) {
+            rp = rawOld[i].trim()
+            if rp == "" { continue }
+            nm = rp
+            ty = "int"
+            col = rp.indexOf(":")
+            if col > 0 {
+                nm = rp.readN(0, col).toStr().trim()
+                ty = rp.readN(col + 1, len(rp) - col - 1).toStr().trim()
+            }
+            if nm != "" {
+                res.params.push(ParamSpec(nm, nm, ty, ""))
+            }
+        }
+    }
+    res.returnType = parseReturnTypeFromHeader(hdr)
+    res.found = true
+    return res
 }
 
 func relPathToModulePath(relPath: str) -> str {
@@ -179,7 +296,8 @@ func rewriteCallsInLine(line: str, funcName: str, oldParamNames: List<str>, newS
                                 }
                             }
                             if foundOld >= 0 {
-                                newArgs.push(oldArgs[foundOld])
+                                nestedArg = rewriteCallsInLine(oldArgs[foundOld], funcName, oldParamNames, newSpecs)
+                                newArgs.push(nestedArg)
                             } else {
                                 dv = sp.defaultVal
                                 if dv == "" { dv = "0" }
@@ -199,7 +317,7 @@ func rewriteCallsInLine(line: str, funcName: str, oldParamNames: List<str>, newS
     return sb.str()
 }
 
-func planChangeSignature(ws: Workspace, indexer: ProjectIndexer, funcNameIn: str, newSpecs: List<ParamSpec>) -> RefactorPlan {
+func planChangeSignatureWithReturn(ws: Workspace, indexer: ProjectIndexer, funcNameIn: str, newSpecs: List<ParamSpec>, newReturnTypeIn: str) -> RefactorPlan {
     fnName = funcNameIn.trim()
     plan = RefactorPlan("changeSignature", "Change Signature: " + fnName, ws.rootDir)
     if fnName == "" || !isValidIdent(fnName) {
@@ -222,7 +340,7 @@ func planChangeSignature(ws: Workspace, indexer: ProjectIndexer, funcNameIn: str
         paramSeen.set(nm, true)
     }
 
-    # Find function definition
+    # Find function or method definition
     defs = indexer.findDefinition(fnName)
     defRel = ""
     defLine = 0
@@ -265,17 +383,21 @@ func planChangeSignature(ws: Workspace, indexer: ProjectIndexer, funcNameIn: str
         }
     }
 
-    # Build new parameter list string
+    # Build new parameter list & optional return type
     newParamDecls: List<str> = []
     for i in range(len(newSpecs)) {
         newParamDecls.push(newSpecs[i].newName + ": " + newSpecs[i].typeName)
     }
     newHdr = hdr.readN(0, p1 + 1).toStr() + newParamDecls.join(", ") + hdr.readN(p2, len(hdr) - p2).toStr()
+    newRet = newReturnTypeIn.trim()
+    if newRet != "" {
+        newHdr = applyReturnTypeToHeader(newHdr, newRet)
+    }
 
     defEndIdx = findBlockEnd(defLines, defIdx)
     seenFiles = Map<str, bool>()
 
-    # Update definition file (header + renamed params in body + any internal calls)
+    # Update definition file (header + renamed params in body preserving member access + internal/method calls)
     for li in range(len(defLines)) {
         orig = defLines[li]
         cur = orig
@@ -285,7 +407,7 @@ func planChangeSignature(ws: Workspace, indexer: ProjectIndexer, funcNameIn: str
             for k in range(len(newSpecs)) {
                 sp = newSpecs[k]
                 if sp.oldName != "" && sp.oldName != sp.newName {
-                    cur = replaceIdentCodeAware(cur, sp.oldName, sp.newName)
+                    cur = replaceLocalIdentCodeAware(cur, sp.oldName, sp.newName)
                 }
             }
             cur = rewriteCallsInLine(cur, fnName, oldParamNames, newSpecs)
@@ -301,7 +423,7 @@ func planChangeSignature(ws: Workspace, indexer: ProjectIndexer, funcNameIn: str
         }
     }
 
-    # Update all other workspace call sites
+    # Update all other workspace call sites (both free calls fn(...) and method calls obj.fn(...))
     for fi in range(len(ws.files)) {
         fe = ws.files[fi]
         if fe.relPath == defRel { continue }
@@ -322,7 +444,120 @@ func planChangeSignature(ws: Workspace, indexer: ProjectIndexer, funcNameIn: str
         }
     }
 
-    plan.summary = "Change Signature '" + fnName + "(" + newParamDecls.join(", ") + ")' (" + str(len(plan.edits)) + " edit(s), " + str(plan.filesAffected) + " file(s))"
+    retSuffix = ""
+    if newRet != "" { retSuffix = " -> " + newRet }
+    plan.summary = "Change Signature '" + fnName + "(" + newParamDecls.join(", ") + ")" + retSuffix + "' (" + str(len(plan.edits)) + " edit(s), " + str(plan.filesAffected) + " file(s))"
+    return plan
+}
+
+func planChangeSignature(ws: Workspace, indexer: ProjectIndexer, funcNameIn: str, newSpecs: List<ParamSpec>) -> RefactorPlan {
+    return planChangeSignatureWithReturn(ws, indexer, funcNameIn, newSpecs, "")
+}
+
+func planInlineFunctionWorkspace(ws: Workspace, indexer: ProjectIndexer, funcNameIn: str, keepDeclaration: bool) -> RefactorPlan {
+    fnName = funcNameIn.trim()
+    plan = RefactorPlan("inlineFuncWs", "Inline Function (Workspace): " + fnName, ws.rootDir)
+    if fnName == "" || !isValidIdent(fnName) {
+        plan.addConflict("error", "", 0, "Invalid function name '" + fnName + "'.")
+        return plan
+    }
+
+    defs = indexer.findDefinition(fnName)
+    defRel = ""
+    defLine = 0
+    for i in range(len(defs)) {
+        if defs[i].kind == "function" || defs[i].kind == "method" {
+            defRel = defs[i].relPath
+            defLine = defs[i].line
+            break
+        }
+    }
+    if defRel == "" {
+        plan.addConflict("error", "", 0, "Function '" + fnName + "' not found in workspace index.")
+        return plan
+    }
+    defFull = path.join(ws.rootDir, defRel)
+    if !file.exists(defFull) {
+        plan.addConflict("error", defRel, defLine, "Definition file missing: " + defRel)
+        return plan
+    }
+
+    defLines = file.readAll(defFull).split("\n")
+    defStart = clamp(defLine - 1, 0, len(defLines) - 1)
+    defEnd = findBlockEnd(defLines, defStart)
+    body = parseInlineFunctionBody(defLines, defStart, defEnd, fnName)
+    if !body.valid {
+        plan.addConflict("error", defRel, defLine, body.errorMsg)
+        return plan
+    }
+
+    defMod = relPathToModulePath(defRel)
+    seenFiles = Map<str, bool>()
+    callsInlined = 0
+
+    # Inline call sites across all workspace files
+    for fi in range(len(ws.files)) {
+        fe = ws.files[fi]
+        if fe.langId != "up" && fe.langId != "upx" { continue }
+        if !file.exists(fe.fullPath) { continue }
+        lines = file.readAll(fe.fullPath).split("\n")
+        fileInlined = false
+        for li in range(len(lines)) {
+            if fe.relPath == defRel && li >= defStart && li <= defEnd {
+                if !keepDeclaration {
+                    plan.edits.push(FileEdit(defRel, li + 1, lines[li], "", "delete"))
+                    if !seenFiles.has(defRel) {
+                        seenFiles.set(defRel, true)
+                        plan.filesAffected += 1
+                    }
+                }
+                continue
+            }
+            orig = lines[li]
+            if orig.contains(fnName + "(") {
+                expanded = expandInlineCallLine(orig, fnName, body)
+                joined = expanded.join("\n")
+                if joined != orig {
+                    plan.edits.push(FileEdit(fe.relPath, li + 1, orig, joined, "replace"))
+                    callsInlined += 1
+                    fileInlined = true
+                    if !seenFiles.has(fe.relPath) {
+                        seenFiles.set(fe.relPath, true)
+                        plan.filesAffected += 1
+                    }
+                }
+            }
+        }
+        # Prune now-unused import of fnName from defMod when declaration is removed
+        if !keepDeclaration && fe.relPath != defRel && fileInlined {
+            for li in range(len(lines)) {
+                orig = lines[li]
+                tr = orig.trim()
+                if !tr.startsWith("import ") || !tr.endsWith(" from " + defMod) { continue }
+                rest = tr.readN(7, len(tr) - 7).toStr()
+                fromIdx = rest.indexOf(" from ")
+                if fromIdx <= 0 { continue }
+                syms = rest.readN(0, fromIdx).toStr().split(",")
+                hasSym = false
+                others: List<str> = []
+                for k in range(len(syms)) {
+                    nm = syms[k].trim()
+                    if nm == fnName { hasSym = true }
+                    else if nm != "" { others.push(nm) }
+                }
+                if !hasSym { continue }
+                if len(others) > 0 {
+                    plan.edits.push(FileEdit(fe.relPath, li + 1, orig, "import " + others.join(", ") + " from " + defMod, "replace"))
+                } else {
+                    plan.edits.push(FileEdit(fe.relPath, li + 1, orig, "", "delete"))
+                }
+            }
+        }
+    }
+
+    keepLbl = ""
+    if keepDeclaration { keepLbl = ", kept decl" }
+    plan.summary = "Inline Function '" + fnName + "' (" + str(callsInlined) + " call site(s) across " + str(plan.filesAffected) + " file(s)" + keepLbl + ")"
     return plan
 }
 

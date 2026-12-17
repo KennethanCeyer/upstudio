@@ -7,9 +7,9 @@ import path
 import TextBuffer from core.buffer
 import Workspace from core.workspace
 import ProjectIndexer from core.indexer
-import isValidIdent, toUpperSnake, replaceIdentCodeAware, planExtractVariable, planExtractFunction, planInlineVariable, planInlineFunction, planOptimizeImports, applyBufferRefactorPlan from core.refactor
-import parseParamSpecs, relPathToModulePath, planSafeRename, planChangeSignature, planMoveFile, planMoveSymbol from core.refactor_ws
-import builtinMigrationRecipes, loadWorkspaceMigrationRecipes, previewMigrationRecipe, serializeCheckpointJson, deserializeCheckpointJson, MigrationManager from core.migration
+import isValidIdent, toUpperSnake, replaceIdentCodeAware, replaceLocalIdentCodeAware, planExtractVariable, planExtractFunction, planInlineVariable, planInlineFunction, planInlineFunctionOpt, planOptimizeImports, applyBufferRefactorPlan from core.refactor
+import parseParamSpecs, formatParamSpecs, parseFunctionSignature, relPathToModulePath, planSafeRename, planChangeSignature, planChangeSignatureWithReturn, planInlineFunctionWorkspace, planMoveFile, planMoveSymbol from core.refactor_ws
+import builtinMigrationRecipes, loadWorkspaceMigrationRecipes, initMigrationsTemplate, previewMigrationRecipe, serializeCheckpointJson, deserializeCheckpointJson, MigrationManager from core.migration
 import quickFixesForBuffer, applyQuickFix from toolchain.quickfix
 import LspDiagnostic from toolchain.lsp_client
 import UpStudioApp from ide.studio_app
@@ -126,11 +126,69 @@ test "Extract Function, Extract Method, Inline Variable, Inline Function, and Op
     assertTrue(ifBuf.undo())
     assertEq(ifBuf.text(), ifSrc)
 
-    # Inline Function rejects recursive function & multi-statement body
+    # Inline Function supports multi-statement helper bodies & keepDeclaration option
+    multiSrc = "func two(n: int) -> int {\n    step = n + 1\n    return step * 2\n}\n\nfunc main() -> int {\n    x = two(5)\n    z = 10 + two(3)\n    return two(x)\n}\n"
+    multiBuf = TextBuffer("src/m.up", multiSrc)
+    multiPlan = planInlineFunction(multiBuf, "two")
+    assertTrue(multiPlan.valid)
+    assertFalse(multiPlan.previewNew.contains("func two("))
+    assertTrue(multiPlan.previewNew.contains("    step = 5 + 1\n    x = step * 2"))
+    assertTrue(multiPlan.previewNew.contains("_inlined_two = step * 2"))
+    assertTrue(multiPlan.previewNew.contains("z = 10 + _inlined_two"))
+    assertTrue(multiPlan.previewNew.contains("    return step * 2"))
+
+    # keepDeclaration preserves helper definition while inlining call sites
+    keepPlan = planInlineFunctionOpt(multiBuf, "two", true)
+    assertTrue(keepPlan.valid)
+    assertTrue(keepPlan.previewNew.contains("func two(n: int) -> int {"))
+    assertTrue(keepPlan.previewNew.contains("x = step * 2"))
+
+    # Standalone void helper body
+    voidSrc = "func logPair(a: int, b: int) -> nil {\n    s = a + b\n    _ = s\n}\n\nfunc run() -> nil {\n    logPair(1, 2)\n}\n"
+    voidPlan = planInlineFunction(TextBuffer("src/v.up", voidSrc), "logPair")
+    assertTrue(voidPlan.valid)
+    assertTrue(voidPlan.previewNew.contains("    s = 1 + 2"))
+
+    # Inline Function rejects recursive, empty, and early-return functions
     recSrc = "func fact(n: int) -> int {\n    return n * fact(n - 1)\n}\n"
     assertFalse(planInlineFunction(TextBuffer("src/rec.up", recSrc), "fact").valid)
-    multiSrc = "func two(n: int) -> int {\n    a = n + 1\n    return a\n}\n"
-    assertFalse(planInlineFunction(TextBuffer("src/m.up", multiSrc), "two").valid)
+    emptySrc = "func emptyFn() -> nil {\n}\n"
+    assertFalse(planInlineFunction(TextBuffer("src/emp.up", emptySrc), "emptyFn").valid)
+    earlySrc = "func clampPos(n: int) -> int {\n    if n < 0 { return 0 }\n    return n\n}\n"
+    earlyPlan = planInlineFunction(TextBuffer("src/early.up", earlySrc), "clampPos")
+    assertFalse(earlyPlan.valid)
+    assertTrue(earlyPlan.conflicts[0].message.contains("early return"))
+
+    # Multi-output conflict detection in Extract Function (two variables assigned inside selection & read afterward)
+    multiOutSrc = "func multiOut(a: int, b: int) -> int {\n    x = a + 1\n    y = b + 2\n    return x + y\n}\n"
+    moPlan = planExtractFunction(TextBuffer("src/mo.up", multiOutSrc), 2, 3, "bothVals", false)
+    assertFalse(moPlan.valid)
+    assertEq(moPlan.errorCount(), 1)
+    assertTrue(moPlan.conflicts[0].message.contains("x, y"))
+
+    # Overwritten variable after selection is NOT a live-out conflict
+    overwriteSrc = "func singleOut(a: int, b: int) -> int {\n    x = a + 1\n    y = b + 2\n    y = 99\n    return x + y\n}\n"
+    soPlan = planExtractFunction(TextBuffer("src/so.up", overwriteSrc), 2, 3, "justX", false)
+    assertTrue(soPlan.valid)
+    assertTrue(soPlan.previewNew.contains("return x"))
+
+    # Per-edit include/exclude filtering on buffer refactor plan
+    evPartBuf = TextBuffer("src/part.up", "func f(a: int) -> int {\n    x = (a + 1) * 2\n    y = (a + 1) * 3\n    return x + y\n}\n")
+    evPartBuf.setCursor(2, 1)
+    evPartPlan = planExtractVariable(evPartBuf, "(a + 1)", "base", false, true)
+    assertTrue(evPartPlan.valid)
+    assertGe(len(evPartPlan.edits), 3)
+    # Exclude the last edit (line 3 -> y = base * 3 stays unchanged!)
+    lastEdIdx = len(evPartPlan.edits) - 1
+    assertFalse(evPartPlan.toggleEditIncluded(lastEdIdx))
+    assertEq(evPartPlan.includedEditCount(), len(evPartPlan.edits) - 1)
+    assertTrue(applyBufferRefactorPlan(evPartBuf, evPartPlan))
+    assertTrue(evPartBuf.text().contains("base = (a + 1)"))
+    assertTrue(evPartBuf.text().contains("x = base * 2"))
+    # Exclude all edits -> apply returns false
+    evPartPlan.setAllEditsIncluded(false)
+    assertFalse(applyBufferRefactorPlan(evPartBuf, evPartPlan))
+    assertEq(replaceLocalIdentCodeAware("return this.price + price", "price", "amount"), "return this.price + amount")
 
     # Optimize Imports: prunes unused imports, trims partial from-imports, separates stdlib vs workspace
     impSrc = "# header\nimport time\nimport file\nimport UnusedSym, UsedSym from core.mod_b\nimport Alpha from core.mod_a\nimport file\n\nfunc run() -> str {\n    _ = UsedSym()\n    _ = Alpha()\n    return file.readAll(\"a\")\n}\n"
@@ -446,4 +504,229 @@ test "IDE Refactor This popup (Ctrl+T / Cmd+Shift+R), Diff Preview modal, Quick 
     assertTrue(app.layout.refactorPreviewOpen)
     assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
     assertFalse(app.layout.refactorPreviewOpen)
+}
+
+test "M7 Polish: Workspace Inline Function, Change Signature Return Type & Method Calls, Checkpoints & Tamper Detection" {
+    dir = mkRefTmp("m7polish")
+    file.mkdirAll(path.join(dir, "src/core"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"m7p\"\nversion = \"0.1.0\"\n")
+
+    svcOrig = "class Pricer {\n    rate: int\n\n    func init(rate: int) {\n        this.rate = rate\n    }\n\n    func calcFee(price: int, rate: int) -> int {\n        return this.rate + price * rate\n    }\n}\n\nfunc scaleBonus(x: int, factor: int) -> int {\n    step = x + 2\n    return step * factor\n}\n\nfunc keepOther(v: int) -> int {\n    return v\n}\n"
+    callerOrig = "import Pricer, scaleBonus, keepOther from core.svc\n\nfunc runAll(p: Pricer) -> int {\n    a = p.calcFee(100, 5)\n    b = p.calcFee(p.calcFee(10, 2), 3)\n    c = scaleBonus(a, 4)\n    return keepOther(b + c)\n}\n"
+    caller2Orig = "import scaleBonus from core.svc\n\nfunc extra() -> int {\n    return scaleBonus(7, 3)\n}\n"
+    file.writeAll(path.join(dir, "src/core/svc.up"), svcOrig)
+    file.writeAll(path.join(dir, "src/caller.up"), callerOrig)
+    file.writeAll(path.join(dir, "src/caller2.up"), caller2Orig)
+
+    ws = Workspace(dir)
+    idx = ProjectIndexer()
+    idx.rebuildIndex(ws)
+    mgr = MigrationManager(dir)
+
+    # 1. parseFunctionSignature & Change Signature with return type (-> float) + method call sites (p.calcFee(...)) + preserving this.rate
+    sig = parseFunctionSignature(ws, idx, "calcFee")
+    assertTrue(sig.found)
+    assertEq(sig.kind, "method")
+    assertEq(len(sig.params), 2)
+    assertEq(sig.params[0].oldName, "price")
+    assertEq(sig.params[1].oldName, "rate")
+    assertEq(sig.returnType, "int")
+    assertEq(formatParamSpecs(sig.params), "price: int, rate: int")
+
+    csSpecs = parseParamSpecs("rate->taxRate: int, price: int, bonus: int=1")
+    csPlan = planChangeSignatureWithReturn(ws, idx, "calcFee", csSpecs, "float")
+    assertTrue(csPlan.valid)
+    assertEq(csPlan.filesAffected, 2)
+    csRes = mgr.applyWorkspacePlan(ws, csPlan, "change-sig", false)
+    assertTrue(csRes.ok)
+    svcAfterCs = file.readAll(path.join(dir, "src/core/svc.up"))
+    callerAfterCs = file.readAll(path.join(dir, "src/caller.up"))
+    assertTrue(svcAfterCs.contains("func calcFee(taxRate: int, price: int, bonus: int) -> float {"))
+    assertTrue(svcAfterCs.contains("return this.rate + price * taxRate"))
+    assertTrue(callerAfterCs.contains("p.calcFee(5, 100, 1)"))
+    assertTrue(callerAfterCs.contains("p.calcFee(3, p.calcFee(2, 10, 1), 1)"))
+    assertTrue(mgr.rollbackCheckpoint(ws, csRes.checkpointId).ok)
+    assertEq(file.readAll(path.join(dir, "src/core/svc.up")), svcOrig)
+    assertEq(file.readAll(path.join(dir, "src/caller.up")), callerOrig)
+    idx.rebuildIndex(ws)
+
+    # 2. Workspace-wide multi-statement Inline Function (keepDeclaration=true vs false) + SHA-256 checkpoint & rollback
+    inlKeep = planInlineFunctionWorkspace(ws, idx, "scaleBonus", true)
+    assertTrue(inlKeep.valid)
+    assertGe(inlKeep.filesAffected, 2)
+    keepRes = mgr.applyWorkspacePlan(ws, inlKeep, "inline-keep", false)
+    assertTrue(keepRes.ok)
+    assertTrue(file.readAll(path.join(dir, "src/core/svc.up")).contains("func scaleBonus("))
+    assertTrue(file.readAll(path.join(dir, "src/caller.up")).contains("    step = a + 2\n    c = step * 4"))
+    assertTrue(file.readAll(path.join(dir, "src/caller2.up")).contains("    step = 7 + 2\n    return step * 3"))
+    assertTrue(mgr.rollbackCheckpoint(ws, keepRes.checkpointId).ok)
+    assertEq(file.readAll(path.join(dir, "src/caller.up")), callerOrig)
+
+    # Now with keepDeclaration=false: removes declaration AND prunes imports cleanly!
+    inlRm = planInlineFunctionWorkspace(ws, idx, "scaleBonus", false)
+    assertTrue(inlRm.valid)
+    assertEq(inlRm.filesAffected, 3)
+    rmRes = mgr.applyWorkspacePlan(ws, inlRm, "inline-rm", false)
+    assertTrue(rmRes.ok)
+    assertFalse(file.readAll(path.join(dir, "src/core/svc.up")).contains("func scaleBonus("))
+    assertTrue(file.readAll(path.join(dir, "src/caller.up")).contains("import Pricer, keepOther from core.svc"))
+    assertFalse(file.readAll(path.join(dir, "src/caller2.up")).contains("import scaleBonus"))
+
+    # 3. Tamper detection before rollback! Modify src/caller.up externally after applying checkpoint
+    file.writeAll(path.join(dir, "src/caller.up"), file.readAll(path.join(dir, "src/caller.up")) + "# external edit\n")
+    ver = mgr.verifyCheckpointIntegrity(ws, rmRes.checkpointId)
+    assertFalse(ver.clean)
+    assertEq(len(ver.tamperedFiles), 1)
+    assertEq(ver.tamperedFiles[0], "src/caller.up")
+
+    # Safe rollback refuses to overwrite external edit without force
+    blockedRb = mgr.rollbackCheckpoint(ws, rmRes.checkpointId)
+    assertFalse(blockedRb.ok)
+    assertTrue(blockedRb.tamperDetected)
+    assertTrue(blockedRb.message.contains("src/caller.up"))
+
+    # Force rollback succeeds and restores exact original files + persists rolledBack=true
+    forcedRb = mgr.rollbackCheckpointSafe(ws, rmRes.checkpointId, true)
+    assertTrue(forcedRb.ok)
+    assertEq(file.readAll(path.join(dir, "src/core/svc.up")), svcOrig)
+    assertEq(file.readAll(path.join(dir, "src/caller.up")), callerOrig)
+    assertEq(file.readAll(path.join(dir, "src/caller2.up")), caller2Orig)
+
+    # Fresh MigrationManager loads all saved .upstudio/checkpoints/*.json entries sorted newest-first
+    mgr2 = MigrationManager(dir)
+    assertGe(len(mgr2.checkpoints), 3)
+    assertTrue(mgr2.checkpoints[0].rolledBack)
+
+    # 4. Partial edit inclusion in workspace apply (skipping 1 hunk leaves that hunk untouched)
+    idx.rebuildIndex(ws)
+    renPlan = planSafeRename(ws, idx, "keepOther", "keepRenamed")
+    assertTrue(renPlan.valid)
+    assertGe(len(renPlan.edits), 3)
+    assertFalse(renPlan.toggleEditIncluded(len(renPlan.edits) - 1))
+    partRes = mgr.applyWorkspacePlan(ws, renPlan, "partial-ren", false)
+    assertTrue(partRes.ok)
+    assertTrue(mgr.rollbackCheckpoint(ws, partRes.checkpointId).ok)
+    renPlan.setAllEditsIncluded(false)
+    assertFalse(mgr.applyWorkspacePlan(ws, renPlan, "empty-ren", false).ok)
+
+    # 5. Init migrations.json template (idempotent)
+    tmplPath = initMigrationsTemplate(dir)
+    assertTrue(file.exists(tmplPath))
+    assertEq(len(loadWorkspaceMigrationRecipes(dir)), 1)
+    # Second call does not overwrite existing custom file
+    assertEq(initMigrationsTemplate(dir), tmplPath)
+}
+
+test "M7 Polish UI: Scrollable Diff, Per-Edit Checkboxes, Interactive Change Signature & Migration History Modal" {
+    dir = mkRefTmp("m7ui")
+    file.mkdirAll(path.join(dir, "src"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"m7ui\"\nversion = \"0.1.0\"\n")
+    src = "import time\nimport file\n\nfunc calc(a: int, b: int) -> int {\n    t = time.now_us()\n    r = file.read_all(\"a\")\n    s1 = r.to_lower()\n    s2 = r.to_upper()\n    s3 = r.starts_with(\"x\")\n    s4 = r.ends_with(\"y\")\n    s5 = r.index_of(\"z\")\n    return a + b + t + len(s1) + len(s2) + len(s3) + len(s4) + s5\n}\n"
+    file.writeAll(path.join(dir, "src/main.up"), src)
+
+    app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
+    assertTrue(app.openFile("src/main.up"))
+
+    # 1. Change Signature modal auto-populates parsed params & return type; +Add / -Remove / Up / Down / Return Type edit
+    app.activeBuffer().setCursor(4, 6)
+    assertTrue(app.runAction("refactor.changeSig").startsWith("refactor.preview=changeSignature:"))
+    assertEq(len(app.changeSigParams), 2)
+    assertEq(app.refactorInputDraft, "a: int, b: int")
+    assertEq(app.changeSigReturnType, "int")
+
+    assertEq(app.runAction("refactor.cs.add"), "refactor.cs.add=3")
+    assertEq(len(app.changeSigParams), 3)
+    assertEq(app.runAction("refactor.cs.up"), "refactor.cs.up=1")
+    assertEq(app.changeSigParams[1].newName, "arg3")
+    assertEq(app.runAction("refactor.cs.down"), "refactor.cs.down=2")
+    assertEq(app.runAction("refactor.cs.select:2"), "refactor.cs.select=2")
+    assertEq(app.runAction("refactor.cs.remove"), "refactor.cs.remove=2")
+
+    # Tab switches focus to return type field; typing/BackSpace/IME edits changeSigReturnType
+    assertTrue(handleIdeKeyFull(app, "Tab", "", false, false, false, false))
+    assertTrue(app.changeSigEditingReturn)
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    assertTrue(app.routeImeCommit("float"))
+    assertEq(app.changeSigReturnType, "float")
+    scCs = buildIdeScene(app, 1440, 900)
+    hasAddHit = false
+    for i in range(len(scCs.hits)) {
+        if scCs.hits[i].arg == "refactor.cs.add" { hasAddHit = true }
+    }
+    assertTrue(hasAddHit)
+    assertEq(app.runAction("refactor.cs.focusParams"), "refactor.cs.focus=params")
+    assertEq(app.runAction("refactor.cs.focusRet"), "refactor.cs.focus=return")
+    assertEq(app.runAction("refactor.close"), "refactor.close=ok")
+
+    # 2. Inline Function modal Keep Decl toggle
+    assertTrue(app.runAction("refactor.inlineFunc").startsWith("refactor.preview=inlineFunc:"))
+    assertEq(app.runAction("refactor.toggleKeepDecl"), "refactor.keepDecl=true")
+    scInl = buildIdeScene(app, 1440, 900)
+    hasKeepHit = false
+    for i in range(len(scInl.hits)) {
+        if scInl.hits[i].arg == "refactor.toggleKeepDecl" { hasKeepHit = true }
+    }
+    assertTrue(hasKeepHit)
+    assertEq(app.runAction("refactor.close"), "refactor.close=ok")
+
+    # 3. Migration modal: scrollable diff (Down/Up/PageDown/PageUp), per-edit checkboxes, Init migrations.json, History & Tamper Force Rollback
+    assertTrue(app.runAction("refactor.migrate").startsWith("refactor.preview=migration:"))
+    assertGe(len(expect(app.activeRefactorPlan, "plan").edits), 6)
+
+    # Keyboard scroll & action scroll
+    assertTrue(handleIdeKeyFull(app, "Down", "", false, false, false, false))
+    assertEq(app.refactorDiffScroll, 1)
+    assertTrue(handleIdeKeyFull(app, "PageDown", "", false, false, false, false))
+    assertGe(app.refactorDiffScroll, 4)
+    assertTrue(handleIdeKeyFull(app, "PageUp", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "Up", "", false, false, false, false))
+    assertEq(app.runAction("refactor.diffScroll:2"), "refactor.diffScroll=2")
+    assertEq(app.runAction("refactor.diffScroll:-2"), "refactor.diffScroll=0")
+
+    # Per-edit checkbox toggle & Select All / None
+    assertEq(app.runAction("refactor.toggleEdit:0"), "refactor.edit=0:false")
+    scDiff = buildIdeScene(app, 1440, 900)
+    hasToggleHit = false
+    for i in range(len(scDiff.hits)) {
+        if scDiff.hits[i].arg == "refactor.toggleEdit:0" { hasToggleHit = true }
+    }
+    assertTrue(hasToggleHit)
+    assertEq(app.runAction("refactor.toggleAllEdits"), "refactor.allEdits=true")
+    assertEq(app.runAction("refactor.toggleAllEdits"), "refactor.allEdits=false")
+    assertEq(app.runAction("refactor.apply"), "refactor.apply=empty")
+    assertEq(app.runAction("refactor.toggleAllEdits"), "refactor.allEdits=true")
+
+    # One-click Init migrations.json button
+    assertTrue(app.runAction("refactor.initMigrations").startsWith("refactor.initMigrations=ok:"))
+    assertTrue(file.exists(path.join(dir, ".upstudio/migrations.json")))
+
+    # Apply migration -> creates checkpoint -> tamper file -> History tab -> Rollback warns -> Force Rollback succeeds!
+    appRes = app.runAction("refactor.apply")
+    assertTrue(appRes.startsWith("refactor.apply=ok:chk_"))
+    cpId = app.migrations.lastCheckpointId
+    assertTrue(cpId != "")
+
+    file.writeAll(path.join(dir, "src/main.up"), file.readAll(path.join(dir, "src/main.up")) + "# tampered\n")
+    assertTrue(app.runAction("refactor.migrate").startsWith("refactor.preview=migration:"))
+    assertTrue(app.runAction("refactor.migTab:history").startsWith("refactor.migTab=history:"))
+    scHist = buildIdeScene(app, 1440, 900)
+    hasRbHit = false
+    for i in range(len(scHist.hits)) {
+        if scHist.hits[i].arg == "refactor.rollbackId:" + cpId { hasRbHit = true }
+    }
+    assertTrue(hasRbHit)
+
+    assertEq(app.runAction("refactor.rollbackId:" + cpId), "refactor.rollback=tampered:" + cpId)
+    assertTrue(app.checkpointWarningMsg != "")
+    scWarn = buildIdeScene(app, 1440, 900)
+    hasForceHit = false
+    for i in range(len(scWarn.hits)) {
+        if scWarn.hits[i].arg == "refactor.forceRollback:" + cpId { hasForceHit = true }
+    }
+    assertTrue(hasForceHit)
+    assertEq(app.runAction("refactor.forceRollback:" + cpId), "refactor.rollback=ok:" + cpId)
+    assertEq(app.checkpointWarningMsg, "")
+    assertEq(app.runAction("refactor.migTab:preview"), "refactor.migTab=preview")
 }

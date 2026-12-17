@@ -538,7 +538,9 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
         delta = winIdeExtractHiWordSigned(wp)
         step = 2
         if delta > 0 { step = -2 }
-        if ctx.app.layout.settingsOpen && ctx.app.layout.settingsCategory == "keybindings" {
+        if ctx.app.layout.refactorPreviewOpen {
+            _ = ctx.app.scrollRefactorDiff(step)
+        } else if ctx.app.layout.settingsOpen && ctx.app.layout.settingsCategory == "keybindings" {
             ctx.app.layout.settingsKeybindScroll = max(0, ctx.app.layout.settingsKeybindScroll + step)
         } else {
             ctx.app.editorScrollLine = clamp(ctx.app.editorScrollLine + step, 0, max(0, ctx.app.activeBuffer().lineCount() - 1))

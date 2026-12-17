@@ -560,7 +560,9 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
                 if dy != 0.0 {
                     step = -2
                     if dy < 0.0 { step = 2 }
-                    if app.layout.settingsOpen && app.layout.settingsCategory == "keybindings" {
+                    if app.layout.refactorPreviewOpen {
+                        _ = app.scrollRefactorDiff(step)
+                    } else if app.layout.settingsOpen && app.layout.settingsCategory == "keybindings" {
                         app.layout.settingsKeybindScroll = max(0, app.layout.settingsKeybindScroll + step)
                     } else if app.focusTarget == "terminal" && app.layout.bottomDockOpen && app.layout.bottomDockPanel == "terminal" {
                         if step < 0 { _ = app.terminals.activeTab().scrollUp(2) }
@@ -1016,7 +1018,9 @@ func lxStudioOnScroll(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
     ev = c.load<GdkEventScroll>(evPtr)
     step = 2
     if ev.direction == 0 || ev.deltaY < 0.0 { step = -2 }
-    if ctx.app.layout.settingsOpen && ctx.app.layout.settingsCategory == "keybindings" {
+    if ctx.app.layout.refactorPreviewOpen {
+        _ = ctx.app.scrollRefactorDiff(step)
+    } else if ctx.app.layout.settingsOpen && ctx.app.layout.settingsCategory == "keybindings" {
         ctx.app.layout.settingsKeybindScroll = max(0, ctx.app.layout.settingsKeybindScroll + step)
     } else if ctx.app.focusTarget == "terminal" && ctx.app.layout.bottomDockOpen && ctx.app.layout.bottomDockPanel == "terminal" {
         if step < 0 { _ = ctx.app.terminals.activeTab().scrollUp(2) }

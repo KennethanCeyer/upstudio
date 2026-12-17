@@ -26,8 +26,8 @@ func refactorPopupEntries() -> List<RefactorMenuEntry> {
         RefactorMenuEntry("refactor.extractConst", "bookmark", "Extract Constant", "Cmd+Alt+C", "Promote to constant"),
         RefactorMenuEntry("refactor.extractFunc", "sym-func", "Extract Function", "Cmd+Alt+M", "Auto-capture params"),
         RefactorMenuEntry("refactor.inlineVar", "arrow-left", "Inline Variable", "Cmd+Alt+N", "Substitute & remove"),
-        RefactorMenuEntry("refactor.inlineFunc", "arrow-right", "Inline Function", "Cmd+Alt+I", "Expand call sites"),
-        RefactorMenuEntry("refactor.changeSig", "sort", "Change Signature…", "Cmd+F6", "Add/reorder/rename"),
+        RefactorMenuEntry("refactor.inlineFunc", "arrow-right", "Inline Function", "Cmd+Alt+I", "Workspace call sites"),
+        RefactorMenuEntry("refactor.changeSig", "sort", "Change Signature…", "Cmd+F6", "Add/reorder/return"),
         RefactorMenuEntry("refactor.moveFile", "folder-open", "Move File…", "F6", "Rewrite imports"),
         RefactorMenuEntry("refactor.moveSymbol", "links", "Move Symbol…", "", "Split & move decl"),
         RefactorMenuEntry("refactor.optimizeImports", "wand", "Optimize Imports", "Ctrl+Alt+O", "Prune & sort imports"),
@@ -82,36 +82,51 @@ func paintRefactorPopup(sc: IdeScene, app: UpStudioApp, pal: IdePalette, winW: i
     }
 }
 
-func paintRefactorPreviewModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, winW: int, winH: int) -> nil {
-    if !app.layout.refactorPreviewOpen || isNil(app.activeRefactorPlan) { return }
-    plan = expect(app.activeRefactorPlan, "plan")
+func paintMigrationHeaderControls(sc: IdeScene, app: UpStudioApp, pal: IdePalette, mx: int, mw: int, startY: int) -> int {
+    cy = startY
+    # Row 1: Preview / History (N) tab switcher + Init migrations.json button
+    isHist = app.migrationTab == "history"
+    prevBg = pal.bgCanvas
+    prevFg = pal.textSecondary
+    histBg = pal.bgCanvas
+    histFg = pal.textSecondary
+    if !isHist {
+        prevBg = pal.bgActive
+        prevFg = pal.textPrimary
+    } else {
+        histBg = pal.bgActive
+        histFg = pal.textPrimary
+    }
+    sc.surface(float(mx + 16), float(cy), 86.0, 24.0, 6.0, prevBg)
+    sc.text("Diff Preview", float(mx + 24), float(cy + 6), prevFg, "monoSm")
+    sc.addHit("action", "refactor.migTab:preview", mx + 16, cy, 86, 24)
 
-    sc.fillRect(0.0, 0.0, float(winW), float(winH), 0x000000, 0.48)
-    mw = clamp(winW - 140, 660, 860)
-    mh = clamp(winH - 120, 440, 560)
-    mx = (winW - mw) / 2
-    my = (winH - mh) / 2
-    sc.popover(float(mx), float(my), float(mw), float(mh), 12.0, pal.bgSubtle, pal.borderFocus)
+    histLbl = "History (" + str(len(app.migrations.checkpoints)) + ")"
+    histW = len(histLbl) * 7 + 28
+    sc.surface(float(mx + 108), float(cy), float(histW), 24.0, 6.0, histBg)
+    sc.icon("history", float(mx + 116), float(cy + 6), 11.0, histFg)
+    sc.text(histLbl, float(mx + 131), float(cy + 6), histFg, "monoSm")
+    sc.addHit("action", "refactor.migTab:history", mx + 108, cy, histW, 24)
 
-    # Header bar
-    sc.icon("wand", float(mx + 16), float(my + 14), 14.0, pal.textPrimary)
-    sc.text(truncateText(plan.title, 54), float(mx + 36), float(my + 13), pal.textPrimary, "uiBold")
-    meta = str(len(plan.edits)) + " edit(s) · " + str(plan.filesAffected) + " file(s)"
-    sc.text(meta, float(mx + mw - len(meta) * 7 - 44), float(my + 14), pal.textMuted, "monoSm")
-    sc.icon("close", float(mx + mw - 28), float(my + 14), 12.0, pal.textMuted)
-    sc.addHit("action", "refactor.close", mx + mw - 36, my + 8, 28, 24)
-    sc.line(float(mx + 12), float(my + 40), float(mx + mw - 12), float(my + 40), pal.borderHairline, 0.8)
+    initLbl = "Init migrations.json"
+    initW = len(initLbl) * 7 + 30
+    initX = mx + mw - 16 - initW
+    sc.surface(float(initX), float(cy), float(initW), 24.0, 6.0, pal.bgElevated)
+    sc.icon("file-json", float(initX + 8), float(cy + 6), 11.0, pal.textPrimary)
+    sc.text(initLbl, float(initX + 23), float(cy + 6), pal.textPrimary, "monoSm")
+    sc.addHit("action", "refactor.initMigrations", initX, cy, initW, 24)
+    cy += 30
 
-    cy = my + 48
-
-    # Migration recipe switcher row (in migration mode) OR live parameter input bar
-    if app.refactorMode == "migration" {
+    # Row 2: Recipe switcher pills (in Diff Preview tab)
+    if !isHist {
         rx = mx + 16
+        maxRight = mx + mw - 16
         for i in range(min(len(app.migrations.recipes), 4)) {
             rec = app.migrations.recipes[i]
             isCur = rec.id == app.activeMigrationRecipeId
-            pillLabel = truncateText(rec.id, 22)
-            pw = len(pillLabel) * 7 + 18
+            pillLabel = truncateText(rec.id, 21)
+            pw = len(pillLabel) * 7 + 16
+            if rx + pw > maxRight { break }
             bgCol = pal.bgCanvas
             fgCol = pal.textSecondary
             if isCur {
@@ -119,16 +134,239 @@ func paintRefactorPreviewModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
                 fgCol = pal.textPrimary
             }
             sc.surface(float(rx), float(cy), float(pw), 24.0, 6.0, bgCol)
-            sc.text(pillLabel, float(rx + 9), float(cy + 6), fgCol, "monoSm")
+            sc.text(pillLabel, float(rx + 8), float(cy + 6), fgCol, "monoSm")
             sc.addHit("action", "refactor.migrateRecipe:" + rec.id, rx, cy, pw, 24)
-            rx += pw + 8
+            rx += pw + 6
         }
-        cy += 32
+        cy += 30
+    }
+    return cy
+}
+
+func paintChangeSigControls(sc: IdeScene, app: UpStudioApp, pal: IdePalette, mx: int, mw: int, startY: int) -> int {
+    cy = startY
+    # Row 1: Params input + Return Type (-> Type) input + Preview button
+    retW = 140
+    prevW = 72
+    paramW = max(240, mw - 32 - retW - prevW - 16)
+    pBg = pal.bgCanvas
+    rBg = pal.bgCanvas
+    if !app.changeSigEditingReturn { pBg = pal.bgElevated }
+    else { rBg = pal.bgElevated }
+
+    sc.surface(float(mx + 16), float(cy), float(paramW), 28.0, 6.0, pBg)
+    sc.addHit("action", "refactor.cs.focusParams", mx + 16, cy, paramW, 28)
+    lbl = "Params: "
+    sc.text(lbl, float(mx + 24), float(cy + 7), pal.textMuted, "monoSm")
+    valX = float(mx + 24 + len(lbl) * 7)
+    maxParamChars = max(16, (paramW - 76) / 7)
+    pPre = ""
+    if !app.changeSigEditingReturn && app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "refactorPreview" {
+        pPre = app.imePreedit
+    }
+    if app.refactorInputDraft == "" && pPre == "" {
+        sc.text("(none)", valX, float(cy + 7), pal.textMuted, "monoSm")
+        if !app.changeSigEditingReturn {
+            sc.line(valX, float(cy + 5), valX, float(cy + 22), pal.textPrimary, 1.5)
+            app.setImeCaret(valX, float(cy + 5), 18.0)
+        }
+    } else {
+        shownP = truncateText(app.refactorInputDraft, maxParamChars)
+        sc.text(shownP, valX, float(cy + 7), pal.textPrimary, "monoSm")
+        dx = valX + estimateTextWidthPx(shownP, 7.0)
+        if !app.changeSigEditingReturn {
+            if pPre != "" {
+                pw = paintImePreedit(sc, pPre, dx, float(cy + 7), 16.0, 7.0, pal.textPrimary, "monoSm")
+                app.setImeCaret(dx + pw, float(cy + 5), 18.0)
+            } else {
+                sc.line(dx, float(cy + 5), dx, float(cy + 22), pal.textPrimary, 1.5)
+                app.setImeCaret(dx, float(cy + 5), 18.0)
+            }
+        }
+    }
+
+    # Return type input pill
+    retX = mx + 16 + paramW + 8
+    sc.surface(float(retX), float(cy), float(retW), 28.0, 6.0, rBg)
+    sc.addHit("action", "refactor.cs.focusRet", retX, cy, retW, 28)
+    sc.text("-> ", float(retX + 8), float(cy + 7), pal.textMuted, "monoSm")
+    rValX = float(retX + 29)
+    rPre = ""
+    if app.changeSigEditingReturn && app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "refactorPreview" {
+        rPre = app.imePreedit
+    }
+    if app.changeSigReturnType == "" && rPre == "" {
+        sc.text("keep", rValX, float(cy + 7), pal.textMuted, "monoSm")
+        if app.changeSigEditingReturn {
+            sc.line(rValX, float(cy + 5), rValX, float(cy + 22), pal.textPrimary, 1.5)
+            app.setImeCaret(rValX, float(cy + 5), 18.0)
+        }
+    } else {
+        shownR = truncateText(app.changeSigReturnType, 13)
+        sc.text(shownR, rValX, float(cy + 7), pal.textPrimary, "monoSm")
+        rdx = rValX + estimateTextWidthPx(shownR, 7.0)
+        if app.changeSigEditingReturn {
+            if rPre != "" {
+                pw = paintImePreedit(sc, rPre, rdx, float(cy + 7), 16.0, 7.0, pal.textPrimary, "monoSm")
+                app.setImeCaret(rdx + pw, float(cy + 5), 18.0)
+            } else {
+                sc.line(rdx, float(cy + 5), rdx, float(cy + 22), pal.textPrimary, 1.5)
+                app.setImeCaret(rdx, float(cy + 5), 18.0)
+            }
+        }
+    }
+
+    # Preview button
+    prevX = mx + mw - 16 - prevW
+    sc.surface(float(prevX), float(cy), float(prevW), 28.0, 6.0, pal.bgElevated)
+    sc.text("Preview", float(prevX + 12), float(cy + 7), pal.textPrimary, "uiSm")
+    sc.addHit("action", "refactor.refreshPreview", prevX, cy, prevW, 28)
+    cy += 34
+
+    # Row 2: Parameter chips (selectable) + Add / Remove / Up / Down controls
+    btnGroupW = 228
+    chipsMaxX = mx + mw - 16 - btnGroupW - 8
+    cx = mx + 16
+    if len(app.changeSigParams) == 0 {
+        sc.text("No parameters — click + Add to append", float(cx + 2), float(cy + 6), pal.textMuted, "monoSm")
+    } else {
+        for i in range(len(app.changeSigParams)) {
+            sp = app.changeSigParams[i]
+            chipTxt = truncateText(sp.newName + ":" + sp.typeName, 16)
+            cw = len(chipTxt) * 7 + 14
+            if cx + cw > chipsMaxX { break }
+            isSel = i == app.changeSigSelectedIdx
+            cBg = pal.bgCanvas
+            cFg = pal.textSecondary
+            if isSel {
+                cBg = pal.bgActive
+                cFg = pal.textPrimary
+            }
+            sc.surface(float(cx), float(cy), float(cw), 24.0, 6.0, cBg)
+            sc.text(chipTxt, float(cx + 7), float(cy + 6), cFg, "monoSm")
+            sc.addHit("action", "refactor.cs.select:" + str(i), cx, cy, cw, 24)
+            cx += cw + 6
+        }
+    }
+
+    bx = mx + mw - 16 - btnGroupW
+    sc.surface(float(bx), float(cy), 56.0, 24.0, 6.0, pal.bgElevated)
+    sc.icon("add", float(bx + 6), float(cy + 6), 11.0, pal.textPrimary)
+    sc.text("Add", float(bx + 21), float(cy + 6), pal.textPrimary, "monoSm")
+    sc.addHit("action", "refactor.cs.add", bx, cy, 56, 24)
+
+    bx += 62
+    sc.surface(float(bx), float(cy), 74.0, 24.0, 6.0, pal.bgElevated)
+    sc.icon("subtract", float(bx + 6), float(cy + 6), 11.0, pal.textSecondary)
+    sc.text("Remove", float(bx + 21), float(cy + 6), pal.textSecondary, "monoSm")
+    sc.addHit("action", "refactor.cs.remove", bx, cy, 74, 24)
+
+    bx += 80
+    sc.surface(float(bx), float(cy), 40.0, 24.0, 6.0, pal.bgElevated)
+    sc.icon("chevron-up", float(bx + 14), float(cy + 6), 11.0, pal.textPrimary)
+    sc.addHit("action", "refactor.cs.up", bx, cy, 40, 24)
+
+    bx += 46
+    sc.surface(float(bx), float(cy), 40.0, 24.0, 6.0, pal.bgElevated)
+    sc.icon("chevron-down", float(bx + 14), float(cy + 6), 11.0, pal.textPrimary)
+    sc.addHit("action", "refactor.cs.down", bx, cy, 40, 24)
+
+    cy += 30
+    return cy
+}
+
+func paintCheckpointHistoryViewport(sc: IdeScene, app: UpStudioApp, pal: IdePalette, mx: int, mw: int, cy: int, diffH: int) -> nil {
+    cps = app.migrations.checkpoints
+    total = len(cps)
+    # Viewport header bar
+    sc.text("Saved Checkpoints (.upstudio/checkpoints/*.json)", float(mx + 26), float(cy + 7), pal.textMuted, "monoSm")
+    maxRows = max(1, (diffH - 30) / 40)
+    startIdx = clamp(app.refactorDiffScroll, 0, max(0, total - 1))
+    endIdx = min(total, startIdx + maxRows)
+    if total > maxRows {
+        rng = str(startIdx + 1) + "-" + str(endIdx) + " / " + str(total)
+        sc.text(rng, float(mx + mw - 122 - len(rng) * 7), float(cy + 7), pal.textMuted, "monoSm")
+        sc.surface(float(mx + mw - 78), float(cy + 4), 24.0, 18.0, 4.0, pal.bgElevated)
+        sc.icon("chevron-up", float(mx + mw - 72), float(cy + 7), 11.0, pal.textPrimary)
+        sc.addHit("action", "refactor.diffScroll:-3", mx + mw - 78, cy + 4, 24, 18)
+        sc.surface(float(mx + mw - 48), float(cy + 4), 24.0, 18.0, 4.0, pal.bgElevated)
+        sc.icon("chevron-down", float(mx + mw - 42), float(cy + 7), 11.0, pal.textPrimary)
+        sc.addHit("action", "refactor.diffScroll:3", mx + mw - 48, cy + 4, 24, 18)
+    }
+    sc.line(float(mx + 22), float(cy + 25), float(mx + mw - 22), float(cy + 25), pal.borderHairline, 0.7)
+
+    if total == 0 {
+        sc.text("No saved checkpoints found. Apply a migration or workspace refactor to record one.", float(mx + 28), float(cy + 40), pal.textMuted, "uiSm")
+        return
+    }
+
+    dy = cy + 32
+    maxCols = max(32, (mw - 180) / 7)
+    for i in range(startIdx, endIdx) {
+        cp = cps[i]
+        rowBg = pal.bgSubtle
+        if i % 2 == 1 { rowBg = pal.bgCanvas }
+        sc.surface(float(mx + 22), float(dy), float(mw - 44), 36.0, 6.0, rowBg)
+        sc.icon("history", float(mx + 30), float(dy + 11), 12.0, pal.textPrimary)
+        statusTag = "active"
+        statusCol = pal.diffAdd
+        if cp.rolledBack {
+            statusTag = "rolled back"
+            statusCol = pal.textMuted
+        }
+        line1 = truncateText(cp.id + " · " + cp.title + " (" + str(len(cp.files)) + " file(s))", maxCols)
+        sc.text(line1, float(mx + 48), float(dy + 5), pal.textPrimary, "monoSm")
+        shaShort = truncateText(cp.manifestSha256, 12)
+        line2 = truncateText("recipe: " + cp.recipeId + " · sha256: " + shaShort, maxCols)
+        sc.text(line2, float(mx + 48), float(dy + 19), pal.textMuted, "monoSm")
+
+        # Status badge + Rollback button
+        stX = mx + mw - 186
+        sc.text(statusTag, float(stX), float(dy + 11), statusCol, "monoSm")
+        rbX = mx + mw - 104
+        sc.surface(float(rbX), float(dy + 6), 74.0, 24.0, 6.0, pal.bgElevated)
+        sc.text("Rollback", float(rbX + 10), float(dy + 12), pal.textPrimary, "monoSm")
+        sc.addHit("action", "refactor.rollbackId:" + cp.id, rbX, dy + 6, 74, 24)
+        dy += 40
+    }
+}
+
+func paintRefactorPreviewModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, winW: int, winH: int) -> nil {
+    if !app.layout.refactorPreviewOpen || isNil(app.activeRefactorPlan) { return }
+    plan = expect(app.activeRefactorPlan, "plan")
+
+    sc.fillRect(0.0, 0.0, float(winW), float(winH), 0x000000, 0.48)
+    mw = clamp(winW - 120, 680, 900)
+    mh = clamp(winH - 100, 480, 600)
+    mx = (winW - mw) / 2
+    my = (winH - mh) / 2
+    sc.popover(float(mx), float(my), float(mw), float(mh), 12.0, pal.bgSubtle, pal.borderFocus)
+
+    # Header bar
+    sc.icon("wand", float(mx + 16), float(my + 14), 14.0, pal.textPrimary)
+    sc.text(truncateText(plan.title, 48), float(mx + 36), float(my + 13), pal.textPrimary, "uiBold")
+    incEdits = plan.includedEditCount()
+    meta = str(incEdits) + "/" + str(len(plan.edits)) + " edit(s) · " + str(plan.filesAffected) + " file(s)"
+    sc.text(meta, float(mx + mw - len(meta) * 7 - 44), float(my + 14), pal.textMuted, "monoSm")
+    sc.icon("close", float(mx + mw - 28), float(my + 14), 12.0, pal.textMuted)
+    sc.addHit("action", "refactor.close", mx + mw - 36, my + 8, 28, 24)
+    sc.line(float(mx + 12), float(my + 40), float(mx + mw - 12), float(my + 40), pal.borderHairline, 0.8)
+
+    cy = my + 48
+
+    # Mode-specific controls
+    if app.refactorMode == "migration" {
+        cy = paintMigrationHeaderControls(sc, app, pal, mx, mw, cy)
+    } else if app.refactorMode == "changeSignature" {
+        cy = paintChangeSigControls(sc, app, pal, mx, mw, cy)
     } else if app.refactorMode != "optimizeImports" {
-        sc.surface(float(mx + 16), float(cy), float(mw - 122), 28.0, 6.0, pal.bgCanvas)
+        keepToggleW = 0
+        if app.refactorMode == "inlineFunc" { keepToggleW = 114 }
+        inpW = mw - 122 - keepToggleW
+        sc.surface(float(mx + 16), float(cy), float(inpW), 28.0, 6.0, pal.bgCanvas)
         lbl = "Target: "
         if app.refactorMode == "safeRename" { lbl = "New Name: " }
-        else if app.refactorMode == "changeSignature" { lbl = "Params: " }
+        else if app.refactorMode == "inlineFunc" { lbl = "Function: " }
         else if app.refactorMode == "moveFile" || app.refactorMode == "moveSymbol" { lbl = "Destination: " }
         sc.text(lbl, float(mx + 24), float(cy + 7), pal.textMuted, "monoSm")
         valX = float(mx + 24 + len(lbl) * 7)
@@ -141,7 +379,7 @@ func paintRefactorPreviewModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
             sc.line(valX, float(cy + 5), valX, float(cy + 22), pal.textPrimary, 1.5)
             app.setImeCaret(valX, float(cy + 5), 18.0)
         } else {
-            shownD = truncateText(app.refactorInputDraft, 52)
+            shownD = truncateText(app.refactorInputDraft, max(20, (inpW - 92) / 7))
             sc.text(shownD, valX, float(cy + 7), pal.textPrimary, "monoSm")
             dx = valX + estimateTextWidthPx(shownD, 7.0)
             if rPre != "" {
@@ -153,17 +391,45 @@ func paintRefactorPreviewModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
             }
         }
 
+        if app.refactorMode == "inlineFunc" {
+            kx = mx + 16 + inpW + 6
+            kBg = pal.bgCanvas
+            kFg = pal.textSecondary
+            if app.refactorInlineKeepDecl {
+                kBg = pal.bgActive
+                kFg = pal.textPrimary
+            }
+            sc.surface(float(kx), float(cy), 108.0, 28.0, 6.0, kBg)
+            if app.refactorInlineKeepDecl {
+                sc.icon("check", float(kx + 8), float(cy + 8), 11.0, pal.textPrimary)
+            }
+            sc.text("Keep Decl", float(kx + 24), float(cy + 7), kFg, "monoSm")
+            sc.addHit("action", "refactor.toggleKeepDecl", kx, cy, 108, 28)
+        }
+
         sc.surface(float(mx + mw - 98), float(cy), 82.0, 28.0, 6.0, pal.bgElevated)
         sc.text("Preview", float(mx + mw - 80), float(cy + 7), pal.textPrimary, "uiSm")
         sc.addHit("action", "refactor.refreshPreview", mx + mw - 98, cy, 82, 28)
-        cy += 36
+        cy += 34
     }
 
-    # Conflict banner (if any conflicts or warnings)
-    if len(plan.conflicts) > 0 {
+    # Tamper warning banner OR Conflict banner
+    if app.checkpointWarningMsg != "" {
+        sc.surface(float(mx + 16), float(cy), float(mw - 32), 30.0, 6.0, pal.bgCanvas)
+        sc.icon("warn", float(mx + 24), float(cy + 9), 12.0, pal.warnYellow)
+        wMsg = truncateText(app.checkpointWarningMsg, max(24, (mw - 208) / 7))
+        sc.text(wMsg, float(mx + 42), float(cy + 8), pal.warnYellow, "monoSm")
+        if app.pendingForceRollbackId != "" {
+            fbX = mx + mw - 140
+            sc.surface(float(fbX), float(cy + 3), 118.0, 24.0, 5.0, pal.bgActive)
+            sc.text("Force Rollback", float(fbX + 10), float(cy + 9), pal.bpRed, "monoSm")
+            sc.addHit("action", "refactor.forceRollback:" + app.pendingForceRollbackId, fbX, cy + 3, 118, 24)
+        }
+        cy += 36
+    } else if len(plan.conflicts) > 0 {
         cErr = plan.errorCount()
         bannerCol = pal.warnYellow
-        bannerIcon = "warning"
+        bannerIcon = "warn"
         if cErr > 0 {
             bannerCol = pal.bpRed
             bannerIcon = "error-circle"
@@ -175,33 +441,80 @@ func paintRefactorPreviewModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
         cy += 34
     }
 
-    # Multi-file diff preview pane
+    # Main viewport: Checkpoint History OR Scrollable Diff Preview with per-edit checkboxes
     footerH = 48
     diffH = max(140, (my + mh - footerH) - cy - 8)
     sc.surface(float(mx + 16), float(cy), float(mw - 32), float(diffH), 8.0, pal.bgCanvas)
 
-    if len(plan.edits) == 0 && plan.moveFromPath == "" {
+    if app.refactorMode == "migration" && app.migrationTab == "history" {
+        paintCheckpointHistoryViewport(sc, app, pal, mx, mw, cy, diffH)
+    } else if len(plan.edits) == 0 && plan.moveFromPath == "" {
         sc.text("No changes required for this refactoring.", float(mx + 30), float(cy + 18), pal.textMuted, "uiSm")
     } else {
-        dy = cy + 10
-        maxRows = (diffH - 16) / 36
-        showEdits = min(len(plan.edits), max(1, maxRows))
-        maxCols = max(36, (mw - 76) / 7)
-        for i in range(showEdits) {
+        totalEdits = len(plan.edits)
+        maxRows = max(1, (diffH - 32) / 38)
+        startIdx = clamp(app.refactorDiffScroll, 0, max(0, totalEdits - 1))
+        endIdx = min(totalEdits, startIdx + maxRows)
+
+        # Diff viewport toolbar: Select All/None + scroll range & Up/Down controls
+        allLbl = "Deselect All"
+        if !plan.allEditsIncluded() { allLbl = "Select All" }
+        sc.surface(float(mx + 24), float(cy + 5), 96.0, 18.0, 4.0, pal.bgElevated)
+        sc.text(allLbl, float(mx + 32), float(cy + 8), pal.textSecondary, "monoSm")
+        sc.addHit("action", "refactor.toggleAllEdits", mx + 24, cy + 5, 96, 18)
+
+        selInfo = str(incEdits) + " of " + str(totalEdits) + " hunks included"
+        sc.text(selInfo, float(mx + 128), float(cy + 8), pal.textMuted, "monoSm")
+
+        if totalEdits > maxRows {
+            rng = str(startIdx + 1) + "-" + str(endIdx) + " / " + str(totalEdits)
+            sc.text(rng, float(mx + mw - 122 - len(rng) * 7), float(cy + 8), pal.textMuted, "monoSm")
+            sc.surface(float(mx + mw - 78), float(cy + 5), 24.0, 18.0, 4.0, pal.bgElevated)
+            sc.icon("chevron-up", float(mx + mw - 72), float(cy + 8), 11.0, pal.textPrimary)
+            sc.addHit("action", "refactor.diffScroll:-3", mx + mw - 78, cy + 5, 24, 18)
+            sc.surface(float(mx + mw - 48), float(cy + 5), 24.0, 18.0, 4.0, pal.bgElevated)
+            sc.icon("chevron-down", float(mx + mw - 42), float(cy + 8), 11.0, pal.textPrimary)
+            sc.addHit("action", "refactor.diffScroll:3", mx + mw - 48, cy + 5, 24, 18)
+        }
+        sc.line(float(mx + 22), float(cy + 27), float(mx + mw - 22), float(cy + 27), pal.borderHairline, 0.7)
+
+        dy = cy + 32
+        maxCols = max(34, (mw - 104) / 7)
+        for i in range(startIdx, endIdx) {
             ed = plan.edits[i]
+            # Per-edit include/exclude checkbox
+            cbX = mx + 26
+            cbY = dy + 8
+            if ed.included {
+                sc.surface(float(cbX), float(cbY), 14.0, 14.0, 3.0, pal.bgActive)
+                sc.icon("check", float(cbX + 2), float(cbY + 2), 10.0, pal.textPrimary)
+            } else {
+                sc.surface(float(cbX), float(cbY), 14.0, 14.0, 3.0, pal.bgSubtle)
+            }
+            sc.addHit("action", "refactor.toggleEdit:" + str(i), mx + 22, dy, mw - 44, 36)
+
+            locCol = pal.textSecondary
+            delCol = pal.diffDel
+            addCol = pal.diffAdd
+            if !ed.included {
+                locCol = pal.textMuted
+                delCol = pal.textMuted
+                addCol = pal.textMuted
+            }
             loc = ed.relPath + ":" + str(ed.line) + " [" + ed.kind + "]"
-            sc.text(truncateText(loc, maxCols), float(mx + 26), float(dy), pal.textMuted, "monoSm")
+            if !ed.included { loc = loc + " (skipped)" }
+            sc.text(truncateText(loc, maxCols), float(mx + 48), float(dy), locCol, "monoSm")
             oldTrim = truncateText(ed.oldLine.trim(), maxCols - 4)
             newTrim = truncateText(ed.newLine.trim().replace("\n", " | "), maxCols - 4)
             if oldTrim != "" {
-                sc.text("- " + oldTrim, float(mx + 30), float(dy + 13), pal.diffDel, "monoSm")
+                sc.text("- " + oldTrim, float(mx + 52), float(dy + 13), delCol, "monoSm")
             }
             if newTrim != "" {
-                sc.text("+ " + newTrim, float(mx + 30), float(dy + 24), pal.diffAdd, "monoSm")
+                sc.text("+ " + newTrim, float(mx + 52), float(dy + 24), addCol, "monoSm")
             }
-            dy += 36
+            dy += 38
         }
-        if plan.moveFromPath != "" && dy + 24 < cy + diffH {
+        if plan.moveFromPath != "" && dy + 22 < cy + diffH {
             sc.text("MOVE " + plan.moveFromPath + " -> " + plan.moveToPath, float(mx + 26), float(dy), pal.textPrimary, "monoSm")
         }
     }
@@ -211,18 +524,18 @@ func paintRefactorPreviewModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
     sc.line(float(mx + 12), float(my + mh - footerH), float(mx + mw - 12), float(my + mh - footerH), pal.borderHairline, 0.8)
 
     if app.migrations.lastCheckpointId != "" {
-        sc.surface(float(mx + 16), float(fy), 184.0, 28.0, 6.0, pal.bgElevated)
+        sc.surface(float(mx + 16), float(fy), 192.0, 28.0, 6.0, pal.bgElevated)
         sc.icon("restart", float(mx + 24), float(fy + 8), 12.0, pal.textPrimary)
-        sc.text("Rollback " + truncateText(app.migrations.lastCheckpointId, 12), float(mx + 42), float(fy + 7), pal.textPrimary, "monoSm")
-        sc.addHit("action", "refactor.rollback", mx + 16, fy, 184, 28)
+        sc.text("Rollback " + truncateText(app.migrations.lastCheckpointId, 13), float(mx + 42), float(fy + 7), pal.textPrimary, "monoSm")
+        sc.addHit("action", "refactor.rollback", mx + 16, fy, 192, 28)
     } else {
         sc.text("Single-step Undo / SHA-256 atomic apply", float(mx + 18), float(fy + 7), pal.textMuted, "monoSm")
     }
 
     # Cancel button
-    sc.surface(float(mx + mw - 208), float(fy), 82.0, 28.0, 6.0, pal.bgElevated)
-    sc.text("Cancel", float(mx + mw - 186), float(fy + 7), pal.textSecondary, "uiSm")
-    sc.addHit("action", "refactor.close", mx + mw - 208, fy, 82, 28)
+    sc.surface(float(mx + mw - 216), float(fy), 82.0, 28.0, 6.0, pal.bgElevated)
+    sc.text("Cancel", float(mx + mw - 194), float(fy + 7), pal.textSecondary, "uiSm")
+    sc.addHit("action", "refactor.close", mx + mw - 216, fy, 82, 28)
 
     # Apply button
     applyBg = pal.bgActive
@@ -232,8 +545,12 @@ func paintRefactorPreviewModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
         applyBg = pal.bgCanvas
         applyFg = pal.bpRed
         applyLbl = "Blocked (" + str(plan.errorCount()) + ")"
+    } else if len(plan.edits) > 0 && incEdits == 0 && plan.moveFromPath == "" {
+        applyBg = pal.bgCanvas
+        applyFg = pal.textMuted
+        applyLbl = "Select Edits"
     }
-    sc.surface(float(mx + mw - 118), float(fy), 102.0, 28.0, 6.0, applyBg)
-    sc.text(applyLbl, float(mx + mw - 108), float(fy + 7), applyFg, "uiBold")
-    sc.addHit("action", "refactor.apply", mx + mw - 118, fy, 102, 28)
+    sc.surface(float(mx + mw - 126), float(fy), 110.0, 28.0, 6.0, applyBg)
+    sc.text(applyLbl, float(mx + mw - 116), float(fy + 7), applyFg, "uiBold")
+    sc.addHit("action", "refactor.apply", mx + mw - 126, fy, 110, 28)
 }
