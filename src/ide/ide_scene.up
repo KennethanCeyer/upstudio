@@ -136,6 +136,22 @@ func endSplitterDrag(app: UpStudioApp) -> bool {
     return true
 }
 
+func updateIdeHover(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
+    nextHover = false
+    hitOpt = sc.hitTest(px, py)
+    if !isNil(hitOpt) {
+        h = expect(hitOpt, "hitbox")
+        if h.id == "action" && h.arg == "agent.send" {
+            nextHover = true
+        }
+    }
+    if nextHover != app.agentComposer.sendHovered {
+        app.agentComposer.sendHovered = nextHover
+        return true
+    }
+    return false
+}
+
 func handleIdeRightClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
     hitOpt = sc.hitTest(px, py)
     if isNil(hitOpt) {
@@ -226,7 +242,8 @@ func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
 func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, altMod: bool) -> bool {
     hitOpt = sc.hitTest(px, py)
     if isNil(hitOpt) {
-        if app.layout.paletteOpen || app.layout.navPopupOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.refactorPopupOpen || app.layout.refactorPreviewOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen || app.debugger.editingBpId >= 0 {
+        if app.agentComposer.focused || app.layout.paletteOpen || app.layout.navPopupOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.refactorPopupOpen || app.layout.refactorPreviewOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen || app.debugger.editingBpId >= 0 {
+            app.agentComposer.focused = false
             app.layout.paletteOpen = false
             app.layout.closeNavPopup()
             app.layout.settingsOpen = false
@@ -243,6 +260,10 @@ func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, al
         return false
     }
     h = expect(hitOpt, "hitbox")
+    keepAgentFocus = (h.id == "agentProfile") || (h.id == "action" && (h.arg == "agent.composer.focus" || h.arg == "agent.send" || h.arg == "agent.focus"))
+    if !keepAgentFocus && app.agentComposer.focused {
+        app.agentComposer.focused = false
+    }
     if h.id == "splitter" {
         app.layout.draggingSplitter = h.arg
         return true
@@ -503,6 +524,29 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
     }
     if cmdMod {
         low = keyName.toLower()
+        if app.layout.rightDockOpen && app.agentComposer.focused {
+            if low == "v" {
+                if app.lastClipboardText != "" {
+                    return app.agentInsertText(app.lastClipboardText)
+                }
+                return true
+            }
+            if low == "c" {
+                app.lastClipboardText = app.agentPromptInput
+                return true
+            }
+            if low == "x" {
+                app.lastClipboardText = app.agentPromptInput
+                app.agentPromptInput = ""
+                app.agentComposer.cursor = 0
+                return true
+            }
+            if keyName == "BackSpace" {
+                app.agentPromptInput = ""
+                app.agentComposer.cursor = 0
+                return true
+            }
+        }
         if shiftMod && low == "o" { app.runAction("nav.fileSymbols"); return true }
         if shiftMod && low == "t" { app.runAction("theme.toggle"); return true }
         if low == "d" { app.runAction("edit.selectNextOccurrence"); return true }
@@ -529,6 +573,10 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
     if keyName == "F10" { app.runAction("debug.stepOver"); return true }
     if keyName == "F11" { app.runAction("debug.stepInto"); return true }
     if keyName == "Escape" {
+        if app.agentComposer.focused {
+            app.agentComposer.focused = false
+            return true
+        }
         if app.activeBuffer().hasMultiCursor() {
             app.activeBuffer().clearExtraCursors()
             app.statusMessage = "Single cursor"
@@ -612,6 +660,27 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         if ch != "" {
             app.profiler.flameFilter = app.profiler.flameFilter + ch
             return true
+        }
+    }
+    # Focused AI Agent Composer input (typing, BackSpace, Delete, arrows, Home/End, Enter to send, Shift+Enter newline)
+    if app.layout.rightDockOpen && app.agentComposer.focused && !app.layout.paletteOpen && !app.layout.settingsOpen && !app.layout.findBarOpen && !app.layout.quickFixOpen {
+        if keyName == "Return" {
+            if shiftMod {
+                return app.agentInsertText("\n")
+            }
+            _ = app.runAction("agent.send")
+            return true
+        }
+        if keyName == "BackSpace" { return app.agentBackspace() }
+        if keyName == "Delete" { return app.agentDeleteForward() }
+        if keyName == "Left" { return app.agentMoveCursor("left") }
+        if keyName == "Right" { return app.agentMoveCursor("right") }
+        if keyName == "Up" { return app.agentMoveCursor("up") }
+        if keyName == "Down" { return app.agentMoveCursor("down") }
+        if keyName == "Home" { return app.agentMoveCursor("home") }
+        if keyName == "End" { return app.agentMoveCursor("end") }
+        if ch != "" && !cmdMod && !ctrlMod {
+            return app.agentInsertText(ch)
         }
     }
     if app.layout.bottomDockOpen && app.layout.bottomDockPanel == "debug" && app.debugger.activeSubTab == "console" && !app.layout.paletteOpen && !app.layout.settingsOpen && !app.layout.findBarOpen && !app.layout.quickFixOpen {

@@ -306,6 +306,10 @@ class IdeScene {
         this.cmds.push(DrawCmd("icon", x, y, sz, sz, 1.5, col, 1.0, name, ""))
     }
 
+    func iconAlpha(name: str, x: float, y: float, sz: float, col: int, alpha: float) -> nil {
+        this.cmds.push(DrawCmd("icon", x, y, sz, sz, 1.5, col, alpha, name, ""))
+    }
+
     func areaPoly(pointsSpec: str, col: int, alpha: float) -> nil {
         if pointsSpec == "" { return }
         this.cmds.push(DrawCmd("area", 0.0, 0.0, 0.0, 0.0, 0.0, col, alpha, pointsSpec, ""))

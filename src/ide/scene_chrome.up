@@ -41,7 +41,7 @@ func paintToolbar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int) -> ni
     themeIcon = "sun"
     if !pal.isDark { themeIcon = "moon" }
     icons = ["check", "play", "debug", "pulse", "split", "sparkle", themeIcon, "settings"]
-    ids = ["build.check", "build.run", "debug.start", "profile.run", "split.vertical", "agent.focus", "theme.toggle", "settings.toggle"]
+    ids = ["build.check", "build.run", "debug.start", "profile.run", "split.vertical", "dock.right", "theme.toggle", "settings.toggle"]
     rx = w - (len(icons) * 34) - 12
     for i in range(len(icons)) {
         bx = rx + i * 34
@@ -49,7 +49,7 @@ func paintToolbar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int) -> ni
         if ids[i] == "debug.start" && app.layout.bottomDockPanel == "debug" && app.debugger.state == "paused" { isAct = true }
         if ids[i] == "profile.run" && app.layout.bottomDockPanel == "profile" && app.layout.bottomDockOpen { isAct = true }
         if ids[i] == "split.vertical" && app.layout.splitMode == "vertical" { isAct = true }
-        if ids[i] == "agent.focus" && app.layout.rightDockOpen { isAct = true }
+        if ids[i] == "dock.right" && app.layout.rightDockOpen { isAct = true }
         if ids[i] == "settings.toggle" && app.layout.settingsOpen { isAct = true }
         if isAct {
             sc.surface(float(bx), 7.0, 28.0, 28.0, 7.0, pal.bgActive)
@@ -298,15 +298,30 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
     }
     sc.line(float(x), float(modeY + 21), float(x + dockW), float(modeY + 21), pal.borderHairline, 1.0)
 
-    # Spacious flat edge-to-edge conversation stream (no nested message boxes)
+    # Spacious flat edge-to-edge conversation stream (no nested message boxes, auto-tailed to newest items)
     composerH = 114
     composerY = topY + bodyH - composerH
-    y = modeY + 34
+    yStart = modeY + 34
     maxY = composerY - 12
-    for i in range(len(app.agentTranscript)) {
+    availH = max(40, maxY - yStart)
+    startIdx = len(app.agentTranscript)
+    usedH = 0
+    scan = len(app.agentTranscript) - 1
+    while scan >= 0 {
+        it = app.agentTranscript[scan]
+        rh = 54
+        if it.role == "tool" || it.role == "thinking" { rh = 26 }
+        else if it.role == "assistant" { rh = 74 }
+        if usedH + rh > availH && startIdx < len(app.agentTranscript) { break }
+        usedH += rh
+        startIdx = scan
+        scan -= 1
+    }
+    y = yStart
+    for i in range(startIdx, len(app.agentTranscript)) {
         item = app.agentTranscript[i]
         rowH = 54
-        if item.role == "tool" { rowH = 26 }
+        if item.role == "tool" || item.role == "thinking" { rowH = 26 }
         else if item.role == "assistant" { rowH = 74 }
         if y + rowH > maxY { break }
 
@@ -329,6 +344,12 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
             sc.text(truncateText(item.title, 26), float(x + 34), float(y + 2), pal.textSecondary, "monoSm")
             sc.text(truncateText(item.body, 20), float(x + dockW - 146), float(y + 2), pal.textMuted, "monoSm")
             y += rowH
+        } else if item.role == "thinking" {
+            # Quiet monochrome live thinking indicator
+            sc.iconAlpha("sparkle", float(x + 16), float(y + 3), 12.0, pal.textPrimary, 0.78)
+            sc.text(truncateText(item.title, 22), float(x + 34), float(y + 2), pal.textSecondary, "monoSm")
+            sc.text("Thinking...", float(x + dockW - 84), float(y + 2), pal.textMuted, "monoSm")
+            y += rowH
         } else {
             # Full-width editorial assistant reply with subtle top divider
             sc.line(float(x + 16), float(y - 4), float(x + dockW - 16), float(y - 4), pal.borderHairline, 0.8)
@@ -349,25 +370,69 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
     # Spacious full-width edge-to-edge bottom Composer Dock (NO floating box inside box!)
     sc.fillRect(float(x), float(composerY), float(dockW), float(composerH - 10), pal.bgCanvas, 1.0)
     sc.roundRect(float(x), float(composerY + 10), float(dockW), float(composerH - 10), 10.0, pal.bgCanvas, 1.0)
-    sc.line(float(x), float(composerY), float(x + dockW), float(composerY), pal.borderHairline, 1.0)
+    topDivCol = pal.borderHairline
+    if app.agentComposer.focused { topDivCol = pal.borderFocus }
+    sc.line(float(x), float(composerY), float(x + dockW), float(composerY), topDivCol, 1.0)
 
     promptTxt = app.agentPromptInput
-    pCol = pal.textPrimary
+    maxLineChars = max(24, (dockW - 36) / 7)
     if promptTxt == "" {
-        promptTxt = "Ask agent anything, @file, /refactor, /debug…"
-        pCol = pal.textMuted
+        sc.text("Ask agent anything, @file, /refactor, /debug…", float(x + 16), float(composerY + 14), pal.textMuted, "ui")
+        if app.agentComposer.focused {
+            sc.line(float(x + 16), float(composerY + 12), float(x + 16), float(composerY + 29), pal.textPrimary, 1.5)
+        }
+        sc.text("Enter to send · Shift+Enter for newline", float(x + 16), float(composerY + 40), pal.textMuted, "uiSm")
+    } else {
+        pLines = promptTxt.split("\n")
+        visStart = max(0, len(pLines) - 3)
+        for li in range(visStart, len(pLines)) {
+            rowIdx = li - visStart
+            sc.text(truncateText(pLines[li], maxLineChars), float(x + 16), float(composerY + 12 + rowIdx * 19), pal.textPrimary, "ui")
+        }
+        if app.agentComposer.focused {
+            curByte = clamp(app.agentComposer.cursor, 0, len(promptTxt))
+            preCur = promptTxt.readN(0, curByte).toStr()
+            preLines = preCur.split("\n")
+            curLineIdx = max(0, len(preLines) - 1)
+            curColChars = len(preLines[curLineIdx])
+            if curLineIdx >= visStart && curLineIdx < visStart + 3 {
+                caretRow = curLineIdx - visStart
+                cxCaret = float(x + 16 + min(curColChars, maxLineChars) * 7)
+                cyCaret = float(composerY + 10 + caretRow * 19)
+                sc.line(cxCaret, cyCaret, cxCaret, cyCaret + 17.0, pal.textPrimary, 1.5)
+            }
+        }
     }
-    sc.text(truncateText(promptTxt, 40), float(x + 16), float(composerY + 16), pCol, "ui")
-    sc.text("Shift+Enter for newline · @ to attach files", float(x + 16), float(composerY + 40), pal.textMuted, "uiSm")
 
     # Clean bottom action bar inside full-width composer
     barY = composerY + composerH - 36
     sc.icon("links", float(x + 16), float(barY + 6), 13.0, pal.textMuted)
-    sc.text(app.agentProfile + " · SHA-256", float(x + 34), float(barY + 6), pal.textMuted, "monoSm")
-    # Crisp monochrome Send button
-    sc.surface(float(x + dockW - 76), float(barY + 1), 60.0, 24.0, 6.0, pal.bgActive)
-    sc.text("Send", float(x + dockW - 60), float(barY + 6), pal.textPrimary, "uiSm")
-    sc.addHit("action", "agent.focus", x, composerY, dockW, composerH)
+    barMeta = app.agentProfile + " · SHA-256"
+    if app.agentComposer.jobActive { barMeta = app.agentProfile + " · running..." }
+    sc.text(barMeta, float(x + 34), float(barY + 6), pal.textMuted, "monoSm")
+
+    # Modern frameless icon-only Send action (ZERO box frame, ZERO border, ZERO "Send" text)
+    hasPrompt = promptTxt.trim() != ""
+    sendCol = pal.textMuted
+    sendAlpha = 0.42
+    if app.agentComposer.jobActive {
+        sendCol = pal.textMuted
+        sendAlpha = 0.38
+    } else if hasPrompt && app.agentComposer.sendHovered {
+        sendCol = pal.textPrimary
+        sendAlpha = 1.0
+    } else if hasPrompt {
+        sendCol = pal.textPrimary
+        sendAlpha = 0.88
+    } else if app.agentComposer.sendHovered {
+        sendCol = pal.textSecondary
+        sendAlpha = 0.82
+    }
+    sc.iconAlpha("send-plane-2", float(x + dockW - 34), float(barY + 4), 16.0, sendCol, sendAlpha)
+
+    # Composer focus hit region first, then dedicated frameless Send icon hit region on top
+    sc.addHit("action", "agent.composer.focus", x, composerY, dockW, composerH)
+    sc.addHit("action", "agent.send", x + dockW - 44, barY - 2, 34, 30)
     return dockW + 16
 }
 

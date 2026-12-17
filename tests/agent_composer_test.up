@@ -1,0 +1,346 @@
+# upstudio/tests/agent_composer_test.up - Unit & integration tests for frameless Send icon, Agent composer editing, and async AgentHarness send flow
+
+import os
+import file
+import path
+import time
+import UpStudioApp, AgentTranscriptItem from ide.studio_app
+import ideHasRemixIcon, remixClassName from ide.ide_icons
+import buildIdeScene, handleIdeClick, handleIdeKeyFull, updateIdeHover from ide.ide_scene
+import utf8StepLeft, utf8StepRight, composerInsertText, composerBackspace, composerDeleteForward, composerMoveVertical, compactAgentLine, shellQuoteSingle, resolveUpStudioSelfExe, buildAgentJobJson, parseAgentJobJson, startBackgroundAgentJob, pollBackgroundAgentJob from ide.agent_composer
+import LlmResponse, ToolCall, LoopResult, usageZero from upstudio_agent.types
+import AgentSession from upstudio_agent.session
+
+func mkAgentTmp(tag: str) -> str {
+    d = path.join(file.tempDir(), "upstudio_ag_comp_" + tag + "_" + str(os.pid()))
+    file.mkdirAll(d)
+    return d
+}
+
+test "official Remix send-plane-2 & arrow-up icons and frameless icon-only Send button" {
+    assertTrue(ideHasRemixIcon("send-plane-2"))
+    assertTrue(ideHasRemixIcon("arrow-up"))
+    assertEq(remixClassName("send-plane-2"), "ri-send-plane-2-line")
+    assertEq(remixClassName("arrow-up"), "ri-arrow-up-line")
+
+    dir = mkAgentTmp("frameless")
+    file.mkdirAll(path.join(dir, "src"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"agui\"\nversion = \"0.1.0\"\n")
+    file.writeAll(path.join(dir, "src/main.up"), "func main() {\n    print(\"ok\")\n}\n")
+
+    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    assertTrue(app.openFile("src/main.up"))
+    app.layout.rightDockOpen = true
+    app.agentPromptInput = ""
+    app.agentComposer.sendHovered = false
+
+    scEmpty = buildIdeScene(app, 1440, 900)
+    # Verify ZERO framed "Send" text button anywhere in the scene
+    sendIconAlphaEmpty = -1.0
+    sendIconX = -1.0
+    sendIconY = -1.0
+    for i in range(len(scEmpty.cmds)) {
+        cmd = scEmpty.cmds[i]
+        if cmd.kind == "text" {
+            assertTrue(cmd.text != "Send")
+        }
+        if cmd.kind == "icon" && cmd.text == "send-plane-2" {
+            sendIconAlphaEmpty = cmd.alpha
+            sendIconX = cmd.x
+            sendIconY = cmd.y
+        }
+    }
+    assertTrue(sendIconAlphaEmpty > 0.0 && sendIconAlphaEmpty < 0.6)
+    assertTrue(sendIconX > 1000.0 && sendIconY > 700.0)
+
+    # Verify ZERO roundRect/strokeRoundRect button box framing the Send icon
+    for i in range(len(scEmpty.cmds)) {
+        cmd = scEmpty.cmds[i]
+        if cmd.kind == "roundRect" || cmd.kind == "strokeRoundRect" {
+            # Ignore full-dock surfaces (width > 120)
+            if cmd.w <= 120.0 && cmd.x <= sendIconX && cmd.x + cmd.w >= sendIconX + 16.0 && cmd.y <= sendIconY && cmd.y + cmd.h >= sendIconY + 16.0 {
+                assertTrue(false)
+            }
+        }
+    }
+
+    # Verify dedicated hit boxes: composer area -> agent.composer.focus, Send icon -> agent.send
+    sendHitX = -1
+    sendHitY = -1
+    compHitX = -1
+    compHitY = -1
+    for hi in range(len(scEmpty.hits)) {
+        hb = scEmpty.hits[hi]
+        if hb.id == "action" && hb.arg == "agent.send" {
+            sendHitX = hb.x + hb.w / 2
+            sendHitY = hb.y + hb.h / 2
+        }
+        if hb.id == "action" && hb.arg == "agent.composer.focus" {
+            compHitX = hb.x + 24
+            compHitY = hb.y + 18
+        }
+    }
+    assertTrue(sendHitX > 0 && compHitX > 0)
+
+    # Hover tint only on hover over Send icon
+    assertTrue(updateIdeHover(app, scEmpty, sendHitX, sendHitY))
+    assertTrue(app.agentComposer.sendHovered)
+    assertFalse(updateIdeHover(app, scEmpty, sendHitX, sendHitY))
+
+    scEmptyHover = buildIdeScene(app, 1440, 900)
+    sendAlphaEmptyHover = -1.0
+    for i in range(len(scEmptyHover.cmds)) {
+        if scEmptyHover.cmds[i].kind == "icon" && scEmptyHover.cmds[i].text == "send-plane-2" {
+            sendAlphaEmptyHover = scEmptyHover.cmds[i].alpha
+        }
+    }
+    assertTrue(sendAlphaEmptyHover > sendIconAlphaEmpty)
+
+    # Active non-empty prompt raises opacity; hover reaches full 1.0
+    app.agentPromptInput = "Explain main.up"
+    app.agentComposer.sendHovered = false
+    scActive = buildIdeScene(app, 1440, 900)
+    sendAlphaActive = -1.0
+    for i in range(len(scActive.cmds)) {
+        if scActive.cmds[i].kind == "icon" && scActive.cmds[i].text == "send-plane-2" {
+            sendAlphaActive = scActive.cmds[i].alpha
+        }
+    }
+    assertTrue(sendAlphaActive > 0.8 && sendAlphaActive < 1.0)
+
+    assertTrue(updateIdeHover(app, scActive, sendHitX, sendHitY))
+    scActiveHover = buildIdeScene(app, 1440, 900)
+    sendAlphaActiveHover = -1.0
+    for i in range(len(scActiveHover.cmds)) {
+        if scActiveHover.cmds[i].kind == "icon" && scActiveHover.cmds[i].text == "send-plane-2" {
+            sendAlphaActiveHover = scActiveHover.cmds[i].alpha
+        }
+    }
+    assertTrue(sendAlphaActiveHover >= 0.99)
+    assertTrue(updateIdeHover(app, scActiveHover, 20, 20))
+    assertFalse(app.agentComposer.sendHovered)
+
+    # Clicking composer focuses composer and does NOT close rightDockOpen!
+    app.agentComposer.focused = false
+    assertTrue(handleIdeClick(app, scEmpty, compHitX, compHitY))
+    assertTrue(app.layout.rightDockOpen)
+    assertTrue(app.agentComposer.focused)
+}
+
+test "Agent composer UTF-8 typing, arrows, Delete, Shift+Enter newline, Cmd+V paste & unfocus" {
+    # Low-level UTF-8 editing helpers
+    assertEq(utf8StepLeft("ab", 0), 0)
+    assertEq(utf8StepRight("ab", 2), 2)
+    r1 = composerInsertText("hi", 2, "!")
+    assertEq(r1.text, "hi!")
+    assertEq(r1.cursor, 3)
+    rEmpty = composerInsertText("hi", 1, "")
+    assertEq(rEmpty.text, "hi")
+    rBs0 = composerBackspace("hi", 0)
+    assertEq(rBs0.text, "hi")
+    rDelEnd = composerDeleteForward("hi", 2)
+    assertEq(rDelEnd.text, "hi")
+    assertEq(compactAgentLine("a\nb\rc", 10), "a b c")
+    assertTrue(compactAgentLine("abcdefghijklmnopqrstuvwxyz", 10).endsWith("..."))
+    assertEq(shellQuoteSingle("a'b"), "'a'\\''b'")
+    _ = resolveUpStudioSelfExe()
+
+    dir = mkAgentTmp("keys")
+    file.mkdirAll(path.join(dir, "src"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"agkey\"\nversion = \"0.1.0\"\n")
+    file.writeAll(path.join(dir, "src/main.up"), "func main() {}\n")
+
+    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    assertTrue(app.openFile("src/main.up"))
+    assertEq(app.runAction("agent.focus"), "agent.composer.focused")
+    assertTrue(app.layout.rightDockOpen)
+    assertTrue(app.agentComposer.focused)
+
+    # Type text, move arrows, BackSpace, Delete, Home, End
+    assertTrue(handleIdeKeyFull(app, "h", "h", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "e", "e", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "x", "x", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "l", "l", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "o", "o", false, false, false, false))
+    assertEq(app.agentPromptInput, "hexlo")
+
+    # Left x2 -> before 'l', BackSpace removes 'x'
+    assertTrue(handleIdeKeyFull(app, "Left", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "Left", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    assertEq(app.agentPromptInput, "helo")
+
+    # Right -> before 'o', insert 'l' -> "hello", Home + Delete -> "ello", insert 'H' -> "Hello"
+    assertTrue(handleIdeKeyFull(app, "Right", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "l", "l", false, false, false, false))
+    assertEq(app.agentPromptInput, "hello")
+    assertTrue(handleIdeKeyFull(app, "Home", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "Delete", "", false, false, false, false))
+    assertEq(app.agentPromptInput, "ello")
+    assertTrue(handleIdeKeyFull(app, "H", "H", false, false, false, false))
+    assertEq(app.agentPromptInput, "Hello")
+    assertTrue(handleIdeKeyFull(app, "End", "", false, false, false, false))
+
+    # Shift+Enter inserts newline; Up/Down moves vertically between lines
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, true))
+    assertTrue(handleIdeKeyFull(app, "2", "2", false, false, false, false))
+    assertEq(app.agentPromptInput, "Hello\n2")
+    assertTrue(handleIdeKeyFull(app, "Up", "", false, false, false, false))
+    assertEq(app.agentComposer.cursor, 1)
+    assertTrue(handleIdeKeyFull(app, "Up", "", false, false, false, false))
+    assertEq(app.agentComposer.cursor, 0)
+    assertTrue(handleIdeKeyFull(app, "Down", "", false, false, false, false))
+    assertEq(app.agentComposer.cursor, 6)
+    assertTrue(handleIdeKeyFull(app, "Down", "", false, false, false, false))
+    assertEq(app.agentComposer.cursor, 7)
+
+    # Render multiline focused composer with caret
+    scMulti = buildIdeScene(app, 1440, 900)
+    assertGt(len(scMulti.cmds), 80)
+
+    # Cmd+V paste, Cmd+C copy, Cmd+X cut, Cmd+BackSpace clear
+    app.lastClipboardText = " world"
+    assertTrue(handleIdeKeyFull(app, "v", "v", true, false, false, false))
+    assertEq(app.agentPromptInput, "Hello\n2 world")
+    assertTrue(handleIdeKeyFull(app, "c", "c", true, false, false, false))
+    assertEq(app.lastClipboardText, "Hello\n2 world")
+    assertTrue(handleIdeKeyFull(app, "x", "x", true, false, false, false))
+    assertEq(app.agentPromptInput, "")
+    assertTrue(handleIdeKeyFull(app, "v", "v", true, false, false, false))
+    assertEq(app.agentPromptInput, "Hello\n2 world")
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", true, false, false, false))
+    assertEq(app.agentPromptInput, "")
+
+    # Escape unfocuses composer
+    assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
+    assertFalse(app.agentComposer.focused)
+    assertFalse(app.agentMoveCursor("unknown"))
+}
+
+test "Agent send executes AgentHarness tool loop, slash commands, and async job polling" {
+    dir = mkAgentTmp("send")
+    file.mkdirAll(path.join(dir, "src"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"agsend\"\nversion = \"0.1.0\"\n")
+    file.writeAll(path.join(dir, "src/main.up"), "func greet() -> str {\n    return \"hi\"\n}\n")
+
+    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    assertTrue(app.openFile("src/main.up"))
+    assertEq(app.runAction("agent.focus"), "agent.composer.focused")
+
+    # Empty send stays focused and does not append transcript items
+    baseLen = len(app.agentTranscript)
+    assertEq(app.runAction("agent.send"), "agent.empty")
+    assertEq(len(app.agentTranscript), baseLen)
+
+    # Multi-step AgentHarness execution via Enter key (tool call -> read -> assistant reply)
+    rTool = LlmResponse(true, "", "tool-calls", usageZero(), "", "gemini-2.5-flash")
+    rTool.addCall(ToolCall("c1", "read", "{\"path\":\"src/main.up\"}", ""))
+    rFinal = LlmResponse(true, "greet() returns \"hi\" cleanly.", "stop", usageZero(), "", "gemini-2.5-flash")
+    app.agent.provider.queueMockResponse(rTool)
+    app.agent.provider.queueMockResponse(rFinal)
+
+    app.agentPromptInput = "Inspect @file and verify greet()"
+    app.agentComposer.cursor = len(app.agentPromptInput)
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    assertEq(app.agentPromptInput, "")
+    assertTrue(app.agentComposer.sessionId != "")
+    # Verify user + tool + assistant items were appended and thinking indicator was removed
+    lastIdx = len(app.agentTranscript) - 1
+    assertEq(app.agentTranscript[lastIdx].role, "assistant")
+    assertTrue(app.agentTranscript[lastIdx].body.contains("greet()"))
+    assertEq(app.agentTranscript[lastIdx - 1].role, "tool")
+    assertEq(app.agentTranscript[lastIdx - 1].title, "read")
+    assertEq(app.agentTranscript[lastIdx - 2].role, "user")
+
+    # Error path through AgentHarness
+    rErr = LlmResponse(false, "", "error", usageZero(), "quota exceeded", "gemini-2.5-flash")
+    app.agent.provider.queueMockResponse(rErr)
+    app.agentPromptInput = "trigger error"
+    assertEq(app.runAction("agent.send"), "agent.error")
+    assertTrue(app.agentTranscript[len(app.agentTranscript) - 1].body.contains("quota exceeded"))
+
+    # Built-in slash commands
+    app.agentPromptInput = "/check"
+    assertEq(app.runAction("agent.send"), "agent.done")
+    app.agentPromptInput = "/lint"
+    assertEq(app.runAction("agent.send"), "agent.done")
+    app.agentPromptInput = "/symbols greet"
+    assertEq(app.runAction("agent.send"), "agent.done")
+    app.agentPromptInput = "/git"
+    assertEq(app.runAction("agent.send"), "agent.done")
+    app.agentPromptInput = "/debug"
+    assertEq(app.runAction("agent.send"), "agent.done")
+    app.agentPromptInput = "/profile"
+    assertEq(app.runAction("agent.send"), "agent.done")
+    app.agentPromptInput = "/refactor"
+    assertEq(app.runAction("agent.send"), "agent.done")
+    app.layout.refactorPopupOpen = false
+    app.agentPromptInput = "/clear"
+    assertEq(app.runAction("agent.send"), "agent.cleared")
+    assertEq(len(app.agentTranscript), 0)
+    assertEq(app.runAction("agent.clear"), "agent.cleared")
+
+    # Async job JSON serialization, parsing, live thinking render & pollAgentJob completion
+    ses = AgentSession("ses_9", "demo", "build", dir)
+    ses.appendMessage("tool", "ok 0 errors", "c1", "lsp_check")
+    lr = LoopResult(true, "ses_9", "build", "All checks passed.", "stop", 2, 1, 0, usageZero(), "")
+    rawJson = buildAgentJobJson(lr, ses, "gemini-2.5-flash", 0)
+    parsed = parseAgentJobJson("debug preamble\n" + rawJson, "gemini-2.5-flash", "build")
+    assertTrue(parsed.ok)
+    assertEq(parsed.sessionId, "ses_9")
+    assertEq(len(parsed.tools), 1)
+    assertEq(parsed.tools[0].name, "lsp_check")
+    assertEq(parsed.finalText, "All checks passed.")
+
+    badParsed = parseAgentJobJson("not json output", "gemini-2.5-flash", "build")
+    assertFalse(badParsed.ok)
+    assertTrue(badParsed.error.contains("not json"))
+
+    # Simulate active async job -> thinking UI -> poll completion
+    pPath = path.join(dir, "job.prompt")
+    oPath = path.join(dir, "job.out")
+    dPath = path.join(dir, "job.done")
+    file.writeAll(pPath, "check everything")
+    file.writeAll(oPath, rawJson)
+    app.agentComposer.jobActive = true
+    app.agentComposer.jobPromptPath = pPath
+    app.agentComposer.jobOutPath = oPath
+    app.agentComposer.jobDonePath = dPath
+    app.agentComposer.jobStartMs = time.nowMs()
+    app.agentComposer.jobProfile = "build"
+    app.agentTranscript.push(AgentTranscriptItem("user", "Prompt", "check everything"))
+    app.agentTranscript.push(AgentTranscriptItem("thinking", "gemini-2.5-flash (build)", "Thinking..."))
+
+    # Busy guard while running + thinking scene renders cleanly
+    app.agentPromptInput = "second prompt"
+    assertEq(app.runAction("agent.send"), "agent.busy")
+    assertFalse(app.pollAgentJob())
+    scThinking = buildIdeScene(app, 1440, 900)
+    hasThinkingText = false
+    for i in range(len(scThinking.cmds)) {
+        if scThinking.cmds[i].kind == "text" && scThinking.cmds[i].text == "Thinking..." {
+            hasThinkingText = true
+        }
+    }
+    assertTrue(hasThinkingText)
+
+    # Mark job done and poll -> replaces thinking with tool + assistant items
+    file.writeAll(dPath, "done")
+    assertTrue(app.pollAgentJob())
+    assertFalse(app.agentComposer.jobActive)
+    assertEq(app.agentTranscript[len(app.agentTranscript) - 1].role, "assistant")
+    assertEq(app.agentTranscript[len(app.agentTranscript) - 1].body, "All checks passed.")
+    assertEq(app.agentTranscript[len(app.agentTranscript) - 2].role, "tool")
+
+    # Background job error completion + timeout path
+    app.agentComposer.jobActive = true
+    app.agentComposer.jobOutPath = ""
+    app.agentComposer.jobDonePath = path.join(dir, "never_exists.done")
+    app.agentComposer.jobStartMs = time.nowMs() - 120000
+    assertTrue(app.pollAgentJob())
+    assertTrue(app.agentTranscript[len(app.agentTranscript) - 1].body.contains("timed out"))
+
+    # startBackgroundAgentJob rejects missing executable
+    assertFalse(startBackgroundAgentJob(app.agentComposer, "", dir, "build", "gemini-2.5-flash", "hi"))
+    assertTrue(isNil(pollBackgroundAgentJob(app.agentComposer, 1000, "gemini-2.5-flash")))
+}

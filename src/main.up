@@ -10,6 +10,9 @@ import previewMigrationRecipe from core.migration
 import parseRemoteTargetSpec from remote.ssh_remote
 import launchNativeIdeWindow, launchScenarioWindow, captureUpStudioE2e, runBenchGuiFrame from ide.ide_gui
 import buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
+import buildAgentJobJson from ide.agent_composer
+import AgentHarness from upstudio_agent.harness
+import AgentSession from upstudio_agent.session
 import supportedLanguages from core.syntax
 
 func printUsage() -> nil {
@@ -63,6 +66,25 @@ func main() {
         if cmd == "--languages" {
             langs = supportedLanguages()
             print("Supported languages (" + str(len(langs)) + "):", langs.join(", "))
+            return
+        }
+        if cmd == "--agent-run-json" && len(args) >= 3 {
+            pFile = args[2]
+            prof = "build"
+            if len(args) >= 4 && args[3] != "" { prof = args[3] }
+            aWsDir = os.cwd()
+            if len(args) >= 5 && args[4] != "" && file.exists(args[4]) { aWsDir = args[4] }
+            mdl = "gemini-2.5-flash"
+            if len(args) >= 6 && args[5] != "" { mdl = args[5] }
+            promptText = pFile
+            if file.exists(pFile) { promptText = file.readAll(pFile) }
+            harness = AgentHarness(aWsDir, mdl, "auto")
+            res = harness.runPrompt("", prof, promptText)
+            sesOpt: AgentSession? = nil
+            if res.sessionId != "" && harness.sessions.has(res.sessionId) {
+                sesOpt = harness.sessions.get(res.sessionId)
+            }
+            print(buildAgentJobJson(res, sesOpt, harness.provider.model, 0))
             return
         }
     }

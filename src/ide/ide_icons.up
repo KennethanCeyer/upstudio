@@ -13,13 +13,17 @@ func remixClassName(name: str) -> str {
 }
 
 func drawVectorIconMac(cg: Ptr, winH: float, name: str, x: float, y: float, sz: float, col: int) -> nil {
+    drawVectorIconMacAlpha(cg, winH, name, x, y, sz, col, 1.0)
+}
+
+func drawVectorIconMacAlpha(cg: Ptr, winH: float, name: str, x: float, y: float, sz: float, col: int, alpha: float) -> nil {
     data = remixIconPolys(name)
     if data == "" {
         data = remixIconPolys("code")
     }
     if data == "" { return }
     scale = sz / 240.0
-    macSetHexFill(cg, col, 1.0)
+    macSetHexFill(cg, col, alpha)
     macCgBeginPath(cg)
 
     subpaths = data.split(";")
@@ -51,13 +55,17 @@ func drawVectorIconMac(cg: Ptr, winH: float, name: str, x: float, y: float, sz: 
 }
 
 func drawVectorIconCairo(cr: Ptr, name: str, x: float, y: float, sz: float, col: int) -> nil {
+    drawVectorIconCairoAlpha(cr, name, x, y, sz, col, 1.0)
+}
+
+func drawVectorIconCairoAlpha(cr: Ptr, name: str, x: float, y: float, sz: float, col: int, alpha: float) -> nil {
     data = remixIconPolys(name)
     if data == "" {
         data = remixIconPolys("code")
     }
     if data == "" { return }
     scale = sz / 240.0
-    lxCairoSetHex(cr, col, 1.0)
+    lxCairoSetHex(cr, col, alpha)
     lxCairoNewPath(cr)
 
     subpaths = data.split(";")

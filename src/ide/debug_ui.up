@@ -2,7 +2,8 @@
 
 import path
 import UpStudioApp from ide.studio_app
-import Breakpoint, FlatVarRow from toolchain.debugger
+import Breakpoint from toolchain.debugger
+import FlatVarRow from toolchain.debug_eval
 import IdeScene, IdePalette, truncateText from ide.scene_types
 
 func paintBreakpointBadge(sc: IdeScene, pal: IdePalette, bp: Breakpoint, cx: float, cy: float) -> nil {

@@ -83,6 +83,8 @@ ICONS = {
     "subtract": "ri-subtract-line",
     "refresh": "ri-refresh-line",
     "compass": "ri-compass-3-line",
+    "send-plane-2": "ri-send-plane-2-line",
+    "arrow-up": "ri-arrow-up-line",
 }
 
 TOKEN_RE = re.compile(r"[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?")

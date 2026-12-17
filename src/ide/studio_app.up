@@ -30,6 +30,7 @@ import IdeLayout from ide.layout
 import renderIdeDocument, auditDesignCompliance from ide.renderer
 import SshRemoteManager from remote.ssh_remote
 import AgentHarness from upstudio_agent.harness
+import AgentComposerState, composerInsertText, composerBackspace, composerDeleteForward, composerMoveVertical, utf8StepLeft, utf8StepRight, compactAgentLine, startBackgroundAgentJob, pollBackgroundAgentJob from ide.agent_composer
 
 class AgentTranscriptItem {
     role: str
@@ -65,6 +66,7 @@ class UpStudioApp {
     paletteQuery: str
     agentProfile: str
     agentPromptInput: str
+    agentComposer: AgentComposerState
     agentTranscript: List<AgentTranscriptItem>
     terminals: TerminalManager
     statusMessage: str
@@ -107,6 +109,7 @@ class UpStudioApp {
         this.paletteQuery = ""
         this.agentProfile = "build"
         this.agentPromptInput = ""
+        this.agentComposer = AgentComposerState()
         this.agentTranscript = []
         this.terminals = TerminalManager(workspaceDir)
         this.statusMessage = "Ready"
@@ -1774,9 +1777,23 @@ class UpStudioApp {
             this.layout.bottomDockOpen = !this.layout.bottomDockOpen
             return "bottom=" + str(this.layout.bottomDockOpen)
         }
-        if actionId == "dock.right" || actionId == "agent.focus" {
+        if actionId == "dock.right" {
             this.layout.rightDockOpen = !this.layout.rightDockOpen
+            if !this.layout.rightDockOpen {
+                this.agentComposer.focused = false
+            }
             return "right=" + str(this.layout.rightDockOpen)
+        }
+        if actionId == "agent.focus" || actionId == "agent.composer.focus" {
+            return this.focusAgentComposer()
+        }
+        if actionId == "agent.send" {
+            return this.submitAgentPrompt()
+        }
+        if actionId == "agent.clear" {
+            this.agentTranscript.clear()
+            this.statusMessage = "Agent transcript cleared"
+            return "agent.cleared"
         }
         if actionId.startsWith("debug.") {
             return this.handleDebugAction(actionId)
@@ -2282,6 +2299,264 @@ class UpStudioApp {
             return this.inspectDataTipAtCursor()
         }
         return "noop:" + actionId
+    }
+
+    func focusAgentComposer() -> str {
+        this.layout.rightDockOpen = true
+        this.agentComposer.focused = true
+        this.agentComposer.cursor = clamp(this.agentComposer.cursor, 0, len(this.agentPromptInput))
+        this.wsSearch.focusedField = ""
+        this.git.focusedInput = ""
+        this.profiler.filterFocused = false
+        this.statusMessage = "Agent composer ready (" + this.agentProfile + ")"
+        return "agent.composer.focused"
+    }
+
+    func agentInsertText(ins: str) -> bool {
+        res = composerInsertText(this.agentPromptInput, this.agentComposer.cursor, ins)
+        this.agentPromptInput = res.text
+        this.agentComposer.cursor = res.cursor
+        return true
+    }
+
+    func agentBackspace() -> bool {
+        res = composerBackspace(this.agentPromptInput, this.agentComposer.cursor)
+        this.agentPromptInput = res.text
+        this.agentComposer.cursor = res.cursor
+        return true
+    }
+
+    func agentDeleteForward() -> bool {
+        res = composerDeleteForward(this.agentPromptInput, this.agentComposer.cursor)
+        this.agentPromptInput = res.text
+        this.agentComposer.cursor = res.cursor
+        return true
+    }
+
+    func agentMoveCursor(dir: str) -> bool {
+        if dir == "left" {
+            this.agentComposer.cursor = utf8StepLeft(this.agentPromptInput, this.agentComposer.cursor)
+            return true
+        }
+        if dir == "right" {
+            this.agentComposer.cursor = utf8StepRight(this.agentPromptInput, this.agentComposer.cursor)
+            return true
+        }
+        if dir == "home" {
+            this.agentComposer.cursor = 0
+            return true
+        }
+        if dir == "end" {
+            this.agentComposer.cursor = len(this.agentPromptInput)
+            return true
+        }
+        if dir == "up" {
+            this.agentComposer.cursor = composerMoveVertical(this.agentPromptInput, this.agentComposer.cursor, -1)
+            return true
+        }
+        if dir == "down" {
+            this.agentComposer.cursor = composerMoveVertical(this.agentPromptInput, this.agentComposer.cursor, 1)
+            return true
+        }
+        return false
+    }
+
+    func removeTrailingThinkingItem() -> nil {
+        n = len(this.agentTranscript)
+        if n > 0 && this.agentTranscript[n - 1].role == "thinking" {
+            this.agentTranscript.remove(n - 1)
+        }
+    }
+
+    func trimAgentTranscript() -> nil {
+        while len(this.agentTranscript) > 80 {
+            this.agentTranscript.remove(0)
+        }
+    }
+
+    func executeAgentHarnessTurn(enrichedPrompt: str) -> str {
+        prevMsgCount = 0
+        if this.agentComposer.sessionId != "" && this.agent.sessions.has(this.agentComposer.sessionId) {
+            prevMsgCount = len(this.agent.sessions.get(this.agentComposer.sessionId).messages)
+        }
+        res = this.agent.runPrompt(this.agentComposer.sessionId, this.agentProfile, enrichedPrompt)
+        if res.sessionId != "" {
+            this.agentComposer.sessionId = res.sessionId
+        }
+        this.removeTrailingThinkingItem()
+        if res.sessionId != "" && this.agent.sessions.has(res.sessionId) {
+            ses = this.agent.sessions.get(res.sessionId)
+            for i in range(prevMsgCount, len(ses.messages)) {
+                m = ses.messages[i]
+                if m.role == "tool" {
+                    tName = m.toolName
+                    if tName == "" { tName = "tool" }
+                    this.agentTranscript.push(AgentTranscriptItem("tool", tName, compactAgentLine(m.content, 60)))
+                }
+            }
+        }
+        mdl = this.agent.provider.model
+        if res.ok {
+            reply = res.finalText.trim()
+            if reply == "" { reply = "(completed with no text output)" }
+            this.agentTranscript.push(AgentTranscriptItem("assistant", mdl + " (" + this.agentProfile + ")", reply))
+            this.trimAgentTranscript()
+            this.statusMessage = "Agent completed (" + str(res.steps) + " step(s), " + str(res.toolExecutions) + " tool(s))"
+            return "agent.done"
+        }
+        errMsg = res.error
+        if errMsg == "" { errMsg = "Agent execution failed" }
+        this.agentTranscript.push(AgentTranscriptItem("assistant", mdl + " (" + this.agentProfile + ") · error", errMsg))
+        this.trimAgentTranscript()
+        this.statusMessage = "Agent error: " + compactAgentLine(errMsg, 64)
+        return "agent.error"
+    }
+
+    func runAgentSlashCommand(rawPrompt: str, activeFile: str) -> str {
+        low = rawPrompt.toLower()
+        if low == "/check" {
+            cnt = 0
+            if activeFile != "" && file.exists(path.join(this.workspace.rootDir, activeFile)) {
+                cnt = this.runDiagnosticsForFile(activeFile, true, true)
+            }
+            this.agentTranscript.push(AgentTranscriptItem("tool", "check · " + activeFile, str(cnt) + " diagnostic(s)"))
+            this.agentTranscript.push(AgentTranscriptItem("assistant", "Toolchain (" + this.agentProfile + ")", "Check finished for " + activeFile + ": " + str(cnt) + " issue(s)."))
+            this.statusMessage = "Agent /check: " + str(cnt) + " issue(s)"
+            return "agent.done"
+        }
+        if low == "/lint" {
+            cnt = this.lintWorkspace()
+            this.agentTranscript.push(AgentTranscriptItem("tool", "lint · workspace", str(cnt) + " issue(s)"))
+            this.agentTranscript.push(AgentTranscriptItem("assistant", "Toolchain (" + this.agentProfile + ")", "Workspace lint completed with " + str(cnt) + " issue(s)."))
+            this.statusMessage = "Agent /lint: " + str(cnt) + " issue(s)"
+            return "agent.done"
+        }
+        if low == "/symbols" || low.startsWith("/symbols ") {
+            q = ""
+            if len(rawPrompt) > 9 { q = rawPrompt.readN(9, len(rawPrompt) - 9).toStr().trim() }
+            syms = this.indexer.searchSymbols(q, 8)
+            names: List<str> = []
+            for i in range(len(syms)) { names.push(syms[i].name) }
+            summary = "No symbols matched"
+            if len(names) > 0 { summary = names.join(", ") }
+            this.agentTranscript.push(AgentTranscriptItem("tool", "indexer · symbols", str(len(syms)) + " match(es)"))
+            this.agentTranscript.push(AgentTranscriptItem("assistant", "Indexer (" + this.agentProfile + ")", summary))
+            this.statusMessage = "Agent /symbols: " + str(len(syms)) + " match(es)"
+            return "agent.done"
+        }
+        if low == "/git" {
+            this.git.refreshStatus()
+            nChg = len(this.git.entries)
+            this.agentTranscript.push(AgentTranscriptItem("tool", "git · status", str(nChg) + " change(s) on " + this.workspace.gitBranch))
+            this.agentTranscript.push(AgentTranscriptItem("assistant", "Git (" + this.agentProfile + ")", "Branch " + this.workspace.gitBranch + " has " + str(nChg) + " modified file(s)."))
+            this.statusMessage = "Agent /git: " + str(nChg) + " change(s)"
+            return "agent.done"
+        }
+        if low == "/debug" {
+            out = this.runAction("debug.start")
+            this.agentTranscript.push(AgentTranscriptItem("tool", "debug · udb", out))
+            this.agentTranscript.push(AgentTranscriptItem("assistant", "Debugger (" + this.agentProfile + ")", "Debugger session state: " + out))
+            return "agent.done"
+        }
+        if low == "/profile" {
+            out = this.runAction("profile.run")
+            this.agentTranscript.push(AgentTranscriptItem("tool", "profile · telemetry", out))
+            this.agentTranscript.push(AgentTranscriptItem("assistant", "Profiler (" + this.agentProfile + ")", "Live profiler active (" + str(this.profiler.latestCpuPct()) + "% CPU)."))
+            return "agent.done"
+        }
+        if low == "/refactor" {
+            out = this.runAction("refactor.popup")
+            this.agentTranscript.push(AgentTranscriptItem("tool", "refactor · popup", out))
+            this.agentTranscript.push(AgentTranscriptItem("assistant", "Refactor (" + this.agentProfile + ")", "Opened Refactor This menu for " + activeFile + "."))
+            return "agent.done"
+        }
+        return ""
+    }
+
+    func submitAgentPrompt() -> str {
+        rawPrompt = this.agentPromptInput.trim()
+        if rawPrompt == "" {
+            this.focusAgentComposer()
+            this.statusMessage = "Enter a prompt for Agent"
+            return "agent.empty"
+        }
+        if this.agentComposer.jobActive {
+            this.statusMessage = "Agent is already running..."
+            return "agent.busy"
+        }
+
+        this.agentPromptInput = ""
+        this.agentComposer.cursor = 0
+        this.layout.rightDockOpen = true
+        this.agentComposer.focused = true
+
+        if rawPrompt.toLower() == "/clear" {
+            this.agentTranscript.clear()
+            this.statusMessage = "Agent transcript cleared"
+            return "agent.cleared"
+        }
+
+        activeFile = this.activeRelPath()
+        userTitle = "Prompt"
+        if activeFile != "" { userTitle = "Prompt · @" + path.base(activeFile) }
+        this.agentTranscript.push(AgentTranscriptItem("user", userTitle, rawPrompt))
+
+        slashRes = this.runAgentSlashCommand(rawPrompt, activeFile)
+        if slashRes != "" {
+            this.trimAgentTranscript()
+            return slashRes
+        }
+
+        enriched = rawPrompt
+        if activeFile != "" && (rawPrompt.contains("@file") || rawPrompt.contains("@active")) {
+            enriched = rawPrompt + "\n\n[Active file: " + activeFile + "]"
+        }
+        mdl = this.agent.provider.model
+        this.agentTranscript.push(AgentTranscriptItem("thinking", mdl + " (" + this.agentProfile + ")", "Thinking..."))
+        this.trimAgentTranscript()
+
+        # Queued deterministic mock responses run immediately through AgentHarness
+        if this.agent.provider.mockCursor < len(this.agent.provider.mockResponses) {
+            return this.executeAgentHarnessTurn(enriched)
+        }
+
+        # Live desktop mode: run asynchronously in background subprocess so GUI stays 60fps responsive
+        selfExe = this.agentComposer.resolveExe()
+        if this.agentComposer.asyncEnabled && selfExe != "" {
+            if startBackgroundAgentJob(this.agentComposer, selfExe, this.workspace.rootDir, this.agentProfile, mdl, enriched) {
+                this.statusMessage = "Agent running (" + this.agentProfile + ")..."
+                return "agent.running"
+            }
+        }
+
+        return this.executeAgentHarnessTurn(enriched)
+    }
+
+    func pollAgentJob() -> bool {
+        resOpt = pollBackgroundAgentJob(this.agentComposer, 90000, this.agent.provider.model)
+        if isNil(resOpt) { return false }
+        res = expect(resOpt, "agentJobResult")
+        this.removeTrailingThinkingItem()
+        if res.sessionId != "" {
+            this.agentComposer.sessionId = res.sessionId
+        }
+        for i in range(len(res.tools)) {
+            t = res.tools[i]
+            this.agentTranscript.push(AgentTranscriptItem("tool", t.name, t.summary))
+        }
+        if res.ok {
+            reply = res.finalText.trim()
+            if reply == "" { reply = "(completed with no text output)" }
+            this.agentTranscript.push(AgentTranscriptItem("assistant", res.model + " (" + res.agentId + ")", reply))
+            this.statusMessage = "Agent completed (" + str(res.steps) + " step(s), " + str(res.toolExecutions) + " tool(s))"
+        } else {
+            errMsg = res.error
+            if errMsg == "" { errMsg = "Agent execution failed" }
+            this.agentTranscript.push(AgentTranscriptItem("assistant", res.model + " (" + res.agentId + ") · error", errMsg))
+            this.statusMessage = "Agent error: " + compactAgentLine(errMsg, 64)
+        }
+        this.trimAgentTranscript()
+        return true
     }
 
     func inspectActiveViewer() -> str {

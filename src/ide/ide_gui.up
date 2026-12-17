@@ -10,10 +10,10 @@ import UpStudioApp, AgentTranscriptItem from ide.studio_app
 import SshHostConfig from remote.ssh_remote
 import IdeScene, DrawCmd from ide.scene_types
 import buildIdeMenus from ide.menu_bar
-import buildIdeScene, handleIdeKeyFull, dispatchIdeMouseWithMods, dispatchMacMouseWithMods, updateSplitterDrag, endSplitterDrag from ide.ide_scene
-import drawVectorIconMac, drawVectorIconCairo from ide.ide_icons
-import macLoadFrameworks, macCls, macSel, macNsStr, macStrFromNs, macCfStr, macResolveCtAttrKey, macResolveCfCallbacks, macInvokeWindowInit, macInvokeGetRect, macInvokeGetPoint, macInvokeGetF64, macMsgPtr0, macMsgPtr1, macMsgPtr2, macMsgPtrNextEvent, macMsgVoid0, macMsgVoid1, macMsgVoidBool, macMsgVoidI64, macMsgBool0, macMsgU64, macMsgU16, macCfRelease, macCfDictCreateMutable, macCfDictSetValue, macCfAttrStrCreate, macCgColorSpaceRgb, macCgColorSpaceRelease, macCgColorCreate, macCgColorRelease, macCgBitmapCreate, macCgBitmapCreateImage, macCgImageRelease, macCgContextRelease, macCgSave, macCgRestore, macCgScale, macCgSetLineWidth, macCgBeginPath, macCgMoveTo, macCgLineTo, macCgAddArc, macCgClosePath, macCgFillPath, macCgStrokePath, macCgSetTextPos, macCgSetAntialias, macCgSetAllowsFontSmooth, macCgSetShouldSmoothFonts, macCtFontCreate, macCtLineCreate, macCtLineDraw, macSetHexFill, macSetHexStroke, macFillRectTd, macStrokeRectTd, macFillRoundRectTd, macStrokeRoundRectTd from upkit.native.macos_api
-import GdkEventButton, GdkEventMotion, GdkEventKey, GdkEventScroll, lxGtkInitCheck, lxGtkEventsPending, lxGtkMainIterDo, lxGtkWindowNew, lxGtkWindowSetTitle, lxGtkWindowSetDefSize, lxGtkDrawingAreaNew, lxGtkContainerAdd, lxGtkSetCanFocus, lxGtkGrabFocus, lxGtkAddEvents, lxGtkQueueDraw, lxGtkShowAll, lxGtkAllocW, lxGtkAllocH, lxGSignalConnect, lxGObjectUnref, lxGdkKeyvalToUnicode, lxCairoImgSurfCreate, lxCairoCreate, lxCairoDestroy, lxCairoSurfDestroy, lxCairoSurfWritePng, lxCairoSetHex, lxCairoRect, lxCairoFill, lxCairoStroke, lxCairoLineWidth, lxCairoMoveTo, lxCairoLineTo, lxCairoNewPath, lxCairoClosePath, lxCairoArc, lxCairoSave, lxCairoRestore, lxCairoScale, lxPangoCreateLayout, lxPangoShowLayout, lxPangoSetText, lxPangoSetFontDesc, lxPangoFontFromStr, lxPangoFontFree from upkit.native.linux_api
+import buildIdeScene, handleIdeKeyFull, dispatchIdeMouseWithMods, dispatchMacMouseWithMods, updateSplitterDrag, endSplitterDrag, updateIdeHover from ide.ide_scene
+import drawVectorIconMacAlpha, drawVectorIconCairoAlpha from ide.ide_icons
+import macLoadFrameworks, macCls, macSel, macNsStr, macStrFromNs, macCfStr, macResolveCtAttrKey, macResolveCfCallbacks, macInvokeWindowInit, macInvokeGetRect, macInvokeGetPoint, macInvokeGetF64, macMsgPtr0, macMsgPtr1, macMsgPtr2, macMsgPtrNextEvent, macMsgVoid0, macMsgVoid1, macMsgVoidBool, macMsgVoidI64, macMsgBool0, macMsgU64, macMsgU16, macCfRelease, macCfDictCreateMutable, macCfDictSetValue, macCfAttrStrCreate, macCgColorSpaceRgb, macCgColorSpaceRelease, macCgColorCreate, macCgColorRelease, macCgBitmapCreate, macCgBitmapCreateImage, macCgImageRelease, macCgContextRelease, macCgSave, macCgRestore, macCgScale, macCgSetLineWidth, macCgBeginPath, macCgMoveTo, macCgLineTo, macCgAddArc, macCgClosePath, macCgFillPath, macCgStrokePath, macCgSetTextPos, macCgSetAntialias, macCgSetAllowsFontSmooth, macCgSetShouldSmoothFonts, macCtFontCreate, macCtLineCreate, macCtLineDraw, macSetHexFill, macSetHexStroke, macFillRectTd, macStrokeRectTd, macFillRoundRectTd, macStrokeRoundRectTd, macClipboardGet, macClipboardSet from upkit.native.macos_api
+import GdkEventButton, GdkEventMotion, GdkEventKey, GdkEventScroll, lxGtkInitCheck, lxGtkEventsPending, lxGtkMainIterDo, lxGtkWindowNew, lxGtkWindowSetTitle, lxGtkWindowSetDefSize, lxGtkDrawingAreaNew, lxGtkContainerAdd, lxGtkSetCanFocus, lxGtkGrabFocus, lxGtkAddEvents, lxGtkQueueDraw, lxGtkShowAll, lxGtkAllocW, lxGtkAllocH, lxGSignalConnect, lxGObjectUnref, lxGFree, lxGdkKeyvalToUnicode, lxGdkAtomIntern, lxGtkClipboardGet, lxGtkClipboardWaitText, lxGtkClipboardSetText, lxCairoImgSurfCreate, lxCairoCreate, lxCairoDestroy, lxCairoSurfDestroy, lxCairoSurfWritePng, lxCairoSetHex, lxCairoRect, lxCairoFill, lxCairoStroke, lxCairoLineWidth, lxCairoMoveTo, lxCairoLineTo, lxCairoNewPath, lxCairoClosePath, lxCairoArc, lxCairoSave, lxCairoRestore, lxCairoScale, lxPangoCreateLayout, lxPangoShowLayout, lxPangoSetText, lxPangoSetFontDesc, lxPangoFontFromStr, lxPangoFontFree from upkit.native.linux_api
 
 # Exact normalized `up` wing logo silhouette coordinates (from repos/up/docs/logo.svg viewBox 0 0 160 112)
 func upLogoPointsX() -> List<float> {
@@ -197,7 +197,7 @@ class MacIdeCtx {
                 macCgClosePath(cg)
                 macCgFillPath(cg)
             } else if cmd.kind == "icon" {
-                drawVectorIconMac(cg, winH, cmd.text, cmd.x, cmd.y, cmd.w, cmd.color)
+                drawVectorIconMacAlpha(cg, winH, cmd.text, cmd.x, cmd.y, cmd.w, cmd.color, cmd.alpha)
             } else if cmd.kind == "area" || cmd.kind == "polyline" {
                 pts = cmd.text.split(" ")
                 if len(pts) >= 2 {
@@ -298,6 +298,7 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
     if nsWin.isNull() { return -3 }
 
     macMsgVoid1(nsWin, macSel("setTitle:"), macNsStr(title))
+    macMsgVoidBool(nsWin, macSel("setAcceptsMouseMovedEvents:"), 1)
     macMsgVoid0(nsWin, macSel("center"))
     contentView = macMsgPtr0(nsWin, macSel("contentView"))
     macMsgVoidBool(contentView, macSel("setWantsLayer:"), 1)
@@ -355,6 +356,15 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
                 if evType == 1 || evType == 2 {
                     macMsgVoid1(nsApp, macSel("sendEvent:"), ev)
                 }
+            } else if evType == 5 {
+                # NSEventTypeMouseMoved
+                if macInvokeGetPoint(ev, "locationInWindow", ptBuf.ptr()) {
+                    px = int(ptBuf.readF64(0))
+                    py = winH - int(ptBuf.readF64(8))
+                    if updateIdeHover(app, lastScene, px, py) {
+                        dirty = true
+                    }
+                }
             } else if evType == 10 {
                 # KeyDown
                 mods = macMsgU64(ev, macSel("modifierFlags"))
@@ -363,18 +373,31 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
                 ctrlMod = (mods & 262144) != 0
                 shiftMod = (mods & 131072) != 0
                 kc = int(macMsgU16(ev, macSel("keyCode")))
-                ch = macStrFromNs(macMsgPtr0(ev, macSel("charactersIgnoringModifiers")))
-                kn = ch
+                knRaw = macStrFromNs(macMsgPtr0(ev, macSel("charactersIgnoringModifiers")))
+                chRaw = macStrFromNs(macMsgPtr0(ev, macSel("characters")))
+                kn = knRaw
+                ch = chRaw
+                if cmdMod || ctrlMod { ch = knRaw }
                 if kc == 53 { kn = "Escape"; ch = "" }
-                else if kc == 36 { kn = "Return"; ch = "" }
+                else if kc == 36 || kc == 76 { kn = "Return"; ch = "" }
                 else if kc == 51 { kn = "BackSpace"; ch = "" }
+                else if kc == 117 { kn = "Delete"; ch = "" }
                 else if kc == 48 { kn = "Tab"; ch = "" }
+                else if kc == 115 { kn = "Home"; ch = "" }
+                else if kc == 119 { kn = "End"; ch = "" }
                 else if kc == 120 { kn = "F2"; ch = "" }
                 else if kc == 126 { kn = "Up"; ch = "" }
                 else if kc == 125 { kn = "Down"; ch = "" }
                 else if kc == 123 { kn = "Left"; ch = "" }
                 else if kc == 124 { kn = "Right"; ch = "" }
+                if cmdMod && kn.toLower() == "v" {
+                    clip = macClipboardGet()
+                    if clip != "" { app.lastClipboardText = clip }
+                }
                 if handleIdeKeyFull(app, kn, ch, cmdMod, altMod, ctrlMod, shiftMod) {
+                    if cmdMod && (kn.toLower() == "c" || kn.toLower() == "x") && app.lastClipboardText != "" {
+                        macClipboardSet(app.lastClipboardText)
+                    }
                     dirty = true
                 }
             } else if evType == 22 {
@@ -395,6 +418,9 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
             running = false
         }
 
+        if running && app.pollAgentJob() {
+            dirty = true
+        }
         if running && app.layout.bottomDockOpen && app.layout.bottomDockPanel == "profile" {
             nowUs = time.nowUs()
             if nowUs - lastLiveTickUs >= 500000 {
@@ -523,7 +549,7 @@ func paintSceneCairo(cr: Ptr, fonts: LinuxIdeFonts, sc: IdeScene, scale: float) 
             lxCairoClosePath(cr)
             lxCairoFill(cr)
         } else if cmd.kind == "icon" {
-            drawVectorIconCairo(cr, cmd.text, cmd.x, cmd.y, cmd.w, cmd.color)
+            drawVectorIconCairoAlpha(cr, cmd.text, cmd.x, cmd.y, cmd.w, cmd.color, cmd.alpha)
         } else if cmd.kind == "area" || cmd.kind == "polyline" {
             pts = cmd.text.split(" ")
             if len(pts) >= 2 {
@@ -624,6 +650,7 @@ class LxStudioGuiCtx {
 @c.callback
 func lxStudioOnDraw(widget: Ptr, cr: Ptr, ud: Ptr) -> int32 {
     ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    _ = ctx.app.pollAgentJob()
     w = max(640, int(lxGtkAllocW(widget)))
     h = max(420, int(lxGtkAllocH(widget)))
     ctx.lastScene = buildIdeScene(ctx.app, w, h)
@@ -655,8 +682,13 @@ func lxStudioOnButtonRelease(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
 @c.callback
 func lxStudioOnMotion(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
     ctx = c.fromHandle<LxStudioGuiCtx>(ud)
-    if ctx.app.layout.draggingSplitter == "" { return 0 }
     ev = c.load<GdkEventMotion>(evPtr)
+    if ctx.app.layout.draggingSplitter == "" {
+        if updateIdeHover(ctx.app, ctx.lastScene, int(ev.x), int(ev.y)) {
+            lxGtkQueueDraw(widget)
+        }
+        return 0
+    }
     if updateSplitterDrag(ctx.app, int(ev.x), int(ev.y), ctx.lastScene.winW, ctx.lastScene.winH) {
         lxGtkQueueDraw(widget)
     }
@@ -685,9 +717,12 @@ func lxStudioOnKey(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
     kn = ""
     ch = ""
     if kv == 65307 { kn = "Escape" }
-    else if kv == 65293 { kn = "Return" }
+    else if kv == 65293 || kv == 65421 { kn = "Return" }
     else if kv == 65288 { kn = "BackSpace" }
+    else if kv == 65535 { kn = "Delete" }
     else if kv == 65289 { kn = "Tab" }
+    else if kv == 65360 { kn = "Home" }
+    else if kv == 65367 { kn = "End" }
     else if kv == 65471 { kn = "F2" }
     else if kv == 65362 { kn = "Up" }
     else if kv == 65364 { kn = "Down" }
@@ -700,7 +735,22 @@ func lxStudioOnKey(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
             kn = ch
         }
     }
+    if ctrlMod && kn.toLower() == "v" {
+        cb = lxGtkClipboardGet(lxGdkAtomIntern("CLIPBOARD", 0))
+        if !cb.isNull() {
+            rawClip = lxGtkClipboardWaitText(cb)
+            if !rawClip.isNull() {
+                clip = rawClip.readStr()
+                lxGFree(rawClip)
+                if clip != "" { ctx.app.lastClipboardText = clip }
+            }
+        }
+    }
     if kn != "" && handleIdeKeyFull(ctx.app, kn, ch, ctrlMod, altMod, ctrlMod, shiftMod) {
+        if ctrlMod && (kn.toLower() == "c" || kn.toLower() == "x") && ctx.app.lastClipboardText != "" {
+            cb = lxGtkClipboardGet(lxGdkAtomIntern("CLIPBOARD", 0))
+            if !cb.isNull() { lxGtkClipboardSetText(cb, ctx.app.lastClipboardText, -1) }
+        }
         if !ctx.da.isNull() { lxGtkQueueDraw(ctx.da) }
         return 1
     }

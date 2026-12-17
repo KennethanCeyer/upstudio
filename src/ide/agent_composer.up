@@ -1,0 +1,332 @@
+# upstudio/src/ide/agent_composer.up - Interactive AI Agent composer state, UTF-8 editing, and async harness runner
+
+import os
+import file
+import path
+import json
+import time
+import process
+import platformCurrentOs from upkit.platform.platform
+import LoopResult from upstudio_agent.types
+import AgentSession from upstudio_agent.session
+
+class ComposerEditResult {
+    text: str
+    cursor: int
+
+    func init(text: str, cursor: int) {
+        this.text = text
+        this.cursor = cursor
+    }
+}
+
+class ParsedAgentJobTool {
+    name: str
+    summary: str
+
+    func init(name: str, summary: str) {
+        this.name = name
+        this.summary = summary
+    }
+}
+
+class ParsedAgentJobResult {
+    ok: bool
+    sessionId: str
+    agentId: str
+    steps: int
+    toolExecutions: int
+    finalText: str
+    error: str
+    model: str
+    tools: List<ParsedAgentJobTool>
+
+    func init(ok: bool, sessionId: str, agentId: str, steps: int, toolExecutions: int, finalText: str, error: str, model: str) {
+        this.ok = ok
+        this.sessionId = sessionId
+        this.agentId = agentId
+        this.steps = steps
+        this.toolExecutions = toolExecutions
+        this.finalText = finalText
+        this.error = error
+        this.model = model
+        this.tools = []
+    }
+}
+
+class AgentComposerState {
+    focused: bool
+    cursor: int
+    sendHovered: bool
+    sessionId: str
+    asyncEnabled: bool
+    selfExeOverride: str
+    jobActive: bool
+    jobPromptPath: str
+    jobOutPath: str
+    jobDonePath: str
+    jobStartMs: int
+    jobPrompt: str
+    jobProfile: str
+
+    func init() {
+        this.focused = false
+        this.cursor = 0
+        this.sendHovered = false
+        this.sessionId = ""
+        this.asyncEnabled = true
+        this.selfExeOverride = ""
+        this.jobActive = false
+        this.jobPromptPath = ""
+        this.jobOutPath = ""
+        this.jobDonePath = ""
+        this.jobStartMs = 0
+        this.jobPrompt = ""
+        this.jobProfile = "build"
+    }
+
+    func resolveExe() -> str {
+        if this.selfExeOverride != "" && file.exists(this.selfExeOverride) {
+            return this.selfExeOverride
+        }
+        return resolveUpStudioSelfExe()
+    }
+}
+
+func utf8StepLeft(s: str, pos: int) -> int {
+    p = clamp(pos, 0, len(s))
+    if p <= 0 { return 0 }
+    p -= 1
+    while p > 0 && (s.byteAt(p) & 192) == 128 {
+        p -= 1
+    }
+    return p
+}
+
+func utf8StepRight(s: str, pos: int) -> int {
+    n = len(s)
+    p = clamp(pos, 0, n)
+    if p >= n { return n }
+    p += 1
+    while p < n && (s.byteAt(p) & 192) == 128 {
+        p += 1
+    }
+    return p
+}
+
+func composerInsertText(text: str, cursor: int, ins: str) -> ComposerEditResult {
+    clean = ins.replace("\r\n", "\n").replace("\r", "\n")
+    pos = clamp(cursor, 0, len(text))
+    if clean == "" { return ComposerEditResult(text, pos) }
+    left = text.readN(0, pos).toStr()
+    right = text.readN(pos, len(text) - pos).toStr()
+    return ComposerEditResult(left + clean + right, pos + len(clean))
+}
+
+func composerBackspace(text: str, cursor: int) -> ComposerEditResult {
+    pos = clamp(cursor, 0, len(text))
+    if pos <= 0 { return ComposerEditResult(text, 0) }
+    prev = utf8StepLeft(text, pos)
+    left = text.readN(0, prev).toStr()
+    right = text.readN(pos, len(text) - pos).toStr()
+    return ComposerEditResult(left + right, prev)
+}
+
+func composerDeleteForward(text: str, cursor: int) -> ComposerEditResult {
+    pos = clamp(cursor, 0, len(text))
+    if pos >= len(text) { return ComposerEditResult(text, len(text)) }
+    nxt = utf8StepRight(text, pos)
+    left = text.readN(0, pos).toStr()
+    right = text.readN(nxt, len(text) - nxt).toStr()
+    return ComposerEditResult(left + right, pos)
+}
+
+func composerMoveVertical(text: str, cursor: int, deltaLine: int) -> int {
+    pos = clamp(cursor, 0, len(text))
+    # Find start of current line and column offset
+    lineStart = pos
+    while lineStart > 0 && text.byteAt(lineStart - 1) != 10 {
+        lineStart -= 1
+    }
+    col = pos - lineStart
+    if deltaLine < 0 {
+        if lineStart == 0 { return 0 }
+        prevEnd = lineStart - 1
+        prevStart = prevEnd
+        while prevStart > 0 && text.byteAt(prevStart - 1) != 10 {
+            prevStart -= 1
+        }
+        return min(prevStart + col, prevEnd)
+    }
+    lineEnd = pos
+    while lineEnd < len(text) && text.byteAt(lineEnd) != 10 {
+        lineEnd += 1
+    }
+    if lineEnd >= len(text) { return len(text) }
+    nextStart = lineEnd + 1
+    nextEnd = nextStart
+    while nextEnd < len(text) && text.byteAt(nextEnd) != 10 {
+        nextEnd += 1
+    }
+    return min(nextStart + col, nextEnd)
+}
+
+func compactAgentLine(s: str, maxLen: int) -> str {
+    one = s.replace("\r\n", " ").replace("\n", " ").replace("\r", " ").trim()
+    if len(one) <= maxLen { return one }
+    cut = maxLen - 3
+    while cut > 0 && (one.byteAt(cut) & 192) == 128 { cut -= 1 }
+    if cut <= 0 { return "..." }
+    return one.readN(0, cut).toStr() + "..."
+}
+
+func shellQuoteSingle(s: str) -> str {
+    return "'" + s.replace("'", "'\\''") + "'"
+}
+
+func resolveUpStudioSelfExe() -> str {
+    args = os.args()
+    if len(args) == 0 { return "" }
+    exe = args[0]
+    if exe == "" || !file.exists(exe) { return "" }
+    base = path.base(exe).toLower()
+    if base == "upstudio" || base == "upstudio.exe" {
+        return exe
+    }
+    return ""
+}
+
+func buildAgentJobJson(res: LoopResult, sesOpt: AgentSession?, model: str, startMsgIdx: int) -> str {
+    toolsArr = json.array()
+    if !isNil(sesOpt) {
+        ses = expect(sesOpt, "session")
+        fromIdx = max(0, startMsgIdx)
+        for i in range(fromIdx, len(ses.messages)) {
+            m = ses.messages[i]
+            if m.role == "tool" {
+                tName = m.toolName
+                if tName == "" { tName = "tool" }
+                toolsArr.push(
+                    json.object()
+                        .setStr("name", tName)
+                        .setStr("summary", compactAgentLine(m.content, 80))
+                )
+            }
+        }
+    }
+    return json.object()
+        .setBool("ok", res.ok)
+        .setStr("sessionId", res.sessionId)
+        .setStr("agentId", res.agentId)
+        .setInt("steps", res.steps)
+        .setInt("toolExecutions", res.toolExecutions)
+        .setStr("finishReason", res.finishReason)
+        .setStr("finalText", res.finalText)
+        .setStr("error", res.error)
+        .setStr("model", model)
+        .set("tools", toolsArr)
+        .stringify()
+}
+
+func parseAgentJobJson(raw: str, fallbackModel: str, fallbackProfile: str) -> ParsedAgentJobResult {
+    trimmed = raw.trim()
+    # Find the last JSON object line in case stdout/stderr had preceding diagnostic lines
+    jsonText = trimmed
+    lines = trimmed.split("\n")
+    idx = len(lines) - 1
+    while idx >= 0 {
+        ln = lines[idx].trim()
+        if ln.startsWith("{") && ln.endsWith("}") {
+            jsonText = ln
+            break
+        }
+        idx -= 1
+    }
+    obj = json.parse(jsonText)
+    if obj.kind() != "object" {
+        errMsg = compactAgentLine(trimmed, 180)
+        if errMsg == "" { errMsg = "Agent returned empty output" }
+        return ParsedAgentJobResult(false, "", fallbackProfile, 0, 0, "", errMsg, fallbackModel)
+    }
+    ok = false
+    if obj.has("ok") { ok = obj.get("ok").asBool() }
+    sid = ""
+    if obj.has("sessionId") { sid = obj.get("sessionId").asStr() }
+    aid = fallbackProfile
+    if obj.has("agentId") && obj.get("agentId").asStr() != "" { aid = obj.get("agentId").asStr() }
+    steps = 0
+    if obj.has("steps") { steps = obj.get("steps").asInt() }
+    tExec = 0
+    if obj.has("toolExecutions") { tExec = obj.get("toolExecutions").asInt() }
+    fin = ""
+    if obj.has("finalText") { fin = obj.get("finalText").asStr() }
+    err = ""
+    if obj.has("error") { err = obj.get("error").asStr() }
+    mdl = fallbackModel
+    if obj.has("model") && obj.get("model").asStr() != "" { mdl = obj.get("model").asStr() }
+    parsed = ParsedAgentJobResult(ok, sid, aid, steps, tExec, fin, err, mdl)
+    if obj.has("tools") {
+        tArr = obj.get("tools")
+        for i in range(tArr.len()) {
+            ti = tArr.at(i)
+            parsed.tools.push(ParsedAgentJobTool(ti.get("name").asStr(), ti.get("summary").asStr()))
+        }
+    }
+    return parsed
+}
+
+func startBackgroundAgentJob(st: AgentComposerState, selfExe: str, workspaceDir: str, profile: str, model: str, prompt: str) -> bool {
+    if selfExe == "" || !file.exists(selfExe) { return false }
+    tag = "upstudio_ag_" + str(os.pid()) + "_" + str(time.nowUs())
+    base = path.join(file.tempDir(), tag)
+    pPath = base + ".prompt"
+    oPath = base + ".out"
+    dPath = base + ".done"
+    file.writeAll(pPath, prompt)
+    st.jobActive = true
+    st.jobPromptPath = pPath
+    st.jobOutPath = oPath
+    st.jobDonePath = dPath
+    st.jobStartMs = time.nowMs()
+    st.jobPrompt = prompt
+    st.jobProfile = profile
+    if platformCurrentOs() == "windows" {
+        wCmd = "start /b cmd /c \"\\\"" + selfExe + "\\\" --agent-run-json \\\"" + pPath + "\\\" \\\"" + profile + "\\\" \\\"" + workspaceDir + "\\\" \\\"" + model + "\\\" > \\\"" + oPath + "\\\" 2>&1 & echo done > \\\"" + dPath + "\\\"\""
+        _ = process.exec(wCmd)
+    } else {
+        pCmd = "(" + shellQuoteSingle(selfExe) + " --agent-run-json " + shellQuoteSingle(pPath) + " " + shellQuoteSingle(profile) + " " + shellQuoteSingle(workspaceDir) + " " + shellQuoteSingle(model) + " > " + shellQuoteSingle(oPath) + " 2>&1; printf done > " + shellQuoteSingle(dPath) + ") </dev/null >/dev/null 2>&1 &"
+        _ = process.exec(pCmd)
+    }
+    return true
+}
+
+func pollBackgroundAgentJob(st: AgentComposerState, timeoutMs: int, fallbackModel: str) -> ParsedAgentJobResult? {
+    if !st.jobActive { return nil }
+    done = st.jobDonePath != "" && file.exists(st.jobDonePath)
+    timedOut = !done && (time.nowMs() - st.jobStartMs > timeoutMs)
+    if !done && !timedOut { return nil }
+
+    raw = ""
+    if st.jobOutPath != "" && file.exists(st.jobOutPath) {
+        raw = file.readAll(st.jobOutPath)
+    }
+    if st.jobPromptPath != "" && file.exists(st.jobPromptPath) {
+        try { file.remove(st.jobPromptPath) } catch { pass }
+    }
+    if st.jobOutPath != "" && file.exists(st.jobOutPath) {
+        try { file.remove(st.jobOutPath) } catch { pass }
+    }
+    if st.jobDonePath != "" && file.exists(st.jobDonePath) {
+        try { file.remove(st.jobDonePath) } catch { pass }
+    }
+    prof = st.jobProfile
+    st.jobActive = false
+    st.jobPromptPath = ""
+    st.jobOutPath = ""
+    st.jobDonePath = ""
+
+    if timedOut && raw.trim() == "" {
+        return ParsedAgentJobResult(false, st.sessionId, prof, 0, 0, "", "Agent request timed out (" + str(timeoutMs / 1000) + "s)", fallbackModel)
+    }
+    return parseAgentJobJson(raw, fallbackModel, prof)
+}
