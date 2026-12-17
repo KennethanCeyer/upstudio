@@ -53,8 +53,10 @@ func paintSettingsModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int,
     sc.text("UPLIGHT STANDARD THEMES", float(mx + 18), float(my + 52), pal.textMuted, "monoSm")
     tids = ["uplight-dark", "uplight-light", "uplight-dusk", "uplight-paper"]
     tnames = ["Dark", "Light", "Dusk", "Paper"]
-    tbgs = [0x111318, 0xFFFFFF, 0x161925, 0xFAF8F5]
-    tsyn = [0xC084FC, 0x7C3AED, 0xD8B4FE, 0x7C3AED]
+    tbgs = [0x12161F, 0xFFFFFF, 0x171D29, 0xFAF9F6]
+    tsyn = [0x6FB8FF, 0x1F6FE0, 0x84C4FF, 0x1E6AD6]
+    tfns = [0x78E2F0, 0x087F9A, 0x8CE8F4, 0x087B94]
+    tstr = [0x9CE3A2, 0x248246, 0xAAE8AE, 0x227D43]
     cx = mx + 18
     for i in range(len(tids)) {
         act = app.theme.id == tids[i]
@@ -63,8 +65,8 @@ func paintSettingsModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int,
         sc.surface(float(cx), float(my + 74), 114.0, 62.0, 8.0, cardBg)
         sc.surface(float(cx + 8), float(my + 82), 98.0, 26.0, 5.0, tbgs[i])
         sc.circle(float(cx + 22), float(my + 95), 5.0, tsyn[i], 1.0)
-        sc.circle(float(cx + 38), float(my + 95), 5.0, 0x38BDF8, 1.0)
-        sc.circle(float(cx + 54), float(my + 95), 5.0, 0x4ADE80, 1.0)
+        sc.circle(float(cx + 38), float(my + 95), 5.0, tfns[i], 1.0)
+        sc.circle(float(cx + 54), float(my + 95), 5.0, tstr[i], 1.0)
         sc.text(tnames[i], float(cx + 10), float(my + 116), pal.textPrimary, "uiSm")
         sc.addHit("action", "theme.set:" + tids[i], cx, my + 74, 114, 62)
         cx += 122
