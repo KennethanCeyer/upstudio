@@ -1,0 +1,449 @@
+# upstudio/tests/refactor_and_migration_test.up - Comprehensive tests for JetBrains Refactoring Engine & Batch Codebase Migration (M7/9)
+
+import crypto
+import file
+import os
+import path
+import TextBuffer from core.buffer
+import Workspace from core.workspace
+import ProjectIndexer from core.indexer
+import isValidIdent, toUpperSnake, replaceIdentCodeAware, planExtractVariable, planExtractFunction, planInlineVariable, planInlineFunction, planOptimizeImports, applyBufferRefactorPlan from core.refactor
+import parseParamSpecs, relPathToModulePath, planSafeRename, planChangeSignature, planMoveFile, planMoveSymbol from core.refactor_ws
+import builtinMigrationRecipes, loadWorkspaceMigrationRecipes, previewMigrationRecipe, serializeCheckpointJson, deserializeCheckpointJson, MigrationManager from core.migration
+import quickFixesForBuffer, applyQuickFix from toolchain.quickfix
+import LspDiagnostic from toolchain.lsp_client
+import UpStudioApp from ide.studio_app
+import buildIdeScene, handleIdeClick, handleIdeKeyFull from ide.ide_scene
+
+func mkRefTmp(tag: str) -> str {
+    d = path.join(file.tempDir(), "upstudio_ref_m7_" + tag + "_" + str(os.pid()))
+    file.mkdirAll(d)
+    return d
+}
+
+test "Extract Variable, Extract Constant, conflict checks, and single-step Undo" {
+    assertTrue(isValidIdent("validName_1"))
+    assertFalse(isValidIdent("123bad"))
+    assertFalse(isValidIdent("return"))
+    assertEq(toUpperSnake("maxRetryCount"), "MAX_RETRY_COUNT")
+    assertEq(replaceIdentCodeAware("foo = foo + \"foo\" # foo", "foo", "bar"), "bar = bar + \"foo\" # foo")
+
+    src = "import file\n\nfunc calc(a: int, b: int) -> int {\n    x = (a + b) * 2\n    y = (a + b) + 10\n    return x + y\n}\n"
+    buf = TextBuffer("src/calc.up", src)
+    buf.setSelection(4, 9, 4, 16)
+    assertEq(buf.selectedText(), "(a + b)")
+
+    # Extract Variable replacing occurrences in scope
+    evPlan = planExtractVariable(buf, "", "sumAb", false, true)
+    assertTrue(evPlan.valid)
+    assertGt(len(evPlan.edits), 0)
+    assertTrue(evPlan.previewNew.contains("    sumAb = (a + b)"))
+    assertTrue(evPlan.previewNew.contains("    x = sumAb * 2"))
+    assertTrue(evPlan.previewNew.contains("    y = sumAb + 10"))
+    assertTrue(applyBufferRefactorPlan(buf, evPlan))
+    assertTrue(buf.text().contains("sumAb = (a + b)"))
+
+    # Single-step Undo restores exact original source
+    assertTrue(buf.undo())
+    assertEq(buf.text(), src)
+
+    # Conflict: existing variable name in scope
+    badVar = planExtractVariable(buf, "(a + b)", "x", false, false)
+    assertFalse(badVar.valid)
+    assertEq(badVar.errorCount(), 1)
+    assertFalse(applyBufferRefactorPlan(buf, badVar))
+
+    # Invalid identifier & missing expression
+    assertFalse(planExtractVariable(buf, "(a + b)", "func", false, false).valid)
+    assertFalse(planExtractVariable(buf, "missingExpr", "okName", false, false).valid)
+
+    # Extract Constant promotes to UPPER_SNAKE after imports
+    buf.setCursor(4, 1)
+    ecPlan = planExtractVariable(buf, "(a + b)", "baseSum", true, true)
+    assertTrue(ecPlan.valid)
+    assertTrue(ecPlan.previewNew.contains("BASE_SUM = (a + b)"))
+    assertTrue(ecPlan.previewNew.contains("x = BASE_SUM * 2"))
+    assertTrue(applyBufferRefactorPlan(buf, ecPlan))
+    assertTrue(buf.undo())
+    assertEq(buf.text(), src)
+
+    # Conflict when constant already exists
+    bufC = TextBuffer("src/c.up", "BASE_VAL = 10\nfunc f() -> int {\n    return 10\n}\n")
+    bufC.setCursor(3, 1)
+    assertFalse(planExtractVariable(bufC, "10", "BASE_VAL", true, false).valid)
+}
+
+test "Extract Function, Extract Method, Inline Variable, Inline Function, and Optimize Imports" {
+    src = "func process(a: int, b: int) -> int {\n    base = a + 1\n    scaled = base * b\n    bonus = scaled + 5\n    return bonus + a\n}\n"
+    buf = TextBuffer("src/proc.up", src)
+
+    # Extract lines 3..4 (scaled & bonus) -> auto-captures base, b and returns bonus!
+    efPlan = planExtractFunction(buf, 3, 4, "computeBonus", false)
+    assertTrue(efPlan.valid)
+    assertTrue(efPlan.previewNew.contains("func computeBonus(base: int, b: int) -> int {"))
+    assertTrue(efPlan.previewNew.contains("return bonus"))
+    assertTrue(efPlan.previewNew.contains("bonus = computeBonus(base, b)"))
+    assertTrue(applyBufferRefactorPlan(buf, efPlan))
+    assertTrue(buf.undo())
+    assertEq(buf.text(), src)
+
+    # Extract Method inside class
+    clsSrc = "class Calc {\n    func run(n: int) -> int {\n        return n * 2\n    }\n}\n"
+    clsBuf = TextBuffer("src/cls.up", clsSrc)
+    emPlan = planExtractFunction(clsBuf, 3, 3, "doubleIt", true)
+    assertTrue(emPlan.valid)
+    assertTrue(emPlan.previewNew.contains("    func doubleIt(n: int) -> int {"))
+    assertTrue(emPlan.previewNew.contains("return this.doubleIt(n)"))
+
+    # Duplicate function name conflict
+    assertFalse(planExtractFunction(buf, 3, 4, "process", false).valid)
+    assertFalse(planExtractFunction(buf, 3, 4, "if", false).valid)
+
+    # Inline Variable (precedence-safe parenthesization)
+    ivSrc = "func calc(x: int) -> int {\n    tmp = x + 1\n    return tmp * 2\n}\n"
+    ivBuf = TextBuffer("src/iv.up", ivSrc)
+    ivPlan = planInlineVariable(ivBuf, 2, "tmp")
+    assertTrue(ivPlan.valid)
+    assertFalse(ivPlan.previewNew.contains("tmp ="))
+    assertTrue(ivPlan.previewNew.contains("return (x + 1) * 2"))
+    assertTrue(applyBufferRefactorPlan(ivBuf, ivPlan))
+    assertTrue(ivBuf.undo())
+    assertEq(ivBuf.text(), ivSrc)
+
+    # Inline Variable conflict when reassigned later
+    reassSrc = "func f(x: int) -> int {\n    v = x + 1\n    v = v + 2\n    return v\n}\n"
+    assertFalse(planInlineVariable(TextBuffer("src/r.up", reassSrc), 2, "v").valid)
+
+    # Inline Function (single-return helper expanded into multiple call sites)
+    ifSrc = "func addScaled(a: int, b: int) -> int {\n    return a + b * 2\n}\n\nfunc main() -> int {\n    x = addScaled(3, 4)\n    return addScaled(x, 1 + 1)\n}\n"
+    ifBuf = TextBuffer("src/ifn.up", ifSrc)
+    ifPlan = planInlineFunction(ifBuf, "addScaled")
+    assertTrue(ifPlan.valid)
+    assertFalse(ifPlan.previewNew.contains("func addScaled"))
+    assertTrue(ifPlan.previewNew.contains("x = (3 + 4 * 2)"))
+    assertTrue(ifPlan.previewNew.contains("return (x + (1 + 1) * 2)"))
+    assertTrue(applyBufferRefactorPlan(ifBuf, ifPlan))
+    assertTrue(ifBuf.undo())
+    assertEq(ifBuf.text(), ifSrc)
+
+    # Inline Function rejects recursive function & multi-statement body
+    recSrc = "func fact(n: int) -> int {\n    return n * fact(n - 1)\n}\n"
+    assertFalse(planInlineFunction(TextBuffer("src/rec.up", recSrc), "fact").valid)
+    multiSrc = "func two(n: int) -> int {\n    a = n + 1\n    return a\n}\n"
+    assertFalse(planInlineFunction(TextBuffer("src/m.up", multiSrc), "two").valid)
+
+    # Optimize Imports: prunes unused imports, trims partial from-imports, separates stdlib vs workspace
+    impSrc = "# header\nimport time\nimport file\nimport UnusedSym, UsedSym from core.mod_b\nimport Alpha from core.mod_a\nimport file\n\nfunc run() -> str {\n    _ = UsedSym()\n    _ = Alpha()\n    return file.readAll(\"a\")\n}\n"
+    impBuf = TextBuffer("src/imp.up", impSrc)
+    optPlan = planOptimizeImports(impBuf)
+    assertTrue(optPlan.valid)
+    assertFalse(optPlan.previewNew.contains("import time"))
+    assertFalse(optPlan.previewNew.contains("UnusedSym"))
+    assertTrue(optPlan.previewNew.contains("import file\n\nimport Alpha from core.mod_a\nimport UsedSym from core.mod_b"))
+}
+
+test "Workspace Safe Rename, Change Signature, Move Symbol & Move File with SHA-256 atomic rollback" {
+    dir = mkRefTmp("ws")
+    file.mkdirAll(path.join(dir, "src/core"))
+    file.mkdirAll(path.join(dir, "src/utils"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"refws\"\nversion = \"0.1.0\"\n")
+
+    mathOrig = "func computeTax(price: int, rate: int) -> int {\n    # computeTax comment stays untouched\n    return price * rate\n}\n\nfunc helperKeep(v: int) -> int {\n    return v + 1\n}\n"
+    appOrig = "import computeTax, helperKeep from core.math\n\nfunc total() -> int {\n    a = computeTax(100, 5)\n    b = helperKeep(a)\n    return b + computeTax(20, 10)\n}\n"
+    file.writeAll(path.join(dir, "src/core/math.up"), mathOrig)
+    file.writeAll(path.join(dir, "src/app.up"), appOrig)
+
+    ws = Workspace(dir)
+    idx = ProjectIndexer()
+    idx.rebuildIndex(ws)
+    mgr = MigrationManager(dir)
+
+    assertEq(relPathToModulePath("src/core/math.up"), "core.math")
+
+    # 1. Safe Rename conflict detection (existing symbol helperKeep + invalid keyword)
+    conflictRen = planSafeRename(ws, idx, "computeTax", "helperKeep")
+    assertFalse(conflictRen.valid)
+    assertGt(conflictRen.errorCount(), 0)
+    assertFalse(planSafeRename(ws, idx, "computeTax", "class").valid)
+
+    # Safe Rename valid plan -> atomic apply -> verify comment preserved -> rollback!
+    renPlan = planSafeRename(ws, idx, "computeTax", "calcDuty")
+    assertTrue(renPlan.valid)
+    assertEq(renPlan.filesAffected, 2)
+    renApply = mgr.applyWorkspacePlan(ws, renPlan, "rename", false)
+    assertTrue(renApply.ok)
+    assertTrue(len(renApply.manifestSha256) == 64)
+    afterMath = file.readAll(path.join(dir, "src/core/math.up"))
+    afterApp = file.readAll(path.join(dir, "src/app.up"))
+    assertTrue(afterMath.contains("func calcDuty("))
+    assertTrue(afterMath.contains("# computeTax comment stays untouched"))
+    assertTrue(afterApp.contains("calcDuty(100, 5)"))
+
+    # Rollback restores exact SHA-256 original content
+    rb1 = mgr.rollbackCheckpoint(ws, renApply.checkpointId)
+    assertTrue(rb1.ok)
+    assertEq(crypto.sha256(file.readAll(path.join(dir, "src/core/math.up"))), crypto.sha256(mathOrig))
+    assertEq(crypto.sha256(file.readAll(path.join(dir, "src/app.up"))), crypto.sha256(appOrig))
+    idx.rebuildIndex(ws)
+
+    # 2. Change Signature: reorder (rate first), rename price->amount, add new param scale:int=100
+    specs = parseParamSpecs("rate:int, price->amount:int, scale:int=100")
+    assertEq(len(specs), 3)
+    csPlan = planChangeSignature(ws, idx, "computeTax", specs)
+    assertTrue(csPlan.valid)
+    assertEq(csPlan.filesAffected, 2)
+    csRes = mgr.applyWorkspacePlan(ws, csPlan, "change-sig", false)
+    assertTrue(csRes.ok)
+    csMath = file.readAll(path.join(dir, "src/core/math.up"))
+    csApp = file.readAll(path.join(dir, "src/app.up"))
+    assertTrue(csMath.contains("func computeTax(rate: int, amount: int, scale: int) -> int {"))
+    assertTrue(csMath.contains("return amount * rate"))
+    assertTrue(csApp.contains("computeTax(5, 100, 100)"))
+    assertTrue(csApp.contains("computeTax(10, 20, 100)"))
+    # Duplicate param conflict
+    assertFalse(planChangeSignature(ws, idx, "computeTax", parseParamSpecs("a:int, a:int")).valid)
+    assertTrue(mgr.rollbackCheckpoint(ws, csRes.checkpointId).ok)
+    idx.rebuildIndex(ws)
+
+    # 3. Move Symbol: move computeTax from src/core/math.up -> src/utils/tax.up (splits multi-symbol import!)
+    msPlan = planMoveSymbol(ws, idx, "computeTax", "src/core/math.up", "src/utils/tax.up")
+    assertTrue(msPlan.valid)
+    msRes = mgr.applyWorkspacePlan(ws, msPlan, "move-symbol", false)
+    assertTrue(msRes.ok)
+    assertTrue(file.exists(path.join(dir, "src/utils/tax.up")))
+    assertTrue(file.readAll(path.join(dir, "src/utils/tax.up")).contains("func computeTax("))
+    assertFalse(file.readAll(path.join(dir, "src/core/math.up")).contains("func computeTax("))
+    appAfterMs = file.readAll(path.join(dir, "src/app.up"))
+    assertTrue(appAfterMs.contains("import helperKeep from core.math"))
+    assertTrue(appAfterMs.contains("import computeTax from utils.tax"))
+    assertTrue(mgr.rollbackCheckpoint(ws, msRes.checkpointId).ok)
+    assertFalse(file.exists(path.join(dir, "src/utils/tax.up")))
+    assertEq(file.readAll(path.join(dir, "src/app.up")), appOrig)
+    idx.rebuildIndex(ws)
+
+    # 4. Move File: src/core/math.up -> src/utils/math.up (rewrites workspace imports + atomic move + rollback)
+    assertFalse(planMoveFile(ws, "src/core/math.up", "src/core/math.up").valid)
+    assertFalse(planMoveFile(ws, "src/missing.up", "src/utils/x.up").valid)
+    assertFalse(planMoveFile(ws, "src/core/math.up", "src/app.up").valid)
+    assertFalse(planMoveSymbol(ws, idx, "bad name", "src/core/math.up", "src/utils/tax.up").valid)
+    assertFalse(planMoveSymbol(ws, idx, "missingFn", "src/core/math.up", "src/utils/tax.up").valid)
+    assertFalse(planSafeRename(ws, idx, "computeTax", "computeTax").valid)
+    assertFalse(planSafeRename(ws, idx, "1bad", "okName").valid)
+    assertFalse(planChangeSignature(ws, idx, "missingFn", parseParamSpecs("x:int")).valid)
+    assertFalse(planChangeSignature(ws, idx, "1bad", parseParamSpecs("x:int")).valid)
+    assertFalse(planChangeSignature(ws, idx, "computeTax", parseParamSpecs("1bad:int")).valid)
+
+    mfPlan = planMoveFile(ws, "src/core/math.up", "src/utils/math.up")
+    assertTrue(mfPlan.valid)
+    mfRes = mgr.applyWorkspacePlan(ws, mfPlan, "move-file", false)
+    assertTrue(mfRes.ok)
+    assertFalse(file.exists(path.join(dir, "src/core/math.up")))
+    assertTrue(file.exists(path.join(dir, "src/utils/math.up")))
+    assertTrue(file.readAll(path.join(dir, "src/app.up")).contains("from utils.math"))
+    assertTrue(mgr.rollbackCheckpoint(ws, mfRes.checkpointId).ok)
+    assertTrue(file.exists(path.join(dir, "src/core/math.up")))
+    assertFalse(file.exists(path.join(dir, "src/utils/math.up")))
+    assertEq(file.readAll(path.join(dir, "src/app.up")), appOrig)
+}
+
+test "Batch Migration Refactor recipes (builtin + .upstudio/migrations.json), dry-run, SHA-256 checkpoint & rollback" {
+    dir = mkRefTmp("mig")
+    file.mkdirAll(path.join(dir, "src"))
+    file.mkdirAll(path.join(dir, ".upstudio"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"migws\"\nversion = \"0.1.0\"\n")
+
+    legacySrc = "import std.fs\nimport time\n\nfunc load(p: str) -> str {\n    t0 = time.now_us()\n    raw = file.read_all(p)\n    if raw.starts_with(\"OK\") {\n        print_line(raw.to_lower())\n    }\n    return raw.substr(0, 4)\n}\n"
+    file.writeAll(path.join(dir, "src/legacy.up"), legacySrc)
+
+    # Custom workspace recipe in .upstudio/migrations.json
+    customJson = "{\"recipes\":[{\"id\":\"acme-v2\",\"name\":\"Acme v2 API Upgrade\",\"version\":\"2.0.0\",\"description\":\"Renames legacy load -> fetchPayload\",\"rules\":[{\"id\":\"r1\",\"kind\":\"replaceSymbol\",\"from\":\"load\",\"to\":\"fetchPayload\",\"description\":\"load -> fetchPayload\"}]}]}"
+    file.writeAll(path.join(dir, ".upstudio/migrations.json"), customJson)
+
+    ws = Workspace(dir)
+    mgr = MigrationManager(dir)
+    assertGe(len(builtinMigrationRecipes()), 3)
+    customRecs = loadWorkspaceMigrationRecipes(dir)
+    assertEq(len(customRecs), 1)
+    assertGe(len(mgr.recipes), 4)
+
+    # Dry-run builtin up-03-stdlib-camel recipe
+    recOpt = mgr.findRecipe("up-03-stdlib-camel")
+    assertFalse(isNil(recOpt))
+    dry = previewMigrationRecipe(ws, expect(recOpt, "recipe"))
+    assertTrue(dry.valid)
+    assertEq(dry.filesAffected, 1)
+    assertGe(len(dry.edits), 4)
+
+    # Apply migration -> SHA-256 checkpoint written to .upstudio/checkpoints/
+    res = mgr.applyWorkspacePlan(ws, dry, "up-03-stdlib-camel", false)
+    assertTrue(res.ok)
+    assertTrue(len(res.checkpointId) > 4)
+    assertEq(len(res.manifestSha256), 64)
+    after = file.readAll(path.join(dir, "src/legacy.up"))
+    assertTrue(after.contains("time.nowUs()"))
+    assertTrue(after.contains("file.readAll(p)"))
+    assertTrue(after.contains(".startsWith(\"OK\")"))
+    assertTrue(after.contains(".toLower()"))
+
+    # Verify checkpoint JSON serialization/deserialization roundtrip
+    cpOpt = mgr.loadCheckpointById(dir, res.checkpointId)
+    assertFalse(isNil(cpOpt))
+    cpJson = serializeCheckpointJson(expect(cpOpt, "cp"))
+    cpRt = deserializeCheckpointJson(cpJson)
+    assertFalse(isNil(cpRt))
+    assertEq(expect(cpRt, "cpRt").id, res.checkpointId)
+    assertTrue(isNil(deserializeCheckpointJson("")))
+
+    # Rollback from persisted checkpoint (using fresh manager with empty memory list!)
+    mgrFresh = MigrationManager(dir)
+    rb = mgrFresh.rollbackCheckpoint(ws, res.checkpointId)
+    assertTrue(rb.ok)
+    assertEq(file.readAll(path.join(dir, "src/legacy.up")), legacySrc)
+
+    # Custom workspace recipe preview + apply + rollback
+    acmeOpt = mgr.findRecipe("acme-v2")
+    assertFalse(isNil(acmeOpt))
+    acmeDry = previewMigrationRecipe(ws, expect(acmeOpt, "acme"))
+    assertTrue(acmeDry.valid)
+    acmeRes = mgr.applyWorkspacePlan(ws, acmeDry, "acme-v2", false)
+    assertTrue(acmeRes.ok)
+    assertTrue(file.readAll(path.join(dir, "src/legacy.up")).contains("func fetchPayload("))
+    assertTrue(mgr.rollbackCheckpoint(ws, acmeRes.checkpointId).ok)
+    assertEq(file.readAll(path.join(dir, "src/legacy.up")), legacySrc)
+
+    # Builtin imports & perf-slice recipes + missing checkpoint/recipe edge cases
+    impOpt = mgr.findRecipe("up-03-imports-bindings")
+    assertFalse(isNil(impOpt))
+    impDry = previewMigrationRecipe(ws, expect(impOpt, "imp"))
+    assertGe(len(impDry.edits), 2)
+    perfOpt = mgr.findRecipe("up-03-perf-slice")
+    assertFalse(isNil(perfOpt))
+    perfDry = previewMigrationRecipe(ws, expect(perfOpt, "perf"))
+    assertGe(len(perfDry.edits), 1)
+    assertTrue(isNil(mgr.findRecipe("nonexistent-recipe")))
+    assertFalse(mgr.rollbackCheckpoint(ws, "chk_missing").ok)
+    # Blocked apply on invalid plan
+    badPlan = planSafeRename(ws, ProjectIndexer(), "1bad", "ok")
+    assertFalse(mgr.applyWorkspacePlan(ws, badPlan, "bad", false).ok)
+}
+
+test "IDE Refactor This popup (Ctrl+T / Cmd+Shift+R), Diff Preview modal, Quick Fix refactors & actions" {
+    dir = mkRefTmp("ui")
+    file.mkdirAll(path.join(dir, "src"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"refui\"\nversion = \"0.1.0\"\n")
+    src = "import time\nimport file\n\nfunc doubleVal(n: int) -> int {\n    return n * 2\n}\n\nfunc compute(a: int) -> int {\n    val = a + 5\n    out = doubleVal(val)\n    return out + a\n}\n"
+    file.writeAll(path.join(dir, "src/main.up"), src)
+
+    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    assertTrue(app.openFile("src/main.up"))
+
+    # 1. Contextual Quick Fix refactor suggestions (selection -> Extract Variable & Extract Function; decl -> Inline Variable; func -> Inline Function)
+    buf = app.activeBuffer()
+    buf.setSelection(9, 11, 9, 16)
+    emptyDiags: List<LspDiagnostic> = []
+    selFixes = quickFixesForBuffer(buf, 9, emptyDiags)
+    hasEvQf = false
+    hasEfQf = false
+    for i in range(len(selFixes)) {
+        if selFixes[i].id == "qf.extractVar" { hasEvQf = true }
+        if selFixes[i].id == "qf.extractFunc" { hasEfQf = true }
+    }
+    assertTrue(hasEvQf)
+    assertTrue(hasEfQf)
+    buf.clearSelection()
+
+    buf.setCursor(9, 5)
+    varFixes = quickFixesForBuffer(buf, 9, emptyDiags)
+    hasIvQf = false
+    for i in range(len(varFixes)) {
+        if varFixes[i].id == "qf.inlineVar" {
+            hasIvQf = true
+            assertTrue(applyQuickFix(buf, varFixes[i]))
+            assertTrue(buf.undo())
+        }
+    }
+    assertTrue(hasIvQf)
+
+    buf.setCursor(4, 6)
+    fnFixes = quickFixesForBuffer(buf, 4, emptyDiags)
+    hasIfQf = false
+    for i in range(len(fnFixes)) {
+        if fnFixes[i].id == "qf.inlineFunc" { hasIfQf = true }
+    }
+    assertTrue(hasIfQf)
+
+    # 2. Ctrl+T opens Refactor This popup; Down/Up/Escape navigate; Cmd+Shift+R reopens
+    assertTrue(handleIdeKeyFull(app, "t", "t", false, false, true, false))
+    assertTrue(app.layout.refactorPopupOpen)
+    scPop = buildIdeScene(app, 1440, 900)
+    hasPopTitle = false
+    for i in range(len(scPop.cmds)) {
+        if scPop.cmds[i].text == "Refactor This" { hasPopTitle = true }
+    }
+    assertTrue(hasPopTitle)
+
+    assertTrue(handleIdeKeyFull(app, "Down", "", false, false, false, false))
+    assertEq(app.layout.refactorSelectedIdx, 1)
+    assertTrue(handleIdeKeyFull(app, "Up", "", false, false, false, false))
+    assertEq(app.layout.refactorSelectedIdx, 0)
+    assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
+    assertFalse(app.layout.refactorPopupOpen)
+
+    # Cmd+Shift+R opens Refactor This popup, pressing '1' opens Safe Rename preview modal
+    buf.setCursor(4, 6)
+    assertTrue(handleIdeKeyFull(app, "r", "r", true, false, false, true))
+    assertTrue(app.layout.refactorPopupOpen)
+    assertTrue(handleIdeKeyFull(app, "1", "1", false, false, false, false))
+    assertFalse(app.layout.refactorPopupOpen)
+    assertTrue(app.layout.refactorPreviewOpen)
+
+    # Live typing in preview modal updates draft and re-computes diff preview
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "2", "2", false, false, false, false))
+    scModal = buildIdeScene(app, 1440, 900)
+    hasApply = false
+    for i in range(len(scModal.cmds)) {
+        if scModal.cmds[i].text == "Apply Refactor" { hasApply = true }
+    }
+    assertTrue(hasApply)
+
+    # Apply Safe Rename via Return -> checkpoint created -> Rollback via action!
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    assertFalse(app.layout.refactorPreviewOpen)
+    assertTrue(app.migrations.lastCheckpointId != "")
+    assertTrue(app.runAction("refactor.rollback").startsWith("refactor.rollback=ok:"))
+
+    # 3. Migration modal preview & recipe switch & other refactor actions
+    assertTrue(app.runAction("refactor.migrate").startsWith("refactor.preview=migration:"))
+    assertTrue(app.runAction("refactor.migrateRecipe:up-03-imports-bindings").startsWith("refactor.preview=migration:"))
+    scMig = buildIdeScene(app, 1440, 900)
+    assertGt(len(scMig.cmds), 60)
+    assertTrue(app.runAction("refactor.close") == "refactor.close=ok")
+
+    assertTrue(app.runAction("refactor.optimizeImports") == "refactor=optimizeImports")
+    assertFalse(app.activeBuffer().text().contains("import time"))
+    assertTrue(app.activeBuffer().undo())
+
+    # Test Extract/Inline/ChangeSig/Move preview triggers + blocked apply
+    assertTrue(app.runAction("refactor.extractVar").startsWith("refactor.preview=extractVar:"))
+    assertTrue(app.runAction("refactor.extractConst").startsWith("refactor.preview=extractConst:"))
+    assertTrue(app.runAction("refactor.extractFunc").startsWith("refactor.preview=extractFunc:"))
+    assertTrue(app.runAction("refactor.extractMethod").startsWith("refactor.preview=extractMethod:"))
+    assertTrue(app.runAction("refactor.inlineVar").startsWith("refactor.preview=inlineVar:"))
+    assertTrue(app.runAction("refactor.inlineFunc").startsWith("refactor.preview=inlineFunc:"))
+    assertTrue(app.runAction("refactor.changeSig").startsWith("refactor.preview=changeSignature:"))
+    assertTrue(app.runAction("refactor.moveFile").startsWith("refactor.preview=moveFile:"))
+    assertTrue(app.runAction("refactor.moveSymbol").startsWith("refactor.preview=moveSymbol:"))
+    assertTrue(app.runAction("refactor.refreshPreview") == "refactor.refresh=ok")
+
+    # Outside click closes modal cleanly
+    scOpen = buildIdeScene(app, 1440, 900)
+    assertTrue(handleIdeClick(app, scOpen, 2, 2))
+    assertFalse(app.layout.refactorPreviewOpen)
+
+    # F2 shortcut triggers Safe Rename directly
+    assertTrue(handleIdeKeyFull(app, "F2", "", false, false, false, false))
+    assertTrue(app.layout.refactorPreviewOpen)
+    assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
+    assertFalse(app.layout.refactorPreviewOpen)
+}

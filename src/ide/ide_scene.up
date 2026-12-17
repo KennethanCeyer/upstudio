@@ -8,6 +8,7 @@ import paintMenuBar, paintOpenMenuDropdown, cycleOpenMenu from ide.menu_bar
 import paintSettingsModal from ide.settings_ui
 import paintContextMenu from ide.context_menu
 import paintBreakpointEditorPopover from ide.debug_ui
+import paintRefactorPopup, paintRefactorPreviewModal, refactorPopupEntries from ide.refactor_ui
 import paintCenterWorkspace from ide.scene_editor
 import paintBottomDock from ide.scene_bottom
 
@@ -78,6 +79,8 @@ func buildIdeScene(app: UpStudioApp, winW: int, winH: int) -> IdeScene {
     paintCommandPalette(sc, app, pal, sc.winW, sc.winH)
     paintSettingsModal(sc, app, pal, sc.winW, sc.winH)
     paintBreakpointEditorPopover(sc, app, pal, sc.winW, sc.winH)
+    paintRefactorPopup(sc, app, pal, sc.winW, sc.winH)
+    paintRefactorPreviewModal(sc, app, pal, sc.winW, sc.winH)
     paintContextMenu(sc, app, pal, sc.winW, sc.winH)
     app.profiler.recordFrameLatency(float(max(100, time.nowUs() - tFrame0)) / 1000.0)
     return sc
@@ -155,11 +158,13 @@ func dispatchMacMouse(app: UpStudioApp, sc: IdeScene, evType: int, px: int, py: 
 func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
     hitOpt = sc.hitTest(px, py)
     if isNil(hitOpt) {
-        if app.layout.paletteOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen || app.debugger.editingBpId >= 0 {
+        if app.layout.paletteOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.refactorPopupOpen || app.layout.refactorPreviewOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen || app.debugger.editingBpId >= 0 {
             app.layout.paletteOpen = false
             app.layout.settingsOpen = false
             app.layout.completionOpen = false
             app.layout.quickFixOpen = false
+            app.layout.refactorPopupOpen = false
+            app.layout.refactorPreviewOpen = false
             app.layout.openMenuId = ""
             app.layout.closeContextMenu()
             app.terminals.profileMenuOpen = false
@@ -248,10 +253,77 @@ func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
 }
 
 func handleIdeKey(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool) -> bool {
-    return handleIdeKeyWithMods(app, keyName, ch, cmdMod, false)
+    return handleIdeKeyFull(app, keyName, ch, cmdMod, false, false, false)
 }
 
 func handleIdeKeyWithMods(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, altMod: bool) -> bool {
+    return handleIdeKeyFull(app, keyName, ch, cmdMod, altMod, false, false)
+}
+
+func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, altMod: bool, ctrlMod: bool, shiftMod: bool) -> bool {
+    lowKey = keyName.toLower()
+    # Refactor This triggers: Ctrl+T and Cmd+Shift+R
+    if (ctrlMod && lowKey == "t") || (cmdMod && shiftMod && lowKey == "r") {
+        app.runAction("refactor.popup")
+        return true
+    }
+    if keyName == "F2" {
+        app.runAction("refactor.rename")
+        return true
+    }
+    # Refactor This popup navigation
+    if app.layout.refactorPopupOpen {
+        entries = refactorPopupEntries()
+        if keyName == "Escape" {
+            app.layout.refactorPopupOpen = false
+            return true
+        }
+        if keyName == "Down" && len(entries) > 0 {
+            app.layout.refactorSelectedIdx = (app.layout.refactorSelectedIdx + 1) % len(entries)
+            return true
+        }
+        if keyName == "Up" && len(entries) > 0 {
+            app.layout.refactorSelectedIdx = (app.layout.refactorSelectedIdx - 1 + len(entries)) % len(entries)
+            return true
+        }
+        if keyName == "Return" && len(entries) > 0 {
+            idx = clamp(app.layout.refactorSelectedIdx, 0, len(entries) - 1)
+            app.runAction(entries[idx].actionId)
+            return true
+        }
+        if len(ch) == 1 && ch.byteAt(0) >= 49 && ch.byteAt(0) <= 57 {
+            idx = ch.byteAt(0) - 49
+            if idx < len(entries) {
+                app.runAction(entries[idx].actionId)
+                return true
+            }
+        }
+        return false
+    }
+    # Refactor / Migration Diff Preview modal input
+    if app.layout.refactorPreviewOpen {
+        if keyName == "Escape" {
+            app.layout.refactorPreviewOpen = false
+            return true
+        }
+        if keyName == "Return" {
+            app.runAction("refactor.apply")
+            return true
+        }
+        if keyName == "BackSpace" && app.refactorMode != "migration" && app.refactorMode != "optimizeImports" {
+            if len(app.refactorInputDraft) > 0 {
+                app.refactorInputDraft = app.refactorInputDraft.readN(0, len(app.refactorInputDraft) - 1).toStr()
+                _ = app.refreshActiveRefactorPlan()
+            }
+            return true
+        }
+        if ch != "" && app.refactorMode != "migration" && app.refactorMode != "optimizeImports" {
+            app.refactorInputDraft = app.refactorInputDraft + ch
+            _ = app.refreshActiveRefactorPlan()
+            return true
+        }
+        return false
+    }
     # Inline breakpoint condition / hit-count / logpoint editor mode
     if app.debugger.editingBpId >= 0 {
         if keyName == "Escape" {

@@ -52,6 +52,9 @@ class IdeLayout {
     completionOpen: bool
     quickFixOpen: bool
     quickFixSelectedIdx: int
+    refactorPopupOpen: bool
+    refactorSelectedIdx: int
+    refactorPreviewOpen: bool
     problemsFilter: str
     settingsOpen: bool
     settingsCategory: str
@@ -85,6 +88,9 @@ class IdeLayout {
         this.completionOpen = false
         this.quickFixOpen = false
         this.quickFixSelectedIdx = 0
+        this.refactorPopupOpen = false
+        this.refactorSelectedIdx = 0
+        this.refactorPreviewOpen = false
         this.problemsFilter = "all"
         this.settingsOpen = false
         this.settingsCategory = "editor"
@@ -108,6 +114,18 @@ class IdeLayout {
         this.commands.push(PaletteCommand("find.toggle", "Find & Replace in File", "Cmd+F", "Edit"))
         this.commands.push(PaletteCommand("completion.toggle", "Trigger Autocomplete", "Ctrl+Space", "Edit"))
         this.commands.push(PaletteCommand("edit.quickFix", "Quick Fix & Code Actions", "Alt+Enter", "Edit"))
+        this.commands.push(PaletteCommand("refactor.popup", "Refactor This…", "Ctrl+T", "Refactor"))
+        this.commands.push(PaletteCommand("refactor.rename", "Refactor: Safe Rename Symbol", "F2", "Refactor"))
+        this.commands.push(PaletteCommand("refactor.extractVar", "Refactor: Extract Variable", "Cmd+Alt+V", "Refactor"))
+        this.commands.push(PaletteCommand("refactor.extractConst", "Refactor: Extract Constant", "Cmd+Alt+C", "Refactor"))
+        this.commands.push(PaletteCommand("refactor.extractFunc", "Refactor: Extract Function / Method", "Cmd+Alt+M", "Refactor"))
+        this.commands.push(PaletteCommand("refactor.inlineVar", "Refactor: Inline Variable", "Cmd+Alt+N", "Refactor"))
+        this.commands.push(PaletteCommand("refactor.inlineFunc", "Refactor: Inline Function", "Cmd+Alt+I", "Refactor"))
+        this.commands.push(PaletteCommand("refactor.changeSig", "Refactor: Change Signature", "Cmd+F6", "Refactor"))
+        this.commands.push(PaletteCommand("refactor.moveFile", "Refactor: Move File / Symbol", "F6", "Refactor"))
+        this.commands.push(PaletteCommand("refactor.optimizeImports", "Refactor: Optimize Imports", "Ctrl+Alt+O", "Refactor"))
+        this.commands.push(PaletteCommand("refactor.migrate", "Migration Refactor: Upgrade Recipes…", "", "Migrate"))
+        this.commands.push(PaletteCommand("refactor.rollback", "Migration / Refactor: Rollback Last Checkpoint", "", "Migrate"))
         this.commands.push(PaletteCommand("build.check", "Type & Borrow Check Active File", "Cmd+Shift+B", "Build"))
         this.commands.push(PaletteCommand("build.lint", "Lint Workspace (up lint)", "Cmd+Shift+L", "Lint"))
         this.commands.push(PaletteCommand("build.run", "Build Project (-O3)", "Cmd+F9", "Build"))
@@ -155,6 +173,8 @@ class IdeLayout {
         this.settingsOpen = false
         this.completionOpen = false
         this.quickFixOpen = false
+        this.refactorPopupOpen = false
+        this.refactorPreviewOpen = false
     }
 
     func closeContextMenu() -> nil {

@@ -10,7 +10,7 @@ import UpStudioApp, AgentTranscriptItem from ide.studio_app
 import SshHostConfig from remote.ssh_remote
 import IdeScene, DrawCmd from ide.scene_types
 import buildIdeMenus from ide.menu_bar
-import buildIdeScene, handleIdeKeyWithMods, dispatchIdeMouse, dispatchMacMouse from ide.ide_scene
+import buildIdeScene, handleIdeKeyFull, dispatchIdeMouse, dispatchMacMouse from ide.ide_scene
 import drawVectorIconMac, drawVectorIconCairo from ide.ide_icons
 import macLoadFrameworks, macCls, macSel, macNsStr, macStrFromNs, macCfStr, macResolveCtAttrKey, macResolveCfCallbacks, macInvokeWindowInit, macInvokeGetRect, macInvokeGetPoint, macInvokeGetF64, macMsgPtr0, macMsgPtr1, macMsgPtr2, macMsgPtrNextEvent, macMsgVoid0, macMsgVoid1, macMsgVoidBool, macMsgVoidI64, macMsgBool0, macMsgU64, macMsgU16, macCfRelease, macCfDictCreateMutable, macCfDictSetValue, macCfAttrStrCreate, macCgColorSpaceRgb, macCgColorSpaceRelease, macCgColorCreate, macCgColorRelease, macCgBitmapCreate, macCgBitmapCreateImage, macCgImageRelease, macCgContextRelease, macCgSave, macCgRestore, macCgScale, macCgSetLineWidth, macCgBeginPath, macCgMoveTo, macCgLineTo, macCgAddArc, macCgClosePath, macCgFillPath, macCgStrokePath, macCgSetTextPos, macCgSetAntialias, macCgSetAllowsFontSmooth, macCgSetShouldSmoothFonts, macCtFontCreate, macCtLineCreate, macCtLineDraw, macSetHexFill, macSetHexStroke, macFillRectTd, macStrokeRectTd, macFillRoundRectTd, macStrokeRoundRectTd from upkit.native.macos_api
 import GdkEventButton, GdkEventKey, GdkEventScroll, lxGtkInitCheck, lxGtkEventsPending, lxGtkMainIterDo, lxGtkWindowNew, lxGtkWindowSetTitle, lxGtkWindowSetDefSize, lxGtkDrawingAreaNew, lxGtkContainerAdd, lxGtkSetCanFocus, lxGtkGrabFocus, lxGtkAddEvents, lxGtkQueueDraw, lxGtkShowAll, lxGtkAllocW, lxGtkAllocH, lxGSignalConnect, lxGObjectUnref, lxGdkKeyvalToUnicode, lxCairoImgSurfCreate, lxCairoCreate, lxCairoDestroy, lxCairoSurfDestroy, lxCairoSurfWritePng, lxCairoSetHex, lxCairoRect, lxCairoFill, lxCairoStroke, lxCairoLineWidth, lxCairoMoveTo, lxCairoLineTo, lxCairoNewPath, lxCairoClosePath, lxCairoArc, lxCairoSave, lxCairoRestore, lxCairoScale, lxPangoCreateLayout, lxPangoShowLayout, lxPangoSetText, lxPangoSetFontDesc, lxPangoFontFromStr, lxPangoFontFree from upkit.native.linux_api
@@ -358,6 +358,8 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
                 mods = macMsgU64(ev, macSel("modifierFlags"))
                 cmdMod = (mods & 1048576) != 0
                 altMod = (mods & 524288) != 0
+                ctrlMod = (mods & 262144) != 0
+                shiftMod = (mods & 131072) != 0
                 kc = int(macMsgU16(ev, macSel("keyCode")))
                 ch = macStrFromNs(macMsgPtr0(ev, macSel("charactersIgnoringModifiers")))
                 kn = ch
@@ -365,11 +367,12 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
                 else if kc == 36 { kn = "Return"; ch = "" }
                 else if kc == 51 { kn = "BackSpace"; ch = "" }
                 else if kc == 48 { kn = "Tab"; ch = "" }
+                else if kc == 120 { kn = "F2"; ch = "" }
                 else if kc == 126 { kn = "Up"; ch = "" }
                 else if kc == 125 { kn = "Down"; ch = "" }
                 else if kc == 123 { kn = "Left"; ch = "" }
                 else if kc == 124 { kn = "Right"; ch = "" }
-                if handleIdeKeyWithMods(app, kn, ch, cmdMod, altMod) {
+                if handleIdeKeyFull(app, kn, ch, cmdMod, altMod, ctrlMod, shiftMod) {
                     dirty = true
                 }
             } else if evType == 22 {
@@ -653,6 +656,7 @@ func lxStudioOnKey(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
     ev = c.load<GdkEventKey>(evPtr)
     ctrlMod = (ev.state & 4) != 0
     altMod = (ev.state & 8) != 0
+    shiftMod = (ev.state & 1) != 0
     kv = int(ev.keyval)
     kn = ""
     ch = ""
@@ -660,6 +664,7 @@ func lxStudioOnKey(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
     else if kv == 65293 { kn = "Return" }
     else if kv == 65288 { kn = "BackSpace" }
     else if kv == 65289 { kn = "Tab" }
+    else if kv == 65471 { kn = "F2" }
     else if kv == 65362 { kn = "Up" }
     else if kv == 65364 { kn = "Down" }
     else if kv == 65361 { kn = "Left" }
@@ -671,7 +676,7 @@ func lxStudioOnKey(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
             kn = ch
         }
     }
-    if kn != "" && handleIdeKeyWithMods(ctx.app, kn, ch, ctrlMod, altMod) {
+    if kn != "" && handleIdeKeyFull(ctx.app, kn, ch, ctrlMod, altMod, ctrlMod, shiftMod) {
         if !ctx.da.isNull() { lxGtkQueueDraw(ctx.da) }
         return 1
     }

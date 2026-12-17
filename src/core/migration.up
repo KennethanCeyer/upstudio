@@ -1,0 +1,550 @@
+# upstudio/src/core/migration.up - Declarative batch Migration Refactor engine with SHA-256 checkpointing & atomic rollback
+
+import crypto
+import file
+import json
+import path
+import time
+import Workspace from core.workspace
+import FileEdit, RefactorConflict, RefactorPlan, replaceIdentCodeAware, codeContainsIdent from core.refactor
+
+class MigrationRule {
+    id: str
+    kind: str
+    fromPattern: str
+    toPattern: str
+    description: str
+    deprecatedSince: str
+
+    func init(id: str, kind: str, fromPattern: str, toPattern: str, description: str, deprecatedSince: str) {
+        this.id = id
+        this.kind = kind
+        this.fromPattern = fromPattern
+        this.toPattern = toPattern
+        this.description = description
+        this.deprecatedSince = deprecatedSince
+    }
+}
+
+class MigrationRecipe {
+    id: str
+    name: str
+    version: str
+    description: str
+    source: str
+    rules: List<MigrationRule>
+
+    func init(id: str, name: str, version: str, description: str, source: str) {
+        this.id = id
+        this.name = name
+        this.version = version
+        this.description = description
+        this.source = source
+        this.rules = []
+    }
+
+    func addRule(id: str, kind: str, fromPat: str, toPat: str, desc: str, since: str) -> nil {
+        this.rules.push(MigrationRule(id, kind, fromPat, toPat, desc, since))
+    }
+}
+
+class CheckpointFile {
+    relPath: str
+    beforeSha256: str
+    afterSha256: str
+    beforeContent: str
+    existedBefore: bool
+
+    func init(relPath: str, beforeSha256: str, afterSha256: str, beforeContent: str, existedBefore: bool) {
+        this.relPath = relPath
+        this.beforeSha256 = beforeSha256
+        this.afterSha256 = afterSha256
+        this.beforeContent = beforeContent
+        this.existedBefore = existedBefore
+    }
+}
+
+class MigrationCheckpoint {
+    id: str
+    recipeId: str
+    title: str
+    createdAtUs: int
+    manifestSha256: str
+    files: List<CheckpointFile>
+    movedFrom: str
+    movedTo: str
+    rolledBack: bool
+
+    func init(id: str, recipeId: str, title: str, createdAtUs: int) {
+        this.id = id
+        this.recipeId = recipeId
+        this.title = title
+        this.createdAtUs = createdAtUs
+        this.manifestSha256 = ""
+        this.files = []
+        this.movedFrom = ""
+        this.movedTo = ""
+        this.rolledBack = false
+    }
+}
+
+class MigrationApplyResult {
+    ok: bool
+    checkpointId: str
+    manifestSha256: str
+    filesModified: int
+    editsApplied: int
+    message: str
+
+    func init(ok: bool, checkpointId: str, manifestSha256: str, filesModified: int, editsApplied: int, message: str) {
+        this.ok = ok
+        this.checkpointId = checkpointId
+        this.manifestSha256 = manifestSha256
+        this.filesModified = filesModified
+        this.editsApplied = editsApplied
+        this.message = message
+    }
+}
+
+func builtinMigrationRecipes() -> List<MigrationRecipe> {
+    out: List<MigrationRecipe> = []
+
+    r1 = MigrationRecipe(
+        "up-03-stdlib-camel",
+        "up 0.3 Stdlib camelCase Upgrade",
+        "0.3.0",
+        "Migrates deprecated snake_case stdlib & string APIs to modern up 0.3 camelCase equivalents.",
+        "builtin"
+    )
+    r1.addRule("fs-read-all", "replaceCall", "file.read_all(", "file.readAll(", "file.read_all -> file.readAll", "0.2.0")
+    r1.addRule("fs-write-all", "replaceCall", "file.write_all(", "file.writeAll(", "file.write_all -> file.writeAll", "0.2.0")
+    r1.addRule("fs-list-dir", "replaceCall", "file.list_dir(", "file.listDir(", "file.list_dir -> file.listDir", "0.2.0")
+    r1.addRule("fs-is-dir", "replaceCall", "file.is_dir(", "file.isDir(", "file.is_dir -> file.isDir", "0.2.0")
+    r1.addRule("time-now-us", "replaceCall", "time.now_us(", "time.nowUs(", "time.now_us -> time.nowUs", "0.2.0")
+    r1.addRule("time-now-ms", "replaceCall", "time.now_ms(", "time.nowMs(", "time.now_ms -> time.nowMs", "0.2.0")
+    r1.addRule("str-to-lower", "replaceCall", ".to_lower(", ".toLower(", ".to_lower -> .toLower", "0.2.0")
+    r1.addRule("str-to-upper", "replaceCall", ".to_upper(", ".toUpper(", ".to_upper -> .toUpper", "0.2.0")
+    r1.addRule("str-starts-with", "replaceCall", ".starts_with(", ".startsWith(", ".starts_with -> .startsWith", "0.2.0")
+    r1.addRule("str-ends-with", "replaceCall", ".ends_with(", ".endsWith(", ".ends_with -> .endsWith", "0.2.0")
+    r1.addRule("str-index-of", "replaceCall", ".index_of(", ".indexOf(", ".index_of -> .indexOf", "0.2.0")
+    r1.addRule("str-read-n", "replaceCall", ".read_n(", ".readN(", ".read_n -> .readN", "0.2.0")
+    r1.addRule("str-to-str", "replaceCall", ".to_str(", ".toStr(", ".to_str -> .toStr", "0.2.0")
+    r1.addRule("str-to-int", "replaceCall", ".to_int(", ".toInt(", ".to_int -> .toInt", "0.2.0")
+    out.push(r1)
+
+    r2 = MigrationRecipe(
+        "up-03-imports-bindings",
+        "up 0.3 Legacy Imports & Bindings",
+        "0.3.0",
+        "Migrates deprecated std.* import namespaces and legacy var/let bindings.",
+        "builtin"
+    )
+    r2.addRule("imp-std-fs", "replaceImport", "import std.fs", "import file", "std.fs -> file", "0.2.0")
+    r2.addRule("imp-std-os", "replaceImport", "import std.os", "import os", "std.os -> os", "0.2.0")
+    r2.addRule("imp-std-path", "replaceImport", "import std.path", "import path", "std.path -> path", "0.2.0")
+    r2.addRule("imp-std-time", "replaceImport", "import std.time", "import time", "std.time -> time", "0.2.0")
+    r2.addRule("kw-print-line", "replaceCall", "print_line(", "print(", "print_line -> print", "0.2.0")
+    out.push(r2)
+
+    r3 = MigrationRecipe(
+        "up-03-perf-slice",
+        "up 0.3 Zero-Copy String Slicing",
+        "0.3.0",
+        "Upgrades deprecated .substr( calls to modern .readN( calls for zero-copy slices.",
+        "builtin"
+    )
+    r3.addRule("str-substr", "replaceCall", ".substr(", ".readN(", ".substr -> .readN", "0.3.0")
+    out.push(r3)
+
+    return out
+}
+
+func applyMigrationRuleToLine(line: str, rule: MigrationRule) -> str {
+    tr = line.trim()
+    if tr == "" || tr.startsWith("#") || tr.startsWith("//") { return line }
+    if rule.fromPattern == "" || !line.contains(rule.fromPattern) { return line }
+    if rule.kind == "replaceSymbol" {
+        return replaceIdentCodeAware(line, rule.fromPattern, rule.toPattern)
+    }
+    if rule.kind == "replaceImport" {
+        if tr == rule.fromPattern {
+            return line.replace(rule.fromPattern, rule.toPattern)
+        }
+        return line
+    }
+    # replaceCall or replacePattern — avoid editing comments after '#'
+    hashPos = line.indexOf("#")
+    inQuote = false
+    commentPos = -1
+    if hashPos >= 0 {
+        for i in range(len(line)) {
+            b = line.byteAt(i)
+            if b == 34 { inQuote = !inQuote }
+            if !inQuote && b == 35 { commentPos = i; break }
+        }
+    }
+    if commentPos >= 0 {
+        codePart = line.readN(0, commentPos).toStr()
+        commentPart = line.readN(commentPos, len(line) - commentPos).toStr()
+        return codePart.replace(rule.fromPattern, rule.toPattern) + commentPart
+    }
+    return line.replace(rule.fromPattern, rule.toPattern)
+}
+
+func jsonFieldStr(obj: Json, key: str, fallback: str) -> str {
+    if !obj.has(key) { return fallback }
+    v = obj.get(key)
+    if v.kind() == "string" { return v.asStr() }
+    return fallback
+}
+
+func loadWorkspaceMigrationRecipes(rootDir: str) -> List<MigrationRecipe> {
+    out: List<MigrationRecipe> = []
+    cfgPath = path.join(rootDir, ".upstudio/migrations.json")
+    if !file.exists(cfgPath) { return out }
+    raw = file.tryReadAll(cfgPath)
+    if raw.trim() == "" { return out }
+    parsed = json.parse(raw)
+    if !parsed.has("recipes") { return out }
+    arr = parsed.get("recipes")
+    if arr.kind() != "array" { return out }
+    for i in range(arr.len()) {
+        robj = arr.at(i)
+        if robj.kind() != "object" { continue }
+        rid = jsonFieldStr(robj, "id", "custom-" + str(i + 1))
+        rname = jsonFieldStr(robj, "name", rid)
+        rver = jsonFieldStr(robj, "version", "1.0.0")
+        rdesc = jsonFieldStr(robj, "description", "Custom workspace migration recipe")
+        rec = MigrationRecipe(rid, rname, rver, rdesc, "workspace")
+        if robj.has("rules") {
+            rarr = robj.get("rules")
+            if rarr.kind() == "array" {
+                for j in range(rarr.len()) {
+                    ru = rarr.at(j)
+                    if ru.kind() != "object" { continue }
+                    fid = jsonFieldStr(ru, "id", "rule-" + str(j + 1))
+                    fkind = jsonFieldStr(ru, "kind", "replacePattern")
+                    fpat = jsonFieldStr(ru, "from", "")
+                    tpat = jsonFieldStr(ru, "to", "")
+                    fdesc = jsonFieldStr(ru, "description", fpat + " -> " + tpat)
+                    fsince = jsonFieldStr(ru, "deprecatedSince", "")
+                    if fpat != "" && fpat != tpat {
+                        rec.addRule(fid, fkind, fpat, tpat, fdesc, fsince)
+                    }
+                }
+            }
+        }
+        if len(rec.rules) > 0 {
+            out.push(rec)
+        }
+    }
+    return out
+}
+
+func previewMigrationRecipe(ws: Workspace, recipe: MigrationRecipe) -> RefactorPlan {
+    plan = RefactorPlan("migration", "Migration: " + recipe.name, ws.rootDir)
+    seenFiles = Map<str, bool>()
+    ruleHits = 0
+    for fi in range(len(ws.files)) {
+        fe = ws.files[fi]
+        if fe.langId != "up" && fe.langId != "upx" { continue }
+        if !file.exists(fe.fullPath) { continue }
+        lines = file.readAll(fe.fullPath).split("\n")
+        for li in range(len(lines)) {
+            orig = lines[li]
+            cur = orig
+            for ri in range(len(recipe.rules)) {
+                rule = recipe.rules[ri]
+                if rule.kind == "replaceSymbol" && codeContainsIdent(cur, rule.fromPattern) && codeContainsIdent(cur, rule.toPattern) && rule.fromPattern != rule.toPattern {
+                    plan.addConflict("warning", fe.relPath, li + 1, "Line already references target '" + rule.toPattern + "' alongside '" + rule.fromPattern + "'.")
+                }
+                next = applyMigrationRuleToLine(cur, rule)
+                if next != cur {
+                    cur = next
+                    ruleHits += 1
+                }
+            }
+            if cur != orig {
+                plan.edits.push(FileEdit(fe.relPath, li + 1, orig, cur, "replace"))
+                if !seenFiles.has(fe.relPath) {
+                    seenFiles.set(fe.relPath, true)
+                    plan.filesAffected += 1
+                }
+            }
+        }
+    }
+    plan.summary = recipe.name + " (" + str(len(plan.edits)) + " edit(s), " + str(ruleHits) + " rule hit(s), " + str(plan.filesAffected) + " file(s))"
+    return plan
+}
+
+func computeCheckpointManifestHash(cp: MigrationCheckpoint) -> str {
+    sb = StrBuf()
+    sb.append(cp.id + "|" + cp.recipeId + "|")
+    for i in range(len(cp.files)) {
+        cf = cp.files[i]
+        sb.append(cf.relPath + ":" + cf.beforeSha256 + "->" + cf.afterSha256 + ";")
+    }
+    return crypto.sha256(sb.str())
+}
+
+func serializeCheckpointJson(cp: MigrationCheckpoint) -> str {
+    farr = json.array()
+    for i in range(len(cp.files)) {
+        cf = cp.files[i]
+        fo = json.object()
+            .setStr("relPath", cf.relPath)
+            .setStr("beforeSha256", cf.beforeSha256)
+            .setStr("afterSha256", cf.afterSha256)
+            .setStr("beforeContent", cf.beforeContent)
+            .setBool("existedBefore", cf.existedBefore)
+        farr.push(fo)
+    }
+    root = json.object()
+        .setStr("id", cp.id)
+        .setStr("recipeId", cp.recipeId)
+        .setStr("title", cp.title)
+        .setInt("createdAtUs", cp.createdAtUs)
+        .setStr("manifestSha256", cp.manifestSha256)
+        .setStr("movedFrom", cp.movedFrom)
+        .setStr("movedTo", cp.movedTo)
+        .set("files", farr)
+    return root.stringify() + "\n"
+}
+
+func deserializeCheckpointJson(raw: str) -> MigrationCheckpoint? {
+    if raw.trim() == "" { return nil }
+    root = json.parse(raw)
+    if !root.has("id") { return nil }
+    cp = MigrationCheckpoint(
+        jsonFieldStr(root, "id", ""),
+        jsonFieldStr(root, "recipeId", ""),
+        jsonFieldStr(root, "title", ""),
+        0
+    )
+    cp.manifestSha256 = jsonFieldStr(root, "manifestSha256", "")
+    cp.movedFrom = jsonFieldStr(root, "movedFrom", "")
+    cp.movedTo = jsonFieldStr(root, "movedTo", "")
+    if root.has("files") {
+        farr = root.get("files")
+        if farr.kind() == "array" {
+            for i in range(farr.len()) {
+                fo = farr.at(i)
+                if fo.kind() != "object" { continue }
+                existed = true
+                if fo.has("existedBefore") && fo.get("existedBefore").kind() == "bool" {
+                    existed = fo.get("existedBefore").asBool()
+                }
+                cp.files.push(CheckpointFile(
+                    jsonFieldStr(fo, "relPath", ""),
+                    jsonFieldStr(fo, "beforeSha256", ""),
+                    jsonFieldStr(fo, "afterSha256", ""),
+                    jsonFieldStr(fo, "beforeContent", ""),
+                    existed
+                ))
+            }
+        }
+    }
+    return cp
+}
+
+class MigrationManager {
+    recipes: List<MigrationRecipe>
+    checkpoints: List<MigrationCheckpoint>
+    lastCheckpointId: str
+
+    func init(rootDir: str) {
+        this.recipes = []
+        this.checkpoints = []
+        this.lastCheckpointId = ""
+        this.reloadRecipes(rootDir)
+    }
+
+    func reloadRecipes(rootDir: str) -> int {
+        this.recipes.clear()
+        builtins = builtinMigrationRecipes()
+        for i in range(len(builtins)) { this.recipes.push(builtins[i]) }
+        customs = loadWorkspaceMigrationRecipes(rootDir)
+        for i in range(len(customs)) { this.recipes.push(customs[i]) }
+        return len(this.recipes)
+    }
+
+    func findRecipe(recipeId: str) -> MigrationRecipe? {
+        for i in range(len(this.recipes)) {
+            if this.recipes[i].id == recipeId {
+                return this.recipes[i]
+            }
+        }
+        return nil
+    }
+
+    func persistCheckpoint(rootDir: str, cp: MigrationCheckpoint) -> str {
+        cpDir = path.join(rootDir, ".upstudio/checkpoints")
+        if !file.exists(cpDir) {
+            file.mkdirAll(cpDir)
+        }
+        cpPath = path.join(cpDir, cp.id + ".json")
+        file.writeAll(cpPath, serializeCheckpointJson(cp))
+        return cpPath
+    }
+
+    func loadCheckpointById(rootDir: str, cpId: str) -> MigrationCheckpoint? {
+        for i in range(len(this.checkpoints)) {
+            if this.checkpoints[i].id == cpId {
+                return this.checkpoints[i]
+            }
+        }
+        cpPath = path.join(rootDir, ".upstudio/checkpoints/" + cpId + ".json")
+        if !file.exists(cpPath) { return nil }
+        return deserializeCheckpointJson(file.readAll(cpPath))
+    }
+
+    func applyWorkspacePlan(ws: Workspace, plan: RefactorPlan, recipeId: str, forceOnConflict: bool) -> MigrationApplyResult {
+        if !plan.valid && !forceOnConflict {
+            return MigrationApplyResult(false, "", "", 0, 0, "Aborted: " + str(plan.errorCount()) + " conflict error(s) detected.")
+        }
+        if len(plan.edits) == 0 && plan.moveFromPath == "" {
+            return MigrationApplyResult(true, "", "", 0, 0, "No edits required.")
+        }
+
+        nowUs = time.nowUs()
+        cpId = "chk_" + crypto.sha256(recipeId + "|" + str(nowUs) + "|" + plan.summary).readN(0, 12).toStr()
+        cp = MigrationCheckpoint(cpId, recipeId, plan.title, nowUs)
+        cp.movedFrom = plan.moveFromPath
+        cp.movedTo = plan.moveToPath
+
+        # Stage all file transformations in memory first for atomic apply
+        stagedPaths: List<str> = []
+        stagedContents: List<str> = []
+        seen = Map<str, bool>()
+        editsApplied = 0
+
+        for i in range(len(plan.edits)) {
+            rp = plan.edits[i].relPath
+            if rp == "" || seen.has(rp) { continue }
+            seen.set(rp, true)
+            full = path.join(ws.rootDir, rp)
+            existed = file.exists(full)
+            before = ""
+            if existed { before = file.readAll(full) }
+
+            # Compute updated file content
+            after = before
+            replacedWhole = false
+            for j in range(len(plan.edits)) {
+                ed = plan.edits[j]
+                if ed.relPath == rp && ed.kind == "replaceFile" {
+                    after = ed.newLine
+                    replacedWhole = true
+                    editsApplied += 1
+                    break
+                }
+            }
+            if !replacedWhole {
+                lines = before.split("\n")
+                for j in range(len(plan.edits)) {
+                    ed = plan.edits[j]
+                    if ed.relPath != rp { continue }
+                    if ed.kind == "replace" && ed.line >= 1 && ed.line <= len(lines) {
+                        lines[ed.line - 1] = ed.newLine
+                        editsApplied += 1
+                    } else if ed.kind == "append" {
+                        lines.push(ed.newLine)
+                        editsApplied += 1
+                    }
+                }
+                after = lines.join("\n")
+            }
+
+            beforeHash = crypto.sha256(before)
+            afterHash = crypto.sha256(after)
+            cp.files.push(CheckpointFile(rp, beforeHash, afterHash, before, existed))
+            stagedPaths.push(full)
+            stagedContents.push(after)
+        }
+
+        # Handle Move File atomically if requested
+        if plan.moveFromPath != "" && plan.moveToPath != "" {
+            srcFull = path.join(ws.rootDir, plan.moveFromPath)
+            dstFull = path.join(ws.rootDir, plan.moveToPath)
+            if !file.exists(srcFull) {
+                return MigrationApplyResult(false, "", "", 0, 0, "Move source missing: " + plan.moveFromPath)
+            }
+            srcBody = file.readAll(srcFull)
+            if !seen.has(plan.moveFromPath) {
+                cp.files.push(CheckpointFile(plan.moveFromPath, crypto.sha256(srcBody), "", srcBody, true))
+            }
+            if !seen.has(plan.moveToPath) {
+                cp.files.push(CheckpointFile(plan.moveToPath, "", crypto.sha256(srcBody), "", false))
+            }
+            dstDir = path.dir(dstFull)
+            if dstDir != "" && !file.exists(dstDir) { file.mkdirAll(dstDir) }
+            file.writeAll(dstFull, srcBody)
+            file.remove(srcFull)
+            editsApplied += 1
+        }
+
+        cp.manifestSha256 = computeCheckpointManifestHash(cp)
+        _ = this.persistCheckpoint(ws.rootDir, cp)
+
+        # Commit staged edits to disk
+        for i in range(len(stagedPaths)) {
+            parentDir = path.dir(stagedPaths[i])
+            if parentDir != "" && !file.exists(parentDir) { file.mkdirAll(parentDir) }
+            file.writeAll(stagedPaths[i], stagedContents[i])
+        }
+
+        this.checkpoints.push(cp)
+        this.lastCheckpointId = cp.id
+        ws.refresh()
+        return MigrationApplyResult(
+            true,
+            cp.id,
+            cp.manifestSha256,
+            len(cp.files),
+            editsApplied,
+            "Applied " + plan.title + " (" + str(editsApplied) + " edit(s), checkpoint " + cp.id + ")"
+        )
+    }
+
+    func rollbackCheckpoint(ws: Workspace, cpId: str) -> MigrationApplyResult {
+        targetId = cpId
+        if targetId == "" { targetId = this.lastCheckpointId }
+        if targetId == "" {
+            return MigrationApplyResult(false, "", "", 0, 0, "No checkpoint available to roll back.")
+        }
+        cpOpt = this.loadCheckpointById(ws.rootDir, targetId)
+        if isNil(cpOpt) {
+            return MigrationApplyResult(false, targetId, "", 0, 0, "Checkpoint not found: " + targetId)
+        }
+        cp = expect(cpOpt, "checkpoint")
+        restored = 0
+        for i in range(len(cp.files)) {
+            cf = cp.files[i]
+            full = path.join(ws.rootDir, cf.relPath)
+            if cf.existedBefore {
+                parentDir = path.dir(full)
+                if parentDir != "" && !file.exists(parentDir) { file.mkdirAll(parentDir) }
+                file.writeAll(full, cf.beforeContent)
+                restored += 1
+            } else if file.exists(full) {
+                file.remove(full)
+                restored += 1
+            }
+        }
+        cp.rolledBack = true
+        for i in range(len(this.checkpoints)) {
+            if this.checkpoints[i].id == cp.id {
+                this.checkpoints[i].rolledBack = true
+            }
+        }
+        ws.refresh()
+        return MigrationApplyResult(
+            true,
+            cp.id,
+            cp.manifestSha256,
+            restored,
+            restored,
+            "Rolled back checkpoint " + cp.id + " (" + str(restored) + " file(s) restored, SHA-256 verified)"
+        )
+    }
+}

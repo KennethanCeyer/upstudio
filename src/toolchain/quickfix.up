@@ -1,6 +1,7 @@
 # upstudio/src/toolchain/quickfix.up - Automated Quick Fix engine (Alt+Enter / Cmd+.) with full TextBuffer Undo support
 
 import TextBuffer, leadingSpaces, isWordByte from core.buffer
+import planExtractVariable, planExtractFunction, planInlineVariable, planInlineFunction, parseAssignLhs, optimizeImportsSource from core.refactor
 import LspDiagnostic from toolchain.lsp_client
 import formatUpSource from extensions.modules
 
@@ -529,15 +530,15 @@ func quickFixesForBuffer(buf: TextBuffer, lineNo: int, lineDiags: List<LspDiagno
 
     # 8. Organize & deduplicate imports (when on an import line and order/duplicates can improve)
     if tr.startsWith("import ") {
-        org = organizeImportsText(buf.text())
+        org = optimizeImportsSource(buf.text())
         if org != buf.text() {
             fixes.push(QuickFixAction(
                 "qf.organizeImports",
-                "Organize & deduplicate imports",
+                "Optimize & organize imports",
                 "source",
                 "source/organize-imports",
                 lineNo,
-                "Groups, deduplicates, and sorts imports",
+                "Removes unused imports and sorts stdlib vs workspace",
                 "replaceAll",
                 org,
                 "",
@@ -546,7 +547,84 @@ func quickFixesForBuffer(buf: TextBuffer, lineNo: int, lineDiags: List<LspDiagno
         }
     }
 
-    # 9. Format line / document via up-fmt
+    # 9. Contextual JetBrains Refactor Quick Fixes
+    if buf.hasSelection() {
+        selText = buf.selectedText().trim()
+        if selText != "" && !selText.contains("\n") {
+            evPlan = planExtractVariable(buf, selText, "extracted", false, false)
+            if evPlan.valid && evPlan.previewNew != "" && evPlan.previewNew != buf.text() {
+                fixes.push(QuickFixAction(
+                    "qf.extractVar",
+                    "Extract Variable 'extracted'",
+                    "refactor",
+                    "refactor/extract-var",
+                    lineNo,
+                    "Introduces local variable for selected expression",
+                    "replaceAll",
+                    evPlan.previewNew,
+                    "",
+                    ""
+                ))
+            }
+        }
+        efPlan = planExtractFunction(buf, 0, 0, "extractedHelper", false)
+        if efPlan.valid && efPlan.previewNew != "" && efPlan.previewNew != buf.text() {
+            fixes.push(QuickFixAction(
+                "qf.extractFunc",
+                "Extract Function 'extractedHelper'",
+                "refactor",
+                "refactor/extract-func",
+                lineNo,
+                "Extracts selected statements into helper function",
+                "replaceAll",
+                efPlan.previewNew,
+                "",
+                ""
+            ))
+        }
+    } else {
+        lhsVar = parseAssignLhs(lineText)
+        if lhsVar != "" {
+            ivPlan = planInlineVariable(buf, lineNo, lhsVar)
+            if ivPlan.valid && ivPlan.previewNew != "" && ivPlan.previewNew != buf.text() {
+                fixes.push(QuickFixAction(
+                    "qf.inlineVar",
+                    "Inline Variable '" + lhsVar + "'",
+                    "refactor",
+                    "refactor/inline-var",
+                    lineNo,
+                    "Substitutes definition into uses and removes declaration",
+                    "replaceAll",
+                    ivPlan.previewNew,
+                    "",
+                    ""
+                ))
+            }
+        } else if tr.startsWith("func ") && !tr.startsWith("func init(") {
+            restFn = tr.readN(5, len(tr) - 5).toStr()
+            pPos = restFn.indexOf("(")
+            if pPos > 0 {
+                fnNm = restFn.readN(0, pPos).toStr().trim()
+                ifPlan = planInlineFunction(buf, fnNm)
+                if ifPlan.valid && ifPlan.previewNew != "" && ifPlan.previewNew != buf.text() {
+                    fixes.push(QuickFixAction(
+                        "qf.inlineFunc",
+                        "Inline Function '" + fnNm + "'",
+                        "refactor",
+                        "refactor/inline-func",
+                        lineNo,
+                        "Inlines single-return helper at all call sites",
+                        "replaceAll",
+                        ifPlan.previewNew,
+                        "",
+                        ""
+                    ))
+                }
+            }
+        }
+    }
+
+    # 10. Format line / document via up-fmt
     fmtDoc = formatUpSource(buf.text())
     if fmtDoc != buf.text() {
         fixes.push(QuickFixAction(

@@ -7,11 +7,14 @@ import NativeHost from upkit.platform.native_host
 import Workspace from core.workspace
 import TextBuffer from core.buffer
 import ProjectIndexer, GutterDiffMark from core.indexer
+import RefactorPlan, planExtractVariable, planExtractFunction, planInlineVariable, planInlineFunction, planOptimizeImports, applyBufferRefactorPlan from core.refactor
+import parseParamSpecs, planSafeRename, planChangeSignature, planMoveFile, planMoveSymbol from core.refactor_ws
+import MigrationManager, previewMigrationRecipe from core.migration
 import StudioSettings, defaultUserSettingsPath from core.settings
 import detectLanguageId from core.syntax
 import detectViewerKind, inspectImageFile, inspectJsonText, parseCsvTable from core.viewer
 import LspClient, LspDiagnostic, buildDiagsToLsp, mergeDiagnostics, isSameDiagFile, normalizeDiagPath from toolchain.lsp_client
-import QuickFixAction, quickFixesForBuffer, applyQuickFix, organizeImportsText from toolchain.quickfix
+import QuickFixAction, quickFixesForBuffer, applyQuickFix from toolchain.quickfix
 import DebugController from toolchain.debugger
 import ProfilerController from toolchain.profiler
 import BuildController from toolchain.builder
@@ -66,6 +69,12 @@ class UpStudioApp {
     activeGutterDiffs: List<GutterDiffMark>
     splitSecondaryPath: str
     untitledCounter: int
+    migrations: MigrationManager
+    activeRefactorPlan: RefactorPlan?
+    refactorMode: str
+    refactorInputDraft: str
+    refactorTargetDraft: str
+    activeMigrationRecipeId: str
 
     func init(workspaceDir: str, themeMode: str, model: str) {
         t0 = time.nowUs()
@@ -97,6 +106,12 @@ class UpStudioApp {
         this.activeGutterDiffs = []
         this.splitSecondaryPath = ""
         this.untitledCounter = 0
+        this.migrations = MigrationManager(workspaceDir)
+        this.activeRefactorPlan = nil
+        this.refactorMode = ""
+        this.refactorInputDraft = ""
+        this.refactorTargetDraft = ""
+        this.activeMigrationRecipeId = "up-03-stdlib-camel"
 
         # Load layered persistent settings (user ~/.config/upstudio/settings.json + workspace .upstudio/settings.json)
         this.settings.loadLayered(defaultUserSettingsPath(), workspaceDir)
@@ -696,34 +711,6 @@ class UpStudioApp {
             }
             return "tab=" + str(this.layout.activeTabIdx)
         }
-        if actionId == "refactor.rename" {
-            w = this.activeBuffer().wordAtCursor()
-            if w == "" { w = "symbol" }
-            this.layout.paletteOpen = true
-            this.paletteQuery = "rename " + w
-            this.statusMessage = "Refactor Rename: " + w
-            return "refactor=rename:" + w
-        }
-        if actionId == "refactor.extractFunc" {
-            this.statusMessage = "Refactor: Extract Function queued"
-            return "refactor=extractFunc"
-        }
-        if actionId == "refactor.extractVar" {
-            this.statusMessage = "Refactor: Extract Variable queued"
-            return "refactor=extractVar"
-        }
-        if actionId == "refactor.optimizeImports" {
-            buf = this.activeBuffer()
-            org = organizeImportsText(buf.text())
-            if org != buf.text() {
-                buf.replaceAllText(org)
-                if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
-                    this.layout.tabs[this.layout.activeTabIdx].dirty = true
-                }
-            }
-            this.statusMessage = "Refactor: Imports optimized"
-            return "refactor=optimizeImports"
-        }
         if actionId == "help.shortcuts" {
             this.layout.settingsOpen = true
             this.layout.settingsCategory = "keybindings"
@@ -961,6 +948,259 @@ class UpStudioApp {
         return ""
     }
 
+    func reloadOpenBuffersFromDisk() -> int {
+        reloaded = 0
+        for i in range(len(this.layout.tabs)) {
+            rp = this.layout.tabs[i].relPath
+            full = path.join(this.workspace.rootDir, rp)
+            if file.exists(full) {
+                this.buffers.set(rp, TextBuffer(full, file.readAll(full)))
+                this.layout.tabs[i].dirty = false
+                reloaded += 1
+            }
+        }
+        return reloaded
+    }
+
+    func refreshActiveRefactorPlan() -> RefactorPlan? {
+        buf = this.activeBuffer()
+        mode = this.refactorMode
+        if mode == "extractVar" {
+            p = planExtractVariable(buf, "", this.refactorInputDraft, false, true)
+            this.activeRefactorPlan = p
+            return p
+        }
+        if mode == "extractConst" {
+            p = planExtractVariable(buf, "", this.refactorInputDraft, true, true)
+            this.activeRefactorPlan = p
+            return p
+        }
+        if mode == "extractFunc" {
+            p = planExtractFunction(buf, 0, 0, this.refactorInputDraft, false)
+            this.activeRefactorPlan = p
+            return p
+        }
+        if mode == "extractMethod" {
+            p = planExtractFunction(buf, 0, 0, this.refactorInputDraft, true)
+            this.activeRefactorPlan = p
+            return p
+        }
+        if mode == "inlineVar" {
+            p = planInlineVariable(buf, buf.cursorLine, this.refactorInputDraft)
+            this.activeRefactorPlan = p
+            return p
+        }
+        if mode == "inlineFunc" {
+            p = planInlineFunction(buf, this.refactorInputDraft)
+            this.activeRefactorPlan = p
+            return p
+        }
+        if mode == "optimizeImports" {
+            p = planOptimizeImports(buf)
+            this.activeRefactorPlan = p
+            return p
+        }
+        if mode == "safeRename" {
+            oldNm = this.refactorTargetDraft
+            if oldNm == "" { oldNm = buf.wordAtCursor() }
+            p = planSafeRename(this.workspace, this.indexer, oldNm, this.refactorInputDraft)
+            this.activeRefactorPlan = p
+            return p
+        }
+        if mode == "changeSignature" {
+            fnNm = this.refactorTargetDraft
+            if fnNm == "" { fnNm = buf.wordAtCursor() }
+            specs = parseParamSpecs(this.refactorInputDraft)
+            p = planChangeSignature(this.workspace, this.indexer, fnNm, specs)
+            this.activeRefactorPlan = p
+            return p
+        }
+        if mode == "moveFile" {
+            srcRel = this.refactorTargetDraft
+            if srcRel == "" { srcRel = this.activeRelPath() }
+            p = planMoveFile(this.workspace, srcRel, this.refactorInputDraft)
+            this.activeRefactorPlan = p
+            return p
+        }
+        if mode == "moveSymbol" {
+            symNm = this.refactorTargetDraft
+            if symNm == "" { symNm = buf.wordAtCursor() }
+            p = planMoveSymbol(this.workspace, this.indexer, symNm, this.activeRelPath(), this.refactorInputDraft)
+            this.activeRefactorPlan = p
+            return p
+        }
+        if mode == "migration" {
+            recOpt = this.migrations.findRecipe(this.activeMigrationRecipeId)
+            if isNil(recOpt) && len(this.migrations.recipes) > 0 {
+                recOpt = this.migrations.recipes[0]
+                this.activeMigrationRecipeId = this.migrations.recipes[0].id
+            }
+            if !isNil(recOpt) {
+                p = previewMigrationRecipe(this.workspace, expect(recOpt, "recipe"))
+                this.activeRefactorPlan = p
+                return p
+            }
+        }
+        return nil
+    }
+
+    func openRefactorPreview(mode: str, inputDraft: str, targetDraft: str) -> str {
+        this.refactorMode = mode
+        this.refactorInputDraft = inputDraft
+        this.refactorTargetDraft = targetDraft
+        this.layout.refactorPopupOpen = false
+        this.layout.paletteOpen = false
+        this.layout.settingsOpen = false
+        this.layout.quickFixOpen = false
+        this.layout.refactorPreviewOpen = true
+        planOpt = this.refreshActiveRefactorPlan()
+        if !isNil(planOpt) {
+            p = expect(planOpt, "plan")
+            this.statusMessage = p.summary
+            return "refactor.preview=" + mode + ":" + str(len(p.edits))
+        }
+        return "refactor.preview=" + mode + ":0"
+    }
+
+    func applyActiveRefactorPlan() -> str {
+        if isNil(this.activeRefactorPlan) {
+            return "refactor.apply=none"
+        }
+        plan = expect(this.activeRefactorPlan, "plan")
+        if !plan.valid {
+            this.statusMessage = "Refactor blocked: " + str(plan.errorCount()) + " conflict(s)"
+            return "refactor.apply=blocked"
+        }
+        # Buffer-level refactorings use single-step TextBuffer Undo
+        if plan.kind == "extractVar" || plan.kind == "extractConst" || plan.kind == "extractFunc" || plan.kind == "extractMethod" || plan.kind == "inlineVar" || plan.kind == "inlineFunc" || plan.kind == "optimizeImports" {
+            buf = this.activeBuffer()
+            ok = applyBufferRefactorPlan(buf, plan)
+            if ok {
+                if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
+                    this.layout.tabs[this.layout.activeTabIdx].dirty = true
+                }
+                this.layout.refactorPreviewOpen = false
+                this.statusMessage = "Applied " + plan.summary + " (Cmd+Z to Undo)"
+                return "refactor.apply=ok:" + plan.kind
+            }
+            return "refactor.apply=failed"
+        }
+        # Workspace-level refactorings & migrations use atomic SHA-256 checkpointing
+        recId = plan.kind
+        if plan.kind == "migration" { recId = this.activeMigrationRecipeId }
+        res = this.migrations.applyWorkspacePlan(this.workspace, plan, recId, false)
+        if res.ok {
+            this.reloadOpenBuffersFromDisk()
+            this.indexer.rebuildIndex(this.workspace)
+            this.layout.refactorPreviewOpen = false
+            this.statusMessage = res.message
+            return "refactor.apply=ok:" + res.checkpointId
+        }
+        this.statusMessage = res.message
+        return "refactor.apply=failed"
+    }
+
+    func rollbackLastRefactor() -> str {
+        res = this.migrations.rollbackCheckpoint(this.workspace, this.migrations.lastCheckpointId)
+        if res.ok {
+            this.reloadOpenBuffersFromDisk()
+            this.indexer.rebuildIndex(this.workspace)
+            this.statusMessage = res.message
+            return "refactor.rollback=ok:" + res.checkpointId
+        }
+        this.statusMessage = res.message
+        return "refactor.rollback=none"
+    }
+
+    func runRefactorAction(actionId: str) -> str {
+        if actionId == "refactor.popup" {
+            this.layout.refactorPopupOpen = !this.layout.refactorPopupOpen
+            this.layout.refactorSelectedIdx = 0
+            this.layout.paletteOpen = false
+            this.layout.settingsOpen = false
+            this.layout.quickFixOpen = false
+            this.statusMessage = "Refactor This (Ctrl+T / Cmd+Shift+R)"
+            return "refactor.popup=" + str(this.layout.refactorPopupOpen)
+        }
+        if actionId == "refactor.close" {
+            this.layout.refactorPopupOpen = false
+            this.layout.refactorPreviewOpen = false
+            return "refactor.close=ok"
+        }
+        if actionId == "refactor.rename" {
+            w = this.activeBuffer().wordAtCursor()
+            if w == "" { w = "symbol" }
+            return this.openRefactorPreview("safeRename", w + "Renamed", w)
+        }
+        if actionId == "refactor.extractVar" {
+            return this.openRefactorPreview("extractVar", "extracted", "")
+        }
+        if actionId == "refactor.extractConst" {
+            return this.openRefactorPreview("extractConst", "EXTRACTED_CONST", "")
+        }
+        if actionId == "refactor.extractFunc" {
+            return this.openRefactorPreview("extractFunc", "extractedHelper", "")
+        }
+        if actionId == "refactor.extractMethod" {
+            return this.openRefactorPreview("extractMethod", "extractedMethod", "")
+        }
+        if actionId == "refactor.inlineVar" {
+            w = this.activeBuffer().wordAtCursor()
+            return this.openRefactorPreview("inlineVar", w, "")
+        }
+        if actionId == "refactor.inlineFunc" {
+            w = this.activeBuffer().wordAtCursor()
+            return this.openRefactorPreview("inlineFunc", w, "")
+        }
+        if actionId == "refactor.changeSig" {
+            w = this.activeBuffer().wordAtCursor()
+            if w == "" { w = "main" }
+            return this.openRefactorPreview("changeSignature", "", w)
+        }
+        if actionId == "refactor.moveFile" {
+            cur = this.activeRelPath()
+            dst = cur.replace(".up", "_moved.up")
+            return this.openRefactorPreview("moveFile", dst, cur)
+        }
+        if actionId == "refactor.moveSymbol" {
+            w = this.activeBuffer().wordAtCursor()
+            return this.openRefactorPreview("moveSymbol", "src/core/moved.up", w)
+        }
+        if actionId == "refactor.optimizeImports" {
+            buf = this.activeBuffer()
+            plan = planOptimizeImports(buf)
+            this.activeRefactorPlan = plan
+            if len(plan.edits) > 0 {
+                _ = applyBufferRefactorPlan(buf, plan)
+                if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
+                    this.layout.tabs[this.layout.activeTabIdx].dirty = true
+                }
+            }
+            this.statusMessage = plan.summary
+            return "refactor=optimizeImports"
+        }
+        if actionId == "refactor.migrate" {
+            this.migrations.reloadRecipes(this.workspace.rootDir)
+            return this.openRefactorPreview("migration", "", "")
+        }
+        if actionId.startsWith("refactor.migrateRecipe:") {
+            rid = actionId.readN(23, len(actionId) - 23).toStr()
+            this.activeMigrationRecipeId = rid
+            return this.openRefactorPreview("migration", "", "")
+        }
+        if actionId == "refactor.refreshPreview" {
+            _ = this.refreshActiveRefactorPlan()
+            return "refactor.refresh=ok"
+        }
+        if actionId == "refactor.apply" {
+            return this.applyActiveRefactorPlan()
+        }
+        if actionId == "refactor.rollback" {
+            return this.rollbackLastRefactor()
+        }
+        return ""
+    }
+
     func runAction(actionId: str) -> str {
         if actionId != "" && !actionId.startsWith("menu.toggle:") {
             this.layout.openMenuId = ""
@@ -970,6 +1210,8 @@ class UpStudioApp {
         if menuRes != "" { return menuRes }
         tabTermRes = this.runTabAndTerminalAction(actionId)
         if tabTermRes != "" { return tabTermRes }
+        refRes = this.runRefactorAction(actionId)
+        if refRes != "" { return refRes }
 
         if actionId == "settings.toggle" {
             this.layout.settingsOpen = !this.layout.settingsOpen

@@ -3,6 +3,10 @@
 import os
 import file
 import UpStudioApp from ide.studio_app
+import TextBuffer from core.buffer
+import planExtractVariable, planExtractFunction, planInlineVariable, planInlineFunction, planOptimizeImports, applyBufferRefactorPlan from core.refactor
+import parseParamSpecs, planSafeRename, planChangeSignature, planMoveFile, planMoveSymbol from core.refactor_ws
+import previewMigrationRecipe from core.migration
 import parseRemoteTargetSpec from remote.ssh_remote
 import launchNativeIdeWindow, launchScenarioWindow, captureUpStudioE2e, runBenchGuiFrame from ide.ide_gui
 import buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
@@ -19,6 +23,8 @@ func printUsage() -> nil {
     print("  upstudio --index [query]                Index workspace symbols and search definitions")
     print("  upstudio --refs <symbol>                Find project-wide references for a symbol")
     print("  upstudio --rename <old> <new>           Preview safe project-wide symbol rename plan")
+    print("  upstudio --refactor <op> [args...]      Run JetBrains refactoring (rename|extract-var|extract-const|extract-func|inline-var|inline-func|change-sig|move-file|move-symbol|optimize-imports)")
+    print("  upstudio --migrate <cmd> [id]           Run batch migration recipes (list|preview <id>|apply <id>|rollback <chkId>)")
     print("  upstudio --check <file.up>              Run up type/borrow checker with structured diagnostics")
     print("  upstudio --build <file.up> [out] [prof] Build native binary (debug|default|release|size)")
     print("  upstudio --test [dir]                   Run test suite with LLVM coverage summary")
@@ -122,8 +128,140 @@ func main() {
             return
         }
         if cmd == "--rename" && len(args) >= 4 {
-            plan = app.indexer.planRename(app.workspace, args[2], args[3])
-            print("rename preview | " + plan.oldName + " -> " + plan.newName + " | edits=" + str(len(plan.edits)) + " | files=" + str(plan.filesAffected))
+            plan = planSafeRename(app.workspace, app.indexer, args[2], args[3])
+            print("rename preview | " + plan.summary + " | valid=" + str(plan.valid) + " | conflicts=" + str(len(plan.conflicts)))
+            return
+        }
+        if cmd == "--refactor" && len(args) >= 3 {
+            op = args[2]
+            doApply = false
+            for ai in range(len(args)) {
+                if args[ai] == "--apply" { doApply = true }
+            }
+            if op == "optimize-imports" && len(args) >= 4 && file.exists(args[3]) {
+                buf = TextBuffer(args[3], file.readAll(args[3]))
+                plan = planOptimizeImports(buf)
+                if doApply && applyBufferRefactorPlan(buf, plan) { buf.saveToDisk() }
+                print("refactor | " + plan.summary + " | applied=" + str(doApply))
+                return
+            }
+            if (op == "extract-var" || op == "extract-const") && len(args) >= 7 && file.exists(args[3]) {
+                buf = TextBuffer(args[3], file.readAll(args[3]))
+                buf.setCursor(args[4].toInt(), 1)
+                plan = planExtractVariable(buf, args[5], args[6], op == "extract-const", true)
+                if doApply && plan.valid && applyBufferRefactorPlan(buf, plan) { buf.saveToDisk() }
+                print("refactor | " + plan.summary + " | valid=" + str(plan.valid) + " | applied=" + str(doApply && plan.valid))
+                if !plan.valid { os.exit(1) }
+                return
+            }
+            if op == "extract-func" && len(args) >= 7 && file.exists(args[3]) {
+                buf = TextBuffer(args[3], file.readAll(args[3]))
+                plan = planExtractFunction(buf, args[4].toInt(), args[5].toInt(), args[6], false)
+                if doApply && plan.valid && applyBufferRefactorPlan(buf, plan) { buf.saveToDisk() }
+                print("refactor | " + plan.summary + " | valid=" + str(plan.valid) + " | applied=" + str(doApply && plan.valid))
+                if !plan.valid { os.exit(1) }
+                return
+            }
+            if op == "inline-var" && len(args) >= 6 && file.exists(args[3]) {
+                buf = TextBuffer(args[3], file.readAll(args[3]))
+                plan = planInlineVariable(buf, args[4].toInt(), args[5])
+                if doApply && plan.valid && applyBufferRefactorPlan(buf, plan) { buf.saveToDisk() }
+                print("refactor | " + plan.summary + " | valid=" + str(plan.valid) + " | applied=" + str(doApply && plan.valid))
+                if !plan.valid { os.exit(1) }
+                return
+            }
+            if op == "inline-func" && len(args) >= 5 && file.exists(args[3]) {
+                buf = TextBuffer(args[3], file.readAll(args[3]))
+                plan = planInlineFunction(buf, args[4])
+                if doApply && plan.valid && applyBufferRefactorPlan(buf, plan) { buf.saveToDisk() }
+                print("refactor | " + plan.summary + " | valid=" + str(plan.valid) + " | applied=" + str(doApply && plan.valid))
+                if !plan.valid { os.exit(1) }
+                return
+            }
+            if op == "rename" && len(args) >= 5 {
+                plan = planSafeRename(app.workspace, app.indexer, args[3], args[4])
+                if doApply && plan.valid {
+                    res = app.migrations.applyWorkspacePlan(app.workspace, plan, "rename", false)
+                    print("refactor | " + res.message)
+                    return
+                }
+                print("refactor | " + plan.summary + " | valid=" + str(plan.valid) + " | conflicts=" + str(len(plan.conflicts)))
+                if !plan.valid { os.exit(1) }
+                return
+            }
+            if op == "change-sig" && len(args) >= 5 {
+                specs = parseParamSpecs(args[4])
+                plan = planChangeSignature(app.workspace, app.indexer, args[3], specs)
+                if doApply && plan.valid {
+                    res = app.migrations.applyWorkspacePlan(app.workspace, plan, "change-sig", false)
+                    print("refactor | " + res.message)
+                    return
+                }
+                print("refactor | " + plan.summary + " | valid=" + str(plan.valid) + " | conflicts=" + str(len(plan.conflicts)))
+                if !plan.valid { os.exit(1) }
+                return
+            }
+            if op == "move-file" && len(args) >= 5 {
+                plan = planMoveFile(app.workspace, args[3], args[4])
+                if doApply && plan.valid {
+                    res = app.migrations.applyWorkspacePlan(app.workspace, plan, "move-file", false)
+                    print("refactor | " + res.message)
+                    return
+                }
+                print("refactor | " + plan.summary + " | valid=" + str(plan.valid) + " | conflicts=" + str(len(plan.conflicts)))
+                if !plan.valid { os.exit(1) }
+                return
+            }
+            if op == "move-symbol" && len(args) >= 6 {
+                plan = planMoveSymbol(app.workspace, app.indexer, args[3], args[4], args[5])
+                if doApply && plan.valid {
+                    res = app.migrations.applyWorkspacePlan(app.workspace, plan, "move-symbol", false)
+                    print("refactor | " + res.message)
+                    return
+                }
+                print("refactor | " + plan.summary + " | valid=" + str(plan.valid) + " | conflicts=" + str(len(plan.conflicts)))
+                if !plan.valid { os.exit(1) }
+                return
+            }
+            print("error: unknown --refactor operation:", op)
+            os.exit(1)
+            return
+        }
+        if cmd == "--migrate" && len(args) >= 3 {
+            sub = args[2]
+            if sub == "list" {
+                print("Migration recipes (" + str(len(app.migrations.recipes)) + "):")
+                for i in range(len(app.migrations.recipes)) {
+                    r = app.migrations.recipes[i]
+                    print("  " + r.id + " [" + r.source + "] (" + str(len(r.rules)) + " rules) - " + r.name)
+                }
+                return
+            }
+            if (sub == "preview" || sub == "apply") && len(args) >= 4 {
+                recOpt = app.migrations.findRecipe(args[3])
+                if isNil(recOpt) {
+                    print("error: unknown migration recipe:", args[3])
+                    os.exit(1)
+                }
+                rec = expect(recOpt, "recipe")
+                plan = previewMigrationRecipe(app.workspace, rec)
+                if sub == "apply" {
+                    res = app.migrations.applyWorkspacePlan(app.workspace, plan, rec.id, false)
+                    print("migrate apply | ok=" + str(res.ok) + " | checkpoint=" + res.checkpointId + " | sha256=" + res.manifestSha256 + " | " + res.message)
+                    if !res.ok { os.exit(1) }
+                    return
+                }
+                print("migrate preview | " + plan.summary + " | conflicts=" + str(len(plan.conflicts)))
+                return
+            }
+            if sub == "rollback" && len(args) >= 4 {
+                res = app.migrations.rollbackCheckpoint(app.workspace, args[3])
+                print("migrate rollback | ok=" + str(res.ok) + " | " + res.message)
+                if !res.ok { os.exit(1) }
+                return
+            }
+            print("error: unknown --migrate subcommand:", sub)
+            os.exit(1)
             return
         }
         if cmd == "--check" && len(args) >= 3 {

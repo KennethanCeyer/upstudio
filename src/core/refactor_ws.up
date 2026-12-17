@@ -1,0 +1,501 @@
+# upstudio/src/core/refactor_ws.up - Workspace-wide JetBrains refactorings (Safe Rename, Change Signature, Move File, Move Symbol)
+
+import file
+import path
+import Workspace from core.workspace
+import ProjectIndexer from core.indexer
+import isWordByte from core.buffer
+import FileEdit, RefactorPlan, isValidIdent, replaceIdentCodeAware, codeContainsIdent, findBlockEnd, splitBalancedArgs, findMatchingParen, parseAssignLhs from core.refactor
+
+class ParamSpec {
+    oldName: str
+    newName: str
+    typeName: str
+    defaultVal: str
+
+    func init(oldName: str, newName: str, typeName: str, defaultVal: str) {
+        this.oldName = oldName
+        this.newName = newName
+        this.typeName = typeName
+        this.defaultVal = defaultVal
+    }
+}
+
+func relPathToModulePath(relPath: str) -> str {
+    p = relPath.replace("\\", "/")
+    if p.startsWith("./") { p = p.readN(2, len(p) - 2).toStr() }
+    if p.startsWith("src/") { p = p.readN(4, len(p) - 4).toStr() }
+    if p.endsWith(".up") { p = p.readN(0, len(p) - 3).toStr() }
+    else if p.endsWith(".upx") { p = p.readN(0, len(p) - 4).toStr() }
+    return p.replace("/", ".")
+}
+
+func planSafeRename(ws: Workspace, indexer: ProjectIndexer, oldNameIn: str, newNameIn: str) -> RefactorPlan {
+    oldName = oldNameIn.trim()
+    newName = newNameIn.trim()
+    plan = RefactorPlan("safeRename", "Safe Rename: " + oldName + " -> " + newName, ws.rootDir)
+    if oldName == "" || !isValidIdent(oldName) {
+        plan.addConflict("error", "", 0, "Invalid source symbol name '" + oldName + "'.")
+        return plan
+    }
+    if newName == "" || !isValidIdent(newName) {
+        plan.addConflict("error", "", 0, "Invalid target identifier '" + newName + "' (must be valid non-keyword identifier).")
+        return plan
+    }
+    if oldName == newName {
+        plan.addConflict("error", "", 0, "New name must differ from '" + oldName + "'.")
+        return plan
+    }
+
+    # Workspace-wide symbol collision check
+    existingDefs = indexer.findDefinition(newName)
+    for i in range(len(existingDefs)) {
+        ex = existingDefs[i]
+        plan.addConflict("error", ex.relPath, ex.line, "Symbol '" + newName + "' already defined as " + ex.kind + " at " + ex.relPath + ":" + str(ex.line) + ".")
+    }
+
+    seenFiles = Map<str, bool>()
+    for fi in range(len(ws.files)) {
+        fe = ws.files[fi]
+        if fe.langId != "up" && fe.langId != "upx" { continue }
+        if !file.exists(fe.fullPath) { continue }
+        lines = file.readAll(fe.fullPath).split("\n")
+        fileUsesOld = false
+        for li in range(len(lines)) {
+            if codeContainsIdent(lines[li], oldName) {
+                fileUsesOld = true
+                break
+            }
+        }
+        if !fileUsesOld { continue }
+
+        # Local declaration conflict check in files referencing oldName
+        for li in range(len(lines)) {
+            if parseAssignLhs(lines[li]) == newName {
+                plan.addConflict("error", fe.relPath, li + 1, "Local variable '" + newName + "' already exists in " + fe.relPath + ":" + str(li + 1) + ".")
+            }
+        }
+
+        for li in range(len(lines)) {
+            orig = lines[li]
+            updated = replaceIdentCodeAware(orig, oldName, newName)
+            if updated != orig {
+                plan.edits.push(FileEdit(fe.relPath, li + 1, orig, updated, "replace"))
+                if !seenFiles.has(fe.relPath) {
+                    seenFiles.set(fe.relPath, true)
+                    plan.filesAffected += 1
+                }
+            }
+        }
+    }
+
+    plan.summary = "Safe Rename '" + oldName + "' -> '" + newName + "' (" + str(len(plan.edits)) + " edit(s) across " + str(plan.filesAffected) + " file(s))"
+    return plan
+}
+
+func parseParamSpecs(specStr: str) -> List<ParamSpec> {
+    # Format: comma-separated entries:
+    #   "oldName->newName:type=default" or "name:type=default" or "name:type"
+    out: List<ParamSpec> = []
+    if specStr.trim() == "" { return out }
+    parts = splitBalancedArgs(specStr)
+    for i in range(len(parts)) {
+        p = parts[i].trim()
+        if p == "" { continue }
+        defVal = ""
+        eq = p.indexOf("=")
+        if eq > 0 {
+            defVal = p.readN(eq + 1, len(p) - eq - 1).toStr().trim()
+            p = p.readN(0, eq).toStr().trim()
+        }
+        ty = "int"
+        col = p.indexOf(":")
+        if col > 0 {
+            ty = p.readN(col + 1, len(p) - col - 1).toStr().trim()
+            p = p.readN(0, col).toStr().trim()
+        }
+        oldNm = p
+        newNm = p
+        arr = p.indexOf("->")
+        if arr > 0 {
+            oldNm = p.readN(0, arr).toStr().trim()
+            newNm = p.readN(arr + 2, len(p) - arr - 2).toStr().trim()
+        } else if defVal != "" {
+            # If user specifies a brand-new param with =default and no ->, oldName may still match an existing param; resolved in planChangeSignature
+            oldNm = p
+        }
+        out.push(ParamSpec(oldNm, newNm, ty, defVal))
+    }
+    return out
+}
+
+func rewriteCallsInLine(line: str, funcName: str, oldParamNames: List<str>, newSpecs: List<ParamSpec>) -> str {
+    if !line.contains(funcName + "(") { return line }
+    tr = line.trim()
+    if tr.startsWith("func " + funcName + "(") || tr.startsWith("export func " + funcName + "(") {
+        return line
+    }
+    n = len(line)
+    fnLen = len(funcName)
+    sb = StrBuf()
+    inStr = false
+    quoteCh = 0
+    i = 0
+    while i < n {
+        b = line.byteAt(i)
+        if !inStr && b == 35 {
+            sb.append(line.readN(i, n - i).toStr())
+            break
+        }
+        if inStr {
+            sb.append(line.readN(i, 1).toStr())
+            if b == 92 && i + 1 < n { sb.append(line.readN(i + 1, 1).toStr()); i += 2; continue }
+            if b == quoteCh { inStr = false }
+            i += 1
+            continue
+        }
+        if b == 34 || b == 39 {
+            inStr = true; quoteCh = b
+            sb.append(line.readN(i, 1).toStr())
+            i += 1
+            continue
+        }
+        if i + fnLen < n && line.readN(i, fnLen).toStr() == funcName && line.byteAt(i + fnLen) == 40 {
+            leftOk = i == 0 || !isWordByte(line.byteAt(i - 1))
+            if leftOk {
+                closePos = findMatchingParen(line, i + fnLen)
+                if closePos > i + fnLen {
+                    argSlice = line.readN(i + fnLen + 1, closePos - i - fnLen - 1).toStr()
+                    oldArgs = splitBalancedArgs(argSlice)
+                    if len(oldArgs) == len(oldParamNames) {
+                        newArgs: List<str> = []
+                        for k in range(len(newSpecs)) {
+                            sp = newSpecs[k]
+                            foundOld = -1
+                            for m in range(len(oldParamNames)) {
+                                if oldParamNames[m] == sp.oldName {
+                                    foundOld = m
+                                    break
+                                }
+                            }
+                            if foundOld >= 0 {
+                                newArgs.push(oldArgs[foundOld])
+                            } else {
+                                dv = sp.defaultVal
+                                if dv == "" { dv = "0" }
+                                newArgs.push(dv)
+                            }
+                        }
+                        sb.append(funcName + "(" + newArgs.join(", ") + ")")
+                        i = closePos + 1
+                        continue
+                    }
+                }
+            }
+        }
+        sb.append(line.readN(i, 1).toStr())
+        i += 1
+    }
+    return sb.str()
+}
+
+func planChangeSignature(ws: Workspace, indexer: ProjectIndexer, funcNameIn: str, newSpecs: List<ParamSpec>) -> RefactorPlan {
+    fnName = funcNameIn.trim()
+    plan = RefactorPlan("changeSignature", "Change Signature: " + fnName, ws.rootDir)
+    if fnName == "" || !isValidIdent(fnName) {
+        plan.addConflict("error", "", 0, "Invalid function name '" + fnName + "'.")
+        return plan
+    }
+
+    # Check duplicate / invalid parameter names
+    paramSeen = Map<str, bool>()
+    for i in range(len(newSpecs)) {
+        nm = newSpecs[i].newName
+        if !isValidIdent(nm) {
+            plan.addConflict("error", "", 0, "Invalid parameter name '" + nm + "'.")
+            return plan
+        }
+        if paramSeen.has(nm) {
+            plan.addConflict("error", "", 0, "Duplicate parameter name '" + nm + "' in new signature.")
+            return plan
+        }
+        paramSeen.set(nm, true)
+    }
+
+    # Find function definition
+    defs = indexer.findDefinition(fnName)
+    defRel = ""
+    defLine = 0
+    for i in range(len(defs)) {
+        if defs[i].kind == "function" || defs[i].kind == "method" {
+            defRel = defs[i].relPath
+            defLine = defs[i].line
+            break
+        }
+    }
+    if defRel == "" {
+        plan.addConflict("error", "", 0, "Function '" + fnName + "' not found in workspace index.")
+        return plan
+    }
+
+    defFull = path.join(ws.rootDir, defRel)
+    if !file.exists(defFull) {
+        plan.addConflict("error", defRel, defLine, "Definition file missing: " + defRel)
+        return plan
+    }
+
+    defLines = file.readAll(defFull).split("\n")
+    defIdx = clamp(defLine - 1, 0, len(defLines) - 1)
+    hdr = defLines[defIdx]
+    p1 = hdr.indexOf("(")
+    p2 = findMatchingParen(hdr, p1)
+    if p1 < 0 || p2 < p1 {
+        plan.addConflict("error", defRel, defLine, "Could not parse parameter list of '" + fnName + "'.")
+        return plan
+    }
+
+    oldParamNames: List<str> = []
+    if p2 > p1 + 1 {
+        rawOld = splitBalancedArgs(hdr.readN(p1 + 1, p2 - p1 - 1).toStr())
+        for i in range(len(rawOld)) {
+            rp = rawOld[i]
+            col = rp.indexOf(":")
+            if col > 0 { rp = rp.readN(0, col).toStr().trim() }
+            if rp != "" { oldParamNames.push(rp) }
+        }
+    }
+
+    # Build new parameter list string
+    newParamDecls: List<str> = []
+    for i in range(len(newSpecs)) {
+        newParamDecls.push(newSpecs[i].newName + ": " + newSpecs[i].typeName)
+    }
+    newHdr = hdr.readN(0, p1 + 1).toStr() + newParamDecls.join(", ") + hdr.readN(p2, len(hdr) - p2).toStr()
+
+    defEndIdx = findBlockEnd(defLines, defIdx)
+    seenFiles = Map<str, bool>()
+
+    # Update definition file (header + renamed params in body + any internal calls)
+    for li in range(len(defLines)) {
+        orig = defLines[li]
+        cur = orig
+        if li == defIdx {
+            cur = newHdr
+        } else if li > defIdx && li <= defEndIdx {
+            for k in range(len(newSpecs)) {
+                sp = newSpecs[k]
+                if sp.oldName != "" && sp.oldName != sp.newName {
+                    cur = replaceIdentCodeAware(cur, sp.oldName, sp.newName)
+                }
+            }
+            cur = rewriteCallsInLine(cur, fnName, oldParamNames, newSpecs)
+        } else {
+            cur = rewriteCallsInLine(cur, fnName, oldParamNames, newSpecs)
+        }
+        if cur != orig {
+            plan.edits.push(FileEdit(defRel, li + 1, orig, cur, "replace"))
+            if !seenFiles.has(defRel) {
+                seenFiles.set(defRel, true)
+                plan.filesAffected += 1
+            }
+        }
+    }
+
+    # Update all other workspace call sites
+    for fi in range(len(ws.files)) {
+        fe = ws.files[fi]
+        if fe.relPath == defRel { continue }
+        if fe.langId != "up" && fe.langId != "upx" { continue }
+        if !file.exists(fe.fullPath) { continue }
+        lines = file.readAll(fe.fullPath).split("\n")
+        for li in range(len(lines)) {
+            orig = lines[li]
+            if !orig.contains(fnName + "(") { continue }
+            updated = rewriteCallsInLine(orig, fnName, oldParamNames, newSpecs)
+            if updated != orig {
+                plan.edits.push(FileEdit(fe.relPath, li + 1, orig, updated, "replace"))
+                if !seenFiles.has(fe.relPath) {
+                    seenFiles.set(fe.relPath, true)
+                    plan.filesAffected += 1
+                }
+            }
+        }
+    }
+
+    plan.summary = "Change Signature '" + fnName + "(" + newParamDecls.join(", ") + ")' (" + str(len(plan.edits)) + " edit(s), " + str(plan.filesAffected) + " file(s))"
+    return plan
+}
+
+func planMoveFile(ws: Workspace, fromRelIn: str, toRelIn: str) -> RefactorPlan {
+    fromRel = fromRelIn.trim()
+    toRel = toRelIn.trim()
+    plan = RefactorPlan("moveFile", "Move File: " + fromRel + " -> " + toRel, fromRel)
+    if fromRel == "" || toRel == "" || fromRel == toRel {
+        plan.addConflict("error", fromRel, 0, "Provide distinct source and destination paths.")
+        return plan
+    }
+    fromFull = path.join(ws.rootDir, fromRel)
+    toFull = path.join(ws.rootDir, toRel)
+    if !file.exists(fromFull) {
+        plan.addConflict("error", fromRel, 0, "Source file not found: " + fromRel)
+        return plan
+    }
+    if file.exists(toFull) {
+        plan.addConflict("error", toRel, 0, "Destination file already exists: " + toRel)
+        return plan
+    }
+
+    oldMod = relPathToModulePath(fromRel)
+    newMod = relPathToModulePath(toRel)
+    plan.moveFromPath = fromRel
+    plan.moveToPath = toRel
+
+    seenFiles = Map<str, bool>()
+    seenFiles.set(fromRel, true)
+    plan.filesAffected = 1
+
+    for fi in range(len(ws.files)) {
+        fe = ws.files[fi]
+        if fe.relPath == fromRel { continue }
+        if fe.langId != "up" && fe.langId != "upx" { continue }
+        if !file.exists(fe.fullPath) { continue }
+        lines = file.readAll(fe.fullPath).split("\n")
+        for li in range(len(lines)) {
+            orig = lines[li]
+            tr = orig.trim()
+            if !tr.startsWith("import ") { continue }
+            updated = orig
+            if tr.endsWith(" from " + oldMod) {
+                updated = orig.replace(" from " + oldMod, " from " + newMod)
+            } else if tr == "import " + oldMod {
+                updated = orig.replace("import " + oldMod, "import " + newMod)
+            }
+            if updated != orig {
+                plan.edits.push(FileEdit(fe.relPath, li + 1, orig, updated, "replace"))
+                if !seenFiles.has(fe.relPath) {
+                    seenFiles.set(fe.relPath, true)
+                    plan.filesAffected += 1
+                }
+            }
+        }
+    }
+
+    plan.summary = "Move File '" + fromRel + "' -> '" + toRel + "' (" + str(len(plan.edits)) + " import(s) updated)"
+    return plan
+}
+
+func planMoveSymbol(ws: Workspace, indexer: ProjectIndexer, symNameIn: str, fromRelIn: str, toRelIn: str) -> RefactorPlan {
+    symName = symNameIn.trim()
+    fromRel = fromRelIn.trim()
+    toRel = toRelIn.trim()
+    plan = RefactorPlan("moveSymbol", "Move Symbol: " + symName + " -> " + toRel, fromRel)
+    if symName == "" || !isValidIdent(symName) {
+        plan.addConflict("error", fromRel, 0, "Invalid symbol name '" + symName + "'.")
+        return plan
+    }
+    if fromRel == "" || toRel == "" || fromRel == toRel {
+        plan.addConflict("error", fromRel, 0, "Provide distinct source and target files.")
+        return plan
+    }
+    fromFull = path.join(ws.rootDir, fromRel)
+    toFull = path.join(ws.rootDir, toRel)
+    if !file.exists(fromFull) {
+        plan.addConflict("error", fromRel, 0, "Source file not found: " + fromRel)
+        return plan
+    }
+
+    srcLines = file.readAll(fromFull).split("\n")
+    defStart = -1
+    for i in range(len(srcLines)) {
+        tr = srcLines[i].trim()
+        if tr.startsWith("func " + symName + "(") || tr.startsWith("export func " + symName + "(") || tr.startsWith("class " + symName + " ") || tr.startsWith("class " + symName + "{") || tr.startsWith("enum " + symName + " ") {
+            defStart = i
+            break
+        }
+    }
+    if defStart < 0 {
+        plan.addConflict("error", fromRel, 0, "Top-level symbol '" + symName + "' not found in " + fromRel)
+        return plan
+    }
+
+    # Check destination collision
+    dstExisting = ""
+    if file.exists(toFull) {
+        dstExisting = file.readAll(toFull)
+        if dstExisting.contains("func " + symName + "(") || dstExisting.contains("class " + symName + " ") || dstExisting.contains("enum " + symName + " ") {
+            plan.addConflict("error", toRel, 0, "Symbol '" + symName + "' already exists in " + toRel)
+            return plan
+        }
+    }
+
+    defEnd = findBlockEnd(srcLines, defStart)
+    movedBlock: List<str> = []
+    remainingSrc: List<str> = []
+    for i in range(len(srcLines)) {
+        if i >= defStart && i <= defEnd {
+            movedBlock.push(srcLines[i])
+        } else {
+            remainingSrc.push(srcLines[i])
+        }
+    }
+
+    oldMod = relPathToModulePath(fromRel)
+    newMod = relPathToModulePath(toRel)
+
+    # Check if remaining source file still references symName; if so, add import from newMod
+    remText = remainingSrc.join("\n")
+    if codeContainsIdent(remText, symName) {
+        remText = "import " + symName + " from " + newMod + "\n" + remText
+    }
+    plan.edits.push(FileEdit(fromRel, defStart + 1, movedBlock[0], remText, "replaceFile"))
+
+    newDst = movedBlock.join("\n") + "\n"
+    if dstExisting.trim() != "" {
+        newDst = dstExisting.trimEnd() + "\n\n" + movedBlock.join("\n") + "\n"
+    }
+    plan.edits.push(FileEdit(toRel, 1, "", newDst, "replaceFile"))
+
+    seenFiles = Map<str, bool>()
+    seenFiles.set(fromRel, true)
+    seenFiles.set(toRel, true)
+    plan.filesAffected = 2
+
+    # Update all workspace imports referencing symName from oldMod
+    for fi in range(len(ws.files)) {
+        fe = ws.files[fi]
+        if fe.relPath == fromRel || fe.relPath == toRel { continue }
+        if fe.langId != "up" && fe.langId != "upx" { continue }
+        if !file.exists(fe.fullPath) { continue }
+        lines = file.readAll(fe.fullPath).split("\n")
+        for li in range(len(lines)) {
+            orig = lines[li]
+            tr = orig.trim()
+            if !tr.startsWith("import ") || !tr.endsWith(" from " + oldMod) { continue }
+            rest = tr.readN(7, len(tr) - 7).toStr()
+            fromIdx = rest.indexOf(" from ")
+            if fromIdx <= 0 { continue }
+            syms = rest.readN(0, fromIdx).toStr().split(",")
+            hasSym = false
+            others: List<str> = []
+            for k in range(len(syms)) {
+                nm = syms[k].trim()
+                if nm == symName { hasSym = true }
+                else if nm != "" { others.push(nm) }
+            }
+            if !hasSym { continue }
+            updated = "import " + symName + " from " + newMod
+            if len(others) > 0 {
+                updated = "import " + others.join(", ") + " from " + oldMod + "\nimport " + symName + " from " + newMod
+            }
+            plan.edits.push(FileEdit(fe.relPath, li + 1, orig, updated, "replace"))
+            if !seenFiles.has(fe.relPath) {
+                seenFiles.set(fe.relPath, true)
+                plan.filesAffected += 1
+            }
+        }
+    }
+
+    _ = indexer
+    plan.summary = "Move Symbol '" + symName + "' from " + fromRel + " to " + toRel + " (" + str(plan.filesAffected) + " file(s))"
+    return plan
+}
