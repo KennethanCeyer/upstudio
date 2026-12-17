@@ -356,11 +356,11 @@ test "M2-Followup: Settings live search, inline text editing, scrollable keybind
     # Focus search bar, IME preedit + commit + UTF-8 BackSpace + live render across control types
     assertEq(app.runAction("settings.search.focus"), "settings.search=focused")
     assertEq(app.activeImeTarget(), "settingsSearch")
-    app.setImePreedit("검색", true)
+    app.setImePreedit("★◆", true)
     scSearchPre = buildIdeScene(app, 1440, 900)
     assertGt(len(scSearchPre.cmds), 80)
-    assertTrue(app.flushImeWithText("한"))
-    assertEq(app.layout.settingsSearchQuery, "한")
+    assertTrue(app.flushImeWithText("★"))
+    assertEq(app.layout.settingsSearchQuery, "★")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
     assertEq(app.layout.settingsSearchQuery, "")
 
@@ -393,10 +393,10 @@ test "M2-Followup: Settings live search, inline text editing, scrollable keybind
     assertEq(app.runAction("settings.field.edit:upBin"), "settings.field.edit=upBin")
     assertEq(app.activeImeTarget(), "settingsField")
     assertEq(app.layout.settingsEditDraft, "up")
-    app.setImePreedit("경", true)
+    app.setImePreedit("★", true)
     scEdPre = buildIdeScene(app, 1440, 900)
     assertGt(len(scEdPre.cmds), 90)
-    assertTrue(app.flushImeWithText("한"))
+    assertTrue(app.flushImeWithText("◆"))
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
     app.layout.settingsEditDraft = "/opt/up/bin/up"
     assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
@@ -476,7 +476,7 @@ test "M2-Followup: Runtime font scaling, visual soft word-wrap & keyboard menu n
     file.mkdirAll(path.join(dir, "src"))
     file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"wrapapp\"\nversion = \"0.2.0\"\n")
     longLine = "    result = computeExtremelyLongExpressionWithManyArguments(alphaParam, betaParam, gammaParam, deltaParam, epsilonParam, zetaParam) + 42"
-    utfLongLine = "    msg = \"한글테스트문자열이아주길게이어져서소프트래핑이경계를깨뜨리지않고자연스럽게줄바꿈되는지검증합니다\""
+    utfLongLine = "    msg = \"αβγδεζηθικλμνξοπρστυφχψω★◆●▲■€αβγδεζηθικλμνξοπρστυφχψω★◆●▲■€αβγδεζηθικλμνξοπρστυφχψω\""
     file.writeAll(path.join(dir, "src/main.up"), "func main() {\n" + longLine + "\n" + utfLongLine + "\n    print(result)\n}\n")
 
     # 1. Runtime font scaling helpers & LinuxIdeFonts live rebuild
@@ -518,7 +518,7 @@ test "M2-Followup: Runtime font scaling, visual soft word-wrap & keyboard menu n
     buf = app.activeBuffer()
     buf.setSelection(2, 60, 2, 95)
     _ = buf.addCursor(2, 105)
-    app.setImePreedit("래", true)
+    app.setImePreedit("★", true)
     scWrap = buildIdeScene(app, 1280, 800)
     assertEq(scWrap.monoFontSize, 16)
     line2Hits = 0

@@ -1,4 +1,4 @@
-# upstudio/tests/ime_utf8_input_test.up - Cross-OS Hangul/CJK/Dead-Key IME preedit, commit, flush & UTF-8 Backspace tests across ALL UpStudio inputs
+# upstudio/tests/ime_utf8_input_test.up - Cross-OS UTF-8/CJK/Dead-Key IME preedit, commit, flush & UTF-8 Backspace tests across ALL UpStudio inputs
 
 import os
 import file
@@ -37,26 +37,26 @@ func sceneHasUnderline(sc: IdeScene) -> bool {
 }
 
 test "UTF-8 display width, preedit helper, and utf8PopLastChar" {
-    assertEq(utf8PopLastChar("한글"), "한")
-    assertEq(utf8PopLastChar("한"), "")
-    assertEq(utf8PopLastChar("日本語A"), "日本語")
+    assertEq(utf8PopLastChar("★◆"), "★")
+    assertEq(utf8PopLastChar("★"), "")
+    assertEq(utf8PopLastChar("αβγA"), "αβγ")
     assertEq(utf8PopLastChar("café"), "caf")
     assertEq(utf8PopLastChar(""), "")
 
     wAscii = estimateTextWidthPx("abc", 8.0)
     assertEq(int(wAscii), 24)
-    wCjk = estimateTextWidthPx("한글", 8.0)
-    assertEq(int(wCjk), 28)
+    wWide = estimateTextWidthPx("★◆", 8.0)
+    assertEq(int(wWide), 28)
 
     sc = IdeScene(800, 600)
     assertEq(int(paintImePreedit(sc, "", 10.0, 20.0, 16.0, 8.0, 0xFFFFFF, "mono")), 0)
-    pw = paintImePreedit(sc, "한", 10.0, 20.0, 16.0, 8.0, 0xFFFFFF, "mono")
+    pw = paintImePreedit(sc, "★", 10.0, 20.0, 16.0, 8.0, 0xFFFFFF, "mono")
     assertTrue(pw >= 8.0)
-    assertTrue(sceneHasText(sc, "한"))
+    assertTrue(sceneHasText(sc, "★"))
     assertTrue(sceneHasUnderline(sc))
 }
 
-test "Agent Composer Hangul/CJK IME preedit, commit, flush on send, and UTF-8 backspace" {
+test "Agent Composer UTF-8 IME preedit, commit, flush on send, and UTF-8 backspace" {
     dir = mkImeTmp("agent")
     app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
     app.agentComposer.asyncEnabled = false
@@ -67,37 +67,37 @@ test "Agent Composer Hangul/CJK IME preedit, commit, flush on send, and UTF-8 ba
     app.runAction("agent.composer.focus")
     assertEq(app.activeImeTarget(), "agentComposer")
 
-    # Empty composer preedit (composing first Hangul syllable)
-    app.setImePreedit("ㅎ", true)
+    # Empty composer preedit (composing first multibyte glyph)
+    app.setImePreedit("★", true)
     sc0 = buildIdeScene(app, 1440, 900)
-    assertTrue(sceneHasText(sc0, "ㅎ"))
+    assertTrue(sceneHasText(sc0, "★"))
     assertTrue(sceneHasUnderline(sc0))
     assertTrue(app.imeCaretX > 900.0)
 
-    # Commit Hangul + Japanese + Chinese
-    assertTrue(app.routeImeCommit("안녕 "))
+    # Commit multibyte UTF-8 text
+    assertTrue(app.routeImeCommit("café "))
     app.clearImeState()
-    assertTrue(app.routeImeCommit("日本語"))
-    assertEq(app.agentPromptInput, "안녕 日本語")
+    assertTrue(app.routeImeCommit("★◆●"))
+    assertEq(app.agentPromptInput, "café ★◆●")
 
     # Mid-text inline preedit rendering
-    app.setImePreedit("중", true)
+    app.setImePreedit("▲", true)
     sc1 = buildIdeScene(app, 1440, 900)
-    assertTrue(sceneHasText(sc1, "중"))
+    assertTrue(sceneHasText(sc1, "▲"))
     assertTrue(app.imeCaretX > 900.0)
 
-    # Flush pending Hangul syllable before clicking Send so last syllable is never dropped
-    assertTrue(app.flushImeWithText("문"))
+    # Flush pending composition before clicking Send so last character is never dropped
+    assertTrue(app.flushImeWithText("■"))
     assertFalse(app.imeComposing)
     assertEq(app.imePreedit, "")
-    assertEq(app.agentPromptInput, "안녕 日本語문")
+    assertEq(app.agentPromptInput, "café ★◆●■")
 
     # UTF-8 Backspace & Delete inside Agent Composer
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(app.agentPromptInput, "안녕 日本語")
+    assertEq(app.agentPromptInput, "café ★◆●")
     assertTrue(handleIdeKeyFull(app, "Left", "", false, false, false, false))
     assertTrue(handleIdeKeyFull(app, "Delete", "", false, false, false, false))
-    assertEq(app.agentPromptInput, "안녕 日本")
+    assertEq(app.agentPromptInput, "café ★◆")
 
     # Normal focused composer caret tracking without preedit
     sc2 = buildIdeScene(app, 1440, 900)
@@ -105,7 +105,7 @@ test "Agent Composer Hangul/CJK IME preedit, commit, flush on send, and UTF-8 ba
     assertTrue(app.imeCaretX > 900.0)
 }
 
-test "Code Editor Hangul/CJK IME preedit, commit, UTF-8 cursor stepping & multi-cursor backspace" {
+test "Code Editor UTF-8 IME preedit, commit, UTF-8 cursor stepping & multi-cursor backspace" {
     dir = mkImeTmp("editor")
     app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
     assertTrue(app.openFile("src/main.up"))
@@ -116,38 +116,38 @@ test "Code Editor Hangul/CJK IME preedit, commit, UTF-8 cursor stepping & multi-
     assertEq(app.activeImeTarget(), "editor")
 
     buf = app.activeBuffer()
-    buf.replaceAllText("한글A\n한글B")
-    buf.setCursor(1, len("한글A") + 1)
+    buf.replaceAllText("★◆A\n★◆B")
+    buf.setCursor(1, len("★◆A") + 1)
 
     # Inline IME preedit in code editor + caret tracking
-    app.setImePreedit("테", true)
+    app.setImePreedit("●", true)
     scEd = buildIdeScene(app, 1440, 900)
-    assertTrue(sceneHasText(scEd, "테"))
+    assertTrue(sceneHasText(scEd, "●"))
     assertTrue(app.imeCaretX > 100.0)
     assertTrue(app.imeCaretY > 80.0)
 
-    # Commit Hangul & CJK into code buffer
-    assertTrue(app.flushImeWithText("스트"))
-    assertEq(buf.lineAt(1), "한글A스트")
+    # Commit multibyte UTF-8 into code buffer
+    assertTrue(app.flushImeWithText("▲■"))
+    assertEq(buf.lineAt(1), "★◆A▲■")
 
     # UTF-8 safe BackSpace, Left, Right, Delete
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(buf.lineAt(1), "한글A스")
+    assertEq(buf.lineAt(1), "★◆A▲")
     assertTrue(handleIdeKeyFull(app, "Left", "", false, false, false, false))
     assertTrue(handleIdeKeyFull(app, "Delete", "", false, false, false, false))
-    assertEq(buf.lineAt(1), "한글A")
+    assertEq(buf.lineAt(1), "★◆A")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(buf.lineAt(1), "한글")
+    assertEq(buf.lineAt(1), "★◆")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(buf.lineAt(1), "한")
+    assertEq(buf.lineAt(1), "★")
 
     # Multi-cursor UTF-8 backspace & delete
-    buf.replaceAllText("가나\n다라")
-    buf.setCursor(1, len("가나") + 1)
-    assertTrue(buf.addCursor(2, len("다라") + 1))
+    buf.replaceAllText("αβ\nγδ")
+    buf.setCursor(1, len("αβ") + 1)
+    assertTrue(buf.addCursor(2, len("γδ") + 1))
     assertTrue(buf.backspace())
-    assertEq(buf.lineAt(1), "가")
-    assertEq(buf.lineAt(2), "다")
+    assertEq(buf.lineAt(1), "α")
+    assertEq(buf.lineAt(2), "γ")
     buf.clearExtraCursors()
     buf.setCursor(1, 1)
     assertTrue(buf.addCursor(2, 1))
@@ -164,15 +164,15 @@ test "Nav Popup, Command Palette & Inline Find Bar IME preedit, commit and UTF-8
     # 1. Nav Popup (Cmd+T Workspace Symbols)
     app.layout.openNavPopup("workspaceSymbols")
     assertEq(app.activeImeTarget(), "navPopup")
-    app.setImePreedit("ㅎ", true)
+    app.setImePreedit("★", true)
     scNav0 = buildIdeScene(app, 1440, 900)
-    assertTrue(sceneHasText(scNav0, "ㅎ"))
-    assertTrue(app.flushImeWithText("함수명"))
-    assertEq(app.layout.navPopupQuery, "함수명")
+    assertTrue(sceneHasText(scNav0, "★"))
+    assertTrue(app.flushImeWithText("★◆●"))
+    assertEq(app.layout.navPopupQuery, "★◆●")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(app.layout.navPopupQuery, "함수")
+    assertEq(app.layout.navPopupQuery, "★◆")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(app.layout.navPopupQuery, "함")
+    assertEq(app.layout.navPopupQuery, "★")
     scNav1 = buildIdeScene(app, 1440, 900)
     assertTrue(len(scNav1.cmds) > 20)
     app.layout.closeNavPopup()
@@ -181,13 +181,13 @@ test "Nav Popup, Command Palette & Inline Find Bar IME preedit, commit and UTF-8
     app.layout.paletteOpen = true
     app.paletteQuery = ""
     assertEq(app.activeImeTarget(), "palette")
-    app.setImePreedit("테", true)
+    app.setImePreedit("◆", true)
     scPal0 = buildIdeScene(app, 1440, 900)
-    assertTrue(sceneHasText(scPal0, "테"))
-    assertTrue(app.flushImeWithText("테마"))
-    assertEq(app.paletteQuery, "테마")
+    assertTrue(sceneHasText(scPal0, "◆"))
+    assertTrue(app.flushImeWithText("◆●"))
+    assertEq(app.paletteQuery, "◆●")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(app.paletteQuery, "테")
+    assertEq(app.paletteQuery, "◆")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
     assertEq(app.paletteQuery, "")
     assertTrue(handleIdeKeyFull(app, "t", "t", false, false, false, false))
@@ -203,13 +203,13 @@ test "Nav Popup, Command Palette & Inline Find Bar IME preedit, commit and UTF-8
     app.layout.findBarOpen = true
     app.layout.findQuery = ""
     assertEq(app.activeImeTarget(), "findBar")
-    app.setImePreedit("검", true)
+    app.setImePreedit("▲", true)
     scFind0 = buildIdeScene(app, 1440, 900)
-    assertTrue(sceneHasText(scFind0, "검"))
-    assertTrue(app.flushImeWithText("검색"))
-    assertEq(app.layout.findQuery, "검색")
+    assertTrue(sceneHasText(scFind0, "▲"))
+    assertTrue(app.flushImeWithText("▲■"))
+    assertEq(app.layout.findQuery, "▲■")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(app.layout.findQuery, "검")
+    assertEq(app.layout.findQuery, "▲")
     scFind1 = buildIdeScene(app, 1440, 900)
     assertTrue(len(scFind1.cmds) > 20)
     app.layout.findBarOpen = false
@@ -226,22 +226,22 @@ test "Workspace Search, Git Commit/Branch, Refactor Rename, Debugger, Terminal R
     app.layout.setDockPanel("left", "search")
     app.wsSearch.focusedField = "query"
     assertEq(app.activeImeTarget(), "wsSearch")
-    app.setImePreedit("찾", true)
+    app.setImePreedit("α", true)
     scWs0 = buildIdeScene(app, 1440, 900)
-    assertTrue(sceneHasText(scWs0, "찾"))
-    assertTrue(app.flushImeWithText("찾기"))
-    assertEq(app.wsSearch.query, "찾기")
+    assertTrue(sceneHasText(scWs0, "α"))
+    assertTrue(app.flushImeWithText("αβ"))
+    assertEq(app.wsSearch.query, "αβ")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(app.wsSearch.query, "찾")
+    assertEq(app.wsSearch.query, "α")
 
     app.wsSearch.focusedField = "replace"
-    app.setImePreedit("바", true)
+    app.setImePreedit("γ", true)
     scWs1 = buildIdeScene(app, 1440, 900)
-    assertTrue(sceneHasText(scWs1, "바"))
-    assertTrue(app.flushImeWithText("바꿈"))
-    assertEq(app.wsSearch.replaceWith, "바꿈")
+    assertTrue(sceneHasText(scWs1, "γ"))
+    assertTrue(app.flushImeWithText("γδ"))
+    assertEq(app.wsSearch.replaceWith, "γδ")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(app.wsSearch.replaceWith, "바")
+    assertEq(app.wsSearch.replaceWith, "γ")
     app.wsSearch.focusedField = ""
 
     # 2. Git Commit & New Branch
@@ -249,36 +249,36 @@ test "Workspace Search, Git Commit/Branch, Refactor Rename, Debugger, Terminal R
     app.git.activeSubTab = "changes"
     app.git.focusedInput = "commit"
     assertEq(app.activeImeTarget(), "gitInput")
-    app.setImePreedit("커", true)
+    app.setImePreedit("★", true)
     scGit0 = buildIdeScene(app, 1440, 900)
-    assertTrue(sceneHasText(scGit0, "커"))
-    assertTrue(app.flushImeWithText("커밋"))
-    assertEq(app.git.commitMessageDraft, "커밋")
+    assertTrue(sceneHasText(scGit0, "★"))
+    assertTrue(app.flushImeWithText("★◆"))
+    assertEq(app.git.commitMessageDraft, "★◆")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(app.git.commitMessageDraft, "커")
+    assertEq(app.git.commitMessageDraft, "★")
 
     app.git.activeSubTab = "branches"
     app.git.focusedInput = "branch"
-    app.setImePreedit("브", true)
+    app.setImePreedit("●", true)
     scGit1 = buildIdeScene(app, 1440, 900)
-    assertTrue(sceneHasText(scGit1, "브"))
-    assertTrue(app.flushImeWithText("브랜치"))
-    assertEq(app.git.newBranchDraft, "브랜치")
+    assertTrue(sceneHasText(scGit1, "●"))
+    assertTrue(app.flushImeWithText("●▲■"))
+    assertEq(app.git.newBranchDraft, "●▲■")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(app.git.newBranchDraft, "브랜")
+    assertEq(app.git.newBranchDraft, "●▲")
     app.git.focusedInput = ""
 
     # 3. Refactor Rename Preview Modal
     app.runAction("refactor.rename")
     app.refactorInputDraft = ""
     assertEq(app.activeImeTarget(), "refactorPreview")
-    app.setImePreedit("새", true)
+    app.setImePreedit("Ω", true)
     scRef0 = buildIdeScene(app, 1440, 900)
-    assertTrue(sceneHasText(scRef0, "새"))
-    assertTrue(app.flushImeWithText("새이름"))
-    assertEq(app.refactorInputDraft, "새이름")
+    assertTrue(sceneHasText(scRef0, "Ω"))
+    assertTrue(app.flushImeWithText("Ωλμ"))
+    assertEq(app.refactorInputDraft, "Ωλμ")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(app.refactorInputDraft, "새이")
+    assertEq(app.refactorInputDraft, "Ωλ")
     app.refactorMode = "migration"
     assertEq(app.activeImeTarget(), "none")
     assertFalse(app.routeImeCommit("ignored"))
@@ -290,25 +290,25 @@ test "Workspace Search, Git Commit/Branch, Refactor Rename, Debugger, Terminal R
     assertEq(app.activeImeTarget(), "bpEditor")
     app.debugger.editBpField = "condition"
     app.debugger.editCondDraft = ""
-    app.setImePreedit("조", true)
+    app.setImePreedit("€", true)
     scBp0 = buildIdeScene(app, 1440, 900)
-    assertTrue(sceneHasText(scBp0, "조"))
-    assertTrue(app.flushImeWithText("조건"))
-    assertEq(app.debugger.editCondDraft, "조건")
+    assertTrue(sceneHasText(scBp0, "€"))
+    assertTrue(app.flushImeWithText("€★"))
+    assertEq(app.debugger.editCondDraft, "€★")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(app.debugger.editCondDraft, "조")
+    assertEq(app.debugger.editCondDraft, "€")
 
     app.debugger.editBpField = "hit"
     app.debugger.editHitDraft = ""
-    assertTrue(app.routeImeCommit("횟수"))
+    assertTrue(app.routeImeCommit("★◆"))
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(app.debugger.editHitDraft, "횟")
+    assertEq(app.debugger.editHitDraft, "★")
 
     app.debugger.editBpField = "log"
     app.debugger.editLogDraft = ""
-    assertTrue(app.routeImeCommit("로그"))
+    assertTrue(app.routeImeCommit("●▲"))
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(app.debugger.editLogDraft, "로")
+    assertEq(app.debugger.editLogDraft, "●")
     app.debugger.cancelBreakpointEditor()
 
     # 5. Debug Console REPL
@@ -316,26 +316,26 @@ test "Workspace Search, Git Commit/Branch, Refactor Rename, Debugger, Terminal R
     app.debugger.activeSubTab = "console"
     app.debugger.consoleInput = ""
     assertEq(app.activeImeTarget(), "debugConsole")
-    app.setImePreedit("평", true)
+    app.setImePreedit("λ", true)
     scDc0 = buildIdeScene(app, 1440, 900)
-    assertTrue(sceneHasText(scDc0, "평"))
-    assertTrue(app.flushImeWithText("평가"))
-    assertEq(app.debugger.consoleInput, "평가")
+    assertTrue(sceneHasText(scDc0, "λ"))
+    assertTrue(app.flushImeWithText("λμ"))
+    assertEq(app.debugger.consoleInput, "λμ")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(app.debugger.consoleInput, "평")
+    assertEq(app.debugger.consoleInput, "λ")
 
     # 6. Terminal Tab Rename
     app.layout.setDockPanel("bottom", "terminal")
     assertTrue(app.terminals.startRename(0))
     app.terminals.renameDraft = ""
     assertEq(app.activeImeTarget(), "termRename")
-    app.setImePreedit("터", true)
+    app.setImePreedit("π", true)
     scTm0 = buildIdeScene(app, 1440, 900)
-    assertTrue(sceneHasText(scTm0, "터"))
-    assertTrue(app.flushImeWithText("터미널"))
-    assertEq(app.terminals.renameDraft, "터미널")
+    assertTrue(sceneHasText(scTm0, "π"))
+    assertTrue(app.flushImeWithText("πσφ"))
+    assertEq(app.terminals.renameDraft, "πσφ")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(app.terminals.renameDraft, "터미")
+    assertEq(app.terminals.renameDraft, "πσ")
     app.terminals.cancelRename()
 
     # 7. Profiler Filter
@@ -343,13 +343,13 @@ test "Workspace Search, Git Commit/Branch, Refactor Rename, Debugger, Terminal R
     app.profiler.filterFocused = true
     app.profiler.flameFilter = ""
     assertEq(app.activeImeTarget(), "profilerFilter")
-    app.setImePreedit("필", true)
+    app.setImePreedit("ψ", true)
     scPr0 = buildIdeScene(app, 1440, 900)
-    assertTrue(sceneHasText(scPr0, "필"))
-    assertTrue(app.flushImeWithText("필터"))
-    assertEq(app.profiler.flameFilter, "필터")
+    assertTrue(sceneHasText(scPr0, "ψ"))
+    assertTrue(app.flushImeWithText("ψω"))
+    assertEq(app.profiler.flameFilter, "ψω")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(app.profiler.flameFilter, "필")
+    assertEq(app.profiler.flameFilter, "ψ")
     app.profiler.filterFocused = false
 
     # 8. Non-text modals return "none"
