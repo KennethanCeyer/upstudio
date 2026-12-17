@@ -5,6 +5,7 @@ import DrawCmd, HitBox, IdePalette, IdeScene from ide.scene_types
 import paintToolbar, paintLeftRailAndDock, paintRightAgentDock, paintStatusBar from ide.scene_chrome
 import paintMenuBar, paintOpenMenuDropdown, cycleOpenMenu from ide.menu_bar
 import paintSettingsModal from ide.settings_ui
+import paintContextMenu from ide.context_menu
 import paintCenterWorkspace from ide.scene_editor
 import paintBottomDock from ide.scene_bottom
 
@@ -73,29 +74,97 @@ func buildIdeScene(app: UpStudioApp, winW: int, winH: int) -> IdeScene {
     paintOpenMenuDropdown(sc, app, pal, sc.winW)
     paintCommandPalette(sc, app, pal, sc.winW, sc.winH)
     paintSettingsModal(sc, app, pal, sc.winW, sc.winH)
+    paintContextMenu(sc, app, pal, sc.winW, sc.winH)
     return sc
 }
 
-func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
+func handleIdeRightClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
     hitOpt = sc.hitTest(px, py)
     if isNil(hitOpt) {
-        if app.layout.paletteOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.openMenuId != "" {
-            app.layout.paletteOpen = false
-            app.layout.settingsOpen = false
-            app.layout.completionOpen = false
-            app.layout.quickFixOpen = false
-            app.layout.openMenuId = ""
+        if app.layout.contextMenuOpen {
+            app.layout.closeContextMenu()
             return true
         }
         return false
     }
     h = expect(hitOpt, "hitbox")
+    if h.id == "selectTab" || h.id == "closeTab" {
+        idx = h.arg.toInt()
+        if idx >= 0 && idx < len(app.layout.tabs) {
+            app.layout.openContextMenu("editorTab", idx, px, py)
+            app.terminals.profileMenuOpen = false
+            return true
+        }
+    }
+    if h.id == "termTab" || h.id == "closeTermTab" {
+        idx = h.arg.toInt()
+        if idx >= 0 && idx < len(app.terminals.tabs) {
+            app.layout.openContextMenu("terminalTab", idx, px, py)
+            app.terminals.profileMenuOpen = false
+            return true
+        }
+    }
+    if app.layout.contextMenuOpen {
+        app.layout.closeContextMenu()
+        return true
+    }
+    return false
+}
+
+func dispatchIdeMouse(app: UpStudioApp, sc: IdeScene, button: int, px: int, py: int) -> bool {
+    if button == 3 {
+        return handleIdeRightClick(app, sc, px, py)
+    }
+    if button == 1 {
+        return handleIdeClick(app, sc, px, py)
+    }
+    return false
+}
+
+func dispatchMacMouse(app: UpStudioApp, sc: IdeScene, evType: int, px: int, py: int) -> bool {
+    # macOS NSEventTypeLeftMouseDown = 1, NSEventTypeRightMouseDown = 3
+    if evType == 3 {
+        return handleIdeRightClick(app, sc, px, py)
+    }
+    if evType == 1 {
+        return handleIdeClick(app, sc, px, py)
+    }
+    return false
+}
+
+func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
+    hitOpt = sc.hitTest(px, py)
+    if isNil(hitOpt) {
+        if app.layout.paletteOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen {
+            app.layout.paletteOpen = false
+            app.layout.settingsOpen = false
+            app.layout.completionOpen = false
+            app.layout.quickFixOpen = false
+            app.layout.openMenuId = ""
+            app.layout.closeContextMenu()
+            app.terminals.profileMenuOpen = false
+            return true
+        }
+        return false
+    }
+    h = expect(hitOpt, "hitbox")
+    if h.id == "ctxAction" {
+        app.layout.closeContextMenu()
+        app.runAction(h.arg)
+        return true
+    }
+    if app.layout.contextMenuOpen {
+        app.layout.closeContextMenu()
+    }
     if h.id == "action" {
         app.runAction(h.arg)
         return true
     }
     if app.layout.openMenuId != "" {
         app.layout.openMenuId = ""
+    }
+    if app.terminals.profileMenuOpen {
+        app.terminals.profileMenuOpen = false
     }
     if h.id == "leftPanel" {
         if app.layout.leftDockOpen && app.layout.leftDockPanel == h.arg {
@@ -121,6 +190,12 @@ func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
     }
     if h.id == "closeTab" {
         return app.layout.closeTab(h.arg.toInt())
+    }
+    if h.id == "termTab" {
+        return app.terminals.selectTab(h.arg.toInt())
+    }
+    if h.id == "closeTermTab" {
+        return app.terminals.closeTab(h.arg.toInt())
     }
     if h.id == "toggleBp" {
         ln = h.arg.toInt()
@@ -149,6 +224,28 @@ func handleIdeKey(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool) -> bool
 }
 
 func handleIdeKeyWithMods(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, altMod: bool) -> bool {
+    # Inline terminal tab rename mode
+    if app.terminals.renamingTabIdx >= 0 {
+        if keyName == "Escape" {
+            app.terminals.cancelRename()
+            return true
+        }
+        if keyName == "Return" {
+            _ = app.terminals.renameTab(app.terminals.renamingTabIdx, app.terminals.renameDraft)
+            return true
+        }
+        if keyName == "BackSpace" {
+            if len(app.terminals.renameDraft) > 0 {
+                app.terminals.renameDraft = app.terminals.renameDraft.readN(0, len(app.terminals.renameDraft) - 1).toStr()
+            }
+            return true
+        }
+        if ch != "" {
+            app.terminals.renameDraft = app.terminals.renameDraft + ch
+            return true
+        }
+        return false
+    }
     # Quick Fix triggers: Alt+Enter and Cmd+.
     if altMod && keyName == "Return" {
         app.runAction("edit.quickFix")
@@ -203,13 +300,15 @@ func handleIdeKeyWithMods(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool,
         if low == "t" { app.runAction("theme.toggle"); return true }
     }
     if keyName == "Escape" {
-        if app.layout.paletteOpen || app.layout.findBarOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.openMenuId != "" {
+        if app.layout.paletteOpen || app.layout.findBarOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen {
             app.layout.paletteOpen = false
             app.layout.findBarOpen = false
             app.layout.settingsOpen = false
             app.layout.completionOpen = false
             app.layout.quickFixOpen = false
             app.layout.openMenuId = ""
+            app.layout.closeContextMenu()
+            app.terminals.profileMenuOpen = false
             return true
         }
     }

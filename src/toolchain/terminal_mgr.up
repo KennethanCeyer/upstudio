@@ -1,0 +1,453 @@
+# upstudio/src/toolchain/terminal_mgr.up - Multi-tab integrated terminal manager (profiles, history, scrollback, split panes, pinned tabs)
+
+import file
+import path
+import process
+
+func normalizeShellProfile(profile: str) -> str {
+    low = profile.trim().toLower()
+    if low == "zsh" || low == "bash" || low == "ssh" || low == "upterm" {
+        return low
+    }
+    return "upterm"
+}
+
+func shellProfileLabel(profile: str) -> str {
+    p = normalizeShellProfile(profile)
+    if p == "zsh" { return "zsh" }
+    if p == "bash" { return "bash" }
+    if p == "ssh" { return "Remote SSH" }
+    return "upterm"
+}
+
+func shellProfileIcon(profile: str) -> str {
+    p = normalizeShellProfile(profile)
+    if p == "ssh" { return "remote" }
+    return "terminal"
+}
+
+class TerminalTab {
+    id: str
+    title: str
+    profile: str
+    cwd: str
+    lines: List<str>
+    history: List<str>
+    historyCursor: int
+    inputBuf: str
+    running: bool
+    pinned: bool
+    lastExitCode: int
+
+    func init(id: str, title: str, profile: str, cwd: str) {
+        this.id = id
+        this.title = title
+        this.profile = normalizeShellProfile(profile)
+        this.cwd = cwd
+        this.lines = []
+        this.history = []
+        this.historyCursor = 0
+        this.inputBuf = ""
+        this.running = false
+        this.pinned = false
+        this.lastExitCode = 0
+    }
+
+    func appendLine(line: str) -> nil {
+        this.lines.push(line)
+        while len(this.lines) > 400 {
+            this.lines.remove(0)
+        }
+    }
+
+    func clear() -> nil {
+        this.lines = []
+    }
+
+    func recordHistory(cmd: str) -> nil {
+        trimmed = cmd.trim()
+        if trimmed == "" { return }
+        if len(this.history) == 0 || this.history[len(this.history) - 1] != trimmed {
+            this.history.push(trimmed)
+        }
+        this.historyCursor = len(this.history)
+    }
+
+    func historyPrev() -> str {
+        if len(this.history) == 0 { return this.inputBuf }
+        if this.historyCursor > 0 {
+            this.historyCursor -= 1
+        }
+        this.inputBuf = this.history[this.historyCursor]
+        return this.inputBuf
+    }
+
+    func historyNext() -> str {
+        if len(this.history) == 0 { return this.inputBuf }
+        if this.historyCursor < len(this.history) - 1 {
+            this.historyCursor += 1
+            this.inputBuf = this.history[this.historyCursor]
+        } else {
+            this.historyCursor = len(this.history)
+            this.inputBuf = ""
+        }
+        return this.inputBuf
+    }
+
+    func execCommand(cmd: str, runShell: bool) -> int {
+        trimmed = cmd.trim()
+        if trimmed == "" { return 0 }
+        this.recordHistory(trimmed)
+        this.inputBuf = ""
+
+        if trimmed == "clear" || trimmed == "cls" {
+            this.clear()
+            this.lastExitCode = 0
+            return 0
+        }
+
+        this.appendLine("$ " + trimmed)
+
+        if trimmed == "pwd" {
+            this.appendLine(this.cwd)
+            this.lastExitCode = 0
+            return 0
+        }
+
+        if trimmed == "history" {
+            for i in range(len(this.history)) {
+                this.appendLine("  " + str(i + 1) + "  " + this.history[i])
+            }
+            this.lastExitCode = 0
+            return 0
+        }
+
+        if trimmed.startsWith("cd ") {
+            target = trimmed.readN(3, len(trimmed) - 3).toStr().trim()
+            nextDir = target
+            if !target.startsWith("/") && this.cwd != "" {
+                nextDir = path.join(this.cwd, target)
+            }
+            if file.exists(nextDir) {
+                this.cwd = nextDir
+                this.appendLine("cwd -> " + this.cwd)
+                this.lastExitCode = 0
+            } else {
+                this.appendLine("cd: no such directory: " + target)
+                this.lastExitCode = 1
+            }
+            return this.lastExitCode
+        }
+
+        if !runShell {
+            this.lastExitCode = 0
+            return 0
+        }
+
+        this.running = true
+        fullCmd = trimmed + " 2>&1"
+        if this.cwd != "" && file.exists(this.cwd) {
+            fullCmd = "cd '" + this.cwd + "' && " + trimmed + " 2>&1"
+        }
+        out = process.capture(fullCmd)
+        this.running = false
+        if out.trim() != "" {
+            parts = out.split("\n")
+            for i in range(len(parts)) {
+                ln = parts[i].trimEnd()
+                if i == len(parts) - 1 && ln == "" { continue }
+                this.appendLine(ln)
+            }
+        }
+        this.lastExitCode = 0
+        return this.lastExitCode
+    }
+}
+
+class TerminalManager {
+    tabs: List<TerminalTab>
+    activeIdx: int
+    splitEnabled: bool
+    splitSecondaryIdx: int
+    defaultProfile: str
+    workspaceDir: str
+    nextId: int
+    profileMenuOpen: bool
+    renamingTabIdx: int
+    renameDraft: str
+
+    func init(workspaceDir: str) {
+        this.tabs = []
+        this.activeIdx = -1
+        this.splitEnabled = false
+        this.splitSecondaryIdx = -1
+        this.defaultProfile = "upterm"
+        this.workspaceDir = workspaceDir
+        this.nextId = 1
+        this.profileMenuOpen = false
+        this.renamingTabIdx = -1
+        this.renameDraft = ""
+        _ = this.newTab("upterm", "upterm", workspaceDir)
+    }
+
+    func availableProfiles() -> List<str> {
+        return ["upterm", "zsh", "bash", "ssh"]
+    }
+
+    func newTab(profile: str, title: str, cwd: str) -> int {
+        p = normalizeShellProfile(profile)
+        id = "term_" + str(this.nextId)
+        this.nextId += 1
+        lbl = title.trim()
+        if lbl == "" {
+            lbl = shellProfileLabel(p)
+            if len(this.tabs) > 0 {
+                lbl = lbl + " #" + str(this.nextId - 1)
+            }
+        }
+        dir = cwd
+        if dir == "" { dir = this.workspaceDir }
+        tab = TerminalTab(id, lbl, p, dir)
+        this.tabs.push(tab)
+        this.activeIdx = len(this.tabs) - 1
+        if this.splitEnabled && this.splitSecondaryIdx < 0 && len(this.tabs) > 1 {
+            this.splitSecondaryIdx = 0
+        }
+        return this.activeIdx
+    }
+
+    func ensureActive() -> TerminalTab {
+        if len(this.tabs) == 0 {
+            _ = this.newTab(this.defaultProfile, "", this.workspaceDir)
+        }
+        if this.activeIdx < 0 || this.activeIdx >= len(this.tabs) {
+            this.activeIdx = 0
+        }
+        return this.tabs[this.activeIdx]
+    }
+
+    func activeTab() -> TerminalTab {
+        return this.ensureActive()
+    }
+
+    func secondaryTabIdx() -> int {
+        if len(this.tabs) <= 1 { return this.activeIdx }
+        if this.splitSecondaryIdx >= 0 && this.splitSecondaryIdx < len(this.tabs) && this.splitSecondaryIdx != this.activeIdx {
+            return this.splitSecondaryIdx
+        }
+        return (this.activeIdx + 1) % len(this.tabs)
+    }
+
+    func secondaryTab() -> TerminalTab {
+        _ = this.ensureActive()
+        idx = this.secondaryTabIdx()
+        if idx >= 0 && idx < len(this.tabs) {
+            return this.tabs[idx]
+        }
+        return this.tabs[0]
+    }
+
+    func selectTab(idx: int) -> bool {
+        if idx < 0 || idx >= len(this.tabs) { return false }
+        this.activeIdx = idx
+        return true
+    }
+
+    func renameTab(idx: int, newTitle: str) -> bool {
+        if idx < 0 || idx >= len(this.tabs) { return false }
+        clean = newTitle.trim()
+        if clean == "" { return false }
+        this.tabs[idx].title = clean
+        this.renamingTabIdx = -1
+        this.renameDraft = ""
+        return true
+    }
+
+    func startRename(idx: int) -> bool {
+        if idx < 0 || idx >= len(this.tabs) { return false }
+        this.renamingTabIdx = idx
+        this.renameDraft = this.tabs[idx].title
+        return true
+    }
+
+    func cancelRename() -> nil {
+        this.renamingTabIdx = -1
+        this.renameDraft = ""
+    }
+
+    func clearTab(idx: int) -> bool {
+        if idx < 0 || idx >= len(this.tabs) { return false }
+        this.tabs[idx].clear()
+        return true
+    }
+
+    func togglePin(idx: int) -> bool {
+        if idx < 0 || idx >= len(this.tabs) { return false }
+        activeId = ""
+        if this.activeIdx >= 0 && this.activeIdx < len(this.tabs) {
+            activeId = this.tabs[this.activeIdx].id
+        }
+        this.tabs[idx].pinned = !this.tabs[idx].pinned
+        # Keep pinned tabs grouped cleanly at the left edge
+        pinnedList: List<TerminalTab> = []
+        normalList: List<TerminalTab> = []
+        for i in range(len(this.tabs)) {
+            if this.tabs[i].pinned { pinnedList.push(this.tabs[i]) }
+            else { normalList.push(this.tabs[i]) }
+        }
+        reordered: List<TerminalTab> = []
+        for i in range(len(pinnedList)) { reordered.push(pinnedList[i]) }
+        for i in range(len(normalList)) { reordered.push(normalList[i]) }
+        this.tabs = reordered
+        for i in range(len(this.tabs)) {
+            if this.tabs[i].id == activeId {
+                this.activeIdx = i
+                break
+            }
+        }
+        return true
+    }
+
+    func toggleSplit() -> bool {
+        if this.splitEnabled {
+            this.splitEnabled = false
+            this.splitSecondaryIdx = -1
+            return false
+        }
+        if len(this.tabs) < 2 {
+            prev = this.activeIdx
+            newIdx = this.newTab(this.defaultProfile, "", this.workspaceDir)
+            this.splitSecondaryIdx = newIdx
+            if prev >= 0 && prev < len(this.tabs) {
+                this.activeIdx = prev
+            }
+        } else {
+            this.splitSecondaryIdx = (this.activeIdx + 1) % len(this.tabs)
+        }
+        this.splitEnabled = true
+        return true
+    }
+
+    func syncIndicesAfterClose(prevActiveId: str) -> nil {
+        if len(this.tabs) == 0 {
+            this.activeIdx = -1
+            this.splitEnabled = false
+            this.splitSecondaryIdx = -1
+            return
+        }
+        found = -1
+        for i in range(len(this.tabs)) {
+            if this.tabs[i].id == prevActiveId {
+                found = i
+                break
+            }
+        }
+        if found >= 0 {
+            this.activeIdx = found
+        } else {
+            this.activeIdx = clamp(this.activeIdx, 0, len(this.tabs) - 1)
+        }
+        if len(this.tabs) <= 1 {
+            this.splitEnabled = false
+            this.splitSecondaryIdx = -1
+        } else if this.splitSecondaryIdx >= len(this.tabs) || this.splitSecondaryIdx == this.activeIdx {
+            this.splitSecondaryIdx = (this.activeIdx + 1) % len(this.tabs)
+        }
+    }
+
+    func closeTab(idx: int) -> bool {
+        if idx < 0 || idx >= len(this.tabs) { return false }
+        activeId = ""
+        if this.activeIdx >= 0 && this.activeIdx < len(this.tabs) {
+            activeId = this.tabs[this.activeIdx].id
+        }
+        this.tabs.remove(idx)
+        this.syncIndicesAfterClose(activeId)
+        return true
+    }
+
+    func closeOtherTabs(keepIdx: int) -> int {
+        if keepIdx < 0 || keepIdx >= len(this.tabs) { return 0 }
+        keepId = this.tabs[keepIdx].id
+        kept: List<TerminalTab> = []
+        closed = 0
+        for i in range(len(this.tabs)) {
+            t = this.tabs[i]
+            if i == keepIdx || t.pinned {
+                kept.push(t)
+            } else {
+                closed += 1
+            }
+        }
+        this.tabs = kept
+        this.syncIndicesAfterClose(keepId)
+        return closed
+    }
+
+    func closeTabsToRight(idx: int) -> int {
+        if idx < 0 || idx >= len(this.tabs) { return 0 }
+        activeId = ""
+        if this.activeIdx >= 0 && this.activeIdx < len(this.tabs) {
+            activeId = this.tabs[this.activeIdx].id
+        }
+        kept: List<TerminalTab> = []
+        closed = 0
+        for i in range(len(this.tabs)) {
+            t = this.tabs[i]
+            if i <= idx || t.pinned {
+                kept.push(t)
+            } else {
+                closed += 1
+            }
+        }
+        this.tabs = kept
+        this.syncIndicesAfterClose(activeId)
+        return closed
+    }
+
+    func closeTabsToLeft(idx: int) -> int {
+        if idx < 0 || idx >= len(this.tabs) { return 0 }
+        activeId = ""
+        if this.activeIdx >= 0 && this.activeIdx < len(this.tabs) {
+            activeId = this.tabs[this.activeIdx].id
+        }
+        kept: List<TerminalTab> = []
+        closed = 0
+        for i in range(len(this.tabs)) {
+            t = this.tabs[i]
+            if i >= idx || t.pinned {
+                kept.push(t)
+            } else {
+                closed += 1
+            }
+        }
+        this.tabs = kept
+        this.syncIndicesAfterClose(activeId)
+        return closed
+    }
+
+    func closeAllTabs() -> int {
+        kept: List<TerminalTab> = []
+        closed = 0
+        for i in range(len(this.tabs)) {
+            if this.tabs[i].pinned {
+                kept.push(this.tabs[i])
+            } else {
+                closed += 1
+            }
+        }
+        this.tabs = kept
+        this.syncIndicesAfterClose("")
+        return closed
+    }
+
+    func appendActiveLine(line: str) -> nil {
+        t = this.ensureActive()
+        t.appendLine(line)
+    }
+
+    func runCommandInActive(cmd: str, runShell: bool) -> int {
+        t = this.ensureActive()
+        return t.execCommand(cmd, runShell)
+    }
+}

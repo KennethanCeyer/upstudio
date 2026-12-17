@@ -1,0 +1,140 @@
+# upstudio/src/ide/context_menu.up - Flat monochrome floating right-click Context Menu for Editor & Terminal Tabs
+
+import UpStudioApp from ide.studio_app
+import IdeScene, IdePalette from ide.scene_types
+
+class ContextMenuItem {
+    label: str
+    actionId: str
+    icon: str
+    shortcut: str
+    separator: bool
+    danger: bool
+
+    func init(label: str, actionId: str, icon: str, shortcut: str, separator: bool, danger: bool) {
+        this.label = label
+        this.actionId = actionId
+        this.icon = icon
+        this.shortcut = shortcut
+        this.separator = separator
+        this.danger = danger
+    }
+}
+
+func ctxItem(label: str, actionId: str, icon: str, shortcut: str, danger: bool) -> ContextMenuItem {
+    return ContextMenuItem(label, actionId, icon, shortcut, false, danger)
+}
+
+func ctxSep() -> ContextMenuItem {
+    return ContextMenuItem("", "", "", "", true, false)
+}
+
+func buildEditorTabContextMenu(app: UpStudioApp, tabIdx: int) -> List<ContextMenuItem> {
+    items: List<ContextMenuItem> = []
+    if tabIdx < 0 || tabIdx >= len(app.layout.tabs) { return items }
+    t = app.layout.tabs[tabIdx]
+    sIdx = str(tabIdx)
+
+    items.push(ctxItem("Close", "tab.close:" + sIdx, "close", "Cmd+W", false))
+    items.push(ctxItem("Close Others", "tab.closeOthers:" + sIdx, "close", "", false))
+    items.push(ctxItem("Close Tabs to the Right", "tab.closeRight:" + sIdx, "arrow-right", "", false))
+    items.push(ctxItem("Close Tabs to the Left", "tab.closeLeft:" + sIdx, "arrow-left", "", false))
+    items.push(ctxItem("Close Unmodified", "tab.closeUnmodified:" + sIdx, "check", "", false))
+    items.push(ctxItem("Close All", "tab.closeAll:" + sIdx, "error-circle", "", true))
+    items.push(ctxSep())
+
+    pinLbl = "Pin Tab"
+    pinIc = "pin"
+    if t.pinned {
+        pinLbl = "Unpin Tab"
+        pinIc = "unpin"
+    }
+    items.push(ctxItem(pinLbl, "tab.togglePin:" + sIdx, pinIc, "", false))
+    items.push(ctxItem("Split Right", "tab.splitRight:" + sIdx, "split", "Cmd+\\", false))
+    items.push(ctxSep())
+
+    items.push(ctxItem("Copy Path", "tab.copyPath:" + sIdx, "copy", "", false))
+    items.push(ctxItem("Copy Relative Path", "tab.copyRelPath:" + sIdx, "copy", "", false))
+    items.push(ctxItem("Reveal in Explorer", "tab.revealExplorer:" + sIdx, "folder-open", "", false))
+    return items
+}
+
+func buildTerminalTabContextMenu(app: UpStudioApp, tabIdx: int) -> List<ContextMenuItem> {
+    items: List<ContextMenuItem> = []
+    if tabIdx < 0 || tabIdx >= len(app.terminals.tabs) { return items }
+    t = app.terminals.tabs[tabIdx]
+    sIdx = str(tabIdx)
+
+    items.push(ctxItem("New Terminal", "terminal.new", "add", "Ctrl+`", false))
+    items.push(ctxItem("Split Terminal", "terminal.split", "split", "Cmd+Shift+5", false))
+    items.push(ctxItem("Rename Tab", "termTab.rename:" + sIdx, "edit", "", false))
+    items.push(ctxItem("Clear Terminal", "termTab.clear:" + sIdx, "trash", "", false))
+    pinLbl = "Pin Tab"
+    pinIc = "pin"
+    if t.pinned {
+        pinLbl = "Unpin Tab"
+        pinIc = "unpin"
+    }
+    items.push(ctxItem(pinLbl, "termTab.togglePin:" + sIdx, pinIc, "", false))
+    items.push(ctxSep())
+
+    items.push(ctxItem("Close", "termTab.close:" + sIdx, "close", "", false))
+    items.push(ctxItem("Close Others", "termTab.closeOthers:" + sIdx, "close", "", false))
+    items.push(ctxItem("Close Tabs to the Right", "termTab.closeRight:" + sIdx, "arrow-right", "", false))
+    items.push(ctxItem("Close Tabs to the Left", "termTab.closeLeft:" + sIdx, "arrow-left", "", false))
+    items.push(ctxItem("Close All", "termTab.closeAll:" + sIdx, "error-circle", "", true))
+    return items
+}
+
+func contextMenuItemsForState(app: UpStudioApp) -> List<ContextMenuItem> {
+    if !app.layout.contextMenuOpen { return [] }
+    if app.layout.contextMenuKind == "editorTab" {
+        return buildEditorTabContextMenu(app, app.layout.contextMenuTargetIdx)
+    }
+    if app.layout.contextMenuKind == "terminalTab" {
+        return buildTerminalTabContextMenu(app, app.layout.contextMenuTargetIdx)
+    }
+    return []
+}
+
+func paintContextMenu(sc: IdeScene, app: UpStudioApp, pal: IdePalette, winW: int, winH: int) -> nil {
+    if !app.layout.contextMenuOpen { return }
+    items = contextMenuItemsForState(app)
+    if len(items) == 0 { return }
+
+    menuW = 248
+    menuH = 12
+    for i in range(len(items)) {
+        if items[i].separator { menuH += 9 } else { menuH += 25 }
+    }
+
+    mx = clamp(app.layout.contextMenuX, 8, max(8, winW - menuW - 8))
+    my = clamp(app.layout.contextMenuY, 8, max(8, winH - menuH - 8))
+
+    sc.popover(float(mx), float(my), float(menuW), float(menuH), 10.0, pal.bgSubtle, pal.borderFocus)
+
+    ry = my + 6
+    for i in range(len(items)) {
+        it = items[i]
+        if it.separator {
+            sc.line(float(mx + 10), float(ry + 4), float(mx + menuW - 10), float(ry + 4), pal.borderHairline, 0.8)
+            ry += 9
+        } else {
+            icCol = pal.textMuted
+            txCol = pal.textPrimary
+            if it.danger {
+                icCol = pal.bpRed
+                txCol = pal.bpRed
+            }
+            if it.icon != "" {
+                sc.icon(it.icon, float(mx + 11), float(ry + 6), 12.0, icCol)
+            }
+            sc.text(it.label, float(mx + 30), float(ry + 5), txCol, "uiSm")
+            if it.shortcut != "" {
+                sc.text(it.shortcut, float(mx + menuW - len(it.shortcut) * 7 - 12), float(ry + 5), pal.textMuted, "monoSm")
+            }
+            sc.addHit("ctxAction", it.actionId, mx + 6, ry, menuW - 12, 24)
+            ry += 25
+        }
+    }
+}

@@ -55,6 +55,8 @@ func buildIdeMenus(app: UpStudioApp) -> List<MenuGroup> {
     mFile.add("Save All", "file.saveAll", scOr(app, "file.saveAll", "Cmd+Shift+S"), false)
     mFile.sep()
     mFile.add("Close Tab", "file.closeTab", scOr(app, "file.closeTab", "Cmd+W"), false)
+    mFile.add("Close Other Tabs", "tab.closeOthersActive", "", false)
+    mFile.add("Pin / Unpin Tab", "tab.togglePinActive", "", false)
     mFile.sep()
     mFile.add("Preferences…", "settings.toggle", scOr(app, "settings.toggle", "Cmd+,"), false)
     menus.push(mFile)
@@ -134,6 +136,7 @@ func buildIdeMenus(app: UpStudioApp) -> List<MenuGroup> {
 
     mTerm = MenuGroup("terminal", "Terminal")
     mTerm.add("New Terminal", "terminal.new", scOr(app, "terminal.new", "Ctrl+`"), false)
+    mTerm.add("Split Terminal", "terminal.split", "Cmd+Shift+5", app.terminals.splitEnabled)
     mTerm.add("Focus Terminal", "terminal.focus", "", false)
     mTerm.add("Clear Terminal", "terminal.clear", "", false)
     mTerm.sep()

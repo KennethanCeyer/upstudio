@@ -1,4 +1,4 @@
-# upstudio/src/ide/layout.up - Seamless JetBrains/VS Code docking layout, tabs, splits, find bar, minimap, settings & command palette
+# upstudio/src/ide/layout.up - Seamless JetBrains/VS Code docking layout, full tab management, context menus, splits, find bar, minimap, settings & command palette
 
 class EditorTab {
     id: str
@@ -57,6 +57,11 @@ class IdeLayout {
     settingsCategory: str
     settingsScope: str
     openMenuId: str
+    contextMenuOpen: bool
+    contextMenuKind: str
+    contextMenuTargetIdx: int
+    contextMenuX: int
+    contextMenuY: int
     minimapVisible: bool
     indentGuidesVisible: bool
     wordWrapEnabled: bool
@@ -85,6 +90,11 @@ class IdeLayout {
         this.settingsCategory = "editor"
         this.settingsScope = "workspace"
         this.openMenuId = ""
+        this.contextMenuOpen = false
+        this.contextMenuKind = ""
+        this.contextMenuTargetIdx = -1
+        this.contextMenuX = 0
+        this.contextMenuY = 0
         this.minimapVisible = true
         this.indentGuidesVisible = true
         this.wordWrapEnabled = false
@@ -112,6 +122,34 @@ class IdeLayout {
         this.commands.push(PaletteCommand("modules.list", "Manage Extensions & Modules", "Cmd+Shift+M", "Modules"))
         this.commands.push(PaletteCommand("remote.panel", "Remote SSH: Connect to Host", "Cmd+Shift+R", "Remote"))
         this.commands.push(PaletteCommand("profile.liveTick", "Profiler: Capture Live Sample", "Cmd+Shift+L", "Profile"))
+        this.commands.push(PaletteCommand("terminal.new", "Terminal: Create New Tab", "Ctrl+`", "Terminal"))
+        this.commands.push(PaletteCommand("terminal.split", "Terminal: Split Pane", "Cmd+Shift+5", "Terminal"))
+        this.commands.push(PaletteCommand("terminal.clear", "Terminal: Clear Active Tab", "", "Terminal"))
+        this.commands.push(PaletteCommand("tab.closeOthersActive", "Tabs: Close Other Editor Tabs", "", "Tabs"))
+        this.commands.push(PaletteCommand("tab.closeRightActive", "Tabs: Close Tabs to the Right", "", "Tabs"))
+        this.commands.push(PaletteCommand("tab.closeLeftActive", "Tabs: Close Tabs to the Left", "", "Tabs"))
+        this.commands.push(PaletteCommand("tab.closeUnmodified", "Tabs: Close Unmodified Tabs", "", "Tabs"))
+        this.commands.push(PaletteCommand("tab.closeAll", "Tabs: Close All Editor Tabs", "", "Tabs"))
+        this.commands.push(PaletteCommand("tab.togglePinActive", "Tabs: Pin / Unpin Active Tab", "", "Tabs"))
+    }
+
+    func openContextMenu(kind: str, targetIdx: int, px: int, py: int) -> nil {
+        this.contextMenuOpen = true
+        this.contextMenuKind = kind
+        this.contextMenuTargetIdx = targetIdx
+        this.contextMenuX = px
+        this.contextMenuY = py
+        this.openMenuId = ""
+        this.paletteOpen = false
+        this.settingsOpen = false
+        this.completionOpen = false
+        this.quickFixOpen = false
+    }
+
+    func closeContextMenu() -> nil {
+        this.contextMenuOpen = false
+        this.contextMenuKind = ""
+        this.contextMenuTargetIdx = -1
     }
 
     func openTab(id: str, title: str, relPath: str, langId: str, viewerKind: str) -> int {
@@ -126,15 +164,149 @@ class IdeLayout {
         return this.activeTabIdx
     }
 
-    func closeTab(idx: int) -> bool {
-        if idx < 0 || idx >= len(this.tabs) { return false }
-        this.tabs.remove(idx)
+    func syncActiveTab(prevActiveId: str) -> nil {
         if len(this.tabs) == 0 {
             this.activeTabIdx = -1
+            return
+        }
+        for i in range(len(this.tabs)) {
+            if this.tabs[i].id == prevActiveId {
+                this.activeTabIdx = i
+                return
+            }
+        }
+        if this.activeTabIdx < 0 {
+            this.activeTabIdx = 0
         } else if this.activeTabIdx >= len(this.tabs) {
             this.activeTabIdx = len(this.tabs) - 1
         }
+    }
+
+    func closeTab(idx: int) -> bool {
+        if idx < 0 || idx >= len(this.tabs) { return false }
+        activeId = ""
+        if this.activeTabIdx >= 0 && this.activeTabIdx < len(this.tabs) {
+            activeId = this.tabs[this.activeTabIdx].id
+        }
+        this.tabs.remove(idx)
+        this.syncActiveTab(activeId)
         return true
+    }
+
+    func togglePinTab(idx: int) -> bool {
+        if idx < 0 || idx >= len(this.tabs) { return false }
+        activeId = ""
+        if this.activeTabIdx >= 0 && this.activeTabIdx < len(this.tabs) {
+            activeId = this.tabs[this.activeTabIdx].id
+        }
+        this.tabs[idx].pinned = !this.tabs[idx].pinned
+        pinnedList: List<EditorTab> = []
+        normalList: List<EditorTab> = []
+        for i in range(len(this.tabs)) {
+            if this.tabs[i].pinned { pinnedList.push(this.tabs[i]) }
+            else { normalList.push(this.tabs[i]) }
+        }
+        reordered: List<EditorTab> = []
+        for i in range(len(pinnedList)) { reordered.push(pinnedList[i]) }
+        for i in range(len(normalList)) { reordered.push(normalList[i]) }
+        this.tabs = reordered
+        this.syncActiveTab(activeId)
+        return true
+    }
+
+    func closeOtherTabs(keepIdx: int) -> int {
+        if keepIdx < 0 || keepIdx >= len(this.tabs) { return 0 }
+        keepId = this.tabs[keepIdx].id
+        kept: List<EditorTab> = []
+        closed = 0
+        for i in range(len(this.tabs)) {
+            t = this.tabs[i]
+            if i == keepIdx || t.pinned {
+                kept.push(t)
+            } else {
+                closed += 1
+            }
+        }
+        this.tabs = kept
+        this.syncActiveTab(keepId)
+        return closed
+    }
+
+    func closeTabsToRight(idx: int) -> int {
+        if idx < 0 || idx >= len(this.tabs) { return 0 }
+        activeId = ""
+        if this.activeTabIdx >= 0 && this.activeTabIdx < len(this.tabs) {
+            activeId = this.tabs[this.activeTabIdx].id
+        }
+        kept: List<EditorTab> = []
+        closed = 0
+        for i in range(len(this.tabs)) {
+            t = this.tabs[i]
+            if i <= idx || t.pinned {
+                kept.push(t)
+            } else {
+                closed += 1
+            }
+        }
+        this.tabs = kept
+        this.syncActiveTab(activeId)
+        return closed
+    }
+
+    func closeTabsToLeft(idx: int) -> int {
+        if idx < 0 || idx >= len(this.tabs) { return 0 }
+        activeId = ""
+        if this.activeTabIdx >= 0 && this.activeTabIdx < len(this.tabs) {
+            activeId = this.tabs[this.activeTabIdx].id
+        }
+        kept: List<EditorTab> = []
+        closed = 0
+        for i in range(len(this.tabs)) {
+            t = this.tabs[i]
+            if i >= idx || t.pinned {
+                kept.push(t)
+            } else {
+                closed += 1
+            }
+        }
+        this.tabs = kept
+        this.syncActiveTab(activeId)
+        return closed
+    }
+
+    func closeUnmodifiedTabs() -> int {
+        activeId = ""
+        if this.activeTabIdx >= 0 && this.activeTabIdx < len(this.tabs) {
+            activeId = this.tabs[this.activeTabIdx].id
+        }
+        kept: List<EditorTab> = []
+        closed = 0
+        for i in range(len(this.tabs)) {
+            t = this.tabs[i]
+            if t.dirty || t.pinned {
+                kept.push(t)
+            } else {
+                closed += 1
+            }
+        }
+        this.tabs = kept
+        this.syncActiveTab(activeId)
+        return closed
+    }
+
+    func closeAllTabs() -> int {
+        kept: List<EditorTab> = []
+        closed = 0
+        for i in range(len(this.tabs)) {
+            if this.tabs[i].pinned {
+                kept.push(this.tabs[i])
+            } else {
+                closed += 1
+            }
+        }
+        this.tabs = kept
+        this.syncActiveTab("")
+        return closed
     }
 
     func setDockPanel(region: str, panel: str) -> nil {

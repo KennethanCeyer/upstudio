@@ -1,0 +1,293 @@
+# upstudio/tests/terminal_and_context_test.up - Exhaustive tests for Multi-Tab Terminal & Right-Click Context Menus (M4/9)
+
+import TerminalManager, TerminalTab, normalizeShellProfile, shellProfileLabel, shellProfileIcon from toolchain.terminal_mgr
+import UpStudioApp from ide.studio_app
+import IdeScene from ide.scene_types
+import buildIdeScene, handleIdeClick, handleIdeRightClick, dispatchIdeMouse, dispatchMacMouse, handleIdeKeyWithMods from ide.ide_scene
+import buildEditorTabContextMenu, buildTerminalTabContextMenu, contextMenuItemsForState from ide.context_menu
+import ideHasRemixIcon, remixClassName from ide.ide_icons
+
+func findHit(sc: IdeScene, id: str, arg: str) -> List<int> {
+    for i in range(len(sc.hits)) {
+        h = sc.hits[i]
+        if h.id == id && (arg == "" || h.arg == arg) {
+            return [h.x + h.w / 2, h.y + h.h / 2]
+        }
+    }
+    return []
+}
+
+test "multi-tab terminal lifecycle, profiles, history, split, pin and bulk close" {
+    assertEq(normalizeShellProfile("ZSH"), "zsh")
+    assertEq(normalizeShellProfile("bash"), "bash")
+    assertEq(normalizeShellProfile("SSH"), "ssh")
+    assertEq(normalizeShellProfile("unknown"), "upterm")
+    assertEq(shellProfileLabel("zsh"), "zsh")
+    assertEq(shellProfileLabel("bash"), "bash")
+    assertEq(shellProfileLabel("ssh"), "Remote SSH")
+    assertEq(shellProfileLabel("upterm"), "upterm")
+    assertEq(shellProfileIcon("ssh"), "remote")
+    assertEq(shellProfileIcon("upterm"), "terminal")
+
+    tm = TerminalManager(".")
+    assertEq(len(tm.tabs), 1)
+    assertEq(len(tm.availableProfiles()), 4)
+
+    # Interactive commands, history & built-ins
+    t0 = tm.activeTab()
+    assertEq(t0.execCommand("", false), 0)
+    assertEq(t0.execCommand("pwd", false), 0)
+    assertEq(t0.execCommand("cd src", false), 0)
+    assertTrue(t0.cwd.contains("src"))
+    assertEq(t0.execCommand("cd nonexistent_dir_xyz", false), 1)
+    assertEq(t0.execCommand("history", false), 0)
+    assertEq(t0.historyPrev(), "history")
+    assertEq(t0.historyPrev(), "cd nonexistent_dir_xyz")
+    assertEq(t0.historyNext(), "history")
+    assertEq(t0.historyNext(), "")
+
+    # Real shell execution capture
+    t0.cwd = "."
+    assertEq(t0.execCommand("echo upstudio_m4_ok", true), 0)
+    foundEcho = false
+    for i in range(len(t0.lines)) {
+        if t0.lines[i].contains("upstudio_m4_ok") { foundEcho = true }
+    }
+    assertTrue(foundEcho)
+    assertEq(t0.execCommand("clear", false), 0)
+    assertEq(len(t0.lines), 0)
+
+    # Split terminal auto-spawns second tab when only 1 exists
+    assertTrue(tm.toggleSplit())
+    assertEq(len(tm.tabs), 2)
+    assertTrue(tm.secondaryTab().id != tm.activeTab().id)
+    assertFalse(tm.toggleSplit())
+
+    # Add 3rd and 4th tabs with different profiles
+    idxZsh = tm.newTab("zsh", "zsh dev", ".")
+    idxSsh = tm.newTab("ssh", "prod-ssh", "/srv/upstudio")
+    assertEq(len(tm.tabs), 4)
+    assertTrue(tm.selectTab(idxZsh))
+    assertFalse(tm.selectTab(99))
+
+    # Rename workflow
+    assertTrue(tm.startRename(idxZsh))
+    assertFalse(tm.startRename(-1))
+    assertFalse(tm.renameTab(idxZsh, "   "))
+    assertTrue(tm.renameTab(idxZsh, "build-shell"))
+    assertEq(tm.tabs[idxZsh].title, "build-shell")
+    tm.startRename(idxSsh)
+    tm.cancelRename()
+    assertEq(tm.renamingTabIdx, -1)
+
+    # Pinning moves tab to index 0 and protects it from Close Others / Right / Left / All
+    assertTrue(tm.togglePin(idxSsh))
+    assertEq(tm.tabs[0].title, "prod-ssh")
+    assertTrue(tm.tabs[0].pinned)
+    assertFalse(tm.togglePin(-1))
+
+    # Close tabs to right of index 2 -> closes index 3
+    assertEq(tm.closeTabsToRight(2), 1)
+    assertEq(len(tm.tabs), 3)
+
+    # Close tabs to left of index 2 -> skips pinned index 0, closes index 1
+    assertEq(tm.closeTabsToLeft(2), 1)
+    assertEq(len(tm.tabs), 2)
+    assertTrue(tm.tabs[0].pinned)
+
+    # Add two more and test closeOtherTabs & closeAllTabs with pinned protection
+    _ = tm.newTab("bash", "b1", ".")
+    _ = tm.newTab("upterm", "u2", ".")
+    assertEq(len(tm.tabs), 4)
+    assertEq(tm.closeOtherTabs(2), 2)
+    assertEq(len(tm.tabs), 2)
+    assertTrue(tm.tabs[0].pinned)
+
+    # closeAllTabs keeps pinned tab protected
+    assertEq(tm.closeAllTabs(), 1)
+    assertEq(len(tm.tabs), 1)
+    assertTrue(tm.tabs[0].pinned)
+
+    # Explicit single closeTab closes even pinned tab and ensureActive recovers cleanly
+    assertTrue(tm.closeTab(0))
+    assertEq(len(tm.tabs), 0)
+    assertEq(tm.activeTab().profile, "upterm")
+    assertEq(len(tm.tabs), 1)
+}
+
+test "editor tab management, pinned protection, split right, copy path and reveal in explorer" {
+    app = UpStudioApp(".", "dark", "gemini-2.5-flash")
+    app.openVirtualBuffer("src/a.up", "a.up", "func a() -> nil {}\n")
+    app.openVirtualBuffer("src/b.up", "b.up", "func b() -> nil {}\n")
+    app.openVirtualBuffer("src/c.up", "c.up", "func c() -> nil {}\n")
+    app.openVirtualBuffer("src/d.up", "d.up", "func d() -> nil {}\n")
+    app.openVirtualBuffer("src/e.up", "e.up", "func e() -> nil {}\n")
+    assertEq(len(app.layout.tabs), 5)
+
+    # Mark c.up as dirty and pin d.up (moves d.up to index 0)
+    app.layout.tabs[2].dirty = true
+    assertEq(app.runAction("tab.togglePin:3"), "tab.togglePin=true")
+    assertEq(app.layout.tabs[0].title, "d.up")
+    assertTrue(app.layout.tabs[0].pinned)
+
+    # Close Unmodified keeps pinned (d.up) + dirty (c.up)
+    assertEq(app.runAction("tab.closeUnmodified:0"), "tab.closeUnmodified=3")
+    assertEq(len(app.layout.tabs), 2)
+    assertEq(app.layout.tabs[0].title, "d.up")
+    assertEq(app.layout.tabs[1].title, "c.up")
+
+    # Add 3 more tabs: [d.up(pin), c.up(dirty), f.up, g.up, h.up]
+    app.openVirtualBuffer("src/f.up", "f.up", "func f() -> nil {}\n")
+    app.openVirtualBuffer("src/g.up", "g.up", "func g() -> nil {}\n")
+    app.openVirtualBuffer("src/h.up", "h.up", "func h() -> nil {}\n")
+    assertEq(len(app.layout.tabs), 5)
+
+    # Close Tabs to Right of index 2 (f.up) -> closes g.up, h.up
+    assertEq(app.runAction("tab.closeRight:2"), "tab.closeRight=2")
+    assertEq(len(app.layout.tabs), 3)
+
+    # Close Tabs to Left of index 2 (f.up) -> keeps pinned d.up, closes c.up
+    assertEq(app.runAction("tab.closeLeft:2"), "tab.closeLeft=1")
+    assertEq(len(app.layout.tabs), 2)
+    assertEq(app.layout.tabs[0].title, "d.up")
+    assertEq(app.layout.tabs[1].title, "f.up")
+
+    # Split Right, Copy Path, Copy Relative Path, Reveal in Explorer
+    assertEq(app.runAction("tab.splitRight:1"), "tab.splitRight=src/f.up")
+    assertEq(app.layout.splitMode, "vertical")
+    assertTrue(app.runAction("tab.copyPath:1").contains("src/f.up"))
+    assertTrue(app.lastClipboardText.contains("src/f.up"))
+    assertEq(app.runAction("tab.copyRelPath:1"), "tab.copyRelPath=src/f.up")
+    assertEq(app.lastClipboardText, "src/f.up")
+    assertEq(app.runAction("tab.revealExplorer:1"), "tab.revealExplorer=src/f.up")
+    assertEq(app.revealedExplorerPath, "src/f.up")
+    assertEq(app.layout.leftDockPanel, "project")
+
+    # Command palette active-tab actions + closeAll keeps pinned tab
+    app.openVirtualBuffer("src/x.up", "x.up", "func x() -> nil {}\n")
+    assertEq(app.runAction("tab.closeOthersActive"), "tab.closeOthers=1")
+    assertEq(app.runAction("tab.closeAll"), "tab.closeAll=1")
+    assertEq(len(app.layout.tabs), 1)
+    assertTrue(app.layout.tabs[0].pinned)
+    assertEq(app.runAction("tab.togglePinActive"), "tab.togglePin=true")
+    assertFalse(app.layout.tabs[0].pinned)
+    assertEq(app.runAction("tab.close:0"), "tab.close=true")
+    assertEq(len(app.layout.tabs), 0)
+}
+
+test "right-click context menus for editor and terminal tabs with macOS and Linux mouse dispatch" {
+    # Verify all new Remix Icons exist
+    newIcons = ["add", "pin", "unpin", "trash", "copy", "edit", "folder-open", "arrow-right", "arrow-left", "more"]
+    for i in range(len(newIcons)) {
+        assertTrue(ideHasRemixIcon(newIcons[i]))
+        assertTrue(remixClassName(newIcons[i]).startsWith("ri-"))
+    }
+
+    app = UpStudioApp(".", "dark", "gemini-2.5-flash")
+    app.openVirtualBuffer("src/one.up", "one.up", "func one() -> nil {}\n")
+    app.openVirtualBuffer("src/two.up", "two.up", "func two() -> nil {}\n")
+    app.openVirtualBuffer("src/three.up", "three.up", "func three() -> nil {}\n")
+    app.layout.setDockPanel("bottom", "terminal")
+    _ = app.runAction("terminal.new:zsh")
+    _ = app.runAction("terminal.new:bash")
+    assertEq(len(app.terminals.tabs), 3)
+
+    # 1. Right-click Editor Tab #1 using Linux GTK3 button 3 dispatch
+    sc = buildIdeScene(app, 1440, 900)
+    ptTab1 = findHit(sc, "selectTab", "1")
+    assertEq(len(ptTab1), 2)
+    assertTrue(dispatchIdeMouse(app, sc, 3, ptTab1[0], ptTab1[1]))
+    assertTrue(app.layout.contextMenuOpen)
+    assertEq(app.layout.contextMenuKind, "editorTab")
+    assertEq(app.layout.contextMenuTargetIdx, 1)
+
+    edItems = contextMenuItemsForState(app)
+    assertTrue(len(edItems) >= 12)
+    assertEq(len(buildEditorTabContextMenu(app, 99)), 0)
+
+    # Paint scene with Editor Tab Context Menu open and click "Pin Tab" via macOS left-click (evType=1)
+    scMenu = buildIdeScene(app, 1440, 900)
+    ptPin = findHit(scMenu, "ctxAction", "tab.togglePin:1")
+    assertEq(len(ptPin), 2)
+    assertTrue(dispatchMacMouse(app, scMenu, 1, ptPin[0], ptPin[1]))
+    assertFalse(app.layout.contextMenuOpen)
+    assertTrue(app.layout.tabs[0].pinned)
+    assertEq(app.layout.tabs[0].title, "two.up")
+
+    # 2. Right-click Terminal Tab #1 using macOS NSEventTypeRightMouseDown (evType=3)
+    sc2 = buildIdeScene(app, 1440, 900)
+    ptTerm1 = findHit(sc2, "termTab", "1")
+    assertEq(len(ptTerm1), 2)
+    assertTrue(dispatchMacMouse(app, sc2, 3, ptTerm1[0], ptTerm1[1]))
+    assertTrue(app.layout.contextMenuOpen)
+    assertEq(app.layout.contextMenuKind, "terminalTab")
+    assertEq(app.layout.contextMenuTargetIdx, 1)
+
+    tItems = contextMenuItemsForState(app)
+    assertTrue(len(tItems) >= 10)
+    assertEq(len(buildTerminalTabContextMenu(app, 99)), 0)
+
+    # Paint scene with Terminal Context Menu open and click "Rename Tab"
+    scTermMenu = buildIdeScene(app, 1440, 900)
+    ptRen = findHit(scTermMenu, "ctxAction", "termTab.rename:1")
+    assertEq(len(ptRen), 2)
+    assertTrue(dispatchIdeMouse(app, scTermMenu, 1, ptRen[0], ptRen[1]))
+    assertEq(app.terminals.renamingTabIdx, 1)
+
+    # Keyboard rename edit: BackSpace + append chars + Return commit
+    scRename = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scRename.cmds) > 20)
+    assertTrue(handleIdeKeyWithMods(app, "BackSpace", "", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "x", "x", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "Return", "", false, false))
+    assertEq(app.terminals.renamingTabIdx, -1)
+    assertTrue(app.terminals.tabs[1].title.endsWith("x"))
+
+    # Profile dropdown + split terminal UI rendering + terminal tab click/close
+    assertEq(app.runAction("terminal.profileMenu"), "terminal.profileMenu=true")
+    scProf = buildIdeScene(app, 1440, 900)
+    ptSshProf = findHit(scProf, "action", "terminal.new:ssh")
+    assertEq(len(ptSshProf), 2)
+    assertTrue(handleIdeClick(app, scProf, ptSshProf[0], ptSshProf[1]))
+    assertFalse(app.terminals.profileMenuOpen)
+    assertEq(app.terminals.activeTab().profile, "ssh")
+
+    assertEq(app.runAction("terminal.split"), "terminal.split=true")
+    scSplit = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scSplit.cmds) > 20)
+
+    # Terminal context actions: pin, clear, closeRight, closeLeft, closeOthers, closeAll
+    assertEq(app.runAction("termTab.togglePin:2"), "termTab.togglePin=true")
+    assertTrue(app.terminals.tabs[0].pinned)
+    assertEq(app.runAction("termTab.clear:0"), "termTab.clear=true")
+    assertEq(app.runAction("termTab.closeRight:2"), "termTab.closeRight=1")
+    assertEq(app.runAction("termTab.closeLeft:2"), "termTab.closeLeft=1")
+    assertEq(app.runAction("termTab.closeOthers:1"), "termTab.closeOthers=0")
+    assertEq(app.runAction("termTab.closeAll:0"), "termTab.closeAll=1")
+    assertEq(len(app.terminals.tabs), 1)
+    assertEq(app.runAction("termTab.close:0"), "termTab.close=true")
+    scEmptyTerm = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scEmptyTerm.cmds) > 10)
+
+    # Escape & outside click dismiss context menu cleanly
+    assertTrue(handleIdeRightClick(app, sc, ptTab1[0], ptTab1[1]))
+    assertTrue(app.layout.contextMenuOpen)
+    assertTrue(handleIdeKeyWithMods(app, "Escape", "", false, false))
+    assertFalse(app.layout.contextMenuOpen)
+    assertTrue(handleIdeRightClick(app, sc, ptTab1[0], ptTab1[1]))
+    assertTrue(handleIdeClick(app, sc, 1, 1))
+    assertFalse(app.layout.contextMenuOpen)
+
+    # Terminal exec action + direct termTab / closeTermTab hit clicks
+    assertEq(app.runAction("terminal.exec:echo hello_term"), "terminal.exec=0")
+    _ = app.runAction("terminal.new:upterm")
+    scTermHits = buildIdeScene(app, 1440, 900)
+    ptT0 = findHit(scTermHits, "termTab", "0")
+    assertEq(len(ptT0), 2)
+    assertTrue(handleIdeClick(app, scTermHits, ptT0[0], ptT0[1]))
+    assertEq(app.terminals.activeIdx, 0)
+    ptCloseT1 = findHit(scTermHits, "closeTermTab", "1")
+    assertEq(len(ptCloseT1), 2)
+    assertTrue(handleIdeClick(app, scTermHits, ptCloseT1[0], ptCloseT1[1]))
+    assertEq(len(app.terminals.tabs), 1)
+}

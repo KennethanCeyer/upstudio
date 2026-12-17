@@ -415,9 +415,14 @@ func paintCenterWorkspace(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: in
         lbl = tab.title
         if tab.dirty { lbl = lbl + " •" }
         sc.text(truncateText(lbl, (tw - 42) / 8), float(tx + 26), float(y + 11), tCol, "uiSm")
-        sc.icon("close", float(tx + tw - 17), float(y + 13), 10.0, pal.textMuted)
-        sc.addHit("selectTab", str(i), tx, y + 6, tw - 22, 24)
-        sc.addHit("closeTab", str(i), tx + tw - 22, y + 6, 22, 24)
+        if tab.pinned {
+            sc.icon("pin", float(tx + tw - 17), float(y + 12), 11.0, pal.textSecondary)
+            sc.addHit("selectTab", str(i), tx, y + 6, tw, 24)
+        } else {
+            sc.icon("close", float(tx + tw - 17), float(y + 13), 10.0, pal.textMuted)
+            sc.addHit("selectTab", str(i), tx, y + 6, tw - 22, 24)
+            sc.addHit("closeTab", str(i), tx + tw - 22, y + 6, 22, 24)
+        }
         tx += tw + 4
     }
 

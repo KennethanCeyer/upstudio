@@ -10,10 +10,10 @@ import UpStudioApp, AgentTranscriptItem from ide.studio_app
 import SshHostConfig from remote.ssh_remote
 import IdeScene, DrawCmd from ide.scene_types
 import buildIdeMenus from ide.menu_bar
-import buildIdeScene, handleIdeClick, handleIdeKeyWithMods from ide.ide_scene
+import buildIdeScene, handleIdeKeyWithMods, dispatchIdeMouse, dispatchMacMouse from ide.ide_scene
 import drawVectorIconMac, drawVectorIconCairo from ide.ide_icons
 import macLoadFrameworks, macCls, macSel, macNsStr, macStrFromNs, macCfStr, macResolveCtAttrKey, macResolveCfCallbacks, macInvokeWindowInit, macInvokeGetRect, macInvokeGetPoint, macInvokeGetF64, macMsgPtr0, macMsgPtr1, macMsgPtr2, macMsgPtrNextEvent, macMsgVoid0, macMsgVoid1, macMsgVoidBool, macMsgVoidI64, macMsgBool0, macMsgU64, macMsgU16, macCfRelease, macCfDictCreateMutable, macCfDictSetValue, macCfAttrStrCreate, macCgColorSpaceRgb, macCgColorSpaceRelease, macCgColorCreate, macCgColorRelease, macCgBitmapCreate, macCgBitmapCreateImage, macCgImageRelease, macCgContextRelease, macCgSave, macCgRestore, macCgScale, macCgSetLineWidth, macCgBeginPath, macCgMoveTo, macCgLineTo, macCgAddArc, macCgClosePath, macCgFillPath, macCgStrokePath, macCgSetTextPos, macCgSetAntialias, macCgSetAllowsFontSmooth, macCgSetShouldSmoothFonts, macCtFontCreate, macCtLineCreate, macCtLineDraw, macSetHexFill, macSetHexStroke, macFillRectTd, macStrokeRectTd, macFillRoundRectTd, macStrokeRoundRectTd from upkit.native.macos_api
-import lxGtkInitCheck, lxGtkEventsPending, lxGtkMainIterDo, lxGtkWindowNew, lxGtkWindowSetTitle, lxGtkWindowSetDefSize, lxGtkDrawingAreaNew, lxGtkContainerAdd, lxGtkSetCanFocus, lxGtkGrabFocus, lxGtkAddEvents, lxGtkQueueDraw, lxGtkShowAll, lxGtkAllocW, lxGtkAllocH, lxGSignalConnect, lxGObjectUnref, lxGdkKeyvalToUnicode, lxCairoImgSurfCreate, lxCairoCreate, lxCairoDestroy, lxCairoSurfDestroy, lxCairoSurfWritePng, lxCairoSetHex, lxCairoRect, lxCairoFill, lxCairoStroke, lxCairoLineWidth, lxCairoMoveTo, lxCairoLineTo, lxCairoNewPath, lxCairoClosePath, lxCairoArc, lxCairoSave, lxCairoRestore, lxCairoScale, lxPangoCreateLayout, lxPangoShowLayout, lxPangoSetText, lxPangoSetFontDesc, lxPangoFontFromStr, lxPangoFontFree from upkit.native.linux_api
+import GdkEventButton, GdkEventKey, GdkEventScroll, lxGtkInitCheck, lxGtkEventsPending, lxGtkMainIterDo, lxGtkWindowNew, lxGtkWindowSetTitle, lxGtkWindowSetDefSize, lxGtkDrawingAreaNew, lxGtkContainerAdd, lxGtkSetCanFocus, lxGtkGrabFocus, lxGtkAddEvents, lxGtkQueueDraw, lxGtkShowAll, lxGtkAllocW, lxGtkAllocH, lxGSignalConnect, lxGObjectUnref, lxGdkKeyvalToUnicode, lxCairoImgSurfCreate, lxCairoCreate, lxCairoDestroy, lxCairoSurfDestroy, lxCairoSurfWritePng, lxCairoSetHex, lxCairoRect, lxCairoFill, lxCairoStroke, lxCairoLineWidth, lxCairoMoveTo, lxCairoLineTo, lxCairoNewPath, lxCairoClosePath, lxCairoArc, lxCairoSave, lxCairoRestore, lxCairoScale, lxPangoCreateLayout, lxPangoShowLayout, lxPangoSetText, lxPangoSetFontDesc, lxPangoFontFromStr, lxPangoFontFree from upkit.native.linux_api
 
 # Exact normalized `up` wing logo silhouette coordinates (from repos/up/docs/logo.svg viewBox 0 0 160 112)
 func upLogoPointsX() -> List<float> {
@@ -341,16 +341,18 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
             if ev.isNull() { break }
             hadEv = true
             evType = macMsgU64(ev, macSel("type"))
-            if evType == 1 {
-                # LeftMouseDown
+            if evType == 1 || evType == 3 {
+                # NSEventTypeLeftMouseDown (1) & NSEventTypeRightMouseDown (3)
                 if macInvokeGetPoint(ev, "locationInWindow", ptBuf.ptr()) {
                     px = int(ptBuf.readF64(0))
                     py = winH - int(ptBuf.readF64(8))
-                    if handleIdeClick(app, lastScene, px, py) {
+                    if dispatchMacMouse(app, lastScene, int(evType), px, py) {
                         dirty = true
                     }
                 }
-                macMsgVoid1(nsApp, macSel("sendEvent:"), ev)
+                if evType == 1 {
+                    macMsgVoid1(nsApp, macSel("sendEvent:"), ev)
+                }
             } else if evType == 10 {
                 # KeyDown
                 mods = macMsgU64(ev, macSel("modifierFlags"))
@@ -594,6 +596,88 @@ func renderSceneToPng(sc: IdeScene, outPath: str, scale: float) -> bool {
     return false
 }
 
+# === Linux GTK3 Native Event Bridge (Left & Right Mouse Button, Keyboard, Scroll, Draw) ===
+
+class LxStudioGuiCtx {
+    app: UpStudioApp
+    fonts: LinuxIdeFonts
+    lastScene: IdeScene
+    da: Ptr
+
+    func init(app: UpStudioApp) {
+        this.app = app
+        this.fonts = LinuxIdeFonts()
+        this.lastScene = IdeScene(1440, 900)
+        this.da = c.null()
+    }
+
+    func cleanup() -> nil {
+        this.fonts.cleanup()
+    }
+}
+
+@c.callback
+func lxStudioOnDraw(widget: Ptr, cr: Ptr, ud: Ptr) -> int32 {
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    w = max(640, int(lxGtkAllocW(widget)))
+    h = max(420, int(lxGtkAllocH(widget)))
+    ctx.lastScene = buildIdeScene(ctx.app, w, h)
+    paintSceneCairo(cr, ctx.fonts, ctx.lastScene, 1.0)
+    return 0
+}
+
+@c.callback
+func lxStudioOnButton(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    ev = c.load<GdkEventButton>(evPtr)
+    if dispatchIdeMouse(ctx.app, ctx.lastScene, int(ev.button), int(ev.x), int(ev.y)) {
+        lxGtkQueueDraw(widget)
+    }
+    return 1
+}
+
+@c.callback
+func lxStudioOnScroll(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    ev = c.load<GdkEventScroll>(evPtr)
+    step = 2
+    if ev.direction == 0 || ev.deltaY < 0.0 { step = -2 }
+    ctx.app.editorScrollLine = clamp(ctx.app.editorScrollLine + step, 0, max(0, ctx.app.activeBuffer().lineCount() - 1))
+    lxGtkQueueDraw(widget)
+    return 1
+}
+
+@c.callback
+func lxStudioOnKey(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    ev = c.load<GdkEventKey>(evPtr)
+    ctrlMod = (ev.state & 4) != 0
+    altMod = (ev.state & 8) != 0
+    kv = int(ev.keyval)
+    kn = ""
+    ch = ""
+    if kv == 65307 { kn = "Escape" }
+    else if kv == 65293 { kn = "Return" }
+    else if kv == 65288 { kn = "BackSpace" }
+    else if kv == 65289 { kn = "Tab" }
+    else if kv == 65362 { kn = "Up" }
+    else if kv == 65364 { kn = "Down" }
+    else if kv == 65361 { kn = "Left" }
+    else if kv == 65363 { kn = "Right" }
+    else {
+        u = int(lxGdkKeyvalToUnicode(ev.keyval))
+        if u >= 32 && u <= 126 {
+            ch = chr(u)
+            kn = ch
+        }
+    }
+    if kn != "" && handleIdeKeyWithMods(ctx.app, kn, ch, ctrlMod, altMod) {
+        if !ctx.da.isNull() { lxGtkQueueDraw(ctx.da) }
+        return 1
+    }
+    return 0
+}
+
 # === Unified Native Desktop Launcher & Real E2E Visual Capture Suite ===
 
 func launchNativeIdeWindow(app: UpStudioApp) -> int {
@@ -618,15 +702,22 @@ func launchNativeIdeWindow(app: UpStudioApp) -> int {
         lxGtkSetCanFocus(da, 1)
         lxGtkAddEvents(da, 0x3FFFFFF)
         lxGtkContainerAdd(win, da)
+        ctx = LxStudioGuiCtx(app)
+        ctx.da = da
+        ud = c.handleOf(ctx)
+        lxGSignalConnect(da, "draw", c.fnPtr(lxStudioOnDraw), ud, c.null(), 0)
+        lxGSignalConnect(da, "button-press-event", c.fnPtr(lxStudioOnButton), ud, c.null(), 0)
+        lxGSignalConnect(da, "scroll-event", c.fnPtr(lxStudioOnScroll), ud, c.null(), 0)
+        lxGSignalConnect(win, "key-press-event", c.fnPtr(lxStudioOnKey), ud, c.null(), 0)
         lxGtkShowAll(win)
         lxGtkGrabFocus(da)
-        # Render initial frame to verify GTK3/Cairo readiness
         w = max(1280, int(lxGtkAllocW(da)))
         h = max(800, int(lxGtkAllocH(da)))
-        _ = buildIdeScene(app, w, h)
+        ctx.lastScene = buildIdeScene(app, w, h)
         for _ in range(5) {
             if lxGtkEventsPending() != 0 { lxGtkMainIterDo(0) }
         }
+        ctx.cleanup()
         return 0
     }
     return app.host.desktopRun(title, app.workspace.rootDir, app.theme.mode, 1440, 900, 0, "UpStudio 0.2.0")
@@ -681,6 +772,9 @@ func runBenchGuiFrame(app: UpStudioApp, targetFile: str) -> str {
 func setupCaptureScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
     if app.theme.mode != mode { app.toggleTheme() }
     app.layout.paletteOpen = false
+    app.layout.closeContextMenu()
+    app.terminals.profileMenuOpen = false
+    app.terminals.splitEnabled = false
     app.layout.splitMode = "single"
     app.layout.leftDockOpen = true
     app.layout.rightDockOpen = true
@@ -751,6 +845,12 @@ func setupCaptureScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
         app.remote.selectActiveHost("prod-up")
         app.layout.setDockPanel("left", "remote")
         app.layout.setDockPanel("bottom", "terminal")
+        if len(app.terminals.tabs) < 2 {
+            sIdx = app.terminals.newTab("ssh", "ssh: prod-up", "/srv/upstudio")
+            app.terminals.tabs[sIdx].appendLine("$ ssh dev@10.24.0.18 -p 22")
+            app.terminals.tabs[sIdx].appendLine("Connected to prod-up (11 ms) · up lsp active")
+            app.terminals.selectTab(0)
+        }
         app.layout.findBarOpen = false
         app.layout.completionOpen = false
         app.agentProfile = "build"

@@ -51,6 +51,16 @@ ICONS = {
     "error-circle": "ri-close-circle-line",
     "info": "ri-information-line",
     "wand": "ri-magic-line",
+    "add": "ri-add-line",
+    "pin": "ri-pushpin-line",
+    "unpin": "ri-unpin-line",
+    "trash": "ri-delete-bin-line",
+    "copy": "ri-file-copy-line",
+    "edit": "ri-edit-line",
+    "folder-open": "ri-folder-open-line",
+    "arrow-right": "ri-arrow-right-line",
+    "arrow-left": "ri-arrow-left-line",
+    "more": "ri-more-fill",
 }
 
 TOKEN_RE = re.compile(r"[MmLlHhVvCcSsQqTtAaZz]|[-+]?(?:\d*\.\d+|\d+)(?:[eE][-+]?\d+)?")

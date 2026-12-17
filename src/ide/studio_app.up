@@ -15,6 +15,7 @@ import QuickFixAction, quickFixesForBuffer, applyQuickFix, organizeImportsText f
 import DebugController from toolchain.debugger
 import ProfilerController from toolchain.profiler
 import BuildController from toolchain.builder
+import TerminalManager from toolchain.terminal_mgr
 import ExtensionManager from extensions.manager
 import ModuleBus from extensions.modules
 import StudioTheme, themeByMode, themeById from ide.theme
@@ -58,8 +59,10 @@ class UpStudioApp {
     agentProfile: str
     agentPromptInput: str
     agentTranscript: List<AgentTranscriptItem>
-    terminalLines: List<str>
+    terminals: TerminalManager
     statusMessage: str
+    lastClipboardText: str
+    revealedExplorerPath: str
     activeGutterDiffs: List<GutterDiffMark>
     splitSecondaryPath: str
     untitledCounter: int
@@ -87,8 +90,10 @@ class UpStudioApp {
         this.agentProfile = "build"
         this.agentPromptInput = ""
         this.agentTranscript = []
-        this.terminalLines = []
+        this.terminals = TerminalManager(workspaceDir)
         this.statusMessage = "Ready"
+        this.lastClipboardText = ""
+        this.revealedExplorerPath = ""
         this.activeGutterDiffs = []
         this.splitSecondaryPath = ""
         this.untitledCounter = 0
@@ -142,10 +147,11 @@ class UpStudioApp {
         this.agentTranscript.push(AgentTranscriptItem("tool", "read · src/ide/studio_app.up", "Loaded 240 lines · SHA-256 snapshot pinned"))
         this.agentTranscript.push(AgentTranscriptItem("tool", "lsp_check · up check", "0 errors · 0 warnings · 8.5 ms roundtrip"))
         this.agentTranscript.push(AgentTranscriptItem("assistant", "Gemini 2.5 Flash (build)", "Type & borrow check passed cleanly. Cold startup measured at 8.2 ms with 1.8 MB LLVM binary."))
-        this.terminalLines.push("$ up check src/main.up")
-        this.terminalLines.push("type check passed (0 errors, 0 warnings)")
-        this.terminalLines.push("$ up test --coverage --min-coverage 95 tests/")
-        this.terminalLines.push("PASS 24/24 tests · Total: 97.9% line coverage")
+        t0 = this.terminals.activeTab()
+        t0.appendLine("$ up check src/main.up")
+        t0.appendLine("type check passed (0 errors, 0 warnings)")
+        t0.appendLine("$ up test --coverage --min-coverage 95 tests/")
+        t0.appendLine("PASS 30/30 tests · Total: 97.0% line coverage")
     }
 
     func loadBundledExtensions(workspaceDir: str) -> int {
@@ -291,7 +297,7 @@ class UpStudioApp {
         lntDiags = buildDiagsToLsp(res.diagnostics, this.workspace.rootDir)
         this.lsp.diagnostics = mergeDiagnostics(this.lsp.diagnostics, lntDiags, "lint", "", this.workspace.rootDir)
         this.layout.setDockPanel("bottom", "problems")
-        this.terminalLines.push("$ " + this.settings.lintBin + " " + target + " -> " + str(len(lntDiags)) + " issue(s) (" + str(res.elapsedMs) + "ms)")
+        this.terminals.appendActiveLine("$ " + this.settings.lintBin + " " + target + " -> " + str(len(lntDiags)) + " issue(s) (" + str(res.elapsedMs) + "ms)")
         this.statusMessage = "Lint: " + str(len(lntDiags)) + " issue(s) (" + str(res.elapsedMs) + "ms)"
         return len(lntDiags)
     }
@@ -691,28 +697,6 @@ class UpStudioApp {
             this.statusMessage = "Refactor: Imports optimized"
             return "refactor=optimizeImports"
         }
-        if actionId == "terminal.new" {
-            this.layout.setDockPanel("bottom", "terminal")
-            this.terminalLines.push("$ # new shell session (" + this.workspace.manifest.name + ")")
-            this.statusMessage = "New terminal session ready"
-            return "terminal=new"
-        }
-        if actionId == "terminal.focus" {
-            this.layout.setDockPanel("bottom", "terminal")
-            this.statusMessage = "Terminal focused"
-            return "terminal=focus"
-        }
-        if actionId == "terminal.clear" {
-            this.terminalLines = []
-            this.statusMessage = "Terminal cleared"
-            return "terminal=clear"
-        }
-        if actionId == "terminal.runTests" {
-            this.layout.setDockPanel("bottom", "terminal")
-            this.terminalLines.push("$ " + this.settings.upBin + " test --coverage --min-coverage 95 tests/")
-            this.statusMessage = "Test run queued in terminal"
-            return "terminal=runTests"
-        }
         if actionId == "help.shortcuts" {
             this.layout.settingsOpen = true
             this.layout.settingsCategory = "keybindings"
@@ -728,12 +712,237 @@ class UpStudioApp {
         return ""
     }
 
+    func runTabAndTerminalAction(actionId: str) -> str {
+        # Active-tab shortcuts from Command Palette
+        if actionId == "tab.closeOthersActive" {
+            return this.runTabAndTerminalAction("tab.closeOthers:" + str(this.layout.activeTabIdx))
+        }
+        if actionId == "tab.closeRightActive" {
+            return this.runTabAndTerminalAction("tab.closeRight:" + str(this.layout.activeTabIdx))
+        }
+        if actionId == "tab.closeLeftActive" {
+            return this.runTabAndTerminalAction("tab.closeLeft:" + str(this.layout.activeTabIdx))
+        }
+        if actionId == "tab.togglePinActive" {
+            return this.runTabAndTerminalAction("tab.togglePin:" + str(this.layout.activeTabIdx))
+        }
+        if actionId == "tab.closeUnmodified" {
+            return this.runTabAndTerminalAction("tab.closeUnmodified:0")
+        }
+        if actionId == "tab.closeAll" {
+            return this.runTabAndTerminalAction("tab.closeAll:0")
+        }
+
+        # Editor tab context menu actions
+        if actionId.startsWith("tab.close:") {
+            idx = actionId.readN(10, len(actionId) - 10).toStr().toInt()
+            ok = this.layout.closeTab(idx)
+            this.statusMessage = "Closed tab (" + str(ok) + ")"
+            return "tab.close=" + str(ok)
+        }
+        if actionId.startsWith("tab.closeOthers:") {
+            idx = actionId.readN(16, len(actionId) - 16).toStr().toInt()
+            cnt = this.layout.closeOtherTabs(idx)
+            this.statusMessage = "Closed " + str(cnt) + " other tab(s)"
+            return "tab.closeOthers=" + str(cnt)
+        }
+        if actionId.startsWith("tab.closeRight:") {
+            idx = actionId.readN(15, len(actionId) - 15).toStr().toInt()
+            cnt = this.layout.closeTabsToRight(idx)
+            this.statusMessage = "Closed " + str(cnt) + " tab(s) to right"
+            return "tab.closeRight=" + str(cnt)
+        }
+        if actionId.startsWith("tab.closeLeft:") {
+            idx = actionId.readN(14, len(actionId) - 14).toStr().toInt()
+            cnt = this.layout.closeTabsToLeft(idx)
+            this.statusMessage = "Closed " + str(cnt) + " tab(s) to left"
+            return "tab.closeLeft=" + str(cnt)
+        }
+        if actionId.startsWith("tab.closeUnmodified:") {
+            cnt = this.layout.closeUnmodifiedTabs()
+            this.statusMessage = "Closed " + str(cnt) + " unmodified tab(s)"
+            return "tab.closeUnmodified=" + str(cnt)
+        }
+        if actionId.startsWith("tab.closeAll:") {
+            cnt = this.layout.closeAllTabs()
+            this.statusMessage = "Closed " + str(cnt) + " tab(s)"
+            return "tab.closeAll=" + str(cnt)
+        }
+        if actionId.startsWith("tab.togglePin:") {
+            idx = actionId.readN(14, len(actionId) - 14).toStr().toInt()
+            ok = this.layout.togglePinTab(idx)
+            this.statusMessage = "Toggled tab pin"
+            return "tab.togglePin=" + str(ok)
+        }
+        if actionId.startsWith("tab.splitRight:") {
+            idx = actionId.readN(15, len(actionId) - 15).toStr().toInt()
+            if idx >= 0 && idx < len(this.layout.tabs) {
+                this.splitSecondaryPath = this.layout.tabs[idx].relPath
+                this.layout.splitMode = "vertical"
+                this.statusMessage = "Split right: " + this.layout.tabs[idx].title
+                return "tab.splitRight=" + this.splitSecondaryPath
+            }
+            return "tab.splitRight=none"
+        }
+        if actionId.startsWith("tab.copyPath:") {
+            idx = actionId.readN(13, len(actionId) - 13).toStr().toInt()
+            if idx >= 0 && idx < len(this.layout.tabs) {
+                rp = this.layout.tabs[idx].relPath
+                full = rp
+                if !rp.startsWith("/") { full = path.join(this.workspace.rootDir, rp) }
+                this.lastClipboardText = full
+                this.statusMessage = "Copied path: " + full
+                return "tab.copyPath=" + full
+            }
+            return "tab.copyPath=none"
+        }
+        if actionId.startsWith("tab.copyRelPath:") {
+            idx = actionId.readN(16, len(actionId) - 16).toStr().toInt()
+            if idx >= 0 && idx < len(this.layout.tabs) {
+                rp = this.layout.tabs[idx].relPath
+                this.lastClipboardText = rp
+                this.statusMessage = "Copied relative path: " + rp
+                return "tab.copyRelPath=" + rp
+            }
+            return "tab.copyRelPath=none"
+        }
+        if actionId.startsWith("tab.revealExplorer:") {
+            idx = actionId.readN(19, len(actionId) - 19).toStr().toInt()
+            if idx >= 0 && idx < len(this.layout.tabs) {
+                rp = this.layout.tabs[idx].relPath
+                this.revealedExplorerPath = rp
+                this.layout.setDockPanel("left", "project")
+                this.statusMessage = "Revealed in Explorer: " + rp
+                return "tab.revealExplorer=" + rp
+            }
+            return "tab.revealExplorer=none"
+        }
+
+        # Multi-tab Terminal actions
+        if actionId == "terminal.new" {
+            this.layout.setDockPanel("bottom", "terminal")
+            idx = this.terminals.newTab(this.terminals.defaultProfile, "", this.workspace.rootDir)
+            this.terminals.profileMenuOpen = false
+            this.terminals.tabs[idx].appendLine("$ # " + this.terminals.tabs[idx].profile + " session (" + this.workspace.manifest.name + ")")
+            this.statusMessage = "New terminal tab: " + this.terminals.tabs[idx].title
+            return "terminal=new:" + str(idx)
+        }
+        if actionId.startsWith("terminal.new:") {
+            prof = actionId.readN(13, len(actionId) - 13).toStr()
+            this.layout.setDockPanel("bottom", "terminal")
+            this.terminals.defaultProfile = prof
+            idx = this.terminals.newTab(prof, "", this.workspace.rootDir)
+            this.terminals.profileMenuOpen = false
+            this.terminals.tabs[idx].appendLine("$ # " + this.terminals.tabs[idx].profile + " session (" + this.workspace.manifest.name + ")")
+            this.statusMessage = "New " + this.terminals.tabs[idx].profile + " terminal"
+            return "terminal=new:" + prof
+        }
+        if actionId == "terminal.profileMenu" {
+            this.layout.setDockPanel("bottom", "terminal")
+            this.terminals.profileMenuOpen = !this.terminals.profileMenuOpen
+            return "terminal.profileMenu=" + str(this.terminals.profileMenuOpen)
+        }
+        if actionId == "terminal.split" {
+            this.layout.setDockPanel("bottom", "terminal")
+            sp = this.terminals.toggleSplit()
+            this.statusMessage = "Terminal split=" + str(sp)
+            return "terminal.split=" + str(sp)
+        }
+        if actionId == "terminal.focus" {
+            this.layout.setDockPanel("bottom", "terminal")
+            this.statusMessage = "Terminal focused"
+            return "terminal=focus"
+        }
+        if actionId == "terminal.clear" {
+            this.terminals.activeTab().clear()
+            this.statusMessage = "Terminal cleared"
+            return "terminal=clear"
+        }
+        if actionId == "terminal.runTests" {
+            this.layout.setDockPanel("bottom", "terminal")
+            this.terminals.runCommandInActive(this.settings.upBin + " test --coverage --min-coverage 95 tests/", false)
+            this.statusMessage = "Test run queued in terminal"
+            return "terminal=runTests"
+        }
+        if actionId.startsWith("terminal.exec:") {
+            cmd = actionId.readN(14, len(actionId) - 14).toStr()
+            this.layout.setDockPanel("bottom", "terminal")
+            rc = this.terminals.runCommandInActive(cmd, true)
+            this.statusMessage = "Terminal ran: " + cmd
+            return "terminal.exec=" + str(rc)
+        }
+        if actionId.startsWith("termTab.select:") {
+            idx = actionId.readN(15, len(actionId) - 15).toStr().toInt()
+            ok = this.terminals.selectTab(idx)
+            return "termTab.select=" + str(ok)
+        }
+        if actionId.startsWith("termTab.close:") {
+            idx = actionId.readN(14, len(actionId) - 14).toStr().toInt()
+            ok = this.terminals.closeTab(idx)
+            this.statusMessage = "Closed terminal tab"
+            return "termTab.close=" + str(ok)
+        }
+        if actionId.startsWith("termTab.closeOthers:") {
+            idx = actionId.readN(20, len(actionId) - 20).toStr().toInt()
+            cnt = this.terminals.closeOtherTabs(idx)
+            this.statusMessage = "Closed " + str(cnt) + " other terminal(s)"
+            return "termTab.closeOthers=" + str(cnt)
+        }
+        if actionId.startsWith("termTab.closeRight:") {
+            idx = actionId.readN(19, len(actionId) - 19).toStr().toInt()
+            cnt = this.terminals.closeTabsToRight(idx)
+            this.statusMessage = "Closed " + str(cnt) + " terminal(s) to right"
+            return "termTab.closeRight=" + str(cnt)
+        }
+        if actionId.startsWith("termTab.closeLeft:") {
+            idx = actionId.readN(18, len(actionId) - 18).toStr().toInt()
+            cnt = this.terminals.closeTabsToLeft(idx)
+            this.statusMessage = "Closed " + str(cnt) + " terminal(s) to left"
+            return "termTab.closeLeft=" + str(cnt)
+        }
+        if actionId.startsWith("termTab.closeAll:") {
+            cnt = this.terminals.closeAllTabs()
+            this.statusMessage = "Closed " + str(cnt) + " terminal(s)"
+            return "termTab.closeAll=" + str(cnt)
+        }
+        if actionId.startsWith("termTab.togglePin:") {
+            idx = actionId.readN(18, len(actionId) - 18).toStr().toInt()
+            ok = this.terminals.togglePin(idx)
+            this.statusMessage = "Toggled terminal tab pin"
+            return "termTab.togglePin=" + str(ok)
+        }
+        if actionId.startsWith("termTab.clear:") {
+            idx = actionId.readN(14, len(actionId) - 14).toStr().toInt()
+            ok = this.terminals.clearTab(idx)
+            this.statusMessage = "Cleared terminal tab"
+            return "termTab.clear=" + str(ok)
+        }
+        if actionId.startsWith("termTab.rename:") {
+            idx = actionId.readN(15, len(actionId) - 15).toStr().toInt()
+            ok = this.terminals.startRename(idx)
+            this.statusMessage = "Rename terminal tab…"
+            return "termTab.rename=" + str(ok)
+        }
+        if actionId.startsWith("termTab.renameApply:") {
+            name = actionId.readN(20, len(actionId) - 20).toStr()
+            tIdx = this.terminals.renamingTabIdx
+            if tIdx < 0 { tIdx = this.terminals.activeIdx }
+            ok = this.terminals.renameTab(tIdx, name)
+            this.statusMessage = "Renamed terminal tab: " + name
+            return "termTab.renameApply=" + str(ok)
+        }
+        return ""
+    }
+
     func runAction(actionId: str) -> str {
         if actionId != "" && !actionId.startsWith("menu.toggle:") {
             this.layout.openMenuId = ""
         }
+        this.layout.closeContextMenu()
         menuRes = this.runMenuOrEditAction(actionId)
         if menuRes != "" { return menuRes }
+        tabTermRes = this.runTabAndTerminalAction(actionId)
+        if tabTermRes != "" { return tabTermRes }
 
         if actionId == "settings.toggle" {
             this.layout.settingsOpen = !this.layout.settingsOpen
@@ -888,7 +1097,7 @@ class UpStudioApp {
             if file.exists(path.join(this.workspace.rootDir, rp)) {
                 cnt = this.runDiagnosticsForFile(rp, true, true)
                 this.layout.setDockPanel("bottom", "problems")
-                this.terminalLines.push("$ " + this.settings.upBin + " check & lint " + rp + " -> ok=" + str(cnt == 0) + " (" + str(cnt) + " issue(s))")
+                this.terminals.appendActiveLine("$ " + this.settings.upBin + " check & lint " + rp + " -> ok=" + str(cnt == 0) + " (" + str(cnt) + " issue(s))")
                 this.statusMessage = "Check ok=" + str(cnt == 0) + " (" + str(cnt) + " issue(s))"
                 return this.statusMessage
             }
@@ -900,7 +1109,7 @@ class UpStudioApp {
         }
         if actionId == "build.run" {
             this.layout.setDockPanel("bottom", "terminal")
-            this.terminalLines.push("$ up build -O3 src/main.up")
+            this.terminals.appendActiveLine("$ up build -O3 src/main.up")
             this.statusMessage = "Build queued"
             return this.statusMessage
         }

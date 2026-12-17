@@ -2,6 +2,7 @@
 
 import path
 import UpStudioApp from ide.studio_app
+import TerminalTab, shellProfileLabel, shellProfileIcon from toolchain.terminal_mgr
 import IdeScene, IdePalette, truncateText, fmtOneDecimal from ide.scene_types
 
 func buildSeriesPoints(vals: List<float>, minV: float, maxV: float, x: float, y: float, w: float, h: float, closeArea: bool) -> str {
@@ -274,6 +275,119 @@ func paintProblemsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, 
     }
 }
 
+func paintTerminalOutputPane(sc: IdeScene, pal: IdePalette, tab: TerminalTab, isActive: bool, x: int, y: int, w: int, h: int) -> nil {
+    bg = pal.bgCanvas
+    if !isActive { bg = pal.bgElevated }
+    sc.surface(float(x), float(y), float(w), float(h), 7.0, bg)
+
+    # Compact status strip at top of pane: profile + cwd
+    cwdShort = path.base(tab.cwd)
+    if cwdShort == "" { cwdShort = tab.cwd }
+    hdr = shellProfileLabel(tab.profile) + " · " + cwdShort
+    if tab.running { hdr = hdr + " · running" }
+    sc.text(truncateText(hdr, max(12, (w - 20) / 7)), float(x + 10), float(y + 5), pal.textMuted, "monoSm")
+
+    # Scrollback lines (tail fit)
+    outTop = y + 22
+    outH = max(20, h - 46)
+    maxRows = max(1, outH / 18)
+    total = len(tab.lines)
+    startIdx = max(0, total - maxRows)
+    ty = outTop
+    for i in range(startIdx, total) {
+        ln = tab.lines[i]
+        col = pal.textSecondary
+        if ln.startsWith("$ ") { col = pal.tokFn }
+        else if ln.startsWith("PASS") || ln.contains("passed") { col = pal.diffAdd }
+        else if ln.startsWith("error") || ln.contains("no such") { col = pal.bpRed }
+        sc.text(truncateText(ln, max(14, (w - 20) / 7)), float(x + 10), float(ty), col, "monoSm")
+        ty += 18
+    }
+
+    # Interactive prompt line at bottom of terminal pane
+    py = y + h - 22
+    sc.line(float(x + 8), float(py - 2), float(x + w - 8), float(py - 2), pal.borderHairline, 0.7)
+    promptTxt = "$ " + tab.inputBuf
+    pCol = pal.textPrimary
+    if tab.inputBuf == "" {
+        promptTxt = "$ Type command… (Enter to run)"
+        pCol = pal.textMuted
+    }
+    sc.text(truncateText(promptTxt, max(14, (w - 20) / 7)), float(x + 10), float(py + 3), pCol, "monoSm")
+}
+
+func paintMultiTabTerminalPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, cy: int, w: int, h: int) -> nil {
+    tm = app.terminals
+    # Terminal Tab Strip (26px)
+    tx = x + 10
+    for i in range(len(tm.tabs)) {
+        tab = tm.tabs[i]
+        tw = clamp(len(tab.title) * 7 + 52, 92, 168)
+        if tx + tw > x + w - 12 { break }
+        active = i == tm.activeIdx
+        bg = pal.bgElevated
+        fg = pal.textMuted
+        if active {
+            bg = pal.bgActive
+            fg = pal.textPrimary
+        }
+        sc.surface(float(tx), float(cy - 2), float(tw), 24.0, 6.0, bg)
+        sc.icon(shellProfileIcon(tab.profile), float(tx + 8), float(cy + 4), 11.0, fg)
+        sc.text(truncateText(tab.title, max(6, (tw - 38) / 7)), float(tx + 24), float(cy + 3), fg, "monoSm")
+        if tab.pinned {
+            sc.icon("pin", float(tx + tw - 17), float(cy + 4), 10.0, pal.textSecondary)
+            sc.addHit("termTab", str(i), tx, cy - 2, tw, 24)
+        } else {
+            sc.icon("close", float(tx + tw - 16), float(cy + 5), 10.0, pal.textMuted)
+            sc.addHit("termTab", str(i), tx, cy - 2, tw - 20, 24)
+            sc.addHit("closeTermTab", str(i), tx + tw - 20, cy - 2, 20, 24)
+        }
+        tx += tw + 5
+    }
+
+    # Optional inline rename bar when renaming a terminal tab
+    bodyTop = cy + 28
+    if tm.renamingTabIdx >= 0 && tm.renamingTabIdx < len(tm.tabs) {
+        sc.surface(float(x + 10), float(bodyTop), float(w - 20), 22.0, 5.0, pal.bgActive)
+        sc.icon("edit", float(x + 18), float(bodyTop + 5), 11.0, pal.textPrimary)
+        sc.text("Rename tab #" + str(tm.renamingTabIdx + 1) + ": " + tm.renameDraft + "  (Enter to confirm, Esc to cancel)", float(x + 34), float(bodyTop + 4), pal.textPrimary, "monoSm")
+        bodyTop += 26
+    }
+
+    paneH = max(54, cy + h - bodyTop - 4)
+    if len(tm.tabs) == 0 {
+        sc.surface(float(x + 10), float(bodyTop), float(w - 20), float(paneH), 7.0, pal.bgCanvas)
+        sc.text("No active terminals. Click '+' to open a new shell tab.", float(x + 20), float(bodyTop + 14), pal.textMuted, "monoSm")
+    } else if tm.splitEnabled && len(tm.tabs) >= 2 && w >= 480 {
+        halfW = (w - 26) / 2
+        paintTerminalOutputPane(sc, pal, tm.activeTab(), true, x + 10, bodyTop, halfW, paneH)
+        paintTerminalOutputPane(sc, pal, tm.secondaryTab(), false, x + 16 + halfW, bodyTop, w - 26 - halfW, paneH)
+    } else {
+        paintTerminalOutputPane(sc, pal, tm.activeTab(), true, x + 10, bodyTop, w - 20, paneH)
+    }
+
+    # Profile selector dropdown popover (drawn over terminal body when open)
+    if tm.profileMenuOpen {
+        profs = tm.availableProfiles()
+        pw = 152
+        ph = len(profs) * 24 + 10
+        px = max(x + 12, x + w - pw - 68)
+        py = cy - 4
+        sc.popover(float(px), float(py), float(pw), float(ph), 8.0, pal.bgSubtle, pal.borderFocus)
+        ry = py + 5
+        for i in range(len(profs)) {
+            p = profs[i]
+            if p == tm.defaultProfile {
+                sc.surface(float(px + 5), float(ry), float(pw - 10), 22.0, 5.0, pal.bgActive)
+            }
+            sc.icon(shellProfileIcon(p), float(px + 12), float(ry + 5), 11.0, pal.textPrimary)
+            sc.text(shellProfileLabel(p), float(px + 29), float(ry + 4), pal.textPrimary, "uiSm")
+            sc.addHit("action", "terminal.new:" + p, px + 5, ry, pw - 10, 22)
+            ry += 24
+        }
+    }
+}
+
 func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
     sc.surface(float(x), float(y), float(w), float(h), 10.0, pal.bgSubtle)
 
@@ -297,7 +411,7 @@ func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y:
         tx += tw + 5
     }
 
-    # Right header controls for Debugger / Profiler — crisp monochrome icons
+    # Right header controls for Debugger / Profiler / Problems / Terminal — crisp monochrome Remix icons
     if app.layout.bottomDockPanel == "debug" {
         dbgIcons = ["continue", "step-over", "step-into", "step-out", "restart", "stop"]
         dbgActs = ["debug.start", "debug.stepOver", "debug.stepInto", "debug.stepOut", "debug.restart", "debug.stop"]
@@ -320,6 +434,29 @@ func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y:
         sc.icon("check-circle", float(x + w - 118), float(y + 12), 11.0, pal.textPrimary)
         sc.text("Lint Workspace", float(x + w - 102), float(y + 11), pal.textPrimary, "monoSm")
         sc.addHit("action", "build.lint", x + w - 126, y + 6, 114, 24)
+    } else {
+        # Terminal header controls: [+] [Profile v] [Split] [Clear]
+        rx = x + w - 186
+        sc.surface(float(rx), float(y + 6), 26.0, 24.0, 6.0, pal.bgElevated)
+        sc.icon("add", float(rx + 7), float(y + 12), 12.0, pal.textPrimary)
+        sc.addHit("action", "terminal.new", rx, y + 6, 26, 24)
+
+        pLbl = shellProfileLabel(app.terminals.defaultProfile)
+        pw = 88
+        sc.surface(float(rx + 31), float(y + 6), float(pw), 24.0, 6.0, pal.bgElevated)
+        sc.text(truncateText(pLbl, 9), float(rx + 39), float(y + 11), pal.textPrimary, "monoSm")
+        sc.icon("chevron-down", float(rx + 31 + pw - 16), float(y + 13), 10.0, pal.textMuted)
+        sc.addHit("action", "terminal.profileMenu", rx + 31, y + 6, pw, 24)
+
+        spBg = pal.bgElevated
+        if app.terminals.splitEnabled { spBg = pal.bgActive }
+        sc.surface(float(rx + 124), float(y + 6), 26.0, 24.0, 6.0, spBg)
+        sc.icon("split", float(rx + 131), float(y + 12), 12.0, pal.textPrimary)
+        sc.addHit("action", "terminal.split", rx + 124, y + 6, 26, 24)
+
+        sc.surface(float(rx + 155), float(y + 6), 26.0, 24.0, 6.0, pal.bgElevated)
+        sc.icon("trash", float(rx + 162), float(y + 12), 12.0, pal.textPrimary)
+        sc.addHit("action", "terminal.clear", rx + 155, y + 6, 26, 24)
     }
 
     cy = y + 38
@@ -331,14 +468,6 @@ func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y:
     } else if app.layout.bottomDockPanel == "problems" {
         paintProblemsPane(sc, app, pal, x, cy, w, bodyH)
     } else {
-        ty = cy
-        for i in range(min(len(app.terminalLines), 7)) {
-            ln = app.terminalLines[i]
-            col = pal.textSecondary
-            if ln.startsWith("$ ") { col = pal.tokFn }
-            else if ln.startsWith("PASS") || ln.contains("passed") { col = pal.diffAdd }
-            sc.text(truncateText(ln, max(20, (w - 32) / 8)), float(x + 14), float(ty), col, "monoSm")
-            ty += 20
-        }
+        paintMultiTabTerminalPane(sc, app, pal, x, cy, w, bodyH)
     }
 }
