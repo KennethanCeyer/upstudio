@@ -431,9 +431,9 @@ class LinuxIdeFonts {
         this.mono = lxPangoFontFromStr("DejaVu Sans Mono 9.5")
         this.monoBold = lxPangoFontFromStr("DejaVu Sans Mono Bold 9.5")
         this.monoSm = lxPangoFontFromStr("DejaVu Sans Mono 8.5")
-        this.ui = lxPangoFontFromStr("Sans 9.5")
-        this.uiBold = lxPangoFontFromStr("Sans Bold 9.5")
-        this.uiSm = lxPangoFontFromStr("Sans 8.8")
+        this.ui = lxPangoFontFromStr("Gilroy, Pretendard, Sans 9.5")
+        this.uiBold = lxPangoFontFromStr("Gilroy, Pretendard, Sans Bold 9.5")
+        this.uiSm = lxPangoFontFromStr("Gilroy, Pretendard, Sans 8.8")
     }
 
     func fontFor(kind: str) -> Ptr {

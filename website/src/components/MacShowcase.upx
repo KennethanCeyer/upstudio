@@ -847,7 +847,7 @@ func drawPaletteScene(ctx, w, h, t, pal, state, reduced) {
         ctx.fillText(row.cat, inpX + 10, cy)
 
         // Label text
-        ctx.font = "500 10.5px \"Plus Jakarta Sans\", -apple-system, sans-serif"
+        ctx.font = "500 10.5px \"Gilroy\", -apple-system, sans-serif"
         ctx.fillStyle = i === activeRow ? pal.ink : pal.secondary
         const lblX = inpX + 54
         const maxChars = Math.max(18, Math.floor((inpW - 130) / 6.2))

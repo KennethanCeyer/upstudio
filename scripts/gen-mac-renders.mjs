@@ -3,7 +3,7 @@
  * Generates crisp macOS desktop window renders (static & subtle CSS-animated SVGs)
  * in both Dark (#000000) and Light (#FFFFFF) monochrome themes for docs and website.
  * Strictly adheres to design-style: zero drop shadows, zero emojis, exact `up` logo,
- * Gilroy / Plus Jakarta Sans + Roboto Mono typography, hairline borders.
+ * Gilroy + Roboto Mono typography, hairline borders.
  */
 
 import fs from "node:fs";
@@ -49,7 +49,7 @@ function macShell(themeName, title, bodySvg) {
   const t = THEMES[themeName];
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 680" width="1120" height="680" role="img" aria-label="${title}">
   <style>
-    .sans { font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif; }
+    .sans { font-family: 'Gilroy', -apple-system, BlinkMacSystemFont, sans-serif; }
     .mono { font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-feature-settings: "tnum"; }
     @keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
     @keyframes pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }

@@ -72,7 +72,7 @@ class StudioTheme {
         this.synProperty = synProperty
         this.synDecorator = synDecorator
         this.synComment = synComment
-        this.fontSans = "'Gilroy', 'Plus Jakarta Sans', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif"
+        this.fontSans = "'Gilroy', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif"
         this.fontMono = "'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace"
     }
 
