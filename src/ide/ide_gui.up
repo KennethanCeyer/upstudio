@@ -567,6 +567,8 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
                     } else if app.focusTarget == "terminal" && app.layout.bottomDockOpen && app.layout.bottomDockPanel == "terminal" {
                         if step < 0 { _ = app.terminals.activeTab().scrollUp(2) }
                         else { _ = app.terminals.activeTab().scrollDown(2) }
+                    } else if app.activeViewerKind() == "diff" {
+                        _ = app.git.scrollDiff(step)
                     } else {
                         app.editorScrollLine = clamp(app.editorScrollLine + step, 0, max(0, app.activeBuffer().lineCount() - 1))
                     }
@@ -1025,6 +1027,8 @@ func lxStudioOnScroll(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
     } else if ctx.app.focusTarget == "terminal" && ctx.app.layout.bottomDockOpen && ctx.app.layout.bottomDockPanel == "terminal" {
         if step < 0 { _ = ctx.app.terminals.activeTab().scrollUp(2) }
         else { _ = ctx.app.terminals.activeTab().scrollDown(2) }
+    } else if ctx.app.activeViewerKind() == "diff" {
+        _ = ctx.app.git.scrollDiff(step)
     } else {
         ctx.app.editorScrollLine = clamp(ctx.app.editorScrollLine + step, 0, max(0, ctx.app.activeBuffer().lineCount() - 1))
     }

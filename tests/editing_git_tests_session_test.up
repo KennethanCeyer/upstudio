@@ -553,3 +553,266 @@ test "M8 edge cases: multi-line selection replace, nav/search/git keyboard edits
     assertEq(app.runAction("session.restore"), "session.restore=false")
     rmM8TempDir(dir)
 }
+
+test "M8 polish: multi-cursor arrows, insertNewlineWithIndent, addCursorAbove/Below & selectAllOccurrences" {
+    # 1. addCursorAbove / addCursorBelow + simultaneous arrow movement + collision dedup
+    buf = TextBuffer("mc.up", "if a {\n    x = 1\nif b {\n    y = 2")
+    buf.setCursor(2, 5)
+    assertTrue(buf.addCursorAbove())
+    assertEq(buf.cursorCount(), 2)
+    assertFalse(buf.addCursorAbove())
+    assertTrue(buf.addCursorBelow())
+    assertEq(buf.cursorCount(), 3)
+    assertTrue(buf.addCursorBelow())
+    assertEq(buf.cursorCount(), 4)
+    assertFalse(buf.addCursorBelow())
+
+    # Move all 4 cursors right and left simultaneously
+    buf.moveCursor(0, 1, false)
+    assertEq(buf.cursorCol, 6)
+    assertEq(buf.extraCursors[0].col, 6)
+    buf.moveCursor(0, -1, false)
+    assertEq(buf.cursorCol, 5)
+
+    # Moving Up repeatedly merges colliding cursors at top line
+    buf.moveCursor(-1, 0, false)
+    buf.moveCursor(-1, 0, false)
+    buf.moveCursor(-1, 0, false)
+    assertEq(buf.cursorLine, 1)
+    assertEq(buf.cursorCount(), 1)
+
+    # 2. Simultaneous insertNewlineWithIndent across multiple cursors (auto-indent after '{') + grouped Undo
+    buf2 = TextBuffer("nl.up", "if a {\nif b {\n")
+    buf2.setCursor(1, 7)
+    assertTrue(buf2.addCursor(2, 7))
+    assertTrue(buf2.insertNewlineWithIndent())
+    assertEq(buf2.lineCount(), 5)
+    assertEq(buf2.lineAt(1), "if a {")
+    assertEq(buf2.lineAt(2), "    ")
+    assertEq(buf2.lineAt(3), "if b {")
+    assertEq(buf2.lineAt(4), "    ")
+    assertEq(buf2.cursorLine, 2)
+    assertEq(buf2.cursorCol, 5)
+    assertEq(buf2.extraCursors[0].line, 4)
+    assertEq(buf2.extraCursors[0].col, 5)
+    assertTrue(buf2.insertText("ok()"))
+    assertEq(buf2.lineAt(2), "    ok()")
+    assertEq(buf2.lineAt(4), "    ok()")
+    # Two single-step Undos revert typing then newline split completely
+    assertTrue(buf2.undo())
+    assertTrue(buf2.undo())
+    assertEq(buf2.lineCount(), 3)
+    assertEq(buf2.lineAt(1), "if a {")
+    assertEq(buf2.lineAt(2), "if b {")
+
+    # Same-line dual-cursor insertNewlineWithIndent
+    bufSame = TextBuffer("same.up", "a = 1; b = 2")
+    bufSame.setCursor(1, 6)
+    assertTrue(bufSame.addCursor(1, 10))
+    assertTrue(bufSame.insertNewlineWithIndent())
+    assertEq(bufSame.lineCount(), 3)
+    assertEq(bufSame.lineAt(1), "a = 1")
+    assertEq(bufSame.lineAt(2), "; b ")
+    assertEq(bufSame.lineAt(3), "= 2")
+
+    # 3. selectAllOccurrences (Cmd+Shift+L) & Cmd+Alt+Up / Cmd+Alt+Down via IDE keyboard handlers
+    dir = makeM8TempDir("mcide")
+    file.writeAll(path.join(dir, "upkg.toml"), "name = \"mcproj\"\nversion = \"0.1.0\"\n")
+    file.writeAll(path.join(dir, "code.up"), "foo = 1\nbar = foo + foo\nbaz = foo\n")
+    app = UpStudioApp(dir, "dark", "gemini-4.0-neon")
+    assertTrue(app.openFile("code.up"))
+    ab = app.activeBuffer()
+    ab.setCursor(1, 2)
+    assertTrue(handleIdeKeyFull(app, "l", "L", true, false, false, true))
+    assertEq(ab.cursorCount(), 4)
+    assertTrue(handleIdeKeyFull(app, "z", "z", false, false, false, false))
+    assertEq(ab.lineAt(1), "z = 1")
+    assertEq(ab.lineAt(2), "bar = z + z")
+    assertEq(ab.lineAt(3), "baz = z")
+    assertTrue(ab.undo())
+    assertEq(ab.lineAt(1), "foo = 1")
+
+    ab.clearExtraCursors()
+    ab.clearSelection()
+    ab.setCursor(2, 1)
+    assertTrue(handleIdeKeyFull(app, "Up", "", true, true, false, false))
+    assertEq(ab.cursorCount(), 2)
+    assertTrue(handleIdeKeyFull(app, "Down", "", true, true, false, false))
+    assertEq(ab.cursorCount(), 3)
+    assertTrue(handleIdeKeyFull(app, "Right", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "Left", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    assertTrue(ab.lineCount() > 4)
+    rmM8TempDir(dir)
+}
+
+test "M8 polish: Git discardFile, History commit diff inspector & scrollable Side-by-Side Diff Viewer" {
+    dir = makeM8TempDir("gitpolish")
+    file.writeAll(path.join(dir, "upkg.toml"), "name = \"gpproj\"\nversion = \"0.1.0\"\n")
+    sb1 = StrBuf()
+    sb2 = StrBuf()
+    for i in range(1, 31) {
+        sb1.append("val_" + str(i) + " = " + str(i) + "\n")
+        sb2.append("val_" + str(i) + " = " + str(i * 10) + "\n")
+    }
+    file.writeAll(path.join(dir, "big.up"), sb1.str())
+    _ = process.capture("git -C \"" + dir + "\" init -b main && git -C \"" + dir + "\" config user.email \"dev@up.test\" && git -C \"" + dir + "\" config user.name \"UpDev\" && git -C \"" + dir + "\" add -A && git -C \"" + dir + "\" commit -m \"initial big file\"")
+    file.writeAll(path.join(dir, "big.up"), sb2.str())
+    _ = process.capture("git -C \"" + dir + "\" add -A && git -C \"" + dir + "\" commit -m \"multiply values by 10\"")
+
+    app = UpStudioApp(dir, "dark", "gemini-4.0-neon")
+    assertTrue(app.openFile("big.up"))
+    assertTrue(len(app.git.commits) >= 2)
+
+    # 1. Discard tracked modified file & untracked file
+    file.writeAll(path.join(dir, "big.up"), "BROKEN_EDIT = 0\n")
+    app.activeBuffer().replaceAllText("BROKEN_EDIT = 0\n")
+    file.writeAll(path.join(dir, "scratch.up"), "tmp = 1\n")
+    _ = app.runAction("git.refresh")
+    assertEq(len(app.git.unstagedEntries()), 2)
+
+    assertEq(app.runAction("git.discard:big.up"), "git.discard=true")
+    assertTrue(file.readAll(path.join(dir, "big.up")).contains("val_1 = 10"))
+    assertTrue(app.activeBuffer().lineAt(1).contains("val_1 = 10"))
+    assertFalse(app.layout.tabs[app.layout.activeTabIdx].dirty)
+
+    assertEq(app.runAction("git.discard:scratch.up"), "git.discard=true")
+    assertFalse(file.exists(path.join(dir, "scratch.up")))
+    assertFalse(app.git.discardFile(""))
+
+    # 2. History sub-tab clickable commit opens Commit Side-by-Side Diff tab
+    app.runAction("git.subTab:history")
+    scHist = buildIdeScene(app, 1280, 800)
+    commitHitIdx = -1
+    for i in range(len(scHist.hits)) {
+        if scHist.hits[i].id == "action" && scHist.hits[i].arg.startsWith("git.openCommitDiff:") {
+            commitHitIdx = i
+            break
+        }
+    }
+    assertTrue(commitHitIdx >= 0)
+    ch = scHist.hits[commitHitIdx]
+    assertTrue(handleIdeClick(app, scHist, ch.x + 12, ch.y + 8))
+    assertEq(app.activeViewerKind(), "diff")
+    assertTrue(app.git.diffCommitHash != "")
+    assertTrue(len(app.git.diffRows) > 20)
+    assertEq(app.git.diffScrollRow, 0)
+
+    # 3. Scrollable Side-by-Side Diff Viewer via action & keyboard (Down/Up/PageDown/PageUp)
+    scDiff0 = buildIdeScene(app, 1280, 720)
+    assertTrue(len(scDiff0.cmds) > 60)
+    assertEq(app.runAction("git.diffScroll:5"), "git.diffScroll=5")
+    assertEq(app.git.diffScrollRow, 5)
+    assertTrue(handleIdeKeyFull(app, "Down", "", false, false, false, false))
+    assertEq(app.git.diffScrollRow, 6)
+    assertTrue(handleIdeKeyFull(app, "PageDown", "", false, false, false, false))
+    assertEq(app.git.diffScrollRow, 14)
+    assertTrue(handleIdeKeyFull(app, "Up", "", false, false, false, false))
+    assertEq(app.git.diffScrollRow, 13)
+    assertTrue(handleIdeKeyFull(app, "PageUp", "", false, false, false, false))
+    assertEq(app.git.diffScrollRow, 5)
+
+    scDiffScrolled = buildIdeScene(app, 1280, 720)
+    foundRange = false
+    for i in range(len(scDiffScrolled.cmds)) {
+        if scDiffScrolled.cmds[i].kind == "text" && scDiffScrolled.cmds[i].text.startsWith("R6-") {
+            foundRange = true
+        }
+    }
+    assertTrue(foundRange)
+    rmM8TempDir(dir)
+}
+
+test "M8 polish: Grouped Test Explorer (collapse, counts, live filter) & Auto-Save Session gating" {
+    dir = makeM8TempDir("testgrp")
+    file.mkdirAll(path.join(dir, "tests"))
+    file.writeAll(path.join(dir, "upkg.toml"), "name = \"grpproj\"\nversion = \"0.1.0\"\n")
+    file.writeAll(path.join(dir, "a.up"), "func a() -> int { return 1 }\n")
+    file.writeAll(path.join(dir, "b.up"), "func b() -> int { return 2 }\n")
+    file.writeAll(path.join(dir, "tests/alpha_test.up"), "test \"alpha_one\" {\n    assertEq(1, 1)\n}\ntest \"alpha_two\" {\n    assertEq(2, 2)\n}\n")
+    file.writeAll(path.join(dir, "tests/beta_test.up"), "test \"beta_fail\" {\n    assertEq(1, 1)\n}\n")
+
+    app = UpStudioApp(dir, "dark", "gemini-4.0-neon")
+    assertTrue(app.openFile("a.up"))
+    assertTrue(app.openFile("b.up"))
+
+    # 1. Grouped Test Explorer: 2 file groups with per-file pass/fail counts
+    assertTrue(app.runAction("tests.panel").contains("tests=3"))
+    _ = app.testExplorer.applyTestRunOutput("PASS alpha_one\nPASS alpha_two\nFAIL beta_fail\n  assertEq failed\n", "")
+    groups = app.testExplorer.groupedTests()
+    assertEq(len(groups), 2)
+    assertEq(groups[0].totalCount(), 2)
+    assertEq(groups[0].passed, 2)
+    assertEq(groups[0].failed, 0)
+    assertEq(groups[1].totalCount(), 1)
+    assertEq(groups[1].failed, 1)
+
+    # Collapse & expand file group via action + render scene
+    assertEq(app.runAction("tests.toggleGroup:" + groups[0].filePath), "tests.group=true")
+    assertTrue(app.testExplorer.isFileCollapsed(groups[0].filePath))
+    scCollapsed = buildIdeScene(app, 1280, 800)
+    assertTrue(len(scCollapsed.cmds) > 60)
+    assertEq(app.runAction("tests.toggleGroup:" + groups[0].filePath), "tests.group=false")
+    assertFalse(app.testExplorer.isFileCollapsed(groups[0].filePath))
+
+    # Live Test Filter input + keyboard + IME + clear
+    assertEq(app.runAction("tests.filter.focus"), "tests.filter.focus=true")
+    assertEq(app.activeImeTarget(), "testsFilter")
+    assertTrue(handleIdeKeyFull(app, "b", "b", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "e", "e", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "t", "t", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "a", "a", false, false, false, false))
+    assertEq(app.testExplorer.filteredTestCount(), 1)
+    assertEq(len(app.testExplorer.groupedTests()), 1)
+    scFiltered = buildIdeScene(app, 1280, 800)
+    assertTrue(len(scFiltered.cmds) > 60)
+
+    # BackSpace & IME commit & unmatched query -> "No matching tests."
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    assertEq(app.testExplorer.filterQuery, "bet")
+    assertTrue(app.routeImeCommit("zzzz"))
+    assertEq(app.testExplorer.filteredTestCount(), 0)
+    scEmpty = buildIdeScene(app, 1280, 800)
+    foundEmpty = false
+    for i in range(len(scEmpty.cmds)) {
+        if scEmpty.cmds[i].kind == "text" && scEmpty.cmds[i].text.contains("No matching tests.") {
+            foundEmpty = true
+        }
+    }
+    assertTrue(foundEmpty)
+    assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
+    assertEq(app.testExplorer.filterQuery, "")
+    assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
+    assertFalse(app.testExplorer.filterFocused)
+    assertEq(app.runAction("tests.filter.clear"), "tests.filter.clear=true")
+
+    # 2. Auto-Save Session Layout: stays clean when .upstudio/ does NOT exist
+    assertFalse(file.exists(path.join(dir, ".upstudio/session.json")))
+    app.layout.draggingSplitter = "left"
+    assertTrue(updateSplitterDrag(app, 320, 200, 1280, 800))
+    assertTrue(endSplitterDrag(app))
+    assertFalse(file.exists(path.join(dir, ".upstudio/session.json")))
+    assertEq(app.runAction("tab.togglePin:0"), "tab.togglePin=true")
+    assertFalse(file.exists(path.join(dir, ".upstudio/session.json")))
+
+    # Once .upstudio/ exists, splitter drag, pin toggle & tab close auto-persist session.json
+    file.mkdirAll(path.join(dir, ".upstudio"))
+    app.layout.draggingSplitter = "left"
+    assertTrue(updateSplitterDrag(app, 340, 200, 1280, 800))
+    assertTrue(endSplitterDrag(app))
+    assertTrue(file.exists(path.join(dir, ".upstudio/session.json")))
+    s1 = expect(loadSessionFromWorkspace(dir), "session1")
+    assertEq(s1.leftDockWidth, 280)
+
+    # Toggle pin auto-saves
+    assertEq(app.runAction("tab.togglePin:1"), "tab.togglePin=true")
+    s2 = expect(loadSessionFromWorkspace(dir), "session2")
+    assertEq(len(s2.pinnedTabPaths), 2)
+    beforeCloseCount = len(s2.openTabPaths)
+
+    # Close tab auto-saves
+    assertTrue(app.runAction("tab.close:1").contains("true"))
+    s3 = expect(loadSessionFromWorkspace(dir), "session3")
+    assertEq(len(s3.openTabPaths), beforeCloseCount - 1)
+    rmM8TempDir(dir)
+}

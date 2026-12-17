@@ -124,8 +124,40 @@ func paintTestExplorerDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, dock
     covStr = fmtOneDecimal(app.testExplorer.overallCoveragePct) + "%"
     summary = str(app.testExplorer.passedCount()) + "P · " + str(app.testExplorer.failedCount()) + "F · " + str(app.testExplorer.readyCount()) + "R · " + covStr
     sc.text(summary, float(dockX + 12), float(y), pal.textSecondary, "monoSm")
-    sc.line(float(dockX + 12), float(y + 18), float(dockX + dockW - 12), float(y + 18), pal.borderHairline, 0.7)
-    y += 24
+    y += 18
+
+    # Live Test Filter input ("Filter tests…") with IME preedit & clear button
+    sc.surface(float(dockX + 10), float(y), float(dockW - 20), 24.0, 6.0, pal.bgCanvas)
+    sc.icon("filter", float(dockX + 16), float(y + 6), 11.0, pal.textMuted)
+    tPre = ""
+    if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "testsFilter" {
+        tPre = app.imePreedit
+    }
+    inX = float(dockX + 32)
+    if app.testExplorer.filterQuery == "" && tPre == "" {
+        sc.text("Filter tests…", inX, float(y + 6), pal.textMuted, "monoSm")
+        if app.testExplorer.filterFocused {
+            sc.line(inX, float(y + 4), inX, float(y + 20), pal.textPrimary, 1.5)
+            app.setImeCaret(inX, float(y + 4), 16.0)
+        }
+    } else {
+        shownF = truncateText(app.testExplorer.filterQuery, max(10, (dockW - 64) / 7))
+        sc.text(shownF, inX, float(y + 6), pal.textPrimary, "monoSm")
+        fx = inX + estimateTextWidthPx(shownF, 7.0)
+        if tPre != "" {
+            pw = paintImePreedit(sc, tPre, fx, float(y + 6), 15.0, 7.0, pal.textPrimary, "monoSm")
+            app.setImeCaret(fx + pw, float(y + 4), 16.0)
+        } else if app.testExplorer.filterFocused {
+            sc.line(fx, float(y + 4), fx, float(y + 20), pal.textPrimary, 1.5)
+            app.setImeCaret(fx, float(y + 4), 16.0)
+        }
+    }
+    sc.addHit("action", "tests.filter.focus", dockX + 10, y, dockW - 40, 24)
+    if app.testExplorer.filterQuery != "" {
+        sc.icon("close", float(dockX + dockW - 24), float(y + 6), 11.0, pal.textSecondary)
+        sc.addHit("action", "tests.filter.clear", dockX + dockW - 28, y, 18, 24)
+    }
+    y += 30
 
     # Inline failure detail banner if selected test failed
     if app.testExplorer.selectedIdx >= 0 && app.testExplorer.selectedIdx < len(app.testExplorer.tests) {
@@ -138,23 +170,49 @@ func paintTestExplorerDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, dock
         }
     }
 
-    # Test tree entries
-    for i in range(len(app.testExplorer.tests)) {
-        if y + 24 > maxBottom { break }
-        t = app.testExplorer.tests[i]
-        isSel = i == app.testExplorer.selectedIdx
-        if isSel {
-            sc.surface(float(dockX + 8), float(y), float(dockW - 16), 22.0, 6.0, pal.bgActive)
+    # Grouped test tree by file with collapsible headers & per-file pass/fail counts
+    groups = app.testExplorer.groupedTests()
+    if len(groups) == 0 {
+        sc.text("No matching tests.", float(dockX + 14), float(y + 4), pal.textMuted, "uiSm")
+        return
+    }
+    for gi in range(len(groups)) {
+        if y + 22 > maxBottom { break }
+        g = groups[gi]
+        chevIc = "chevron-down"
+        if g.collapsed { chevIc = "chevron-right" }
+        sc.surface(float(dockX + 8), float(y), float(dockW - 16), 21.0, 5.0, pal.bgElevated)
+        sc.icon(chevIc, float(dockX + 12), float(y + 5), 11.0, pal.textMuted)
+        sc.text(truncateText(path.base(g.filePath), max(10, (dockW - 92) / 7)), float(dockX + 26), float(y + 4), pal.textPrimary, "monoBold")
+        cntLbl = str(g.passed) + "P/" + str(g.failed) + "F"
+        if g.passed == 0 && g.failed == 0 {
+            cntLbl = str(g.totalCount()) + "R"
         }
-        stIc = "clock"
-        stCol = pal.textMuted
-        if t.status == "passed" { stIc = "check-circle"; stCol = pal.diffAdd }
-        else if t.status == "failed" { stIc = "error-circle"; stCol = pal.bpRed }
-        sc.icon(stIc, float(dockX + 13), float(y + 5), 11.0, stCol)
-        sc.text(truncateText(t.name, max(12, (dockW - 62) / 7)), float(dockX + 29), float(y + 5), pal.textPrimary, "uiSm")
-        sc.addHit("action", "tests.select:" + str(i), dockX + 8, y, dockW - 38, 22)
-        sc.icon("play", float(dockX + dockW - 24), float(y + 5), 10.0, pal.textSecondary)
-        sc.addHit("action", "tests.runSingle:" + str(i), dockX + dockW - 28, y, 20, 22)
-        y += 24
+        cntCol = pal.textMuted
+        if g.failed > 0 { cntCol = pal.bpRed }
+        else if g.passed > 0 && g.passed == g.totalCount() { cntCol = pal.diffAdd }
+        sc.text(cntLbl, float(dockX + dockW - 56), float(y + 4), cntCol, "monoSm")
+        sc.addHit("action", "tests.toggleGroup:" + g.filePath, dockX + 8, y, dockW - 16, 21)
+        y += 23
+        if g.collapsed { continue }
+        for ti in range(len(g.testIndices)) {
+            if y + 22 > maxBottom { break }
+            tIdx = g.testIndices[ti]
+            t = app.testExplorer.tests[tIdx]
+            isSel = tIdx == app.testExplorer.selectedIdx
+            if isSel {
+                sc.surface(float(dockX + 14), float(y), float(dockW - 22), 21.0, 6.0, pal.bgActive)
+            }
+            stIc = "clock"
+            stCol = pal.textMuted
+            if t.status == "passed" { stIc = "check-circle"; stCol = pal.diffAdd }
+            else if t.status == "failed" { stIc = "error-circle"; stCol = pal.bpRed }
+            sc.icon(stIc, float(dockX + 20), float(y + 5), 11.0, stCol)
+            sc.text(truncateText(t.name, max(10, (dockW - 72) / 7)), float(dockX + 35), float(y + 4), pal.textPrimary, "uiSm")
+            sc.addHit("action", "tests.select:" + str(tIdx), dockX + 14, y, dockW - 44, 21)
+            sc.icon("play", float(dockX + dockW - 24), float(y + 5), 10.0, pal.textSecondary)
+            sc.addHit("action", "tests.runSingle:" + str(tIdx), dockX + dockW - 28, y, 20, 21)
+            y += 23
+        }
     }
 }

@@ -542,6 +542,8 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
             _ = ctx.app.scrollRefactorDiff(step)
         } else if ctx.app.layout.settingsOpen && ctx.app.layout.settingsCategory == "keybindings" {
             ctx.app.layout.settingsKeybindScroll = max(0, ctx.app.layout.settingsKeybindScroll + step)
+        } else if ctx.app.activeViewerKind() == "diff" {
+            _ = ctx.app.git.scrollDiff(step)
         } else {
             ctx.app.editorScrollLine = clamp(ctx.app.editorScrollLine + step, 0, max(0, ctx.app.activeBuffer().lineCount() - 1))
         }

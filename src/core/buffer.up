@@ -241,30 +241,66 @@ class TextBuffer {
         }
     }
 
-    func moveCursor(dLine: int, dCol: int, keepSelection: bool) -> nil {
-        if keepSelection && this.selAnchorLine <= 0 {
-            this.selAnchorLine = this.cursorLine
-            this.selAnchorCol = this.cursorCol
+    func stepSingleCursorPos(cp: CursorPos, dLine: int, dCol: int, keepSelection: bool) -> CursorPos {
+        aLine = cp.anchorLine
+        aCol = cp.anchorCol
+        if keepSelection && aLine <= 0 {
+            aLine = cp.line
+            aCol = cp.col
         } else if !keepSelection {
-            this.clearSelection()
+            aLine = 0
+            aCol = 0
         }
-        newLine = this.cursorLine + dLine
-        newCol = this.cursorCol + dCol
-        if dLine == 0 && dCol == -1 && this.cursorCol > 1 {
-            curLn = this.lineAt(this.cursorLine)
-            newCol = bufUtf8Prev(curLn, this.cursorCol - 1) + 1
-        } else if dLine == 0 && dCol == 1 && this.cursorCol <= len(this.lineAt(this.cursorLine)) {
-            curLn = this.lineAt(this.cursorLine)
-            newCol = bufUtf8Next(curLn, this.cursorCol - 1) + 1
+        curL = clamp(cp.line, 1, len(this.lines))
+        curLn = this.lineAt(curL)
+        curC = clamp(cp.col, 1, len(curLn) + 1)
+        newLine = curL + dLine
+        newCol = curC + dCol
+        if dLine == 0 && dCol == -1 && curC > 1 {
+            newCol = bufUtf8Prev(curLn, curC - 1) + 1
+        } else if dLine == 0 && dCol == 1 && curC <= len(curLn) {
+            newCol = bufUtf8Next(curLn, curC - 1) + 1
         }
-        if dLine == 0 && dCol < 0 && newCol < 1 && this.cursorLine > 1 {
-            newLine = this.cursorLine - 1
+        if dLine == 0 && dCol < 0 && newCol < 1 && curL > 1 {
+            newLine = curL - 1
             newCol = len(this.lines[newLine - 1]) + 1
-        } else if dLine == 0 && dCol > 0 && newCol > len(this.lines[this.cursorLine - 1]) + 1 && this.cursorLine < len(this.lines) {
-            newLine = this.cursorLine + 1
+        } else if dLine == 0 && dCol > 0 && newCol > len(curLn) + 1 && curL < len(this.lines) {
+            newLine = curL + 1
             newCol = 1
         }
-        this.setCursor(newLine, newCol)
+        cl = clamp(newLine, 1, len(this.lines))
+        cc = clamp(newCol, 1, len(this.lines[cl - 1]) + 1)
+        return CursorPos(cl, cc, aLine, aCol)
+    }
+
+    func normalizeCursors() -> nil {
+        if len(this.extraCursors) == 0 { return }
+        seen = Map<str, bool>()
+        seen.set(str(this.cursorLine) + ":" + str(this.cursorCol), true)
+        kept: List<CursorPos> = []
+        for i in range(len(this.extraCursors)) {
+            c = this.extraCursors[i]
+            key = str(c.line) + ":" + str(c.col)
+            if !seen.has(key) {
+                seen.set(key, true)
+                kept.push(c)
+            }
+        }
+        this.extraCursors = kept
+    }
+
+    func moveCursor(dLine: int, dCol: int, keepSelection: bool) -> nil {
+        pNext = this.stepSingleCursorPos(CursorPos(this.cursorLine, this.cursorCol, this.selAnchorLine, this.selAnchorCol), dLine, dCol, keepSelection)
+        this.cursorLine = pNext.line
+        this.cursorCol = pNext.col
+        this.selAnchorLine = pNext.anchorLine
+        this.selAnchorCol = pNext.anchorCol
+        if len(this.extraCursors) > 0 {
+            for i in range(len(this.extraCursors)) {
+                this.extraCursors[i] = this.stepSingleCursorPos(this.extraCursors[i], dLine, dCol, keepSelection)
+            }
+            this.normalizeCursors()
+        }
     }
 
     func wordAtCursor() -> str {
@@ -387,6 +423,9 @@ class TextBuffer {
     }
 
     func insertNewlineWithIndent() -> bool {
+        if len(this.extraCursors) > 0 {
+            return this.insertNewlineWithIndentMulti()
+        }
         this.clearSelection()
         ln = this.lineAt(this.cursorLine)
         pos = clamp(this.cursorCol - 1, 0, len(ln))
@@ -706,6 +745,46 @@ class TextBuffer {
         return true
     }
 
+    func addCursorAbove() -> bool {
+        topLine = this.cursorLine
+        targetCol = this.cursorCol
+        for i in range(len(this.extraCursors)) {
+            ec = this.extraCursors[i]
+            if ec.line < topLine {
+                topLine = ec.line
+                targetCol = ec.col
+            }
+        }
+        if topLine <= 1 { return false }
+        return this.addCursor(topLine - 1, targetCol)
+    }
+
+    func addCursorBelow() -> bool {
+        botLine = this.cursorLine
+        targetCol = this.cursorCol
+        for i in range(len(this.extraCursors)) {
+            ec = this.extraCursors[i]
+            if ec.line > botLine {
+                botLine = ec.line
+                targetCol = ec.col
+            }
+        }
+        if botLine >= len(this.lines) { return false }
+        return this.addCursor(botLine + 1, targetCol)
+    }
+
+    func selectAllOccurrences() -> int {
+        if !this.hasSelection() {
+            if !this.selectNextOccurrence() { return 0 }
+        }
+        if !this.hasSelection() { return 0 }
+        guard = 0
+        while guard < 500 && this.selectNextOccurrence() {
+            guard += 1
+        }
+        return this.cursorCount()
+    }
+
     func selectNextOccurrence() -> bool {
         if !this.hasSelection() {
             ln = this.lineAt(this.cursorLine)
@@ -882,6 +961,71 @@ class TextBuffer {
 
     func deleteForwardMulti() -> bool {
         return this.applyMultiCursorOp("delete", "")
+    }
+
+    func insertNewlineWithIndentMulti() -> bool {
+        if len(this.extraCursors) == 0 { return false }
+        all = this.collectAllCursors()
+        n = len(all)
+        order: List<int> = []
+        for i in range(n) { order.push(i) }
+        for i in range(n) {
+            for j in range(i + 1, n) {
+                a = all[order[i]]
+                b = all[order[j]]
+                if b.line > a.line || (b.line == a.line && b.col > a.col) {
+                    tmp = order[i]
+                    order[i] = order[j]
+                    order[j] = tmp
+                }
+            }
+        }
+        workLines: List<str> = []
+        for i in range(len(this.lines)) { workLines.push(this.lines[i]) }
+        for oi in range(n) {
+            idx = order[oi]
+            cp = all[idx]
+            if cp.line < 1 || cp.line > len(workLines) { continue }
+            ln = workLines[cp.line - 1]
+            st = clamp(cp.col - 1, 0, len(ln))
+            en = st
+            if cp.hasSelection() && cp.anchorLine == cp.line {
+                sC = min(cp.anchorCol, cp.col)
+                eC = max(cp.anchorCol, cp.col)
+                st = clamp(sC - 1, 0, len(ln))
+                en = clamp(eC - 1, st, len(ln))
+            }
+            pre = ln.readN(0, st).toStr()
+            post = ln.readN(en, len(ln) - en).toStr()
+            indent = leadingSpaces(pre)
+            if pre.trim().endsWith("{") || pre.trim().endsWith(":") {
+                indent = indent + "    "
+            }
+            workLines[cp.line - 1] = pre
+            nextLineText = indent + post.trimStart()
+            if cp.line >= len(workLines) {
+                workLines.push(nextLineText)
+            } else {
+                workLines.insert(cp.line, nextLineText)
+            }
+            for prevOi in range(oi) {
+                pIdx = order[prevOi]
+                if all[pIdx].line > cp.line {
+                    all[pIdx].line += 1
+                }
+            }
+            all[idx] = CursorPos(cp.line + 1, len(indent) + 1, 0, 0)
+        }
+        this.replaceAllText(workLines.join("\n"))
+        this.cursorLine = all[0].line
+        this.cursorCol = all[0].col
+        this.clearSelection()
+        this.extraCursors.clear()
+        for i in range(1, len(all)) {
+            this.extraCursors.push(all[i])
+        }
+        this.normalizeCursors()
+        return true
     }
 
     func foldStartingAt(startLine: int) -> FoldRegion? {

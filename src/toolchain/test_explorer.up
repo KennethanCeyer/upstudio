@@ -171,6 +171,40 @@ func parseLineCoverageReport(report: str, workspaceDir: str) -> Map<str, FileCov
     return covMap
 }
 
+func strLessLex(a: str, b: str) -> bool {
+    na = len(a)
+    nb = len(b)
+    lim = min(na, nb)
+    for k in range(lim) {
+        ba = a.byteAt(k)
+        bb = b.byteAt(k)
+        if ba != bb { return ba < bb }
+    }
+    return na < nb
+}
+
+class TestFileGroup {
+    filePath: str
+    testIndices: List<int>
+    passed: int
+    failed: int
+    ready: int
+    collapsed: bool
+
+    func init(filePath: str, collapsed: bool) {
+        this.filePath = filePath
+        this.testIndices = []
+        this.passed = 0
+        this.failed = 0
+        this.ready = 0
+        this.collapsed = collapsed
+    }
+
+    func totalCount() -> int {
+        return len(this.testIndices)
+    }
+}
+
 class TestExplorerController {
     tests: List<TestResultEntry>
     selectedIdx: int
@@ -179,6 +213,9 @@ class TestExplorerController {
     overlayVisible: bool
     lastRunOutput: str
     lastRunMs: int
+    filterQuery: str
+    filterFocused: bool
+    collapsedFiles: Map<str, bool>
 
     func init() {
         this.tests = []
@@ -188,6 +225,66 @@ class TestExplorerController {
         this.overlayVisible = true
         this.lastRunOutput = ""
         this.lastRunMs = 0
+        this.filterQuery = ""
+        this.filterFocused = false
+        this.collapsedFiles = Map<str, bool>()
+    }
+
+    func isFileCollapsed(filePath: str) -> bool {
+        return this.collapsedFiles.has(filePath) && this.collapsedFiles.get(filePath)
+    }
+
+    func toggleFileGroup(filePath: str) -> bool {
+        next = !this.isFileCollapsed(filePath)
+        this.collapsedFiles.set(filePath, next)
+        return next
+    }
+
+    func matchesFilter(t: TestResultEntry) -> bool {
+        q = this.filterQuery.toLower().trim()
+        if q == "" { return true }
+        return t.name.toLower().contains(q) || t.filePath.toLower().contains(q) || t.status.toLower().contains(q)
+    }
+
+    func groupedTests() -> List<TestFileGroup> {
+        groups: List<TestFileGroup> = []
+        idxMap = Map<str, int>()
+        for i in range(len(this.tests)) {
+            t = this.tests[i]
+            if !this.matchesFilter(t) { continue }
+            gIdx = -1
+            if idxMap.has(t.filePath) {
+                gIdx = idxMap.get(t.filePath)
+            } else {
+                gIdx = len(groups)
+                idxMap.set(t.filePath, gIdx)
+                groups.push(TestFileGroup(t.filePath, this.isFileCollapsed(t.filePath)))
+            }
+            g = groups[gIdx]
+            g.testIndices.push(i)
+            if t.status == "passed" { g.passed += 1 }
+            else if t.status == "failed" { g.failed += 1 }
+            else { g.ready += 1 }
+        }
+        # Deterministic alphabetical sort by filePath across OS filesystems
+        for i in range(len(groups)) {
+            for j in range(i + 1, len(groups)) {
+                if strLessLex(groups[j].filePath, groups[i].filePath) {
+                    tmp = groups[i]
+                    groups[i] = groups[j]
+                    groups[j] = tmp
+                }
+            }
+        }
+        return groups
+    }
+
+    func filteredTestCount() -> int {
+        c = 0
+        for i in range(len(this.tests)) {
+            if this.matchesFilter(this.tests[i]) { c += 1 }
+        }
+        return c
     }
 
     func discoverAll(ws: Workspace, builder: BuildController) -> int {

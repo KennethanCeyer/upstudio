@@ -154,6 +154,7 @@ func updateSplitterDrag(app: UpStudioApp, px: int, py: int, winW: int, winH: int
 func endSplitterDrag(app: UpStudioApp) -> bool {
     if app.layout.draggingSplitter == "" { return false }
     app.layout.draggingSplitter = ""
+    _ = app.autoSaveSessionIfEnabled()
     return true
 }
 
@@ -247,7 +248,9 @@ func handleIdeMiddleClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> b
     if h.id == "selectTab" || h.id == "closeTab" {
         idx = h.arg.toInt()
         if idx >= 0 && idx < len(app.layout.tabs) && !app.layout.tabs[idx].pinned {
-            return app.layout.closeTab(idx)
+            ok = app.layout.closeTab(idx)
+            if ok { _ = app.autoSaveSessionIfEnabled() }
+            return ok
         }
         return false
     }
@@ -309,9 +312,10 @@ func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
 func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, altMod: bool) -> bool {
     hitOpt = sc.hitTest(px, py)
     if isNil(hitOpt) {
-        if app.agentComposer.focused || app.layout.problemsSearchFocused || app.layout.paletteOpen || app.layout.navPopupOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.refactorPopupOpen || app.layout.refactorPreviewOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen || app.debugger.editingBpId >= 0 || app.debugger.editingVarId != "" || app.debugger.editingWatchIdx != -2 {
+        if app.agentComposer.focused || app.layout.problemsSearchFocused || app.testExplorer.filterFocused || app.layout.paletteOpen || app.layout.navPopupOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.refactorPopupOpen || app.layout.refactorPreviewOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen || app.debugger.editingBpId >= 0 || app.debugger.editingVarId != "" || app.debugger.editingWatchIdx != -2 {
             app.agentComposer.focused = false
             app.layout.problemsSearchFocused = false
+            app.testExplorer.filterFocused = false
             app.layout.paletteOpen = false
             app.layout.closeNavPopup()
             app.layout.settingsOpen = false
@@ -341,6 +345,10 @@ func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, al
     keepProbSearch = (h.id == "action" && (h.arg == "problems.search.focus" || h.arg == "problems.search.clear"))
     if !keepProbSearch && app.layout.problemsSearchFocused {
         app.layout.problemsSearchFocused = false
+    }
+    keepTestsFilter = (h.id == "action" && (h.arg == "tests.filter.focus" || h.arg == "tests.filter.clear"))
+    if !keepTestsFilter && app.testExplorer.filterFocused {
+        app.testExplorer.filterFocused = false
     }
     if h.id == "splitter" {
         app.layout.draggingSplitter = h.arg
@@ -408,7 +416,9 @@ func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, al
         }
     }
     if h.id == "closeTab" {
-        return app.layout.closeTab(h.arg.toInt())
+        ok = app.layout.closeTab(h.arg.toInt())
+        if ok { _ = app.autoSaveSessionIfEnabled() }
+        return ok
     }
     if h.id == "termTab" {
         app.focusTarget = "terminal"
@@ -823,6 +833,9 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
                 return true
             }
         }
+        if altMod && keyName == "Up" { app.runAction("edit.addCursorAbove"); return true }
+        if altMod && keyName == "Down" { app.runAction("edit.addCursorBelow"); return true }
+        if shiftMod && low == "l" { app.runAction("edit.selectAllOccurrences"); return true }
         if shiftMod && low == "o" { app.runAction("nav.fileSymbols"); return true }
         if shiftMod && low == "t" { app.runAction("theme.toggle"); return true }
         if low == "c" && !shiftMod && !altMod { app.runAction("edit.copy"); return true }
@@ -877,6 +890,14 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         }
         if app.layout.problemsSearchFocused {
             app.layout.problemsSearchFocused = false
+            return true
+        }
+        if app.testExplorer.filterFocused {
+            if app.testExplorer.filterQuery != "" {
+                app.testExplorer.filterQuery = ""
+            } else {
+                app.testExplorer.filterFocused = false
+            }
             return true
         }
         if app.activeBuffer().hasMultiCursor() {
@@ -1003,6 +1024,23 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
             return true
         }
     }
+    # Focused Test Explorer filter input
+    if app.layout.leftDockOpen && app.layout.leftDockPanel == "tests" && app.testExplorer.filterFocused && !app.layout.paletteOpen && !app.layout.settingsOpen {
+        if keyName == "Return" {
+            app.testExplorer.filterFocused = false
+            return true
+        }
+        if keyName == "BackSpace" {
+            if len(app.testExplorer.filterQuery) > 0 {
+                app.testExplorer.filterQuery = utf8PopLastChar(app.testExplorer.filterQuery)
+            }
+            return true
+        }
+        if ch != "" && !cmdMod && !ctrlMod {
+            app.testExplorer.filterQuery = app.testExplorer.filterQuery + ch
+            return true
+        }
+    }
     # Focused Problems Dock search filter input
     if app.layout.bottomDockOpen && app.layout.bottomDockPanel == "problems" && app.layout.problemsSearchFocused && !app.layout.paletteOpen && !app.layout.settingsOpen {
         if keyName == "Return" {
@@ -1106,6 +1144,12 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
             t.scrollToBottom()
             return true
         }
+    }
+    if app.activeViewerKind() == "diff" {
+        if keyName == "Up" { _ = app.git.scrollDiff(-1); return true }
+        if keyName == "Down" { _ = app.git.scrollDiff(1); return true }
+        if keyName == "PageUp" || keyName == "Page_Up" { _ = app.git.scrollDiff(-8); return true }
+        if keyName == "PageDown" || keyName == "Page_Down" { _ = app.git.scrollDiff(8); return true }
     }
     buf = app.activeBuffer()
     if keyName == "Up" { buf.moveCursor(-1, 0, false); app.layout.activeLineDiagIdx = 0; return true }

@@ -137,6 +137,19 @@ func buildSideBySideRows(unifiedDiff: str) -> List<DiffRow> {
     n = len(lines)
     while i < n {
         ln = lines[i]
+        if ln.startsWith("diff --git ") {
+            inHunk = false
+            fLabel = ln.readN(11, len(ln) - 11).toStr().trim()
+            bPos = fLabel.indexOf(" b/")
+            if bPos >= 0 {
+                fLabel = fLabel.readN(bPos + 3, len(fLabel) - bPos - 3).toStr().trim()
+            }
+            if fLabel != "" {
+                rows.push(DiffRow(0, fLabel, "file", 0, fLabel, "file", -1))
+            }
+            i += 1
+            continue
+        }
         if ln.startsWith("@@ ") {
             hunkIdx += 1
             inHunk = true
@@ -150,7 +163,7 @@ func buildSideBySideRows(unifiedDiff: str) -> List<DiffRow> {
             i += 1
             continue
         }
-        if ln.startsWith("diff --git") || ln.startsWith("---") || ln.startsWith("+++") {
+        if ln.startsWith("---") || ln.startsWith("+++") {
             inHunk = false
             i += 1
             continue
@@ -291,6 +304,8 @@ class GitClient {
     lastError: str
     diffRelPath: str
     diffStaged: bool
+    diffCommitHash: str
+    diffScrollRow: int
     diffRows: List<DiffRow>
     blamePath: str
     blameLines: List<GitBlameLine>
@@ -309,6 +324,8 @@ class GitClient {
         this.lastError = ""
         this.diffRelPath = ""
         this.diffStaged = false
+        this.diffCommitHash = ""
+        this.diffScrollRow = 0
         this.diffRows = []
         this.blamePath = ""
         this.blameLines = []
@@ -577,9 +594,58 @@ class GitClient {
         return ""
     }
 
+    func discardFile(relPath: str) -> bool {
+        if relPath == "" { return false }
+        isUntracked = false
+        for i in range(len(this.entries)) {
+            if this.entries[i].relPath == relPath && this.entries[i].untracked {
+                isUntracked = true
+                break
+            }
+        }
+        if isUntracked {
+            full = path.join(this.rootDir, relPath)
+            if file.exists(full) {
+                file.remove(full)
+                this.lastError = ""
+                this.refreshStatus()
+                return true
+            }
+            return false
+        }
+        out = this.runGit("checkout -- " + shQuote(relPath))
+        if out.startsWith("error:") || out.startsWith("fatal:") {
+            this.lastError = out.trim()
+            return false
+        }
+        this.lastError = ""
+        this.refreshStatus()
+        return true
+    }
+
+    func loadCommitDiff(hash: str) -> int {
+        h = hash.trim()
+        if h == "" { return 0 }
+        this.diffCommitHash = h
+        this.diffRelPath = h
+        this.diffStaged = false
+        this.diffScrollRow = 0
+        raw = this.runGit("show --unified=3 " + shQuote(h))
+        this.diffRows = buildSideBySideRows(raw)
+        return len(this.diffRows)
+    }
+
+    func scrollDiff(delta: int) -> int {
+        maxOff = max(0, len(this.diffRows) - 1)
+        this.diffScrollRow = clamp(this.diffScrollRow + delta, 0, maxOff)
+        return this.diffScrollRow
+    }
+
     func loadSideBySideDiff(relPath: str, staged: bool) -> int {
         this.diffRelPath = relPath
         this.diffStaged = staged
+        this.diffCommitHash = ""
+        this.diffScrollRow = 0
         args = "diff -U3 -- " + shQuote(relPath)
         if staged { args = "diff --cached -U3 -- " + shQuote(relPath) }
         raw = this.runGit(args)

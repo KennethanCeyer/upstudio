@@ -124,10 +124,12 @@ func paintGitSourceControlDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
                 if y + 22 > maxBottom - 26 { break }
                 e = unstaged[i]
                 sc.text(e.badgeCode(), float(dockX + 12), float(y + 2), pal.warnYellow, "monoBold")
-                sc.text(truncateText(path.base(e.relPath), 15), float(dockX + 28), float(y + 2), pal.textSecondary, "uiSm")
-                sc.addHit("action", "git.openDiff:" + e.relPath, dockX + 10, y, dockW - 56, 20)
-                sc.icon("diff", float(dockX + dockW - 44), float(y + 4), 11.0, pal.textMuted)
-                sc.addHit("action", "git.openDiff:" + e.relPath, dockX + dockW - 48, y, 18, 20)
+                sc.text(truncateText(path.base(e.relPath), 12), float(dockX + 28), float(y + 2), pal.textSecondary, "uiSm")
+                sc.addHit("action", "git.openDiff:" + e.relPath, dockX + 10, y, dockW - 76, 20)
+                sc.icon("diff", float(dockX + dockW - 64), float(y + 4), 11.0, pal.textMuted)
+                sc.addHit("action", "git.openDiff:" + e.relPath, dockX + dockW - 68, y, 18, 20)
+                sc.icon("trash", float(dockX + dockW - 44), float(y + 4), 11.0, pal.textMuted)
+                sc.addHit("action", "git.discard:" + e.relPath, dockX + dockW - 48, y, 18, 20)
                 sc.icon("add", float(dockX + dockW - 24), float(y + 4), 11.0, pal.textPrimary)
                 sc.addHit("action", "git.stage:" + e.relPath, dockX + dockW - 28, y, 20, 20)
                 y += 22
@@ -184,16 +186,21 @@ func paintGitSourceControlDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
             y += 25
         }
     } else {
-        # Commit History log
+        # Commit History log (clickable to inspect Commit Side-by-Side Diff)
         sc.text("COMMIT HISTORY (" + str(len(app.git.commits)) + ")", float(dockX + 12), float(y), pal.textMuted, "monoSm")
         y += 20
         for i in range(min(len(app.git.commits), 10)) {
             if y + 34 > maxBottom { break }
             c = app.git.commits[i]
+            isInspected = app.git.diffCommitHash != "" && (app.git.diffCommitHash == c.hash || c.hash.startsWith(app.git.diffCommitHash))
+            if isInspected {
+                sc.surface(float(dockX + 8), float(y - 1), float(dockW - 16), 33.0, 6.0, pal.bgActive)
+            }
             sc.icon("git-commit", float(dockX + 12), float(y + 3), 12.0, pal.textMuted)
             sc.text(c.shortHash, float(dockX + 28), float(y + 2), pal.textPrimary, "monoBold")
             sc.text(c.date, float(dockX + dockW - 76), float(y + 2), pal.textMuted, "monoSm")
             sc.text(truncateText(c.subject, max(16, (dockW - 34) / 7)), float(dockX + 14), float(y + 16), pal.textSecondary, "uiSm")
+            sc.addHit("action", "git.openCommitDiff:" + c.hash, dockX + 8, y - 1, dockW - 16, 33)
             sc.line(float(dockX + 12), float(y + 32), float(dockX + dockW - 12), float(y + 32), pal.borderHairline, 0.6)
             y += 36
         }
@@ -204,48 +211,96 @@ func paintSideBySideDiffPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x:
     # Header toolbar for Side-by-Side Diff Viewer
     sc.surface(float(x + 10), float(y + 6), float(w - 20), 28.0, 7.0, pal.bgSubtle)
     sc.icon("diff", float(x + 18), float(y + 13), 13.0, pal.textPrimary)
-    modeLbl = "Working Tree"
-    if app.git.diffStaged { modeLbl = "Staged Index" }
-    hdr = "Side-by-Side Diff · " + app.git.diffRelPath + " (" + modeLbl + " · " + str(len(app.git.diffRows)) + " rows)"
-    sc.text(truncateText(hdr, max(20, (w - 190) / 7)), float(x + 36), float(y + 13), pal.textPrimary, "monoSm")
-
-    # Stage / Unstage Hunk #0 button
-    hAct = "git.stageHunk:0"
-    hLbl = "Stage Hunk"
-    if app.git.diffStaged {
-        hAct = "git.unstageHunk:0"
-        hLbl = "Unstage Hunk"
+    totalRows = len(app.git.diffRows)
+    isCommit = app.git.diffCommitHash != ""
+    hdr = ""
+    if isCommit {
+        sh = app.git.diffCommitHash
+        if len(sh) > 7 { sh = sh.readN(0, 7).toStr() }
+        hdr = "Commit Diff · " + sh + " (" + str(totalRows) + " rows)"
+    } else {
+        modeLbl = "Working Tree"
+        if app.git.diffStaged { modeLbl = "Staged Index" }
+        hdr = "Side-by-Side Diff · " + app.git.diffRelPath + " (" + modeLbl + " · " + str(totalRows) + " rows)"
     }
-    sc.surface(float(x + w - 118), float(y + 9), 100.0, 22.0, 5.0, pal.bgActive)
-    sc.text(hLbl, float(x + w - 108), float(y + 14), pal.textPrimary, "monoSm")
-    sc.addHit("action", hAct, x + w - 118, y + 9, 100, 22)
+    ctrlReserve = 172
+    if isCommit { ctrlReserve = 120 }
+    sc.text(truncateText(hdr, max(20, (w - ctrlReserve) / 7)), float(x + 36), float(y + 13), pal.textPrimary, "monoSm")
+
+    # Vertical scroll controls (Up / Down) + Stage/Unstage Hunk #0 button (when working tree / staged diff)
+    scrollRightX = x + w - 18
+    if !isCommit {
+        hAct = "git.stageHunk:0"
+        hLbl = "Stage Hunk"
+        if app.git.diffStaged {
+            hAct = "git.unstageHunk:0"
+            hLbl = "Unstage Hunk"
+        }
+        sc.surface(float(x + w - 118), float(y + 9), 100.0, 22.0, 5.0, pal.bgActive)
+        sc.text(hLbl, float(x + w - 108), float(y + 14), pal.textPrimary, "monoSm")
+        sc.addHit("action", hAct, x + w - 118, y + 9, 100, 22)
+        scrollRightX = x + w - 124
+    }
+    if totalRows > 0 {
+        sc.surface(float(scrollRightX - 44), float(y + 9), 20.0, 22.0, 5.0, pal.bgElevated)
+        sc.icon("chevron-up", float(scrollRightX - 39), float(y + 14), 11.0, pal.textSecondary)
+        sc.addHit("action", "git.diffScroll:-5", scrollRightX - 44, y + 9, 20, 22)
+
+        sc.surface(float(scrollRightX - 20), float(y + 9), 20.0, 22.0, 5.0, pal.bgElevated)
+        sc.icon("chevron-down", float(scrollRightX - 15), float(y + 14), 11.0, pal.textSecondary)
+        sc.addHit("action", "git.diffScroll:5", scrollRightX - 20, y + 9, 20, 22)
+    }
 
     bodyY = y + 40
     bodyH = max(40, h - 46)
     halfW = (w - 24) / 2
     rightX = x + 12 + halfW + 4
 
-    # Column captions
-    sc.text("ORIGINAL (HEAD)", float(x + 18), float(bodyY), pal.textMuted, "monoSm")
-    sc.text("MODIFIED", float(rightX + 8), float(bodyY), pal.textMuted, "monoSm")
+    # Column captions + scroll row indicator
+    leftCap = "ORIGINAL (HEAD)"
+    rightCap = "MODIFIED"
+    if isCommit {
+        leftCap = "PARENT"
+        rightCap = "COMMIT"
+    }
+    sc.text(leftCap, float(x + 18), float(bodyY), pal.textMuted, "monoSm")
+    sc.text(rightCap, float(rightX + 8), float(bodyY), pal.textMuted, "monoSm")
+    maxRows = max(1, (bodyH - 22) / 19)
+    startRow = clamp(app.git.diffScrollRow, 0, max(0, totalRows - 1))
+    if totalRows > 0 {
+        endRow = min(totalRows, startRow + maxRows)
+        posLbl = "R" + str(startRow + 1) + "-" + str(endRow) + "/" + str(totalRows)
+        sc.text(posLbl, float(x + w - 108), float(bodyY), pal.textMuted, "monoSm")
+    }
     sc.line(float(x + 12 + halfW + 1), float(bodyY), float(x + 12 + halfW + 1), float(y + h - 8), pal.borderHairline, 1.0)
 
     ry = bodyY + 18
-    maxRows = max(1, (bodyH - 22) / 19)
     maxCh = max(12, (halfW - 46) / 8)
-    if len(app.git.diffRows) == 0 {
+    if totalRows == 0 {
         sc.text("No diff hunks for this file.", float(x + 20), float(ry + 8), pal.textMuted, "uiSm")
         return
     }
-    for i in range(min(len(app.git.diffRows), maxRows)) {
+    endIdx = min(totalRows, startRow + maxRows)
+    for i in range(startRow, endIdx) {
         row = app.git.diffRows[i]
+        if row.leftKind == "file" {
+            sc.roundRect(float(x + 12), float(ry - 1), float(w - 24), 18.0, 4.0, pal.bgSubtle, 0.95)
+            sc.icon("file-code", float(x + 18), float(ry + 2), 11.0, pal.textPrimary)
+            sc.text(truncateText(row.leftText, max(20, (w - 60) / 7)), float(x + 34), float(ry + 2), pal.textPrimary, "monoBold")
+            ry += 19
+            continue
+        }
         if row.leftKind == "hunk" {
             sc.roundRect(float(x + 12), float(ry - 1), float(w - 24), 18.0, 4.0, pal.bgElevated, 0.9)
             sc.text(truncateText(row.leftText, max(20, (w - 150) / 7)), float(x + 18), float(ry + 2), pal.textSecondary, "monoSm")
-            actH = "git.stageHunk:" + str(row.hunkIdx)
-            if app.git.diffStaged { actH = "git.unstageHunk:" + str(row.hunkIdx) }
-            sc.text("[Hunk #" + str(row.hunkIdx) + "]", float(x + w - 88), float(ry + 2), pal.textPrimary, "monoSm")
-            sc.addHit("action", actH, x + w - 92, ry - 1, 78, 18)
+            if !isCommit {
+                actH = "git.stageHunk:" + str(row.hunkIdx)
+                if app.git.diffStaged { actH = "git.unstageHunk:" + str(row.hunkIdx) }
+                sc.text("[Hunk #" + str(row.hunkIdx) + "]", float(x + w - 88), float(ry + 2), pal.textPrimary, "monoSm")
+                sc.addHit("action", actH, x + w - 92, ry - 1, 78, 18)
+            } else {
+                sc.text("[Hunk #" + str(row.hunkIdx) + "]", float(x + w - 88), float(ry + 2), pal.textMuted, "monoSm")
+            }
             ry += 19
             continue
         }
