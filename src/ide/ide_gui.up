@@ -5,15 +5,15 @@ import file
 import path
 import time
 import platformCurrentOs from upkit.platform.platform
-import writeRgbaPng from upkit.native.term_state
+import writeRgbaPng, encodeUtf8Cp from upkit.native.term_state
 import UpStudioApp, AgentTranscriptItem from ide.studio_app
 import SshHostConfig from remote.ssh_remote
 import IdeScene, DrawCmd from ide.scene_types
 import buildIdeMenus from ide.menu_bar
 import buildIdeScene, handleIdeKeyFull, dispatchIdeMouseWithMods, dispatchMacMouseWithMods, updateSplitterDrag, endSplitterDrag, updateIdeHover from ide.ide_scene
 import drawVectorIconMacAlpha, drawVectorIconCairoAlpha from ide.ide_icons
-import macLoadFrameworks, macCls, macSel, macNsStr, macStrFromNs, macCfStr, macResolveCtAttrKey, macResolveCfCallbacks, macInvokeWindowInit, macInvokeGetRect, macInvokeGetPoint, macInvokeGetF64, macMsgPtr0, macMsgPtr1, macMsgPtr2, macMsgPtrNextEvent, macMsgVoid0, macMsgVoid1, macMsgVoidBool, macMsgVoidI64, macMsgBool0, macMsgU64, macMsgU16, macCfRelease, macCfDictCreateMutable, macCfDictSetValue, macCfAttrStrCreate, macCgColorSpaceRgb, macCgColorSpaceRelease, macCgColorCreate, macCgColorRelease, macCgBitmapCreate, macCgBitmapCreateImage, macCgImageRelease, macCgContextRelease, macCgSave, macCgRestore, macCgScale, macCgSetLineWidth, macCgBeginPath, macCgMoveTo, macCgLineTo, macCgAddArc, macCgClosePath, macCgFillPath, macCgStrokePath, macCgSetTextPos, macCgSetAntialias, macCgSetAllowsFontSmooth, macCgSetShouldSmoothFonts, macCtFontCreate, macCtLineCreate, macCtLineDraw, macSetHexFill, macSetHexStroke, macFillRectTd, macStrokeRectTd, macFillRoundRectTd, macStrokeRoundRectTd, macClipboardGet, macClipboardSet from upkit.native.macos_api
-import GdkEventButton, GdkEventMotion, GdkEventKey, GdkEventScroll, lxGtkInitCheck, lxGtkEventsPending, lxGtkMainIterDo, lxGtkWindowNew, lxGtkWindowSetTitle, lxGtkWindowSetDefSize, lxGtkDrawingAreaNew, lxGtkContainerAdd, lxGtkSetCanFocus, lxGtkGrabFocus, lxGtkAddEvents, lxGtkQueueDraw, lxGtkShowAll, lxGtkAllocW, lxGtkAllocH, lxGSignalConnect, lxGObjectUnref, lxGFree, lxGdkKeyvalToUnicode, lxGdkAtomIntern, lxGtkClipboardGet, lxGtkClipboardWaitText, lxGtkClipboardSetText, lxCairoImgSurfCreate, lxCairoCreate, lxCairoDestroy, lxCairoSurfDestroy, lxCairoSurfWritePng, lxCairoSetHex, lxCairoRect, lxCairoFill, lxCairoStroke, lxCairoLineWidth, lxCairoMoveTo, lxCairoLineTo, lxCairoNewPath, lxCairoClosePath, lxCairoArc, lxCairoSave, lxCairoRestore, lxCairoScale, lxPangoCreateLayout, lxPangoShowLayout, lxPangoSetText, lxPangoSetFontDesc, lxPangoFontFromStr, lxPangoFontFree from upkit.native.linux_api
+import macLoadFrameworks, macCls, macSel, macNsStr, macStrFromNs, macCfStr, macResolveCtAttrKey, macResolveCfCallbacks, macInvokeWindowInit, macInvokeGetRect, macInvokeGetPoint, macInvokeGetF64, macMsgPtr0, macMsgPtr1, macMsgPtr2, macMsgPtrNextEvent, macMsgVoid0, macMsgVoid1, macMsgVoidBool, macMsgVoidI64, macMsgBool0, macMsgU64, macMsgU16, macCfRelease, macCfDictCreateMutable, macCfDictSetValue, macCfAttrStrCreate, macCgColorSpaceRgb, macCgColorSpaceRelease, macCgColorCreate, macCgColorRelease, macCgBitmapCreate, macCgBitmapCreateImage, macCgImageRelease, macCgContextRelease, macCgSave, macCgRestore, macCgScale, macCgSetLineWidth, macCgBeginPath, macCgMoveTo, macCgLineTo, macCgAddArc, macCgClosePath, macCgFillPath, macCgStrokePath, macCgSetTextPos, macCgSetAntialias, macCgSetAllowsFontSmooth, macCgSetShouldSmoothFonts, macCtFontCreate, macCtLineCreate, macCtLineDraw, macSetHexFill, macSetHexStroke, macFillRectTd, macStrokeRectTd, macFillRoundRectTd, macStrokeRoundRectTd, macClipboardGet, macClipboardSet, MacImeHost, MacImeResult from upkit.native.macos_api
+import GdkEventButton, GdkEventMotion, GdkEventKey, GdkEventScroll, lxGtkInitCheck, lxGtkEventsPending, lxGtkMainIterDo, lxGtkWindowNew, lxGtkWindowSetTitle, lxGtkWindowSetDefSize, lxGtkDrawingAreaNew, lxGtkContainerAdd, lxGtkSetCanFocus, lxGtkGrabFocus, lxGtkAddEvents, lxGtkQueueDraw, lxGtkShowAll, lxGtkGetWindow, lxGtkAllocW, lxGtkAllocH, lxGtkImNew, lxGtkImSetWin, lxGtkImFilterKey, lxGtkImFocusIn, lxGtkImFocusOut, lxGtkImSetCursor, lxGtkImGetPreedit, lxGtkImUsePreedit, lxGtkImReset, lxGSignalConnect, lxGObjectUnref, lxGFree, lxGdkKeyvalToUnicode, lxGdkAtomIntern, lxGtkClipboardGet, lxGtkClipboardWaitText, lxGtkClipboardSetText, lxCairoImgSurfCreate, lxCairoCreate, lxCairoDestroy, lxCairoSurfDestroy, lxCairoSurfWritePng, lxCairoSetHex, lxCairoRect, lxCairoFill, lxCairoStroke, lxCairoLineWidth, lxCairoMoveTo, lxCairoLineTo, lxCairoNewPath, lxCairoClosePath, lxCairoArc, lxCairoSave, lxCairoRestore, lxCairoScale, lxPangoCreateLayout, lxPangoShowLayout, lxPangoSetText, lxPangoSetFontDesc, lxPangoFontFromStr, lxPangoFontFree from upkit.native.linux_api
 
 # Exact normalized `up` wing logo silhouette coordinates (from repos/up/docs/logo.svg viewBox 0 0 160 112)
 func upLogoPointsX() -> List<float> {
@@ -286,6 +286,96 @@ func installMacMainMenu(nsApp: Ptr, app: UpStudioApp) -> nil {
     macMsgVoid1(nsApp, macSel("setMainMenu:"), mainMenu)
 }
 
+func macSyncStudioImeCaret(ime: MacImeHost, app: UpStudioApp, winH: int) -> nil {
+    if !ime.isAttached() { return }
+    ime.setCaretRect(app.imeCaretX, app.imeCaretY, app.imeCaretH, float(winH))
+}
+
+func macFlushStudioIme(ime: MacImeHost, app: UpStudioApp) -> bool {
+    if !ime.isAttached() {
+        return app.flushImeWithText("")
+    }
+    flushed = ime.flush()
+    return app.flushImeWithText(flushed)
+}
+
+func macKeyCodeToShortcutChar(kc: int) -> str {
+    if kc == 0 { return "a" }
+    if kc == 1 { return "s" }
+    if kc == 2 { return "d" }
+    if kc == 3 { return "f" }
+    if kc == 5 { return "g" }
+    if kc == 6 { return "z" }
+    if kc == 7 { return "x" }
+    if kc == 8 { return "c" }
+    if kc == 9 { return "v" }
+    if kc == 11 { return "b" }
+    if kc == 12 { return "q" }
+    if kc == 13 { return "w" }
+    if kc == 14 { return "e" }
+    if kc == 15 { return "r" }
+    if kc == 17 { return "t" }
+    if kc == 31 { return "o" }
+    if kc == 34 { return "i" }
+    if kc == 38 { return "j" }
+    if kc == 40 { return "k" }
+    if kc == 43 { return "," }
+    if kc == 45 { return "n" }
+    if kc == 46 { return "m" }
+    if kc == 47 { return "." }
+    return ""
+}
+
+func handleMacStudioKey(app: UpStudioApp, ev: Ptr, allowRawChars: bool) -> bool {
+    mods = macMsgU64(ev, macSel("modifierFlags"))
+    cmdMod = (mods & 1048576) != 0
+    altMod = (mods & 524288) != 0
+    ctrlMod = (mods & 262144) != 0
+    shiftMod = (mods & 131072) != 0
+    kc = int(macMsgU16(ev, macSel("keyCode")))
+    knRaw = macStrFromNs(macMsgPtr0(ev, macSel("charactersIgnoringModifiers")))
+    chRaw = macStrFromNs(macMsgPtr0(ev, macSel("characters")))
+    kn = knRaw
+    ch = chRaw
+    if cmdMod || ctrlMod {
+        phys = macKeyCodeToShortcutChar(kc)
+        if phys != "" { kn = phys }
+        ch = kn
+    }
+    isSpecial = false
+    if kc == 53 { kn = "Escape"; ch = ""; isSpecial = true }
+    else if kc == 36 || kc == 76 { kn = "Return"; ch = ""; isSpecial = true }
+    else if kc == 51 { kn = "BackSpace"; ch = ""; isSpecial = true }
+    else if kc == 117 { kn = "Delete"; ch = ""; isSpecial = true }
+    else if kc == 48 { kn = "Tab"; ch = ""; isSpecial = true }
+    else if kc == 115 { kn = "Home"; ch = ""; isSpecial = true }
+    else if kc == 119 { kn = "End"; ch = ""; isSpecial = true }
+    else if kc == 120 { kn = "F2"; ch = ""; isSpecial = true }
+    else if kc == 109 { kn = "F10"; ch = ""; isSpecial = true }
+    else if kc == 103 { kn = "F11"; ch = ""; isSpecial = true }
+    else if kc == 126 { kn = "Up"; ch = ""; isSpecial = true }
+    else if kc == 125 { kn = "Down"; ch = ""; isSpecial = true }
+    else if kc == 123 { kn = "Left"; ch = ""; isSpecial = true }
+    else if kc == 124 { kn = "Right"; ch = ""; isSpecial = true }
+    if !allowRawChars {
+        ch = ""
+        if !isSpecial && !cmdMod && !ctrlMod && !altMod {
+            return false
+        }
+    }
+    if cmdMod && kn.toLower() == "v" {
+        clip = macClipboardGet()
+        if clip != "" { app.lastClipboardText = clip }
+    }
+    if handleIdeKeyFull(app, kn, ch, cmdMod, altMod, ctrlMod, shiftMod) {
+        if cmdMod && (kn.toLower() == "c" || kn.toLower() == "x") && app.lastClipboardText != "" {
+            macClipboardSet(app.lastClipboardText)
+        }
+        return true
+    }
+    return false
+}
+
 func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, autoCloseMs: int) -> int {
     if !macLoadFrameworks() { return -1 }
     nsApp = macMsgPtr0(macCls("NSApplication"), macSel("sharedApplication"))
@@ -306,10 +396,14 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
     macMsgVoid1(nsWin, macSel("makeKeyAndOrderFront:"), c.null())
     macMsgVoidBool(nsApp, macSel("activateIgnoringOtherApps:"), 1)
 
+    ime = MacImeHost()
+    _ = ime.attach(nsWin, contentView)
+
     ctx = MacIdeCtx()
     winW = initW
     winH = initH
     lastScene = buildIdeScene(app, winW, winH)
+    macSyncStudioImeCaret(ime, app, winH)
     dirty = true
     running = true
     startUs = time.nowUs()
@@ -344,6 +438,12 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
             evType = macMsgU64(ev, macSel("type"))
             if evType == 1 || evType == 2 || evType == 3 || evType == 6 {
                 # NSEventTypeLeftMouseDown (1), LeftMouseUp (2), RightMouseDown (3), LeftMouseDragged (6)
+                if evType == 1 || evType == 3 {
+                    # Flush any active IME preedit before Send click, focus switch, or context menu
+                    if macFlushStudioIme(ime, app) {
+                        dirty = true
+                    }
+                }
                 mMods = macMsgU64(ev, macSel("modifierFlags"))
                 mAlt = (mMods & 524288) != 0
                 if macInvokeGetPoint(ev, "locationInWindow", ptBuf.ptr()) {
@@ -355,6 +455,10 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
                 }
                 if evType == 1 || evType == 2 {
                     macMsgVoid1(nsApp, macSel("sendEvent:"), ev)
+                    ime.ensureFirstResponder()
+                }
+                if evType == 1 || evType == 3 {
+                    macSyncStudioImeCaret(ime, app, winH)
                 }
             } else if evType == 5 {
                 # NSEventTypeMouseMoved
@@ -366,39 +470,39 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
                     }
                 }
             } else if evType == 10 {
-                # KeyDown
-                mods = macMsgU64(ev, macSel("modifierFlags"))
-                cmdMod = (mods & 1048576) != 0
-                altMod = (mods & 524288) != 0
-                ctrlMod = (mods & 262144) != 0
-                shiftMod = (mods & 131072) != 0
-                kc = int(macMsgU16(ev, macSel("keyCode")))
-                knRaw = macStrFromNs(macMsgPtr0(ev, macSel("charactersIgnoringModifiers")))
-                chRaw = macStrFromNs(macMsgPtr0(ev, macSel("characters")))
-                kn = knRaw
-                ch = chRaw
-                if cmdMod || ctrlMod { ch = knRaw }
-                if kc == 53 { kn = "Escape"; ch = "" }
-                else if kc == 36 || kc == 76 { kn = "Return"; ch = "" }
-                else if kc == 51 { kn = "BackSpace"; ch = "" }
-                else if kc == 117 { kn = "Delete"; ch = "" }
-                else if kc == 48 { kn = "Tab"; ch = "" }
-                else if kc == 115 { kn = "Home"; ch = "" }
-                else if kc == 119 { kn = "End"; ch = "" }
-                else if kc == 120 { kn = "F2"; ch = "" }
-                else if kc == 126 { kn = "Up"; ch = "" }
-                else if kc == 125 { kn = "Down"; ch = "" }
-                else if kc == 123 { kn = "Left"; ch = "" }
-                else if kc == 124 { kn = "Right"; ch = "" }
-                if cmdMod && kn.toLower() == "v" {
-                    clip = macClipboardGet()
-                    if clip != "" { app.lastClipboardText = clip }
-                }
-                if handleIdeKeyFull(app, kn, ch, cmdMod, altMod, ctrlMod, shiftMod) {
-                    if cmdMod && (kn.toLower() == "c" || kn.toLower() == "x") && app.lastClipboardText != "" {
-                        macClipboardSet(app.lastClipboardText)
+                # NSEventTypeKeyDown — route non-Cmd/non-Ctrl typing through native AppKit NSTextInputContext
+                evMods = macMsgU64(ev, macSel("modifierFlags"))
+                evCmd = (evMods & 1048576) != 0
+                evCtrl = (evMods & 262144) != 0
+                evTarget = app.activeImeTarget()
+                if evCmd {
+                    if macFlushStudioIme(ime, app) { dirty = true }
+                    if handleMacStudioKey(app, ev, true) { dirty = true }
+                    macSyncStudioImeCaret(ime, app, winH)
+                } else if evCtrl || evTarget == "none" || !ime.isAttached() {
+                    if evCtrl && ime.hasMarkedText() {
+                        if macFlushStudioIme(ime, app) { dirty = true }
                     }
-                    dirty = true
+                    if handleMacStudioKey(app, ev, true) { dirty = true }
+                    macSyncStudioImeCaret(ime, app, winH)
+                } else {
+                    macSyncStudioImeCaret(ime, app, winH)
+                    prevComp = app.imeComposing
+                    prevPre = app.imePreedit
+                    imeRes = ime.handleKeyEvent(ev)
+                    app.setImePreedit(imeRes.preedit, imeRes.composing)
+                    if imeRes.committed != "" {
+                        _ = app.routeImeCommit(imeRes.committed)
+                    }
+                    if app.imeComposing != prevComp || app.imePreedit != prevPre || imeRes.committed != "" {
+                        dirty = true
+                    }
+                    if imeRes.passThroughCommand {
+                        if handleMacStudioKey(app, ev, !imeRes.handled) {
+                            dirty = true
+                        }
+                    }
+                    macSyncStudioImeCaret(ime, app, winH)
                 }
             } else if evType == 22 {
                 # ScrollWheel
@@ -418,6 +522,12 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
             running = false
         }
 
+        asyncIme = ime.pollAsyncCommit()
+        if asyncIme != "" {
+            if app.routeImeCommit(asyncIme) {
+                dirty = true
+            }
+        }
         if running && app.pollAgentJob() {
             dirty = true
         }
@@ -432,6 +542,7 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
         if running && dirty {
             dirty = false
             lastScene = buildIdeScene(app, winW, winH)
+            macSyncStudioImeCaret(ime, app, winH)
             if ctx.ensureSurface(winW, winH, sc) {
                 ctx.paintScene(lastScene)
                 cgImg = macCgBitmapCreateImage(ctx.cgCtx)
@@ -634,17 +745,114 @@ class LxStudioGuiCtx {
     fonts: LinuxIdeFonts
     lastScene: IdeScene
     da: Ptr
+    imCtx: Ptr
 
     func init(app: UpStudioApp) {
         this.app = app
         this.fonts = LinuxIdeFonts()
         this.lastScene = IdeScene(1440, 900)
         this.da = c.null()
+        this.imCtx = c.null()
     }
 
     func cleanup() -> nil {
+        if !this.imCtx.isNull() {
+            lxGObjectUnref(this.imCtx)
+            this.imCtx = c.null()
+        }
         this.fonts.cleanup()
     }
+}
+
+func lxStudioSyncImCursor(ctx: LxStudioGuiCtx) -> nil {
+    if ctx.imCtx.isNull() { return }
+    rect = c.alloc(16)
+    rect.writeI32(0, int(ctx.app.imeCaretX))
+    rect.writeI32(4, int(ctx.app.imeCaretY))
+    rect.writeI32(8, 2)
+    rect.writeI32(12, max(16, int(ctx.app.imeCaretH)))
+    lxGtkImSetCursor(ctx.imCtx, rect.ptr())
+}
+
+func lxStudioFlushIm(ctx: LxStudioGuiCtx) -> bool {
+    changed = false
+    if ctx.app.imeComposing || ctx.app.imePreedit != "" {
+        pending = ctx.app.imePreedit
+        if !ctx.imCtx.isNull() {
+            lxGtkImReset(ctx.imCtx)
+        }
+        changed = ctx.app.flushImeWithText(pending)
+    }
+    return changed
+}
+
+@c.callback
+func lxStudioOnImCommit(im: Ptr, txtPtr: Ptr, ud: Ptr) -> nil {
+    if ud.isNull() || txtPtr.isNull() { return }
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    s = txtPtr.readStr()
+    if s != "" {
+        _ = ctx.app.routeImeCommit(s)
+    }
+    ctx.app.clearImeState()
+    lxStudioSyncImCursor(ctx)
+    if !ctx.da.isNull() { lxGtkQueueDraw(ctx.da) }
+}
+
+@c.callback
+func lxStudioOnImPreeditStart(im: Ptr, ud: Ptr) -> nil {
+    if ud.isNull() { return }
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    ctx.app.imeComposing = true
+    lxStudioSyncImCursor(ctx)
+    if !ctx.da.isNull() { lxGtkQueueDraw(ctx.da) }
+}
+
+@c.callback
+func lxStudioOnImPreeditChanged(im: Ptr, ud: Ptr) -> nil {
+    if ud.isNull() || im.isNull() { return }
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    strOut = c.alloc(8)
+    posOut = c.alloc(8)
+    lxGtkImGetPreedit(im, strOut.ptr(), c.null(), posOut.ptr())
+    sp = strOut.readPtr(0)
+    pre = ""
+    if !sp.isNull() {
+        pre = sp.readStr()
+        lxGFree(sp)
+    }
+    ctx.app.setImePreedit(pre, pre != "")
+    lxStudioSyncImCursor(ctx)
+    if !ctx.da.isNull() { lxGtkQueueDraw(ctx.da) }
+}
+
+@c.callback
+func lxStudioOnImPreeditEnd(im: Ptr, ud: Ptr) -> nil {
+    if ud.isNull() { return }
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    ctx.app.clearImeState()
+    if !ctx.da.isNull() { lxGtkQueueDraw(ctx.da) }
+}
+
+@c.callback
+func lxStudioOnFocusIn(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
+    if ud.isNull() { return 0 }
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    if !ctx.imCtx.isNull() {
+        lxGtkImFocusIn(ctx.imCtx)
+        lxStudioSyncImCursor(ctx)
+    }
+    return 0
+}
+
+@c.callback
+func lxStudioOnFocusOut(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
+    if ud.isNull() { return 0 }
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    if !ctx.imCtx.isNull() {
+        lxGtkImFocusOut(ctx.imCtx)
+    }
+    return 0
 }
 
 @c.callback
@@ -654,6 +862,7 @@ func lxStudioOnDraw(widget: Ptr, cr: Ptr, ud: Ptr) -> int32 {
     w = max(640, int(lxGtkAllocW(widget)))
     h = max(420, int(lxGtkAllocH(widget)))
     ctx.lastScene = buildIdeScene(ctx.app, w, h)
+    lxStudioSyncImCursor(ctx)
     paintSceneCairo(cr, ctx.fonts, ctx.lastScene, 1.0)
     return 0
 }
@@ -662,8 +871,10 @@ func lxStudioOnDraw(widget: Ptr, cr: Ptr, ud: Ptr) -> int32 {
 func lxStudioOnButton(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
     ctx = c.fromHandle<LxStudioGuiCtx>(ud)
     ev = c.load<GdkEventButton>(evPtr)
+    flushed = lxStudioFlushIm(ctx)
     altMod = (int(ev.state) & 8) != 0
-    if dispatchIdeMouseWithMods(ctx.app, ctx.lastScene, int(ev.button), int(ev.x), int(ev.y), altMod) {
+    if dispatchIdeMouseWithMods(ctx.app, ctx.lastScene, int(ev.button), int(ev.x), int(ev.y), altMod) || flushed {
+        lxStudioSyncImCursor(ctx)
         lxGtkQueueDraw(widget)
     }
     return 1
@@ -713,6 +924,14 @@ func lxStudioOnKey(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
     ctrlMod = (ev.state & 4) != 0
     altMod = (ev.state & 8) != 0
     shiftMod = (ev.state & 1) != 0
+    if ctrlMod {
+        _ = lxStudioFlushIm(ctx)
+    } else if !altMod && !ctx.imCtx.isNull() && ctx.app.activeImeTarget() != "none" {
+        lxStudioSyncImCursor(ctx)
+        if lxGtkImFilterKey(ctx.imCtx, evPtr) != 0 {
+            return 1
+        }
+    }
     kv = int(ev.keyval)
     kn = ""
     ch = ""
@@ -724,14 +943,16 @@ func lxStudioOnKey(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
     else if kv == 65360 { kn = "Home" }
     else if kv == 65367 { kn = "End" }
     else if kv == 65471 { kn = "F2" }
+    else if kv == 65479 { kn = "F10" }
+    else if kv == 65480 { kn = "F11" }
     else if kv == 65362 { kn = "Up" }
     else if kv == 65364 { kn = "Down" }
     else if kv == 65361 { kn = "Left" }
     else if kv == 65363 { kn = "Right" }
     else {
         u = int(lxGdkKeyvalToUnicode(ev.keyval))
-        if u >= 32 && u <= 126 {
-            ch = chr(u)
+        if u >= 32 {
+            ch = encodeUtf8Cp(u)
             kn = ch
         }
     }
@@ -751,6 +972,7 @@ func lxStudioOnKey(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
             cb = lxGtkClipboardGet(lxGdkAtomIntern("CLIPBOARD", 0))
             if !cb.isNull() { lxGtkClipboardSetText(cb, ctx.app.lastClipboardText, -1) }
         }
+        lxStudioSyncImCursor(ctx)
         if !ctx.da.isNull() { lxGtkQueueDraw(ctx.da) }
         return 1
     }
@@ -783,6 +1005,8 @@ func launchNativeIdeWindow(app: UpStudioApp) -> int {
         lxGtkContainerAdd(win, da)
         ctx = LxStudioGuiCtx(app)
         ctx.da = da
+        ctx.imCtx = lxGtkImNew()
+        lxGtkImUsePreedit(ctx.imCtx, 1)
         ud = c.handleOf(ctx)
         lxGSignalConnect(da, "draw", c.fnPtr(lxStudioOnDraw), ud, c.null(), 0)
         lxGSignalConnect(da, "button-press-event", c.fnPtr(lxStudioOnButton), ud, c.null(), 0)
@@ -790,11 +1014,20 @@ func launchNativeIdeWindow(app: UpStudioApp) -> int {
         lxGSignalConnect(da, "motion-notify-event", c.fnPtr(lxStudioOnMotion), ud, c.null(), 0)
         lxGSignalConnect(da, "scroll-event", c.fnPtr(lxStudioOnScroll), ud, c.null(), 0)
         lxGSignalConnect(win, "key-press-event", c.fnPtr(lxStudioOnKey), ud, c.null(), 0)
+        lxGSignalConnect(win, "focus-in-event", c.fnPtr(lxStudioOnFocusIn), ud, c.null(), 0)
+        lxGSignalConnect(win, "focus-out-event", c.fnPtr(lxStudioOnFocusOut), ud, c.null(), 0)
+        lxGSignalConnect(ctx.imCtx, "commit", c.fnPtr(lxStudioOnImCommit), ud, c.null(), 0)
+        lxGSignalConnect(ctx.imCtx, "preedit-start", c.fnPtr(lxStudioOnImPreeditStart), ud, c.null(), 0)
+        lxGSignalConnect(ctx.imCtx, "preedit-changed", c.fnPtr(lxStudioOnImPreeditChanged), ud, c.null(), 0)
+        lxGSignalConnect(ctx.imCtx, "preedit-end", c.fnPtr(lxStudioOnImPreeditEnd), ud, c.null(), 0)
         lxGtkShowAll(win)
         lxGtkGrabFocus(da)
+        lxGtkImSetWin(ctx.imCtx, lxGtkGetWindow(da))
+        lxGtkImFocusIn(ctx.imCtx)
         w = max(1280, int(lxGtkAllocW(da)))
         h = max(800, int(lxGtkAllocH(da)))
         ctx.lastScene = buildIdeScene(app, w, h)
+        lxStudioSyncImCursor(ctx)
         for _ in range(5) {
             if lxGtkEventsPending() != 0 { lxGtkMainIterDo(0) }
         }

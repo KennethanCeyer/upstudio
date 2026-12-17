@@ -3,7 +3,7 @@
 import path
 import UpStudioApp from ide.studio_app
 import TerminalTab, shellProfileLabel, shellProfileIcon from toolchain.terminal_mgr
-import IdeScene, IdePalette, truncateText from ide.scene_types
+import IdeScene, IdePalette, truncateText, estimateTextWidthPx, paintImePreedit from ide.scene_types
 import paintLiveDebuggerPane from ide.debug_ui
 import paintLiveProfilerPane from ide.profiler_ui
 
@@ -158,7 +158,18 @@ func paintMultiTabTerminalPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
     if tm.renamingTabIdx >= 0 && tm.renamingTabIdx < len(tm.tabs) {
         sc.surface(float(x + 10), float(bodyTop), float(w - 20), 22.0, 5.0, pal.bgActive)
         sc.icon("edit", float(x + 18), float(bodyTop + 5), 11.0, pal.textPrimary)
-        sc.text("Rename tab #" + str(tm.renamingTabIdx + 1) + ": " + tm.renameDraft + "  (Enter to confirm, Esc to cancel)", float(x + 34), float(bodyTop + 4), pal.textPrimary, "monoSm")
+        prefix = "Rename tab #" + str(tm.renamingTabIdx + 1) + ": " + tm.renameDraft
+        sc.text(prefix, float(x + 34), float(bodyTop + 4), pal.textPrimary, "monoSm")
+        renX = float(x + 34) + estimateTextWidthPx(prefix, 7.0)
+        if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "termRename" {
+            preW = paintImePreedit(sc, app.imePreedit, renX, float(bodyTop + 4), 14.0, 7.0, pal.textPrimary, "monoSm")
+            sc.text("  (Enter to confirm, Esc to cancel)", renX + preW, float(bodyTop + 4), pal.textMuted, "monoSm")
+            app.setImeCaret(renX + preW, float(bodyTop + 3), 16.0)
+        } else {
+            sc.line(renX, float(bodyTop + 3), renX, float(bodyTop + 18), pal.textPrimary, 1.5)
+            sc.text("  (Enter to confirm, Esc to cancel)", renX + 4.0, float(bodyTop + 4), pal.textMuted, "monoSm")
+            app.setImeCaret(renX, float(bodyTop + 3), 16.0)
+        }
         bodyTop += 26
     }
 

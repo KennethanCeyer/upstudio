@@ -2,7 +2,7 @@
 
 import path
 import UpStudioApp from ide.studio_app
-import IdeScene, IdePalette, truncateText, iconForFile, fmtOneDecimal from ide.scene_types
+import IdeScene, IdePalette, truncateText, iconForFile, fmtOneDecimal, estimateTextWidthPx, paintImePreedit from ide.scene_types
 import paintBreakpointBadge from ide.debug_ui
 import paintGitSourceControlDock from ide.git_ui
 import paintWorkspaceSearchDock, paintTestExplorerDock from ide.ws_panels_ui
@@ -375,31 +375,58 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
     sc.line(float(x), float(composerY), float(x + dockW), float(composerY), topDivCol, 1.0)
 
     promptTxt = app.agentPromptInput
+    preedit = ""
+    if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "agentComposer" {
+        preedit = app.imePreedit
+    }
     maxLineChars = max(24, (dockW - 36) / 7)
-    if promptTxt == "" {
+    if promptTxt == "" && preedit == "" {
         sc.text("Ask agent anything, @file, /refactor, /debug…", float(x + 16), float(composerY + 14), pal.textMuted, "ui")
         if app.agentComposer.focused {
             sc.line(float(x + 16), float(composerY + 12), float(x + 16), float(composerY + 29), pal.textPrimary, 1.5)
+            app.setImeCaret(float(x + 16), float(composerY + 12), 18.0)
         }
         sc.text("Enter to send · Shift+Enter for newline", float(x + 16), float(composerY + 40), pal.textMuted, "uiSm")
+    } else if promptTxt == "" && preedit != "" {
+        pw = paintImePreedit(sc, preedit, float(x + 16), float(composerY + 12), 17.0, 7.0, pal.textPrimary, "ui")
+        app.setImeCaret(float(x + 16) + pw, float(composerY + 10), 18.0)
     } else {
         pLines = promptTxt.split("\n")
         visStart = max(0, len(pLines) - 3)
+        curByte = clamp(app.agentComposer.cursor, 0, len(promptTxt))
+        preCur = promptTxt.readN(0, curByte).toStr()
+        preLines = preCur.split("\n")
+        curLineIdx = max(0, len(preLines) - 1)
+        curLinePre = preLines[curLineIdx]
         for li in range(visStart, len(pLines)) {
             rowIdx = li - visStart
-            sc.text(truncateText(pLines[li], maxLineChars), float(x + 16), float(composerY + 12 + rowIdx * 19), pal.textPrimary, "ui")
+            rowY = float(composerY + 12 + rowIdx * 19)
+            if li == curLineIdx && preedit != "" {
+                lineTxt = pLines[li]
+                preLen = min(len(curLinePre), len(lineTxt))
+                leftPart = lineTxt.readN(0, preLen).toStr()
+                rightPart = lineTxt.readN(preLen, len(lineTxt) - preLen).toStr()
+                if leftPart != "" {
+                    sc.text(truncateText(leftPart, maxLineChars), float(x + 16), rowY, pal.textPrimary, "ui")
+                }
+                cxPre = float(x + 16) + estimateTextWidthPx(truncateText(leftPart, maxLineChars), 7.0)
+                pw = paintImePreedit(sc, preedit, cxPre, rowY, 17.0, 7.0, pal.textPrimary, "ui")
+                if rightPart != "" {
+                    sc.text(truncateText(rightPart, max(4, maxLineChars - 8)), cxPre + pw, rowY, pal.textPrimary, "ui")
+                }
+                app.setImeCaret(cxPre + pw, rowY - 2.0, 18.0)
+            } else {
+                sc.text(truncateText(pLines[li], maxLineChars), float(x + 16), rowY, pal.textPrimary, "ui")
+            }
         }
-        if app.agentComposer.focused {
-            curByte = clamp(app.agentComposer.cursor, 0, len(promptTxt))
-            preCur = promptTxt.readN(0, curByte).toStr()
-            preLines = preCur.split("\n")
-            curLineIdx = max(0, len(preLines) - 1)
-            curColChars = len(preLines[curLineIdx])
+        if app.agentComposer.focused && preedit == "" {
             if curLineIdx >= visStart && curLineIdx < visStart + 3 {
                 caretRow = curLineIdx - visStart
-                cxCaret = float(x + 16 + min(curColChars, maxLineChars) * 7)
+                maxPx = float(dockW - 36)
+                cxCaret = float(x + 16) + min(estimateTextWidthPx(curLinePre, 7.0), maxPx)
                 cyCaret = float(composerY + 10 + caretRow * 19)
                 sc.line(cxCaret, cyCaret, cxCaret, cyCaret + 17.0, pal.textPrimary, 1.5)
+                app.setImeCaret(cxCaret, cyCaret, 18.0)
             }
         }
     }
@@ -412,7 +439,7 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
     sc.text(barMeta, float(x + 34), float(barY + 6), pal.textMuted, "monoSm")
 
     # Modern frameless icon-only Send action (ZERO box frame, ZERO border, ZERO "Send" text)
-    hasPrompt = promptTxt.trim() != ""
+    hasPrompt = promptTxt.trim() != "" || preedit != ""
     sendCol = pal.textMuted
     sendAlpha = 0.42
     if app.agentComposer.jobActive {

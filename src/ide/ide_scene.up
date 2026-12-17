@@ -1,8 +1,9 @@
 # upstudio/src/ide/ide_scene.up - Unified JetBrains/VS Code native IDE scene builder (Top Menu Bar + Multi-Category Settings + UpLight Neutral Design)
 
 import time
+import utf8PopLastChar from upkit.native.term_state
 import UpStudioApp from ide.studio_app
-import DrawCmd, HitBox, IdePalette, IdeScene from ide.scene_types
+import DrawCmd, HitBox, IdePalette, IdeScene, truncateText, estimateTextWidthPx, paintImePreedit from ide.scene_types
 import paintToolbar, paintLeftRailAndDock, paintRightAgentDock, paintStatusBar from ide.scene_chrome
 import paintMenuBar, paintOpenMenuDropdown, cycleOpenMenu from ide.menu_bar
 import paintSettingsModal from ide.settings_ui
@@ -24,9 +25,28 @@ func paintCommandPalette(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
 
     sc.surface(float(mx + 12), float(my + 12), float(mw - 24), 34.0, 8.0, pal.bgCanvas)
     sc.icon("search", float(mx + 22), float(my + 22), 14.0, pal.textMuted)
-    q = app.paletteQuery
-    if q == "" { q = "Type a command, file, symbol, SSH host, or theme…" }
-    sc.text(q, float(mx + 44), float(my + 22), pal.textPrimary, "ui")
+    pre = ""
+    if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "palette" {
+        pre = app.imePreedit
+    }
+    inX = float(mx + 44)
+    inY = float(my + 22)
+    if app.paletteQuery == "" && pre == "" {
+        sc.text("Type a command, file, symbol, SSH host, or theme…", inX, inY, pal.textMuted, "ui")
+        sc.line(inX, float(my + 20), inX, float(my + 37), pal.textPrimary, 1.5)
+        app.setImeCaret(inX, float(my + 20), 18.0)
+    } else {
+        shownQ = truncateText(app.paletteQuery, 52)
+        sc.text(shownQ, inX, inY, pal.textPrimary, "ui")
+        cx = inX + estimateTextWidthPx(shownQ, 7.0)
+        if pre != "" {
+            pw = paintImePreedit(sc, pre, cx, inY, 17.0, 7.0, pal.textPrimary, "ui")
+            app.setImeCaret(cx + pw, float(my + 20), 18.0)
+        } else {
+            sc.line(cx, float(my + 20), cx, float(my + 37), pal.textPrimary, 1.5)
+            app.setImeCaret(cx, float(my + 20), 18.0)
+        }
+    }
 
     cmds = app.layout.searchCommands(app.paletteQuery)
     ry = my + 56
@@ -422,7 +442,7 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         }
         if keyName == "BackSpace" && app.refactorMode != "migration" && app.refactorMode != "optimizeImports" {
             if len(app.refactorInputDraft) > 0 {
-                app.refactorInputDraft = app.refactorInputDraft.readN(0, len(app.refactorInputDraft) - 1).toStr()
+                app.refactorInputDraft = utf8PopLastChar(app.refactorInputDraft)
                 _ = app.refreshActiveRefactorPlan()
             }
             return true
@@ -451,11 +471,11 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         }
         if keyName == "BackSpace" {
             if app.debugger.editBpField == "condition" && len(app.debugger.editCondDraft) > 0 {
-                app.debugger.editCondDraft = app.debugger.editCondDraft.readN(0, len(app.debugger.editCondDraft) - 1).toStr()
+                app.debugger.editCondDraft = utf8PopLastChar(app.debugger.editCondDraft)
             } else if app.debugger.editBpField == "hit" && len(app.debugger.editHitDraft) > 0 {
-                app.debugger.editHitDraft = app.debugger.editHitDraft.readN(0, len(app.debugger.editHitDraft) - 1).toStr()
+                app.debugger.editHitDraft = utf8PopLastChar(app.debugger.editHitDraft)
             } else if app.debugger.editBpField == "log" && len(app.debugger.editLogDraft) > 0 {
-                app.debugger.editLogDraft = app.debugger.editLogDraft.readN(0, len(app.debugger.editLogDraft) - 1).toStr()
+                app.debugger.editLogDraft = utf8PopLastChar(app.debugger.editLogDraft)
             }
             return true
         }
@@ -479,7 +499,7 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         }
         if keyName == "BackSpace" {
             if len(app.terminals.renameDraft) > 0 {
-                app.terminals.renameDraft = app.terminals.renameDraft.readN(0, len(app.terminals.renameDraft) - 1).toStr()
+                app.terminals.renameDraft = utf8PopLastChar(app.terminals.renameDraft)
             }
             return true
         }
@@ -605,6 +625,38 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         if keyName == "Right" { return cycleOpenMenu(app, 1) }
         if keyName == "Left" { return cycleOpenMenu(app, -1) }
     }
+    # Command Palette input (Search Everywhere)
+    if app.layout.paletteOpen && !cmdMod && !ctrlMod {
+        if keyName == "Return" {
+            cmds = app.layout.searchCommands(app.paletteQuery)
+            app.layout.paletteOpen = false
+            if len(cmds) > 0 { app.runAction(cmds[0].id) }
+            return true
+        }
+        if keyName == "BackSpace" {
+            if len(app.paletteQuery) > 0 {
+                app.paletteQuery = utf8PopLastChar(app.paletteQuery)
+            }
+            return true
+        }
+        if ch != "" {
+            app.paletteQuery = app.paletteQuery + ch
+            return true
+        }
+    }
+    # Inline Find Bar input
+    if app.layout.findBarOpen && !cmdMod && !ctrlMod && !app.layout.settingsOpen && !app.layout.quickFixOpen {
+        if keyName == "BackSpace" {
+            if len(app.layout.findQuery) > 0 {
+                app.layout.findQuery = utf8PopLastChar(app.layout.findQuery)
+            }
+            return true
+        }
+        if ch != "" {
+            app.layout.findQuery = app.layout.findQuery + ch
+            return true
+        }
+    }
     # Focused Workspace Find & Replace input
     if app.layout.leftDockOpen && app.layout.leftDockPanel == "search" && app.wsSearch.focusedField != "" {
         if keyName == "Return" {
@@ -613,9 +665,9 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         }
         if keyName == "BackSpace" {
             if app.wsSearch.focusedField == "query" && len(app.wsSearch.query) > 0 {
-                app.wsSearch.query = app.wsSearch.query.readN(0, len(app.wsSearch.query) - 1).toStr()
+                app.wsSearch.query = utf8PopLastChar(app.wsSearch.query)
             } else if app.wsSearch.focusedField == "replace" && len(app.wsSearch.replaceWith) > 0 {
-                app.wsSearch.replaceWith = app.wsSearch.replaceWith.readN(0, len(app.wsSearch.replaceWith) - 1).toStr()
+                app.wsSearch.replaceWith = utf8PopLastChar(app.wsSearch.replaceWith)
             }
             return true
         }
@@ -634,9 +686,9 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         }
         if keyName == "BackSpace" {
             if app.git.focusedInput == "commit" && len(app.git.commitMessageDraft) > 0 {
-                app.git.commitMessageDraft = app.git.commitMessageDraft.readN(0, len(app.git.commitMessageDraft) - 1).toStr()
+                app.git.commitMessageDraft = utf8PopLastChar(app.git.commitMessageDraft)
             } else if app.git.focusedInput == "branch" && len(app.git.newBranchDraft) > 0 {
-                app.git.newBranchDraft = app.git.newBranchDraft.readN(0, len(app.git.newBranchDraft) - 1).toStr()
+                app.git.newBranchDraft = utf8PopLastChar(app.git.newBranchDraft)
             }
             return true
         }
@@ -653,7 +705,7 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         }
         if keyName == "BackSpace" {
             if len(app.profiler.flameFilter) > 0 {
-                app.profiler.flameFilter = app.profiler.flameFilter.readN(0, len(app.profiler.flameFilter) - 1).toStr()
+                app.profiler.flameFilter = utf8PopLastChar(app.profiler.flameFilter)
             }
             return true
         }
@@ -690,7 +742,7 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         }
         if keyName == "BackSpace" {
             if len(app.debugger.consoleInput) > 0 {
-                app.debugger.consoleInput = app.debugger.consoleInput.readN(0, len(app.debugger.consoleInput) - 1).toStr()
+                app.debugger.consoleInput = utf8PopLastChar(app.debugger.consoleInput)
             }
             return true
         }
@@ -706,6 +758,7 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
     if keyName == "Right" { buf.moveCursor(0, 1, false); return true }
     if keyName == "Return" { return buf.insertNewlineWithIndent() }
     if keyName == "BackSpace" { return buf.backspace() }
+    if keyName == "Delete" { return buf.deleteForward() }
     if keyName == "Tab" { return buf.insertText(app.settings.tabString()) }
     if ch != "" {
         ok = buf.insertText(ch)

@@ -1,7 +1,7 @@
 # upstudio/src/ide/refactor_ui.up - JetBrains-grade Refactor This popup (Ctrl+T / Cmd+Shift+R) & Multi-File Diff Preview / Migration Modal
 
 import UpStudioApp from ide.studio_app
-import IdeScene, IdePalette, truncateText from ide.scene_types
+import IdeScene, IdePalette, truncateText, estimateTextWidthPx, paintImePreedit from ide.scene_types
 
 class RefactorMenuEntry {
     actionId: str
@@ -131,9 +131,27 @@ func paintRefactorPreviewModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
         else if app.refactorMode == "changeSignature" { lbl = "Params: " }
         else if app.refactorMode == "moveFile" || app.refactorMode == "moveSymbol" { lbl = "Destination: " }
         sc.text(lbl, float(mx + 24), float(cy + 7), pal.textMuted, "monoSm")
-        draftShow = app.refactorInputDraft
-        if draftShow == "" { draftShow = "(type value and press Enter)" }
-        sc.text(truncateText(draftShow, 56), float(mx + 24 + len(lbl) * 7), float(cy + 7), pal.textPrimary, "monoSm")
+        valX = float(mx + 24 + len(lbl) * 7)
+        rPre = ""
+        if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "refactorPreview" {
+            rPre = app.imePreedit
+        }
+        if app.refactorInputDraft == "" && rPre == "" {
+            sc.text("(type value and press Enter)", valX, float(cy + 7), pal.textMuted, "monoSm")
+            sc.line(valX, float(cy + 5), valX, float(cy + 22), pal.textPrimary, 1.5)
+            app.setImeCaret(valX, float(cy + 5), 18.0)
+        } else {
+            shownD = truncateText(app.refactorInputDraft, 52)
+            sc.text(shownD, valX, float(cy + 7), pal.textPrimary, "monoSm")
+            dx = valX + estimateTextWidthPx(shownD, 7.0)
+            if rPre != "" {
+                pw = paintImePreedit(sc, rPre, dx, float(cy + 7), 16.0, 7.0, pal.textPrimary, "monoSm")
+                app.setImeCaret(dx + pw, float(cy + 5), 18.0)
+            } else {
+                sc.line(dx, float(cy + 5), dx, float(cy + 22), pal.textPrimary, 1.5)
+                app.setImeCaret(dx, float(cy + 5), 18.0)
+            }
+        }
 
         sc.surface(float(mx + mw - 98), float(cy), 82.0, 28.0, 6.0, pal.bgElevated)
         sc.text("Preview", float(mx + mw - 80), float(cy + 7), pal.textPrimary, "uiSm")

@@ -2,7 +2,7 @@
 
 import TextBuffer from core.buffer
 import UpStudioApp from ide.studio_app
-import IdeScene, IdePalette, truncateText, padLineNum, iconForFile from ide.scene_types
+import IdeScene, IdePalette, truncateText, padLineNum, iconForFile, estimateTextWidthPx, paintImePreedit from ide.scene_types
 import paintQuickFixPopover from ide.quickfix_ui
 import paintBreakpointBadge, paintDataTipPopover from ide.debug_ui
 import paintSideBySideDiffPane from ide.git_ui
@@ -68,11 +68,27 @@ func paintInlineFindBar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, edX: in
     by = edY + 8
     sc.popover(float(bx), float(by), float(bw), 34.0, 8.0, pal.bgElevated, pal.borderFocus)
     sc.icon("search", float(bx + 10), float(by + 10), 13.0, pal.textMuted)
-    q = app.layout.findQuery
-    if q == "" { q = "Find in file…" }
-    qCol = pal.textPrimary
-    if app.layout.findQuery == "" { qCol = pal.textMuted }
-    sc.text(truncateText(q, 18), float(bx + 28), float(by + 10), qCol, "monoSm")
+    findPre = ""
+    if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "findBar" {
+        findPre = app.imePreedit
+    }
+    if app.layout.findQuery == "" && findPre == "" {
+        sc.text("Find in file…", float(bx + 28), float(by + 10), pal.textMuted, "monoSm")
+        if app.activeImeTarget() == "findBar" {
+            app.setImeCaret(float(bx + 28), float(by + 8), 18.0)
+        }
+    } else {
+        shownF = truncateText(app.layout.findQuery, 18)
+        sc.text(shownF, float(bx + 28), float(by + 10), pal.textPrimary, "monoSm")
+        fx = float(bx + 28) + estimateTextWidthPx(shownF, 7.0)
+        if findPre != "" {
+            pw = paintImePreedit(sc, findPre, fx, float(by + 10), 16.0, 7.0, pal.textPrimary, "monoSm")
+            app.setImeCaret(fx + pw, float(by + 8), 18.0)
+        } else if app.activeImeTarget() == "findBar" {
+            sc.line(fx, float(by + 8), fx, float(by + 25), pal.textPrimary, 1.5)
+            app.setImeCaret(fx, float(by + 8), 18.0)
+        }
+    }
 
     matches = app.findMatchCount()
     sc.text(str(matches) + " hits", float(bx + bw - 134), float(by + 10), pal.accent, "monoSm")
@@ -297,13 +313,26 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
             sc.polyline(buildSquigglePoints(sqX, float(ry + lineH - 2), sqW), sqCol, 1.3)
         }
 
-        # Crisp primary & multi-cursor carets
+        # Crisp primary & multi-cursor carets + inline IME preedit
         if isPrimary && buf.cursorLine == lineNo {
-            cx = x + gutterW + 10 + (buf.cursorCol - 1) * 8
+            preSlice = srcLine.readN(0, clamp(buf.cursorCol - 1, 0, len(srcLine))).toStr()
+            cx = x + gutterW + 10 + int(estimateTextWidthPx(preSlice, 8.0))
             if cx < x + w - miniW - 10 {
-                sc.roundRect(float(cx), float(ry), 2.0, 16.0, 1.0, pal.accent, 1.0)
-                caretPx = cx
-                caretPy = ry + 22
+                if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "editor" {
+                    estW = max(8.0, estimateTextWidthPx(app.imePreedit, 8.0))
+                    sc.fillRect(float(cx), float(ry), estW + 2.0, 17.0, pal.bgElevated, 1.0)
+                    pw = paintImePreedit(sc, app.imePreedit, float(cx), float(ry + 2), 16.0, 8.0, pal.textPrimary, "mono")
+                    caretPx = cx + int(pw)
+                    caretPy = ry + 22
+                    app.setImeCaret(float(cx) + pw, float(ry), 18.0)
+                } else {
+                    sc.roundRect(float(cx), float(ry), 2.0, 16.0, 1.0, pal.accent, 1.0)
+                    caretPx = cx
+                    caretPy = ry + 22
+                    if app.activeImeTarget() == "editor" {
+                        app.setImeCaret(float(cx), float(ry), 18.0)
+                    }
+                }
             }
         }
         if isPrimary && buf.hasMultiCursor() {

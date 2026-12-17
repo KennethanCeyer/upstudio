@@ -2,7 +2,7 @@
 
 import path
 import UpStudioApp from ide.studio_app
-import IdeScene, IdePalette, truncateText, fmtOneDecimal from ide.scene_types
+import IdeScene, IdePalette, truncateText, fmtOneDecimal, estimateTextWidthPx, paintImePreedit from ide.scene_types
 import FlameNode, CallTreeRow, HotspotRow from toolchain.profiler
 import TelemetrySample, TimelineEvent, HeapDiffReport from toolchain.profiler_heap
 
@@ -108,13 +108,28 @@ func paintFlamegraphView(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int
     if prof.filterFocused { fBg = pal.bgActive }
     sc.surface(float(x), float(y), float(fBoxW), 20.0, 5.0, fBg)
     sc.icon("search", float(x + 6), float(y + 4), 11.0, pal.textMuted)
-    fTxt = prof.flameFilter
-    fCol = pal.textPrimary
-    if fTxt == "" {
-        fTxt = "Filter frames…"
-        fCol = pal.textMuted
+    fPre = ""
+    if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "profilerFilter" {
+        fPre = app.imePreedit
     }
-    sc.text(truncateText(fTxt, max(8, (fBoxW - 28) / 7)), float(x + 22), float(y + 4), fCol, "monoSm")
+    if prof.flameFilter == "" && fPre == "" {
+        sc.text("Filter frames…", float(x + 22), float(y + 4), pal.textMuted, "monoSm")
+        if prof.filterFocused {
+            sc.line(float(x + 22), float(y + 3), float(x + 22), float(y + 17), pal.textPrimary, 1.5)
+            app.setImeCaret(float(x + 22), float(y + 3), 16.0)
+        }
+    } else {
+        shownF = truncateText(prof.flameFilter, max(8, (fBoxW - 28) / 7))
+        sc.text(shownF, float(x + 22), float(y + 4), pal.textPrimary, "monoSm")
+        fx = float(x + 22) + estimateTextWidthPx(shownF, 7.0)
+        if fPre != "" {
+            pw = paintImePreedit(sc, fPre, fx, float(y + 4), 14.0, 7.0, pal.textPrimary, "monoSm")
+            app.setImeCaret(fx + pw, float(y + 3), 16.0)
+        } else if prof.filterFocused {
+            sc.line(fx, float(y + 3), fx, float(y + 17), pal.textPrimary, 1.5)
+            app.setImeCaret(fx, float(y + 3), 16.0)
+        }
+    }
     sc.addHit("action", "profile.filterToggle", x, y, fBoxW, 20)
 
     rx = x + fBoxW + 6

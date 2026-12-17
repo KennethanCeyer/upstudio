@@ -1,8 +1,9 @@
 # upstudio/src/ide/nav_ui.up - Fast Navigation Popups (Go to Line Cmd+G, Symbol in File Cmd+Shift+O, Workspace Symbol Cmd+T, Recent Files Cmd+E)
 
 import path
+import utf8PopLastChar from upkit.native.term_state
 import UpStudioApp from ide.studio_app
-import IdeScene, IdePalette, truncateText from ide.scene_types
+import IdeScene, IdePalette, truncateText, estimateTextWidthPx, paintImePreedit from ide.scene_types
 
 class NavItem {
     label: str
@@ -155,7 +156,7 @@ func handleNavPopupKey(app: UpStudioApp, keyName: str, ch: str) -> bool {
     }
     if keyName == "BackSpace" {
         if len(app.layout.navPopupQuery) > 0 {
-            app.layout.navPopupQuery = app.layout.navPopupQuery.readN(0, len(app.layout.navPopupQuery) - 1).toStr()
+            app.layout.navPopupQuery = utf8PopLastChar(app.layout.navPopupQuery)
             app.layout.navSelectedIdx = 0
         }
         return true
@@ -199,13 +200,29 @@ func paintNavPopup(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, h: i
     sc.text(hdr, float(mx + 33), float(my + 11), pal.textSecondary, "monoSm")
 
     sc.surface(float(mx + 12), float(my + 32), float(mw - 24), 30.0, 7.0, pal.bgCanvas)
-    q = app.layout.navPopupQuery
-    qCol = pal.textPrimary
-    if q == "" {
-        q = ph
-        qCol = pal.textMuted
+    pre = ""
+    if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "navPopup" {
+        pre = app.imePreedit
     }
-    sc.text(truncateText(q, 54), float(mx + 22), float(my + 40), qCol, "monoSm")
+    qRaw = app.layout.navPopupQuery
+    inX = float(mx + 22)
+    inY = float(my + 40)
+    if qRaw == "" && pre == "" {
+        sc.text(truncateText(ph, 54), inX, inY, pal.textMuted, "monoSm")
+        sc.line(inX, float(my + 38), inX, float(my + 55), pal.textPrimary, 1.5)
+        app.setImeCaret(inX, float(my + 38), 18.0)
+    } else {
+        shownQ = truncateText(qRaw, 48)
+        sc.text(shownQ, inX, inY, pal.textPrimary, "monoSm")
+        cx = inX + estimateTextWidthPx(shownQ, 7.0)
+        if pre != "" {
+            pw = paintImePreedit(sc, pre, cx, inY, 16.0, 7.0, pal.textPrimary, "monoSm")
+            app.setImeCaret(cx + pw, float(my + 38), 18.0)
+        } else {
+            sc.line(cx, float(my + 38), cx, float(my + 55), pal.textPrimary, 1.5)
+            app.setImeCaret(cx, float(my + 38), 18.0)
+        }
+    }
 
     ry = my + 70
     if len(items) == 0 {

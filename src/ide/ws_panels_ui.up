@@ -2,26 +2,59 @@
 
 import path
 import UpStudioApp from ide.studio_app
-import IdeScene, IdePalette, truncateText, fmtOneDecimal from ide.scene_types
+import IdeScene, IdePalette, truncateText, fmtOneDecimal, estimateTextWidthPx, paintImePreedit from ide.scene_types
 
 func paintWorkspaceSearchDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, dockX: int, yStart: int, dockW: int, maxBottom: int) -> nil {
     y = yStart
+    imeOnWs = app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "wsSearch"
     # Query input box
     sc.surface(float(dockX + 10), float(y), float(dockW - 20), 26.0, 6.0, pal.bgCanvas)
     sc.icon("search", float(dockX + 17), float(y + 7), 12.0, pal.textMuted)
-    q = app.wsSearch.query
-    qCol = pal.textPrimary
-    if q == "" { q = "Search workspace…"; qCol = pal.textMuted }
-    sc.text(truncateText(q, max(12, (dockW - 50) / 7)), float(dockX + 34), float(y + 7), qCol, "monoSm")
+    qPre = ""
+    if imeOnWs && app.wsSearch.focusedField == "query" { qPre = app.imePreedit }
+    if app.wsSearch.query == "" && qPre == "" {
+        sc.text("Search workspace…", float(dockX + 34), float(y + 7), pal.textMuted, "monoSm")
+        if app.wsSearch.focusedField == "query" {
+            sc.line(float(dockX + 34), float(y + 5), float(dockX + 34), float(y + 21), pal.textPrimary, 1.5)
+            app.setImeCaret(float(dockX + 34), float(y + 5), 17.0)
+        }
+    } else {
+        shownQ = truncateText(app.wsSearch.query, max(12, (dockW - 50) / 7))
+        sc.text(shownQ, float(dockX + 34), float(y + 7), pal.textPrimary, "monoSm")
+        qx = float(dockX + 34) + estimateTextWidthPx(shownQ, 7.0)
+        if qPre != "" {
+            pw = paintImePreedit(sc, qPre, qx, float(y + 7), 15.0, 7.0, pal.textPrimary, "monoSm")
+            app.setImeCaret(qx + pw, float(y + 5), 17.0)
+        } else if app.wsSearch.focusedField == "query" {
+            sc.line(qx, float(y + 5), qx, float(y + 21), pal.textPrimary, 1.5)
+            app.setImeCaret(qx, float(y + 5), 17.0)
+        }
+    }
     sc.addHit("action", "wsSearch.focus:query", dockX + 10, y, dockW - 20, 26)
     y += 30
 
     # Replace input box
     sc.surface(float(dockX + 10), float(y), float(dockW - 20), 26.0, 6.0, pal.bgCanvas)
-    rep = app.wsSearch.replaceWith
-    rCol = pal.textPrimary
-    if rep == "" { rep = "Replace with…"; rCol = pal.textMuted }
-    sc.text(truncateText(rep, max(12, (dockW - 36) / 7)), float(dockX + 18), float(y + 7), rCol, "monoSm")
+    rPre = ""
+    if imeOnWs && app.wsSearch.focusedField == "replace" { rPre = app.imePreedit }
+    if app.wsSearch.replaceWith == "" && rPre == "" {
+        sc.text("Replace with…", float(dockX + 18), float(y + 7), pal.textMuted, "monoSm")
+        if app.wsSearch.focusedField == "replace" {
+            sc.line(float(dockX + 18), float(y + 5), float(dockX + 18), float(y + 21), pal.textPrimary, 1.5)
+            app.setImeCaret(float(dockX + 18), float(y + 5), 17.0)
+        }
+    } else {
+        shownR = truncateText(app.wsSearch.replaceWith, max(12, (dockW - 36) / 7))
+        sc.text(shownR, float(dockX + 18), float(y + 7), pal.textPrimary, "monoSm")
+        rx = float(dockX + 18) + estimateTextWidthPx(shownR, 7.0)
+        if rPre != "" {
+            pw = paintImePreedit(sc, rPre, rx, float(y + 7), 15.0, 7.0, pal.textPrimary, "monoSm")
+            app.setImeCaret(rx + pw, float(y + 5), 17.0)
+        } else if app.wsSearch.focusedField == "replace" {
+            sc.line(rx, float(y + 5), rx, float(y + 21), pal.textPrimary, 1.5)
+            app.setImeCaret(rx, float(y + 5), 17.0)
+        }
+    }
     sc.addHit("action", "wsSearch.focus:replace", dockX + 10, y, dockW - 20, 26)
     y += 32
 

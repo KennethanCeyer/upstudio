@@ -377,3 +377,35 @@ func fmtOneDecimal(v: float) -> str {
     if frac < 0 { frac = 0 - frac }
     return str(whole) + "." + str(frac)
 }
+
+# UTF-8 display width estimator (ASCII = 1x charW, multibyte CJK/Hangul = 1.75x charW)
+func estimateTextWidthPx(s: str, charW: float) -> float {
+    n = len(s)
+    w = 0.0
+    i = 0
+    while i < n {
+        b = s.byteAt(i)
+        if b < 128 {
+            w += charW
+            i += 1
+        } else {
+            w += charW * 1.75
+            i += 1
+            while i < n && (s.byteAt(i) & 192) == 128 {
+                i += 1
+            }
+        }
+    }
+    return w
+}
+
+# Render inline IME preedit text with a crisp 1px underline and shifted caret
+func paintImePreedit(sc: IdeScene, preedit: str, x: float, y: float, lineH: float, charW: float, fgCol: int, fontKind: str) -> float {
+    if preedit == "" { return 0.0 }
+    pw = estimateTextWidthPx(preedit, charW)
+    if pw < charW { pw = charW }
+    sc.text(preedit, x, y, fgCol, fontKind)
+    sc.line(x, y + lineH - 2.0, x + pw, y + lineH - 2.0, fgCol, 1.0)
+    sc.line(x + pw, y - 1.0, x + pw, y + lineH - 1.0, fgCol, 1.5)
+    return pw
+}

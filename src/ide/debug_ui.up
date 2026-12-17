@@ -4,7 +4,7 @@ import path
 import UpStudioApp from ide.studio_app
 import Breakpoint from toolchain.debugger
 import FlatVarRow from toolchain.debug_eval
-import IdeScene, IdePalette, truncateText from ide.scene_types
+import IdeScene, IdePalette, truncateText, estimateTextWidthPx, paintImePreedit from ide.scene_types
 
 func paintBreakpointBadge(sc: IdeScene, pal: IdePalette, bp: Breakpoint, cx: float, cy: float) -> nil {
     bk = bp.badgeKind()
@@ -89,12 +89,28 @@ func paintBreakpointEditorPopover(sc: IdeScene, app: UpStudioApp, pal: IdePalett
             sc.roundRect(float(px + 12), float(fy + 16), 2.5, 20.0, 1.2, pal.textPrimary, 0.9)
         }
         vTxt = fVals[i]
-        vCol = pal.textPrimary
-        if vTxt == "" {
-            vTxt = fPhs[i]
-            vCol = pal.textMuted
+        bpPre = ""
+        if act && app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "bpEditor" {
+            bpPre = app.imePreedit
         }
-        sc.text(truncateText(vTxt, 46), float(px + 20), float(fy + 20), vCol, "monoSm")
+        if vTxt == "" && bpPre == "" {
+            sc.text(truncateText(fPhs[i], 46), float(px + 20), float(fy + 20), pal.textMuted, "monoSm")
+            if act {
+                sc.line(float(px + 20), float(fy + 18), float(px + 20), float(fy + 34), pal.textPrimary, 1.5)
+                app.setImeCaret(float(px + 20), float(fy + 18), 17.0)
+            }
+        } else {
+            shownV = truncateText(vTxt, 44)
+            sc.text(shownV, float(px + 20), float(fy + 20), pal.textPrimary, "monoSm")
+            vx = float(px + 20) + estimateTextWidthPx(shownV, 7.0)
+            if bpPre != "" {
+                preW = paintImePreedit(sc, bpPre, vx, float(fy + 20), 15.0, 7.0, pal.textPrimary, "monoSm")
+                app.setImeCaret(vx + preW, float(fy + 18), 17.0)
+            } else if act {
+                sc.line(vx, float(fy + 18), vx, float(fy + 34), pal.textPrimary, 1.5)
+                app.setImeCaret(vx, float(fy + 18), 17.0)
+            }
+        }
         sc.addHit("action", "debug.bpField:" + fIds[i], px + 12, fy + 14, pw - 24, 24)
         fy += 44
     }
@@ -185,14 +201,27 @@ func paintDebugConsolePane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: i
     inY = outY + outH + 5
     sc.surface(float(x + 12), float(inY), float(w - 86), 22.0, 6.0, pal.bgCanvas)
     inp = app.debugger.consoleInput
-    iCol = pal.textPrimary
-    if inp == "" {
-        inp = "Evaluate expression (e.g. startupUs > 8000, app.modules[0])…"
-        iCol = pal.textMuted
-    } else {
-        inp = "> " + inp
+    dcPre = ""
+    if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "debugConsole" {
+        dcPre = app.imePreedit
     }
-    sc.text(truncateText(inp, max(16, (w - 104) / 7)), float(x + 20), float(inY + 5), iCol, "monoSm")
+    if inp == "" && dcPre == "" {
+        sc.text(truncateText("Evaluate expression (e.g. startupUs > 8000, app.modules[0])…", max(16, (w - 104) / 7)), float(x + 20), float(inY + 5), pal.textMuted, "monoSm")
+        if app.activeImeTarget() == "debugConsole" {
+            app.setImeCaret(float(x + 20), float(inY + 3), 16.0)
+        }
+    } else {
+        shownC = truncateText("> " + inp, max(16, (w - 104) / 7))
+        sc.text(shownC, float(x + 20), float(inY + 5), pal.textPrimary, "monoSm")
+        curX = float(x + 20) + estimateTextWidthPx(shownC, 7.0)
+        if dcPre != "" {
+            preW = paintImePreedit(sc, dcPre, curX, float(inY + 5), 14.0, 7.0, pal.textPrimary, "monoSm")
+            app.setImeCaret(curX + preW, float(inY + 3), 16.0)
+        } else if app.activeImeTarget() == "debugConsole" {
+            sc.line(curX, float(inY + 3), curX, float(inY + 18), pal.textPrimary, 1.5)
+            app.setImeCaret(curX, float(inY + 3), 16.0)
+        }
+    }
 
     sc.surface(float(x + w - 68), float(inY), 56.0, 22.0, 6.0, pal.bgActive)
     sc.text("Eval", float(x + w - 53), float(inY + 5), pal.textPrimary, "monoBold")

@@ -86,6 +86,11 @@ class UpStudioApp {
     wsSearch: WorkspaceSearchState
     testExplorer: TestExplorerController
     recentFiles: List<str>
+    imeComposing: bool
+    imePreedit: str
+    imeCaretX: float
+    imeCaretY: float
+    imeCaretH: float
 
     func init(workspaceDir: str, themeMode: str, model: str) {
         t0 = time.nowUs()
@@ -129,6 +134,11 @@ class UpStudioApp {
         this.wsSearch = WorkspaceSearchState()
         this.testExplorer = TestExplorerController()
         this.recentFiles = []
+        this.imeComposing = false
+        this.imePreedit = ""
+        this.imeCaretX = 120.0
+        this.imeCaretY = 140.0
+        this.imeCaretH = 18.0
 
         # Load layered persistent settings (user ~/.config/upstudio/settings.json + workspace .upstudio/settings.json)
         this.settings.loadLayered(defaultUserSettingsPath(), workspaceDir)
@@ -2596,6 +2606,136 @@ class UpStudioApp {
             agentSummary,
             this.modules.count()
         )
+    }
+
+    func clearImeState() -> nil {
+        this.imeComposing = false
+        this.imePreedit = ""
+    }
+
+    func setImePreedit(preedit: str, composing: bool) -> nil {
+        this.imePreedit = preedit
+        this.imeComposing = composing || preedit != ""
+    }
+
+    func setImeCaret(x: float, y: float, h: float) -> nil {
+        this.imeCaretX = x
+        this.imeCaretY = y
+        this.imeCaretH = h
+    }
+
+    func activeImeTarget() -> str {
+        if this.layout.navPopupOpen { return "navPopup" }
+        if this.layout.paletteOpen { return "palette" }
+        if this.layout.refactorPreviewOpen {
+            if this.refactorMode != "migration" && this.refactorMode != "optimizeImports" {
+                return "refactorPreview"
+            }
+            return "none"
+        }
+        if this.debugger.editingBpId >= 0 { return "bpEditor" }
+        if this.terminals.renamingTabIdx >= 0 { return "termRename" }
+        if this.layout.settingsOpen || this.layout.refactorPopupOpen || this.layout.quickFixOpen || this.layout.contextMenuOpen || this.layout.openMenuId != "" {
+            return "none"
+        }
+        if this.layout.findBarOpen { return "findBar" }
+        if this.layout.leftDockOpen && this.layout.leftDockPanel == "search" && this.wsSearch.focusedField != "" {
+            return "wsSearch"
+        }
+        if this.layout.leftDockOpen && this.layout.leftDockPanel == "git" && this.git.focusedInput != "" {
+            return "gitInput"
+        }
+        if this.layout.bottomDockOpen && this.layout.bottomDockPanel == "profile" && this.profiler.filterFocused {
+            return "profilerFilter"
+        }
+        if this.layout.rightDockOpen && this.agentComposer.focused {
+            return "agentComposer"
+        }
+        if this.layout.bottomDockOpen && this.layout.bottomDockPanel == "debug" && this.debugger.activeSubTab == "console" {
+            return "debugConsole"
+        }
+        return "editor"
+    }
+
+    func routeImeCommit(committed: str) -> bool {
+        if committed == "" { return false }
+        target = this.activeImeTarget()
+        if target == "none" { return false }
+        if target == "navPopup" {
+            this.layout.navPopupQuery = this.layout.navPopupQuery + committed
+            this.layout.navSelectedIdx = 0
+            return true
+        }
+        if target == "palette" {
+            this.paletteQuery = this.paletteQuery + committed
+            return true
+        }
+        if target == "refactorPreview" {
+            this.refactorInputDraft = this.refactorInputDraft + committed
+            _ = this.refreshActiveRefactorPlan()
+            return true
+        }
+        if target == "bpEditor" {
+            if this.debugger.editBpField == "condition" {
+                this.debugger.editCondDraft = this.debugger.editCondDraft + committed
+            } else if this.debugger.editBpField == "hit" {
+                this.debugger.editHitDraft = this.debugger.editHitDraft + committed
+            } else {
+                this.debugger.editLogDraft = this.debugger.editLogDraft + committed
+            }
+            return true
+        }
+        if target == "termRename" {
+            this.terminals.renameDraft = this.terminals.renameDraft + committed
+            return true
+        }
+        if target == "findBar" {
+            this.layout.findQuery = this.layout.findQuery + committed
+            return true
+        }
+        if target == "wsSearch" {
+            if this.wsSearch.focusedField == "query" {
+                this.wsSearch.query = this.wsSearch.query + committed
+            } else {
+                this.wsSearch.replaceWith = this.wsSearch.replaceWith + committed
+            }
+            return true
+        }
+        if target == "gitInput" {
+            if this.git.focusedInput == "commit" {
+                this.git.commitMessageDraft = this.git.commitMessageDraft + committed
+            } else {
+                this.git.newBranchDraft = this.git.newBranchDraft + committed
+            }
+            return true
+        }
+        if target == "profilerFilter" {
+            this.profiler.flameFilter = this.profiler.flameFilter + committed
+            return true
+        }
+        if target == "agentComposer" {
+            return this.agentInsertText(committed)
+        }
+        if target == "debugConsole" {
+            this.debugger.consoleInput = this.debugger.consoleInput + committed
+            return true
+        }
+        buf = this.activeBuffer()
+        ok = buf.insertText(committed)
+        if ok && this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
+            this.layout.tabs[this.layout.activeTabIdx].dirty = true
+        }
+        return ok
+    }
+
+    func flushImeWithText(flushed: str) -> bool {
+        wasComp = this.imeComposing || this.imePreedit != ""
+        this.clearImeState()
+        if flushed != "" {
+            _ = this.routeImeCommit(flushed)
+            return true
+        }
+        return wasComp
     }
 
     func auditDesign() -> List<str> {

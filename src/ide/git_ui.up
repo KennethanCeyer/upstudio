@@ -2,7 +2,7 @@
 
 import path
 import UpStudioApp from ide.studio_app
-import IdeScene, IdePalette, truncateText, padLineNum from ide.scene_types
+import IdeScene, IdePalette, truncateText, padLineNum, estimateTextWidthPx, paintImePreedit from ide.scene_types
 
 func paintGitSourceControlDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, dockX: int, yStart: int, dockW: int, maxBottom: int) -> nil {
     y = yStart
@@ -45,13 +45,28 @@ func paintGitSourceControlDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
         # Commit message input + Commit / Stash controls
         cBg = pal.bgCanvas
         sc.surface(float(dockX + 10), float(y), float(dockW - 20), 26.0, 6.0, cBg)
-        msg = app.git.commitMessageDraft
-        mCol = pal.textPrimary
-        if msg == "" {
-            msg = "Commit message…"
-            mCol = pal.textMuted
+        cPre = ""
+        if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "gitInput" && app.git.focusedInput == "commit" {
+            cPre = app.imePreedit
         }
-        sc.text(truncateText(msg, max(12, (dockW - 36) / 7)), float(dockX + 18), float(y + 7), mCol, "uiSm")
+        if app.git.commitMessageDraft == "" && cPre == "" {
+            sc.text("Commit message…", float(dockX + 18), float(y + 7), pal.textMuted, "uiSm")
+            if app.git.focusedInput == "commit" {
+                sc.line(float(dockX + 18), float(y + 5), float(dockX + 18), float(y + 21), pal.textPrimary, 1.5)
+                app.setImeCaret(float(dockX + 18), float(y + 5), 17.0)
+            }
+        } else {
+            shownMsg = truncateText(app.git.commitMessageDraft, max(12, (dockW - 36) / 7))
+            sc.text(shownMsg, float(dockX + 18), float(y + 7), pal.textPrimary, "uiSm")
+            mx = float(dockX + 18) + estimateTextWidthPx(shownMsg, 7.0)
+            if cPre != "" {
+                pw = paintImePreedit(sc, cPre, mx, float(y + 7), 15.0, 7.0, pal.textPrimary, "uiSm")
+                app.setImeCaret(mx + pw, float(y + 5), 17.0)
+            } else if app.git.focusedInput == "commit" {
+                sc.line(mx, float(y + 5), mx, float(y + 21), pal.textPrimary, 1.5)
+                app.setImeCaret(mx, float(y + 5), 17.0)
+            }
+        }
         sc.addHit("action", "git.focus:commit", dockX + 10, y, dockW - 20, 26)
         y += 32
 
@@ -126,10 +141,28 @@ func paintGitSourceControlDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
     } else if app.git.activeSubTab == "branches" {
         # Create branch input + button
         sc.surface(float(dockX + 10), float(y), float(dockW - 72), 24.0, 6.0, pal.bgCanvas)
-        bDraft = app.git.newBranchDraft
-        bCol = pal.textPrimary
-        if bDraft == "" { bDraft = "new-branch…"; bCol = pal.textMuted }
-        sc.text(truncateText(bDraft, 16), float(dockX + 17), float(y + 6), bCol, "monoSm")
+        bPre = ""
+        if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "gitInput" && app.git.focusedInput == "branch" {
+            bPre = app.imePreedit
+        }
+        if app.git.newBranchDraft == "" && bPre == "" {
+            sc.text("new-branch…", float(dockX + 17), float(y + 6), pal.textMuted, "monoSm")
+            if app.git.focusedInput == "branch" {
+                sc.line(float(dockX + 17), float(y + 4), float(dockX + 17), float(y + 20), pal.textPrimary, 1.5)
+                app.setImeCaret(float(dockX + 17), float(y + 4), 17.0)
+            }
+        } else {
+            shownB = truncateText(app.git.newBranchDraft, 16)
+            sc.text(shownB, float(dockX + 17), float(y + 6), pal.textPrimary, "monoSm")
+            bx = float(dockX + 17) + estimateTextWidthPx(shownB, 7.0)
+            if bPre != "" {
+                pw = paintImePreedit(sc, bPre, bx, float(y + 6), 15.0, 7.0, pal.textPrimary, "monoSm")
+                app.setImeCaret(bx + pw, float(y + 4), 17.0)
+            } else if app.git.focusedInput == "branch" {
+                sc.line(bx, float(y + 4), bx, float(y + 20), pal.textPrimary, 1.5)
+                app.setImeCaret(bx, float(y + 4), 17.0)
+            }
+        }
         sc.addHit("action", "git.focus:branch", dockX + 10, y, dockW - 72, 24)
 
         sc.surface(float(dockX + dockW - 58), float(y), 48.0, 24.0, 6.0, pal.bgActive)
