@@ -3,8 +3,11 @@
 import os
 import file
 import path
+import process
 import ExtensionManager, parseExtensionManifestFile from extensions.manager
 import ModuleBus, formatUpSource, isUnsafeTerminalCmd from extensions.modules
+import ProjectIndexer from core.indexer
+import shQuote, stderrNullRedir from core.git_client
 
 func mkExtTmp(tag: str) -> str {
     d = path.join(file.tempDir(), "upstudio_ext_test_" + tag + "_" + str(os.pid()))
@@ -105,4 +108,41 @@ test "module bus and all 6 built-in modules" {
     assertTrue(bus.setEnabled("builtin.up-fmt", false))
     assertFalse(bus.setEnabled("missing.mod", true))
     assertFalse(bus.invoke("builtin.up-fmt", "format", "x", "").ok)
+}
+
+test "cross-OS git-lens module and ProjectIndexer git status and diff marks" {
+    repoDir = mkExtTmp("gitlens")
+    if os.platform() == "windows" {
+        _ = process.capture("rmdir /s /q \"" + repoDir + "\" 2>nul")
+    } else {
+        _ = process.capture("rm -rf \"" + repoDir + "\"")
+    }
+    file.mkdirAll(repoDir)
+    file.writeAll(path.join(repoDir, "app.up"), "func main() {\n    print(1)\n}\n")
+    _ = process.capture("git -C " + shQuote(repoDir) + " init -b main && git -C " + shQuote(repoDir) + " config user.email \"dev@up.test\" && git -C " + shQuote(repoDir) + " config user.name \"UpDev\" && git -C " + shQuote(repoDir) + " add -A && git -C " + shQuote(repoDir) + " commit -m \"seed\"")
+    file.writeAll(path.join(repoDir, "app.up"), "func main() {\n    print(1)\n    print(2)\n}\n")
+
+    assertTrue(stderrNullRedir().startsWith("2>"))
+    bus = ModuleBus()
+    br = bus.invoke("builtin.git-lens", "branch", repoDir, "")
+    assertTrue(br.ok)
+    assertEq(br.output, "main")
+    st = bus.invoke("builtin.git-lens", "status", repoDir, "")
+    assertTrue(st.ok)
+    assertTrue(st.output.contains("app.up"))
+    lg = bus.invoke("builtin.git-lens", "log", repoDir, "")
+    assertTrue(lg.ok)
+    assertTrue(lg.output.contains("seed"))
+
+    idx = ProjectIndexer()
+    changed = idx.refreshGitStatus(repoDir)
+    assertTrue(changed >= 1)
+    marks = idx.gitDiffMarksForFile(repoDir, "app.up")
+    assertTrue(len(marks) >= 1)
+
+    if os.platform() == "windows" {
+        _ = process.capture("rmdir /s /q \"" + repoDir + "\" 2>nul")
+    } else {
+        _ = process.capture("rm -rf \"" + repoDir + "\"")
+    }
 }

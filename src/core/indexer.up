@@ -6,6 +6,7 @@ import process
 import time
 import Workspace from core.workspace
 import isWordByte from core.buffer
+import shQuote, stderrNullRedir from core.git_client
 
 class IndexedSymbol {
     name: str
@@ -232,7 +233,7 @@ class ProjectIndexer {
     func refreshGitStatus(rootDir: str) -> int {
         this.gitChanges.clear()
         if !file.exists(rootDir) { return 0 }
-        out = process.capture("git -C '" + rootDir + "' status --porcelain 2>/dev/null")
+        out = process.capture("git -C " + shQuote(rootDir) + " status --porcelain " + stderrNullRedir())
         lines = out.split("\n")
         for i in range(len(lines)) {
             ln = lines[i]
@@ -248,7 +249,7 @@ class ProjectIndexer {
 
     func gitDiffMarksForFile(rootDir: str, relPath: str) -> List<GutterDiffMark> {
         if !file.exists(rootDir) || relPath == "" { return [] }
-        diff = process.capture("git -C '" + rootDir + "' diff -U0 -- '" + relPath + "' 2>/dev/null")
+        diff = process.capture("git -C " + shQuote(rootDir) + " diff -U0 -- " + shQuote(relPath) + " " + stderrNullRedir())
         return parseUnifiedDiffHunks(diff)
     }
 

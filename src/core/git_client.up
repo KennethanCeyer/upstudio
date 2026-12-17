@@ -113,6 +113,11 @@ func shQuote(s: str) -> str {
     return "'" + s.replace("'", "'\\''") + "'"
 }
 
+func stderrNullRedir() -> str {
+    if os.platform() == "windows" { return "2>nul" }
+    return "2>/dev/null"
+}
+
 func parseHunkHeaderStart(hdr: str, prefix: str) -> int {
     pos = hdr.indexOf(prefix)
     if pos < 0 { return 1 }

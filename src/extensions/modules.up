@@ -3,6 +3,7 @@
 import time
 import process
 import inspectJsonText, queryJsonPath, parseCsvTable from core.viewer
+import shQuote, stderrNullRedir from core.git_client
 
 class ModuleDescriptor {
     id: str
@@ -163,17 +164,17 @@ class ModuleBus {
             dir = payload
             if dir == "" { dir = "." }
             if command == "branch" {
-                br = process.capture("git -C '" + dir + "' rev-parse --abbrev-ref HEAD 2>/dev/null").trim()
+                br = process.capture("git -C " + shQuote(dir) + " rev-parse --abbrev-ref HEAD " + stderrNullRedir()).trim()
                 if br == "" { br = "detached" }
                 return ModuleResponse(true, moduleId, command, br, "", max(1, time.nowUs() - t0))
             }
             if command == "status" {
-                st = process.capture("git -C '" + dir + "' status --short 2>/dev/null").trim()
+                st = process.capture("git -C " + shQuote(dir) + " status --short " + stderrNullRedir()).trim()
                 if st == "" { st = "clean" }
                 return ModuleResponse(true, moduleId, command, st, "", max(1, time.nowUs() - t0))
             }
             if command == "log" {
-                lg = process.capture("git -C '" + dir + "' log -n 5 --oneline 2>/dev/null").trim()
+                lg = process.capture("git -C " + shQuote(dir) + " log -n 5 --oneline " + stderrNullRedir()).trim()
                 if lg == "" { lg = "no commits" }
                 return ModuleResponse(true, moduleId, command, lg, "", max(1, time.nowUs() - t0))
             }
