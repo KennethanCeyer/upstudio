@@ -1,3 +1,5 @@
+import { useEffect } from 'react'
+import { HeadingAnchor, slugifyHeading, scrollToCurrentHash } from 'wrapup'
 import { DOC_CHAPTERS } from '../data/content.upx'
 import { highlightCode } from '../lib/syntax.upx'
 
@@ -6,6 +8,11 @@ export func DocsPage({ slug, theme, onNavigate }) {
     for (let i = 0; i < DOC_CHAPTERS.length; i = i + 1) {
         if DOC_CHAPTERS[i].slug === slug { active = DOC_CHAPTERS[i] }
     }
+
+    useEffect(() => {
+        setTimeout(() => { scrollToCurrentHash(88) }, 40)
+    }, [active.slug])
+
     const mode = theme === "light" ? "light" : "dark"
     return <div className="page-wrap">
         <div className="docs-layout">
@@ -31,7 +38,9 @@ export func DocsPage({ slug, theme, onNavigate }) {
                 <pre className="code-block"><code>{highlightCode(active.code, active.slug === "shortcuts" ? "plain" : "bash")}</code></pre>
                 {active.sections.map((s) => (
                     <div key={s.heading}>
-                        <h2>{s.heading}</h2>
+                        <HeadingAnchor id={s.id || slugifyHeading(s.heading)} as="h2" title={s.heading}>
+                            {s.heading}
+                        </HeadingAnchor>
                         <p>{s.body}</p>
                     </div>
                 ))}

@@ -107,6 +107,6 @@ export func App({ initialPath }) {
     return <div>
         <Header route={route} theme={theme} onNavigate={onNavigate} onToggleTheme={onToggleTheme} />
         <main>{page}</main>
-        <Footer />
+        <Footer navigate={onNavigate} />
     </div>
 }

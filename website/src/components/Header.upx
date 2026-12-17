@@ -1,40 +1,37 @@
+import { SiteHeader } from 'wrapup'
 import { UpStudioMark } from './UpStudioMark.upx'
+import { DOC_CHAPTERS } from '../data/content.upx'
 
 export func Header({ route, theme, onNavigate, onToggleTheme }) {
-    const navItems = [
-        { href: "/docs", label: "Docs" },
-        { href: "/agent", label: "Agent" },
-        { href: "/modules", label: "Modules" },
-        { href: "/benchmarks", label: "Benchmarks" },
-        { href: "/install", label: "Install" }
-    ]
-    return <header className="site-header">
-        <div className="header-inner">
-            <a href="/" className="brand-link" onClick={(e) => { e.preventDefault(); onNavigate("/") }}>
-                <UpStudioMark />
-                <span>UpStudio</span>
-            </a>
-            <nav className="nav-links" aria-label="Primary">
-                {navItems.map((item) => {
-                    const active = route === item.href || (item.href === "/docs" && route.startsWith("/docs"))
-                    return <a
-                        key={item.href}
-                        href={item.href}
-                        className={active ? "active" : ""}
-                        onClick={(e) => { e.preventDefault(); onNavigate(item.href) }}
-                    >
-                        {item.label}
-                    </a>
-                })}
-            </nav>
-            <button
-                type="button"
-                className="icon-btn"
-                aria-label="Toggle theme"
-                onClick={onToggleTheme}
-            >
-                <i className={theme === "dark" ? "ri-sun-line" : "ri-moon-line"} />
-            </button>
-        </div>
-    </header>
+    const groupedChapters = DOC_CHAPTERS.map((ch) => ({
+        slug: ch.slug,
+        group: ch.group || (ch.slug === "quick-start" || ch.slug === "ssh-remote" || ch.slug === "macos-verification"
+            ? "Getting Started"
+            : (ch.slug === "debugging-profiling" || ch.slug === "viewers-syntax" || ch.slug === "shortcuts"
+                ? "Editor & Debugging"
+                : "Agent & Extensions")),
+        title: ch.title,
+        subtitle: ch.subtitle || ch.description || "",
+        href: ch.slug === "quick-start" ? "/docs" : "/docs/" + ch.slug
+    }))
+
+    return <SiteHeader
+        brand={{ name: "UpStudio", href: "/", logoNode: <UpStudioMark /> }}
+        navItems={[
+            { label: "Docs", href: "/docs", isDocs: true },
+            { label: "Agent", href: "/agent" },
+            { label: "Modules", href: "/modules" },
+            { label: "Benchmarks", href: "/benchmarks" },
+            { label: "Install", href: "/install" }
+        ]}
+        docsChapters={groupedChapters}
+        docsGroups={["Getting Started", "Editor & Debugging", "Agent & Extensions"]}
+        defaultDocSlug="quick-start"
+        route={route}
+        navigate={onNavigate}
+        theme={theme}
+        toggleTheme={onToggleTheme}
+        repoUrl="https://github.com/KennethanCeyer/upstudio"
+        repoTitle="GitHub: KennethanCeyer/upstudio"
+    />
 }

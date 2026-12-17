@@ -1,23 +1,18 @@
-export func Footer() {
-    const eco = [
-        { name: "up", href: "https://uplang.dev" },
-        { name: "upstudio", href: "https://upstudio.uplang.dev" },
-        { name: "upkit", href: "https://upkit.uplang.dev" },
-        { name: "upterm", href: "https://upterm.uplang.dev" },
-        { name: "upped", href: "https://upped.uplang.dev" },
-        { name: "upx", href: "https://upx.uplang.dev" },
-        { name: "uptrans", href: "https://uptrans.uplang.dev" },
-        { name: "uplift", href: "https://uplift.uplang.dev" },
-        { name: "milo", href: "https://github.com/KennethanCeyer/milo" }
-    ]
-    return <footer className="site-footer">
-        <div className="footer-inner">
-            <span>UpStudio | Apache-2.0 | Built with up and upkit</span>
-            <div className="eco-links">
-                {eco.map((item) => (
-                    <a key={item.name} href={item.href} target="_blank" rel="noreferrer">{item.name}</a>
-                ))}
-            </div>
-        </div>
-    </footer>
+import { SiteFooter } from 'wrapup'
+
+export func Footer({ navigate }) {
+    return <SiteFooter
+        brandName="UpStudio"
+        metaText="Apache-2.0. Built with up and upkit."
+        links={[
+            { label: "Docs", href: "/docs" },
+            { label: "Agent", href: "/agent" },
+            { label: "Modules", href: "/modules" },
+            { label: "Benchmarks", href: "/benchmarks" },
+            { label: "Install", href: "/install" },
+            { label: "GitHub", href: "https://github.com/KennethanCeyer/upstudio", external: true }
+        ]}
+        ecosystemCurrent="upstudio"
+        navigate={navigate}
+    />
 }
