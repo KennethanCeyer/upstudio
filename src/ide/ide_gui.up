@@ -947,8 +947,8 @@ func setupCaptureScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
         app.agentTranscript.push(AgentTranscriptItem("user", "Prompt · @studio_app.up", "Add safe symbol rename and verify 95%+ LLVM coverage."))
         app.agentTranscript.push(AgentTranscriptItem("tool", "read · src/core/indexer.up", "Indexed 184 symbols in 1.4 ms"))
         app.agentTranscript.push(AgentTranscriptItem("tool", "edit · src/core/indexer.up", "+42 lines · SHA-256 snapshot #4 saved"))
-        app.agentTranscript.push(AgentTranscriptItem("tool", "bash · up test --coverage", "26/26 PASS · 97.9% line coverage · 0 warnings"))
-        app.agentTranscript.push(AgentTranscriptItem("assistant", "Gemini 2.5 Flash (build)", "Safe rename & indexer implemented. All 26 tests pass at 97.9% coverage."))
+        app.agentTranscript.push(AgentTranscriptItem("tool", "bash · up test --coverage", "58/58 PASS · 95.5%+ line coverage · 0 warnings"))
+        app.agentTranscript.push(AgentTranscriptItem("assistant", "Gemini 2.5 Flash (build)", "Safe rename & indexer implemented. All 58 tests pass at >=95% coverage."))
         app.statusMessage = "Connected SSH: prod-up · Agent 4 steps"
     } else if scenario == "palette" {
         app.layout.setDockPanel("left", "project")

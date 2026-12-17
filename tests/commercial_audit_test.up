@@ -1,0 +1,244 @@
+# upstudio/tests/commercial_audit_test.up - End-to-end commercial IDE visual, icon, monochrome chrome & bounds audit across all M2-M9 views
+
+import os
+import file
+import path
+import UpStudioApp, AgentTranscriptItem from ide.studio_app
+import ideHasRemixIcon from ide.ide_icons
+import IdeScene from ide.scene_types
+import buildIdeScene, handleIdeRightClick from ide.ide_scene
+import LspDiagnostic from toolchain.lsp_client
+import SshHostConfig from remote.ssh_remote
+
+func mkAuditTmp(tag: str) -> str {
+    d = path.join(file.tempDir(), "upstudio_audit_" + tag + "_" + str(os.pid()))
+    file.mkdirAll(d)
+    return d
+}
+
+func auditSceneInvariants(sc: IdeScene, label: str) -> nil {
+    assertTrue(len(sc.cmds) > 20)
+    assertTrue(len(sc.hits) > 5)
+
+    for i in range(len(sc.cmds)) {
+        cmd = sc.cmds[i]
+        # 1. Every emitted icon must resolve to an official Remix Icon path
+        if cmd.kind == "icon" {
+            if !ideHasRemixIcon(cmd.text) {
+                assertEq(label + ":missing-icon:" + cmd.text, "")
+            }
+        }
+        # 2. No framed "Send" text button anywhere in Agent dock
+        if cmd.kind == "text" {
+            if cmd.text == "Send" {
+                assertEq(label + ":forbidden-framed-Send", "")
+            }
+        }
+        # 3. Bounds safety (no wildly offscreen draw primitives)
+        assertTrue(cmd.x >= -8.0 && cmd.x <= float(sc.winW) + 8.0)
+        assertTrue(cmd.y >= -8.0 && cmd.y <= float(sc.winH) + 8.0)
+
+        # 4. Neutral monochrome chrome check on top menu bar, toolbar, left rail, and status bar backgrounds
+        if (cmd.kind == "rect" || cmd.kind == "roundRect") && cmd.w >= 40.0 && cmd.h >= 16.0 {
+            inTopChrome = cmd.y >= 0.0 && cmd.y + cmd.h <= 64.0
+            inLeftRail = cmd.x >= 0.0 && cmd.x + cmd.w <= 48.0 && cmd.y >= 60.0
+            inStatusBar = cmd.y >= float(sc.winH - 26) && cmd.h <= 28.0
+            if inTopChrome || inLeftRail || inStatusBar {
+                r = (cmd.color >> 16) & 255
+                g = (cmd.color >> 8) & 255
+                b = cmd.color & 255
+                # Neutral monochrome chrome must have zero blue tint (|B - R| <= 12)
+                diffBR = b - r
+                if diffBR < 0 { diffBR = 0 - diffBR }
+                if diffBR > 12 {
+                    assertEq(label + ":non-monochrome-chrome:" + str(cmd.color), "")
+                }
+                diffGR = g - r
+                if diffGR < 0 { diffGR = 0 - diffGR }
+                if diffGR > 12 {
+                    assertEq(label + ":non-monochrome-chrome-gr:" + str(cmd.color), "")
+                }
+            }
+        }
+    }
+}
+
+func configureAuditScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
+    if app.theme.mode != mode { app.toggleTheme() }
+    app.layout.paletteOpen = false
+    app.layout.closeContextMenu()
+    app.layout.splitMode = "single"
+    app.layout.leftDockOpen = true
+    app.layout.rightDockOpen = true
+    app.layout.bottomDockOpen = true
+    app.debugger.state = "idle"
+    app.debugger.breakpoints.clear()
+    app.debugger.activeDataTip = nil
+
+    app.openVirtualBuffer("src/ide/studio_app.up", "studio_app.up", "func main() {\n    x = 42\n    print(x)\n}\n")
+    app.openVirtualBuffer("benchmarks/ide_speed.csv", "ide_speed.csv", "ide,ms\nupstudio,70\n")
+    app.openVirtualBuffer("extensions/up-fmt/extension.json", "extension.json", "{\"name\":\"upstudio\"}\n")
+    app.layout.activeTabIdx = 0
+
+    if scenario == "editor" {
+        app.layout.setDockPanel("left", "project")
+        app.layout.setDockPanel("bottom", "problems")
+        app.layout.findBarOpen = true
+        app.layout.completionOpen = true
+    } else if scenario == "debug" {
+        app.layout.setDockPanel("left", "debug")
+        app.layout.setDockPanel("bottom", "debug")
+        _ = app.debugger.addConditionalBreakpoint("src/ide/studio_app.up", 2, "x > 10", ">= 1")
+        _ = app.debugger.addLogpoint("src/ide/studio_app.up", 3, "x={x}")
+        app.debugger.seedLivePause("src/ide/studio_app.up", 2)
+        _ = app.debugger.resolveDataTip("x", 2, 4)
+    } else if scenario == "profile" {
+        app.layout.setDockPanel("left", "modules")
+        app.layout.setDockPanel("bottom", "profile")
+        app.profiler.sampleLiveTelemetry()
+    } else if scenario == "viewers" {
+        app.layout.activeTabIdx = 1
+        app.splitSecondaryPath = "extensions/up-fmt/extension.json"
+        app.layout.splitMode = "vertical"
+        app.layout.setDockPanel("left", "project")
+        app.layout.setDockPanel("bottom", "terminal")
+    } else if scenario == "agent" {
+        h1 = SshHostConfig("prod-up", "10.24.0.18", "dev", 22)
+        h1.workspacePath = "/srv/upstudio"
+        app.remote.addOrUpdateHost(h1)
+        app.remote.selectActiveHost("prod-up")
+        app.layout.setDockPanel("left", "remote")
+        app.layout.setDockPanel("bottom", "terminal")
+        app.agentTranscript.clear()
+        app.agentTranscript.push(AgentTranscriptItem("user", "Prompt", "Audit all views"))
+        app.agentTranscript.push(AgentTranscriptItem("tool", "bash", "58/58 PASS"))
+        app.agentTranscript.push(AgentTranscriptItem("assistant", "Gemini", "All commercial views verified."))
+    } else if scenario == "palette" {
+        app.layout.paletteOpen = true
+        app.paletteQuery = ""
+    }
+}
+
+test "M9 commercial audit: all 6 showcase views in dark & light pass icon, bounds, monochrome & frameless Send checks" {
+    dir = mkAuditTmp("scenarios")
+    file.mkdirAll(path.join(dir, "src"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"auditapp\"\nversion = \"0.2.0\"\n")
+    file.writeAll(path.join(dir, "src/main.up"), "func main() {\n    print(\"hello\")\n}\n")
+
+    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    scenarios = ["editor", "debug", "profile", "viewers", "agent", "palette"]
+    modes = ["dark", "light"]
+
+    for m in range(len(modes)) {
+        for s in range(len(scenarios)) {
+            configureAuditScenario(app, scenarios[s], modes[m])
+            sc = buildIdeScene(app, 1440, 900)
+            auditSceneInvariants(sc, scenarios[s] + "_" + modes[m])
+        }
+    }
+}
+
+test "M9 commercial audit: menu bar, 7 settings categories, quickfix, context menus, profiler 4 views, refactor, git, test explorer" {
+    dir = mkAuditTmp("workflows")
+    file.mkdirAll(path.join(dir, "src"))
+    file.mkdirAll(path.join(dir, "tests"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"auditws\"\nversion = \"0.2.0\"\n")
+    file.writeAll(path.join(dir, "src/app.up"), "import unused_mod\n\nfunc compute(a: int, b: int) -> int {\n    val = a + b\n    return val\n}\n")
+    file.writeAll(path.join(dir, "tests/app_test.up"), "test \"compute\" {\n    assertEq(1 + 1, 2)\n}\n")
+
+    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    assertTrue(app.openFile("src/app.up"))
+
+    # 1. Top Menu Bar dropdowns (all 9 top menus)
+    menus = ["file", "edit", "selection", "view", "go", "run", "refactor", "terminal", "help"]
+    for i in range(len(menus)) {
+        app.layout.openMenuId = menus[i]
+        sc = buildIdeScene(app, 1440, 900)
+        auditSceneInvariants(sc, "menu_" + menus[i])
+    }
+    app.layout.openMenuId = ""
+
+    # 2. Persistent Settings modal (all 7 categories)
+    cats = ["editor", "appearance", "toolchain", "debugger", "keybindings", "remote", "agent"]
+    app.layout.settingsOpen = true
+    for i in range(len(cats)) {
+        app.layout.settingsCategory = cats[i]
+        sc = buildIdeScene(app, 1440, 900)
+        auditSceneInvariants(sc, "settings_" + cats[i])
+    }
+    app.layout.settingsOpen = false
+
+    # 3. Live lint + Quick Fix popover + Problems dock
+    app.lsp.diagnostics.clear()
+    app.lsp.diagnostics.push(LspDiagnostic("src/app.up", 1, 1, "warning", "style/unused-import", "unused import unused_mod"))
+    app.activeBuffer().setCursor(1, 1)
+    _ = app.runAction("edit.quickFix")
+    app.layout.setDockPanel("bottom", "problems")
+    scQf = buildIdeScene(app, 1440, 900)
+    auditSceneInvariants(scQf, "quickfix_dark")
+    app.layout.quickFixOpen = false
+
+    # 4. Multi-tab Terminal + Split Terminal + Right-Click Context Menus
+    app.layout.setDockPanel("bottom", "terminal")
+    _ = app.terminals.newTab("zsh", "zsh", dir)
+    app.terminals.splitEnabled = true
+    scTerm = buildIdeScene(app, 1440, 900)
+    auditSceneInvariants(scTerm, "terminal_split")
+    _ = handleIdeRightClick(app, scTerm, 320, 74)
+    scCtx = buildIdeScene(app, 1440, 900)
+    auditSceneInvariants(scCtx, "context_menu")
+    app.layout.closeContextMenu()
+
+    # 5. All 4 Profiler sub-views (flamegraph, calltree, hotspots, memory)
+    app.layout.setDockPanel("bottom", "profile")
+    _ = app.profiler.takeHeapSnapshot("base", "")
+    _ = app.profiler.takeHeapSnapshot("after", "")
+    pViews = ["flamegraph", "calltree", "hotspots", "memory"]
+    for i in range(len(pViews)) {
+        app.profiler.activeSubView = pViews[i]
+        scP = buildIdeScene(app, 1440, 900)
+        auditSceneInvariants(scP, "profiler_" + pViews[i])
+    }
+
+    # 6. Refactor This popup + Migration Preview modal
+    _ = app.runAction("refactor.popup")
+    scRef = buildIdeScene(app, 1440, 900)
+    auditSceneInvariants(scRef, "refactor_popup")
+    _ = app.runAction("refactor.migrate")
+    scMig = buildIdeScene(app, 1440, 900)
+    auditSceneInvariants(scMig, "refactor_migrate")
+    app.layout.refactorPreviewOpen = false
+    app.layout.refactorPopupOpen = false
+
+    # 7. Git Source Control (changes, branches, history) + Test Explorer + Navigation popups
+    app.layout.setDockPanel("left", "git")
+    gTabs = ["changes", "branches", "history"]
+    for i in range(len(gTabs)) {
+        app.git.activeSubTab = gTabs[i]
+        scG = buildIdeScene(app, 1440, 900)
+        auditSceneInvariants(scG, "git_" + gTabs[i])
+    }
+    app.layout.setDockPanel("left", "tests")
+    scT = buildIdeScene(app, 1440, 900)
+    auditSceneInvariants(scT, "test_explorer")
+
+    navModes = ["line", "file_symbol", "ws_symbol", "recent"]
+    for i in range(len(navModes)) {
+        app.layout.navPopupOpen = true
+        app.layout.navPopupMode = navModes[i]
+        scN = buildIdeScene(app, 1440, 900)
+        auditSceneInvariants(scN, "nav_" + navModes[i])
+    }
+    app.layout.navPopupOpen = false
+
+    # 8. Check uplight-light, uplight-dusk, uplight-paper chrome monochrome
+    app.toggleTheme()
+    scL = buildIdeScene(app, 1440, 900)
+    auditSceneInvariants(scL, "light_mode")
+    _ = app.runAction("theme.dusk")
+    scD = buildIdeScene(app, 1440, 900)
+    auditSceneInvariants(scD, "dusk_mode")
+    _ = app.runAction("theme.paper")
+    scPa = buildIdeScene(app, 1440, 900)
+    auditSceneInvariants(scPa, "paper_mode")
+}

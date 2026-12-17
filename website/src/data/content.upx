@@ -176,9 +176,9 @@ export const DOC_CHAPTERS = [
         title: "Keyboard Shortcuts",
         description: "Familiar desktop keybindings across macOS, Linux, and Windows.",
         imageBase: "ide_palette",
-        code: "Cmd+K / Shift+Shift   Search Everywhere & Command Palette\nCmd+Shift+R           Open Remote SSH Panel\nCmd+Shift+O           Go to File (Fuzzy)\nCmd+O                 Go to Symbol\nCmd+F                 Inline Find & Replace\nCmd+S                 Save Active Buffer\nCmd+F9                Build Project (-O3)\nCtrl+D                Debug with udb\nCmd+F8                Toggle Breakpoint\nCmd+Shift+P           Live Profiler & Flamegraph\nCmd+B / Cmd+J / Cmd+I Toggle Left / Bottom / Assistant Docks\nCmd+,                 Preferences & UpLight Themes",
+        code: "Cmd+K / Shift+Shift   Search Everywhere & Command Palette\nAlt+Enter / Cmd+.     Quick Fix & Code Actions\nCtrl+T / Cmd+Shift+R  Refactor This Popup (Extract, Inline, Rename, Migrate)\nCmd+D / Alt+Click     Multi-Cursor Next Occurrence / Add Cursor\nCmd+G                 Go to Line\nCmd+Shift+O / Cmd+T   Go to Symbol in File / Workspace\nCmd+E                 Recent Files\nCmd+F / Cmd+Shift+F   Inline Find & Workspace Regex Find & Replace\nCmd+S                 Save Active Buffer (auto-format & up lint)\nCmd+F9 / Ctrl+D       Build Project (-O3) / Debug with udb\nCmd+F8 / Alt+F9       Toggle Breakpoint / Run to Cursor\nCmd+Shift+P           Live Profiler (Flamegraph, Call Tree, Hotspots, Heap Diff)\nCmd+B / Cmd+J / Cmd+I Toggle Left / Bottom / Assistant Docks\nCmd+,                 7-Category Persistent Settings & UpLight Themes",
         sections: [
-            { heading: "Keyboard-First Navigation", body: "Sub-millisecond fuzzy file search, project symbol indexing, Remote SSH switching, and Search Everywhere keep daily navigation fast without leaving the keyboard." }
+            { heading: "Keyboard-First Navigation", body: "Sub-millisecond fuzzy file search, project symbol indexing, multi-cursor editing, Quick Fix, Refactor This, and Search Everywhere keep daily workflows fast without leaving the keyboard." }
         ]
     },
     {
@@ -244,14 +244,14 @@ export const AGENT_PROFILES = [
 ]
 
 export const IDE_CAPABILITIES = [
-    { area: "Commercial UI & Icons", feature: "Flat borderless rounded panels, 40 authentic Remix Icons (zero text abbreviations), minimap, inline find, and UpLight 4-theme suite" },
-    { area: "Remote SSH Workspaces", feature: "Auto-parses ~/.ssh/config, one-command upstudio ssh user@host:/path, remote up/LSP probes, forwarded ports, and status bar SSH pill" },
-    { area: "Code Editor & Refactor", feature: "Auto-indent, bracket match, folding, symbol index (596 symbols), Go to Definition, Find Usages, Safe Rename, and dual-buffer splits" },
-    { area: "Live Debugger (udb)", feature: "Inline editor variable values, gutter breakpoints, conditional/logpoints, step controls, call stack, watches, and live trace timeline" },
-    { area: "Live Profiler & Telemetry", feature: "Real-time CPU %, RSS Memory MB, and Frame/LSP Latency vector area charts paired with stacked CPU flamegraphs and regression alerts" },
-    { area: "Viewers & Syntax", feature: "21 highlighted languages plus built-in Image viewer (PNG, JPG, GIF, WebP, SVG), JSONPath inspector, and CSV grid" },
-    { area: "AI Coding Assistant", feature: "Native up assistant inside the right dock with Gemini API support, 5 modes, shell safety checks, and SHA-256 rollback" },
-    { area: "Tools & Extensions", feature: "6 built-in in-process tools plus installable extension.json packages with lifecycle hooks" }
+    { area: "Commercial UI & Icons", feature: "Top Application Menu Bar (File..Help + native macOS NSMenu), neutral monochrome chrome, 78 authentic Remix Icons, 7-category persistent Settings, resizable splitters & session persistence" },
+    { area: "Editing & Navigation", feature: "Multi-cursor editing (Cmd+D, Alt+Click), interactive code folding, workspace regex Find & Replace, fast Go to Line/Symbol/Recent Files popups, and dual-buffer splits" },
+    { area: "Live Lint & Quick Fix", feature: "Unified up lsp + up check + up lint diagnostics with inline squiggles, filterable Problems dock, gutter lightbulb, and Alt+Enter / Cmd+. single-Undo Quick Fixes" },
+    { area: "Refactoring & Migration", feature: "JetBrains Extract Variable/Constant/Function/Method, Inline, Safe Rename, Change Signature, Move File/Symbol, Optimize Imports, and declarative Migration Refactor with SHA-256 rollback" },
+    { area: "Multi-Tab Terminal & Git", feature: "Multi-tab & split integrated terminals with full right-click tab context menus, plus interactive Git hunk staging, commits, branches, stashes, inline Blame, and Side-by-Side Diff" },
+    { area: "Conditional Debugger", feature: "Conditional, hit-count, logpoint, function, and exception breakpoints with expandable VariableNode trees, frame switching, Debug Console REPL, Run to Cursor, and DataTips" },
+    { area: "Data-Driven Profiler", feature: "Interactive CPU Flamegraph, Top-Down/Bottom-Up Call Tree, Hotspots with baseline delta %, Heap Snapshot A-vs-B leak diff, and real OS CPU/RSS telemetry" },
+    { area: "Test Explorer & Viewers", feature: "Interactive Test Explorer with LLVM line-coverage gutter bars, 21 highlighted languages, Image/JSONPath/CSV viewers, Remote SSH, and interactive AI Coding Assistant" }
 ]
 
 export const BENCHMARK_ENV = {

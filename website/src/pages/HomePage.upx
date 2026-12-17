@@ -32,12 +32,12 @@ export func HomePage({ theme, onNavigate }) {
     }
 
     const features = [
-        { icon: "ri-flashlight-line", title: "Commercial Native Speed & Remix Icons", body: "1.3 MB macOS .dmg with 40 authentic Remix Icons, UpLight color themes, flat rounded panels, and zero Electron or JVM bloat." },
-        { icon: "ri-server-line", title: "Built-In Remote SSH Workspaces", body: "Auto-discovers ~/.ssh/config hosts, probes remote up toolchains, forwards ports, and switches Local/SSH targets from the status bar." },
-        { icon: "ri-bug-line", title: "Real-Time Debugger Visualization", body: "Inline editor variable values, gutter breakpoints, step toolbar with Remix Icons, live call stack, watches, and execution trace timeline." },
-        { icon: "ri-pulse-line", title: "Live Profiler Charts & Flamegraph", body: "Real-time CPU %, RSS memory MB, and frame/LSP latency area sparklines paired with stacked calltree flamegraphs and regression checks." },
-        { icon: "ri-git-branch-line", title: "Project Index, LSP & Safe Rename", body: "Indexes classes, methods, functions, and enums across your workspace with live up lsp diagnostics, hover types, and safe rename." },
-        { icon: "ri-sparkling-2-line", title: "AI Coding Assistant & Rich Viewers", body: "Integrated OpenCode agent harness on Gemini API with 5 modes, SHA-256 rollback, 21 highlighted languages, and CSV/JSON/Image viewers." }
+        { icon: "ri-flashlight-line", title: "Commercial Native Speed & 78 Remix Icons", body: "Native macOS .dmg & Linux -O3 binary with 78 authentic Remix Icons, Top Menu Bar, 7-category persistent Settings, UpLight themes, and zero Electron/JVM bloat." },
+        { icon: "ri-code-s-slash-line", title: "JetBrains Refactoring & Live up lint", body: "Multi-cursor editing, interactive folding, Extract/Inline/Change Signature/Safe Rename, SHA-256 Migration Refactor, live up lint squiggles, and Alt+Enter Quick Fixes." },
+        { icon: "ri-bug-line", title: "Conditional Debugger & Variable Tree", body: "Conditional, hit-count, logpoint, function, and exception breakpoints with expandable VariableNode trees, frame switching, Debug Console REPL, and live DataTips." },
+        { icon: "ri-pulse-line", title: "Data-Driven Profiler & Heap Snapshot Diff", body: "Interactive CPU Flamegraph, Top-Down/Bottom-Up Call Tree, Hotspots with baseline delta %, Heap Snapshot A-vs-B leak diff, and real OS CPU/RSS telemetry." },
+        { icon: "ri-git-branch-line", title: "Full Git Source Control & Test Explorer", body: "Interactive hunk staging, commits, branches, stashes, inline Git Blame, Side-by-Side Diff viewer, multi-tab terminal with right-click menus, and LLVM coverage gutter." },
+        { icon: "ri-sparkling-2-line", title: "AI Coding Assistant & Remote SSH", body: "Interactive Agent composer with 5 modes, SHA-256 rollback, ~/.ssh/config discovery, 21 highlighted languages, and built-in CSV/JSON/Image viewers." }
     ]
 
     return <div className="home-root">
@@ -112,7 +112,7 @@ export func HomePage({ theme, onNavigate }) {
             <section className="kpi-strip" aria-label="Key metrics">
                 <div className="kpi-item"><div className="kpi-label">macOS .dmg</div><div className="kpi-val tnum">1.3 MB</div></div>
                 <div className="kpi-item"><div className="kpi-label">Live up lsp</div><div className="kpi-val tnum">70.7 ms</div></div>
-                <div className="kpi-item"><div className="kpi-label">Remix Icons</div><div className="kpi-val tnum">40</div></div>
+                <div className="kpi-item"><div className="kpi-label">Remix Icons</div><div className="kpi-val tnum">78</div></div>
                 <div className="kpi-item"><div className="kpi-label">Syntax Languages</div><div className="kpi-val tnum">21</div></div>
             </section>
         </div>
