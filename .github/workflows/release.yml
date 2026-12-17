@@ -559,6 +559,18 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           ls -lh
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            # Remove any case-insensitive colliding legacy asset names before --clobber upload
+            EXISTING=$(gh release view "$TAG" --repo "${{ github.repository }}" --json assets -q '.assets[].name')
+            for f in *; do
+              lf=$(printf '%s' "$f" | tr '[:upper:]' '[:lower:]')
+              while IFS= read -r ex; do
+                [ -z "$ex" ] && continue
+                lex=$(printf '%s' "$ex" | tr '[:upper:]' '[:lower:]')
+                if [ "$lex" = "$lf" ] && [ "$ex" != "$f" ]; then
+                  gh release delete-asset "$TAG" "$ex" --repo "${{ github.repository }}" -y || true
+                fi
+              done <<< "$EXISTING"
+            done
             gh release upload "$TAG" * --clobber --repo "${{ github.repository }}"
           else
             gh release create "$TAG" * \
