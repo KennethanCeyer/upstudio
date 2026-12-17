@@ -16,6 +16,9 @@ permissions:
   id-token: write
   attestations: write
 
+env:
+  UP_VERSION: "0.3.0"
+
 jobs:
   build-binaries:
     runs-on: ubuntu-latest
@@ -54,11 +57,13 @@ jobs:
           ln -sf "$HOME/.local/opt/zig-linux-x86_64-0.13.0/zig" "$HOME/.local/bin/zig"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Install up compiler
+      - name: Install standalone up v0.3.0
         run: |
-          curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/up/main/install.sh | sh
+          set -euo pipefail
+          curl -fsSL "https://raw.githubusercontent.com/KennethanCeyer/up/v${UP_VERSION}/install.sh" | UP_VERSION="${UP_VERSION}" sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/up" version
+          "$HOME/.local/bin/up" version --verbose
+          "$HOME/.local/bin/up" env
 
       - name: Cross-compile all platform binaries & build Linux packages
         working-directory: upstudio

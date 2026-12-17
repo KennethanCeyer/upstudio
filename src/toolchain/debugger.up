@@ -1,11 +1,104 @@
 # upstudio/src/toolchain/debugger.up - Visual Studio / JetBrains-grade conditional debugger, structured VariableNode inspector, frame switching, watches, REPL, DataTips & udb/DAP parsing
 
+import os
 import file
 import json
 import path
 import process
 import time
 import VariableNode, FlatVarRow, EvalValue, flattenVariableTree, diffVariableTrees, parseStructuredChildren, inferValueType, evalDebugExpr, evalHitCondition, formatLogpoint from toolchain.debug_eval
+
+class DapCapabilities {
+    supportsConfigDone: bool
+    supportsFuncBreakpoints: bool
+    supportsCondBreakpoints: bool
+    supportsEvaluateForHovers: bool
+    supportsTerminate: bool
+    supportsSetVariable: bool
+
+    func init() {
+        this.supportsConfigDone = false
+        this.supportsFuncBreakpoints = false
+        this.supportsCondBreakpoints = false
+        this.supportsEvaluateForHovers = false
+        this.supportsTerminate = false
+        this.supportsSetVariable = false
+    }
+}
+
+class DapSessionResult {
+    ok: bool
+    targetFile: str
+    stoppedReason: str
+    verifiedBreakpoints: int
+    frameCount: int
+    localCount: int
+    evalResult: str
+    liveObjects: int
+    liveStrings: int
+    scopeDepth: int
+    rssKiB: int
+    exitedCode: int
+    terminated: bool
+    elapsedMs: int
+    rawMessages: int
+
+    func init(ok: bool, targetFile: str) {
+        this.ok = ok
+        this.targetFile = targetFile
+        this.stoppedReason = ""
+        this.verifiedBreakpoints = 0
+        this.frameCount = 0
+        this.localCount = 0
+        this.evalResult = ""
+        this.liveObjects = 0
+        this.liveStrings = 0
+        this.scopeDepth = 0
+        this.rssKiB = 0
+        this.exitedCode = -1
+        this.terminated = false
+        this.elapsedMs = 0
+        this.rawMessages = 0
+    }
+}
+
+func dapFrameMessage(jsonBody: str) -> str {
+    return "Content-Length: " + str(len(jsonBody)) + "\r\n\r\n" + jsonBody
+}
+
+func dapIndexOfFrom(hay: str, needle: str, start: int) -> int {
+    n = len(hay)
+    if start < 0 || start >= n { return -1 }
+    sub = hay.readN(start, n - start).toStr()
+    rel = sub.indexOf(needle)
+    if rel < 0 { return -1 }
+    return start + rel
+}
+
+func dapUnframeMessages(rawStream: str) -> List<str> {
+    out: List<str> = []
+    n = len(rawStream)
+    pos = 0
+    while pos < n {
+        hdrPos = dapIndexOfFrom(rawStream, "Content-Length:", pos)
+        if hdrPos < 0 { break }
+        sep = dapIndexOfFrom(rawStream, "\r\n\r\n", hdrPos)
+        sepLen = 4
+        sepLf = dapIndexOfFrom(rawStream, "\n\n", hdrPos)
+        if sepLf >= 0 && (sep < 0 || sepLf < sep) {
+            sep = sepLf
+            sepLen = 2
+        }
+        if sep < 0 { break }
+        lenStr = rawStream.readN(hdrPos + 15, sep - (hdrPos + 15)).toStr().trim()
+        bodyLen = lenStr.toInt()
+        bodyStart = sep + sepLen
+        if bodyLen <= 0 || bodyStart + bodyLen > n { break }
+        out.push(rawStream.readN(bodyStart, bodyLen).toStr())
+        pos = bodyStart + bodyLen
+    }
+    return out
+}
 
 class Breakpoint {
     id: int
@@ -348,6 +441,15 @@ class DebugController {
     editLogDraft: str
     editBpX: int
     editBpY: int
+    dapCapabilities: DapCapabilities
+    dapMemoryStats: Map<str, int>
+    dapScopeRefs: Map<str, int>
+    dapSeq: int
+    dapLastStoppedReason: str
+    dapVerifiedBpCount: int
+    dapLastEvalResult: str
+    dapExitedCode: int
+    dapTerminated: bool
 
     func init(engine: str) {
         this.breakpoints = []
@@ -382,6 +484,15 @@ class DebugController {
         this.editLogDraft = ""
         this.editBpX = 120
         this.editBpY = 120
+        this.dapCapabilities = DapCapabilities()
+        this.dapMemoryStats = Map<str, int>()
+        this.dapScopeRefs = Map<str, int>()
+        this.dapSeq = 1
+        this.dapLastStoppedReason = ""
+        this.dapVerifiedBpCount = 0
+        this.dapLastEvalResult = ""
+        this.dapExitedCode = -1
+        this.dapTerminated = false
     }
 
     func activeFrameLocals() -> List<VariableNode> {
@@ -937,6 +1048,73 @@ class DebugController {
         return sb.str()
     }
 
+    func buildDapReq(command: str, args: Json) -> str {
+        seq = this.dapSeq
+        this.dapSeq += 1
+        body = json.object()
+            .setInt("seq", seq)
+            .setStr("type", "request")
+            .setStr("command", command)
+            .set("arguments", args)
+            .stringify()
+        return dapFrameMessage(body)
+    }
+
+    func buildDapInitializeReq() -> str {
+        args = json.object()
+            .setStr("adapterID", "upstudio")
+            .setBool("linesStartAt1", true)
+            .setBool("columnsStartAt1", true)
+        return this.buildDapReq("initialize", args)
+    }
+
+    func buildDapLaunchReq(program: str, stopOnEntry: bool) -> str {
+        args = json.object()
+            .setStr("program", program)
+            .setBool("stopOnEntry", stopOnEntry)
+        return this.buildDapReq("launch", args)
+    }
+
+    func buildDapSetBreakpointsReq(filePath: str, lines: List<int>) -> str {
+        bpArr = json.array()
+        for i in range(len(lines)) {
+            bpArr.push(json.object().setInt("line", lines[i]))
+        }
+        args = json.object()
+            .set("source", json.object().setStr("path", filePath))
+            .set("breakpoints", bpArr)
+        return this.buildDapReq("setBreakpoints", args)
+    }
+
+    func buildDapConfigDoneReq() -> str {
+        return this.buildDapReq("configurationDone", json.object())
+    }
+
+    func buildDapThreadsReq() -> str {
+        return this.buildDapReq("threads", json.object())
+    }
+
+    func buildDapStackTraceReq(threadId: int) -> str {
+        return this.buildDapReq("stackTrace", json.object().setInt("threadId", threadId))
+    }
+
+    func buildDapScopesReq(frameId: int) -> str {
+        return this.buildDapReq("scopes", json.object().setInt("frameId", frameId))
+    }
+
+    func buildDapVariablesReq(varRef: int) -> str {
+        return this.buildDapReq("variables", json.object().setInt("variablesReference", varRef))
+    }
+
+    func buildDapEvaluateReq(expr: str, frameId: int) -> str {
+        args = json.object().setStr("expression", expr).setInt("frameId", frameId)
+        return this.buildDapReq("evaluate", args)
+    }
+
+    func buildDapDisconnectReq() -> str {
+        return this.buildDapReq("disconnect", json.object())
+    }
+
     func parseDapMessage(rawJson: str) -> bool {
         obj = json.parse(rawJson)
         if obj.kind() != "object" { return false }
@@ -950,13 +1128,61 @@ class DebugController {
                 if obj.has("body") && obj.get("body").has("reason") {
                     reason = obj.get("body").get("reason").asStr()
                 }
+                this.dapLastStoppedReason = reason
                 this.recordTrace("dap-stopped", "reason=" + reason)
+                return true
+            }
+            if evName == "exited" {
+                code = 0
+                if obj.has("body") && obj.get("body").has("exitCode") {
+                    code = int(obj.get("body").get("exitCode").asInt())
+                }
+                this.dapExitedCode = code
+                return true
+            }
+            if evName == "terminated" {
+                this.dapTerminated = true
+                this.state = "stopped"
                 return true
             }
         }
         if msgType == "response" && obj.has("command") && obj.has("body") {
             cmd = obj.get("command").asStr()
             body = obj.get("body")
+            if cmd == "initialize" && body.kind() == "object" {
+                caps = DapCapabilities()
+                if body.has("supportsConfigurationDoneRequest") { caps.supportsConfigDone = body.get("supportsConfigurationDoneRequest").asBool() }
+                if body.has("supportsFunctionBreakpoints") { caps.supportsFuncBreakpoints = body.get("supportsFunctionBreakpoints").asBool() }
+                if body.has("supportsConditionalBreakpoints") { caps.supportsCondBreakpoints = body.get("supportsConditionalBreakpoints").asBool() }
+                if body.has("supportsEvaluateForHovers") { caps.supportsEvaluateForHovers = body.get("supportsEvaluateForHovers").asBool() }
+                if body.has("supportsTerminateRequest") { caps.supportsTerminate = body.get("supportsTerminateRequest").asBool() }
+                if body.has("supportsSetVariable") { caps.supportsSetVariable = body.get("supportsSetVariable").asBool() }
+                this.dapCapabilities = caps
+                return true
+            }
+            if cmd == "setBreakpoints" && body.has("breakpoints") {
+                arr = body.get("breakpoints")
+                verCnt = 0
+                for i in range(arr.len()) {
+                    it = arr.at(i)
+                    if it.kind() == "object" && it.has("verified") && it.get("verified").asBool() {
+                        verCnt += 1
+                    }
+                }
+                this.dapVerifiedBpCount = verCnt
+                return true
+            }
+            if cmd == "scopes" && body.has("scopes") {
+                arr = body.get("scopes")
+                this.dapScopeRefs = Map<str, int>()
+                for i in range(arr.len()) {
+                    it = arr.at(i)
+                    if it.kind() == "object" && it.has("name") && it.has("variablesReference") {
+                        this.dapScopeRefs.set(it.get("name").asStr(), int(it.get("variablesReference").asInt()))
+                    }
+                }
+                return true
+            }
             if cmd == "stackTrace" && body.has("stackFrames") {
                 arr = body.get("stackFrames")
                 this.frames.clear()
@@ -983,6 +1209,22 @@ class DebugController {
             }
             if cmd == "variables" && body.has("variables") {
                 arr = body.get("variables")
+                isMemStats = arr.len() > 0
+                for i in range(arr.len()) {
+                    nm0 = arr.at(i).get("name").asStr()
+                    if nm0 != "liveObjects" && nm0 != "liveStrings" && nm0 != "scopeDepth" && nm0 != "rssKiB" && nm0 != "traceEvents" {
+                        isMemStats = false
+                        break
+                    }
+                }
+                if isMemStats {
+                    this.dapMemoryStats = Map<str, int>()
+                    for i in range(arr.len()) {
+                        it = arr.at(i)
+                        this.dapMemoryStats.set(it.get("name").asStr(), it.get("value").asStr().toInt())
+                    }
+                    return true
+                }
                 parsed: List<VariableNode> = []
                 for i in range(arr.len()) {
                     it = arr.at(i)
@@ -1011,11 +1253,71 @@ class DebugController {
             }
             if cmd == "evaluate" && body.has("result") {
                 resStr = body.get("result").asStr()
+                this.dapLastEvalResult = resStr
                 this.consoleEntries.push(ConsoleEntry("result", "dap.eval", resStr))
                 return true
             }
         }
         return false
+    }
+
+    func runLiveDapSession(targetFile: str, bpLine: int, evalExpr: str) -> DapSessionResult {
+        t0 = time.nowMs()
+        if !file.exists(targetFile) {
+            return DapSessionResult(false, targetFile)
+        }
+        this.currentFile = targetFile
+        this.dapLastStoppedReason = ""
+        this.dapVerifiedBpCount = 0
+        this.dapLastEvalResult = ""
+        this.dapExitedCode = -1
+        this.dapTerminated = false
+        this.dapMemoryStats = Map<str, int>()
+
+        sb = StrBuf()
+        sb.append(this.buildDapInitializeReq())
+        sb.append(this.buildDapLaunchReq(targetFile, bpLine <= 0))
+        if bpLine > 0 {
+            sb.append(this.buildDapSetBreakpointsReq(targetFile, [bpLine]))
+        }
+        sb.append(this.buildDapConfigDoneReq())
+        sb.append(this.buildDapThreadsReq())
+        sb.append(this.buildDapStackTraceReq(1))
+        sb.append(this.buildDapScopesReq(0))
+        sb.append(this.buildDapVariablesReq(1001))
+        sb.append(this.buildDapVariablesReq(1003))
+        if evalExpr != "" {
+            sb.append(this.buildDapEvaluateReq(evalExpr, 0))
+        }
+        sb.append(this.buildDapDisconnectReq())
+
+        tmpIn = path.join(file.tempDir(), "upstudio_dap_in_" + str(os.pid()) + "_" + str(time.nowUs()) + ".dap")
+        file.writeAll(tmpIn, sb.str())
+        errRedir = "2>/dev/null"
+        if os.platform() == "windows" { errRedir = "2>nul" }
+        raw = process.capture("up debug --dap < \"" + tmpIn + "\" " + errRedir)
+        if file.exists(tmpIn) { file.remove(tmpIn) }
+
+        msgs = dapUnframeMessages(raw)
+        for i in range(len(msgs)) {
+            _ = this.parseDapMessage(msgs[i])
+        }
+
+        res = DapSessionResult(len(msgs) > 0 && this.dapCapabilities.supportsConfigDone, targetFile)
+        res.stoppedReason = this.dapLastStoppedReason
+        res.verifiedBreakpoints = this.dapVerifiedBpCount
+        res.frameCount = len(this.frames)
+        res.localCount = len(this.activeFrameLocals())
+        res.evalResult = this.dapLastEvalResult
+        if this.dapMemoryStats.has("liveObjects") { res.liveObjects = this.dapMemoryStats.get("liveObjects") }
+        if this.dapMemoryStats.has("liveStrings") { res.liveStrings = this.dapMemoryStats.get("liveStrings") }
+        if this.dapMemoryStats.has("scopeDepth") { res.scopeDepth = this.dapMemoryStats.get("scopeDepth") }
+        if this.dapMemoryStats.has("rssKiB") { res.rssKiB = this.dapMemoryStats.get("rssKiB") }
+        res.exitedCode = this.dapExitedCode
+        res.terminated = this.dapTerminated
+        res.elapsedMs = max(1, time.nowMs() - t0)
+        res.rawMessages = len(msgs)
+        return res
     }
 
     func runBatchSession(targetFile: str, batchCmds: str) -> DebugRunResult {

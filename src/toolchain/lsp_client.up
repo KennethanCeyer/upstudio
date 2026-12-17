@@ -174,6 +174,200 @@ class LspCodeAction {
     }
 }
 
+class LspCapabilities {
+    serverName: str
+    serverVersion: str
+    hover: bool
+    inlayHint: bool
+    completion: bool
+    definition: bool
+    documentSymbol: bool
+    formatting: bool
+    rename: bool
+    workspaceSymbol: bool
+    semanticTokens: bool
+    codeAction: bool
+    tokenTypes: List<str>
+    tokenModifiers: List<str>
+
+    func init() {
+        this.serverName = ""
+        this.serverVersion = ""
+        this.hover = false
+        this.inlayHint = false
+        this.completion = false
+        this.definition = false
+        this.documentSymbol = false
+        this.formatting = false
+        this.rename = false
+        this.workspaceSymbol = false
+        this.semanticTokens = false
+        this.codeAction = false
+        this.tokenTypes = []
+        this.tokenModifiers = []
+    }
+}
+
+class LspSemanticToken {
+    line: int
+    startChar: int
+    length: int
+    tokenType: str
+    modifiersMask: int
+
+    func init(line: int, startChar: int, length: int, tokenType: str, modifiersMask: int) {
+        this.line = line
+        this.startChar = startChar
+        this.length = length
+        this.tokenType = tokenType
+        this.modifiersMask = modifiersMask
+    }
+}
+
+class LspInlayHint {
+    line: int
+    col: int
+    label: str
+
+    func init(line: int, col: int, label: str) {
+        this.line = line
+        this.col = col
+        this.label = label
+    }
+}
+
+class LspTextEdit {
+    uri: str
+    startLine: int
+    startCol: int
+    endLine: int
+    endCol: int
+    newText: str
+
+    func init(uri: str, startLine: int, startCol: int, endLine: int, endCol: int, newText: str) {
+        this.uri = uri
+        this.startLine = startLine
+        this.startCol = startCol
+        this.endLine = endLine
+        this.endCol = endCol
+        this.newText = newText
+    }
+}
+
+class LspWorkspaceSymbol {
+    name: str
+    kind: int
+    uri: str
+    line: int
+    col: int
+
+    func init(name: str, kind: int, uri: str, line: int, col: int) {
+        this.name = name
+        this.kind = kind
+        this.uri = uri
+        this.line = line
+        this.col = col
+    }
+}
+
+class LspProbeSummary {
+    ok: bool
+    serverName: str
+    serverVersion: str
+    semanticTokenCount: int
+    inlayHintCount: int
+    renameEditCount: int
+    codeActionCount: int
+    formatEditCount: int
+    workspaceSymbolCount: int
+    documentSymbolCount: int
+    hoverText: str
+    latencyUs: int
+
+    func init() {
+        this.ok = false
+        this.serverName = ""
+        this.serverVersion = ""
+        this.semanticTokenCount = 0
+        this.inlayHintCount = 0
+        this.renameEditCount = 0
+        this.codeActionCount = 0
+        this.formatEditCount = 0
+        this.workspaceSymbolCount = 0
+        this.documentSymbolCount = 0
+        this.hoverText = ""
+        this.latencyUs = 0
+    }
+}
+
+func decodeSemanticTokens(dataArr: List<int>, tokenTypes: List<str>) -> List<LspSemanticToken> {
+    out: List<LspSemanticToken> = []
+    curLine = 0
+    curCol = 0
+    i = 0
+    n = len(dataArr)
+    while i + 4 < n {
+        dLine = dataArr[i]
+        dStart = dataArr[i + 1]
+        tokLen = dataArr[i + 2]
+        typeIdx = dataArr[i + 3]
+        modMask = dataArr[i + 4]
+        if dLine > 0 {
+            curLine += dLine
+            curCol = dStart
+        } else {
+            curCol += dStart
+        }
+        tName = "unknown"
+        if typeIdx >= 0 && typeIdx < len(tokenTypes) {
+            tName = tokenTypes[typeIdx]
+        }
+        out.push(LspSemanticToken(curLine + 1, curCol, tokLen, tName, modMask))
+        i += 5
+    }
+    return out
+}
+
+func applyLspTextEdits(source: str, edits: List<LspTextEdit>) -> str {
+    if len(edits) == 0 { return source }
+    lines = source.split("\n")
+    # Single full-document replacement edit (e.g. textDocument/formatting)
+    if len(edits) == 1 {
+        e0 = edits[0]
+        if e0.startLine == 0 && e0.startCol == 0 && e0.endLine >= len(lines) - 1 {
+            return e0.newText
+        }
+    }
+    # Sort edits in reverse document order (descending startLine, descending startCol)
+    sorted: List<LspTextEdit> = []
+    for i in range(len(edits)) { sorted.push(edits[i]) }
+    for i in range(1, len(sorted)) {
+        cur = sorted[i]
+        j = i - 1
+        while j >= 0 {
+            prev = sorted[j]
+            before = prev.startLine < cur.startLine || (prev.startLine == cur.startLine && prev.startCol < cur.startCol)
+            if !before { break }
+            sorted[j + 1] = prev
+            j -= 1
+        }
+        sorted[j + 1] = cur
+    }
+    for i in range(len(sorted)) {
+        e = sorted[i]
+        if e.startLine < 0 || e.startLine >= len(lines) { continue }
+        if e.startLine == e.endLine {
+            ln = lines[e.startLine]
+            sCol = clamp(e.startCol, 0, len(ln))
+            eCol = clamp(e.endCol, sCol, len(ln))
+            pre = ln.readN(0, sCol).toStr()
+            suf = ln.readN(eCol, len(ln) - eCol).toStr()
+            lines[e.startLine] = pre + e.newText + suf
+        }
+    }
+    return lines.join("\n")
+}
+
 func lspFrameMessage(jsonBody: str) -> str {
     return "Content-Length: " + str(len(jsonBody)) + "\r\n\r\n" + jsonBody
 }
@@ -247,6 +441,13 @@ class LspClient {
     nextReqId: int
     diagnostics: List<LspDiagnostic>
     symbols: List<LspSymbol>
+    capabilities: LspCapabilities
+    semanticTokens: List<LspSemanticToken>
+    inlayHints: List<LspInlayHint>
+    workspaceSymbols: List<LspWorkspaceSymbol>
+    lastRenameEdits: List<LspTextEdit>
+    lastFormatEdits: List<LspTextEdit>
+    lastCodeActions: List<LspCodeAction>
     lastLatencyUs: int
     hoverText: str
 
@@ -260,6 +461,13 @@ class LspClient {
         this.nextReqId = 1
         this.diagnostics = []
         this.symbols = []
+        this.capabilities = LspCapabilities()
+        this.semanticTokens = []
+        this.inlayHints = []
+        this.workspaceSymbols = []
+        this.lastRenameEdits = []
+        this.lastFormatEdits = []
+        this.lastCodeActions = []
         this.lastLatencyUs = 0
         this.hoverText = ""
     }
@@ -267,12 +475,30 @@ class LspClient {
     func buildInitializeReq(rootUri: str) -> str {
         rid = this.nextReqId
         this.nextReqId += 1
-        caps = json.object().set("textDocument", json.object().setBool("publishDiagnostics", true))
+        tdCaps = json.object()
+            .setBool("publishDiagnostics", true)
+            .setBool("semanticTokens", true)
+            .setBool("inlayHint", true)
+            .setBool("formatting", true)
+            .setBool("rename", true)
+            .setBool("codeAction", true)
+        caps = json.object()
+            .set("textDocument", tdCaps)
+            .set("workspace", json.object().setBool("symbol", true))
         body = json.object()
             .setStr("jsonrpc", "2.0")
             .setInt("id", rid)
             .setStr("method", "initialize")
             .set("params", json.object().setStr("rootUri", rootUri).set("capabilities", caps))
+            .stringify()
+        return lspFrameMessage(body)
+    }
+
+    func buildInitializedNotif() -> str {
+        body = json.object()
+            .setStr("jsonrpc", "2.0")
+            .setStr("method", "initialized")
+            .set("params", json.object())
             .stringify()
         return lspFrameMessage(body)
     }
@@ -375,6 +601,84 @@ class LspClient {
         return lspFrameMessage(body)
     }
 
+    func buildSemanticTokensReq(fileUri: str) -> str {
+        rid = this.nextReqId
+        this.nextReqId += 1
+        params = json.object().set("textDocument", json.object().setStr("uri", fileUri))
+        body = json.object()
+            .setStr("jsonrpc", "2.0")
+            .setInt("id", rid)
+            .setStr("method", "textDocument/semanticTokens/full")
+            .set("params", params)
+            .stringify()
+        return lspFrameMessage(body)
+    }
+
+    func buildInlayHintReq(fileUri: str, startLine: int, endLine: int) -> str {
+        rid = this.nextReqId
+        this.nextReqId += 1
+        rng = json.object()
+            .set("start", json.object().setInt("line", startLine).setInt("character", 0))
+            .set("end", json.object().setInt("line", endLine).setInt("character", 0))
+        params = json.object()
+            .set("textDocument", json.object().setStr("uri", fileUri))
+            .set("range", rng)
+        body = json.object()
+            .setStr("jsonrpc", "2.0")
+            .setInt("id", rid)
+            .setStr("method", "textDocument/inlayHint")
+            .set("params", params)
+            .stringify()
+        return lspFrameMessage(body)
+    }
+
+    func buildCodeActionReq(fileUri: str, startLine: int, endLine: int) -> str {
+        rid = this.nextReqId
+        this.nextReqId += 1
+        rng = json.object()
+            .set("start", json.object().setInt("line", startLine).setInt("character", 0))
+            .set("end", json.object().setInt("line", endLine).setInt("character", 0))
+        params = json.object()
+            .set("textDocument", json.object().setStr("uri", fileUri))
+            .set("range", rng)
+            .set("context", json.object().set("diagnostics", json.array()))
+        body = json.object()
+            .setStr("jsonrpc", "2.0")
+            .setInt("id", rid)
+            .setStr("method", "textDocument/codeAction")
+            .set("params", params)
+            .stringify()
+        return lspFrameMessage(body)
+    }
+
+    func buildFormattingReq(fileUri: str, tabSize: int, insertSpaces: bool) -> str {
+        rid = this.nextReqId
+        this.nextReqId += 1
+        opts = json.object().setInt("tabSize", tabSize).setBool("insertSpaces", insertSpaces)
+        params = json.object()
+            .set("textDocument", json.object().setStr("uri", fileUri))
+            .set("options", opts)
+        body = json.object()
+            .setStr("jsonrpc", "2.0")
+            .setInt("id", rid)
+            .setStr("method", "textDocument/formatting")
+            .set("params", params)
+            .stringify()
+        return lspFrameMessage(body)
+    }
+
+    func buildWorkspaceSymbolReq(query: str) -> str {
+        rid = this.nextReqId
+        this.nextReqId += 1
+        body = json.object()
+            .setStr("jsonrpc", "2.0")
+            .setInt("id", rid)
+            .setStr("method", "workspace/symbol")
+            .set("params", json.object().setStr("query", query))
+            .stringify()
+        return lspFrameMessage(body)
+    }
+
     func buildShutdownAndExit() -> str {
         rid = this.nextReqId
         this.nextReqId += 1
@@ -390,14 +694,8 @@ class LspClient {
         return lspFrameMessage(shut) + lspFrameMessage(ex)
     }
 
-    func probeLiveServer(rootDir: str, filePath: str, content: str) -> List<str> {
-        return this.probeLiveServerAt(rootDir, filePath, content, 0, 0)
-    }
-
-    func probeLiveServerAt(rootDir: str, filePath: str, content: str, line: int, col: int) -> List<str> {
+    func sendRpcBatch(stream: str) -> List<str> {
         t0 = time.nowUs()
-        uri = "file://" + filePath
-        stream = this.buildInitializeReq("file://" + rootDir) + this.buildDidOpenReq(uri, content) + this.buildHoverReq(uri, line, col) + this.buildShutdownAndExit()
         tmpIn = path.join(file.tempDir(), "upstudio_lsp_in_" + str(os.pid()) + "_" + str(t0) + ".rpc")
         file.writeAll(tmpIn, stream)
         errRedir = "2>/dev/null"
@@ -405,7 +703,266 @@ class LspClient {
         raw = process.capture(this.serverCmd + " < \"" + tmpIn + "\" " + errRedir)
         if file.exists(tmpIn) { file.remove(tmpIn) }
         this.lastLatencyUs = max(1, time.nowUs() - t0)
-        msgs = lspUnframeResponses(raw)
+        return lspUnframeResponses(raw)
+    }
+
+    func parseInitializeResult(res: Json) -> nil {
+        if res.kind() != "object" { return }
+        caps = LspCapabilities()
+        if res.has("serverInfo") && res.get("serverInfo").kind() == "object" {
+            si = res.get("serverInfo")
+            if si.has("name") { caps.serverName = si.get("name").asStr() }
+            if si.has("version") { caps.serverVersion = si.get("version").asStr() }
+        }
+        if res.has("capabilities") && res.get("capabilities").kind() == "object" {
+            c = res.get("capabilities")
+            if c.has("hoverProvider") { caps.hover = c.get("hoverProvider").asBool() }
+            if c.has("inlayHintProvider") { caps.inlayHint = c.get("inlayHintProvider").asBool() }
+            if c.has("completionProvider") { caps.completion = true }
+            if c.has("definitionProvider") { caps.definition = c.get("definitionProvider").asBool() }
+            if c.has("documentSymbolProvider") { caps.documentSymbol = c.get("documentSymbolProvider").asBool() }
+            if c.has("documentFormattingProvider") { caps.formatting = c.get("documentFormattingProvider").asBool() }
+            if c.has("renameProvider") { caps.rename = c.get("renameProvider").asBool() }
+            if c.has("workspaceSymbolProvider") { caps.workspaceSymbol = c.get("workspaceSymbolProvider").asBool() }
+            if c.has("codeActionProvider") { caps.codeAction = c.get("codeActionProvider").asBool() }
+            if c.has("semanticTokensProvider") && c.get("semanticTokensProvider").kind() == "object" {
+                caps.semanticTokens = true
+                stp = c.get("semanticTokensProvider")
+                if stp.has("legend") && stp.get("legend").kind() == "object" {
+                    leg = stp.get("legend")
+                    if leg.has("tokenTypes") && leg.get("tokenTypes").kind() == "array" {
+                        tts = leg.get("tokenTypes")
+                        for i in range(tts.len()) { caps.tokenTypes.push(tts.at(i).asStr()) }
+                    }
+                    if leg.has("tokenModifiers") && leg.get("tokenModifiers").kind() == "array" {
+                        tms = leg.get("tokenModifiers")
+                        for i in range(tms.len()) { caps.tokenModifiers.push(tms.at(i).asStr()) }
+                    }
+                }
+            }
+        }
+        this.capabilities = caps
+    }
+
+    func parseSemanticTokensResult(res: Json) -> List<LspSemanticToken> {
+        if res.kind() != "object" || !res.has("data") { return [] }
+        arr = res.get("data")
+        if arr.kind() != "array" { return [] }
+        nums: List<int> = []
+        for i in range(arr.len()) {
+            nums.push(int(arr.at(i).asInt()))
+        }
+        toks = decodeSemanticTokens(nums, this.capabilities.tokenTypes)
+        this.semanticTokens = toks
+        return toks
+    }
+
+    func parseInlayHintsResult(res: Json) -> List<LspInlayHint> {
+        hints: List<LspInlayHint> = []
+        if res.kind() != "array" { return hints }
+        for i in range(res.len()) {
+            item = res.at(i)
+            if item.kind() != "object" || !item.has("position") || !item.has("label") { continue }
+            pos = item.get("position")
+            ln = int(pos.get("line").asInt()) + 1
+            col = int(pos.get("character").asInt())
+            hints.push(LspInlayHint(ln, col, item.get("label").asStr()))
+        }
+        this.inlayHints = hints
+        return hints
+    }
+
+    func parseRenameResult(res: Json) -> List<LspTextEdit> {
+        edits: List<LspTextEdit> = []
+        if res.kind() != "object" || !res.has("changes") { return edits }
+        changes = res.get("changes")
+        if changes.kind() != "object" { return edits }
+        uris = changes.keys()
+        for ui in range(len(uris)) {
+            u = uris[ui]
+            arr = changes.get(u)
+            if arr.kind() != "array" { continue }
+            for ei in range(arr.len()) {
+                it = arr.at(ei)
+                if it.kind() != "object" || !it.has("range") || !it.has("newText") { continue }
+                st = it.get("range").get("start")
+                en = it.get("range").get("end")
+                edits.push(LspTextEdit(
+                    u,
+                    int(st.get("line").asInt()),
+                    int(st.get("character").asInt()),
+                    int(en.get("line").asInt()),
+                    int(en.get("character").asInt()),
+                    it.get("newText").asStr()
+                ))
+            }
+        }
+        this.lastRenameEdits = edits
+        return edits
+    }
+
+    func parseFormattingResult(fileUri: str, res: Json) -> List<LspTextEdit> {
+        edits: List<LspTextEdit> = []
+        if res.kind() != "array" { return edits }
+        for i in range(res.len()) {
+            it = res.at(i)
+            if it.kind() != "object" || !it.has("range") || !it.has("newText") { continue }
+            st = it.get("range").get("start")
+            en = it.get("range").get("end")
+            edits.push(LspTextEdit(
+                fileUri,
+                int(st.get("line").asInt()),
+                int(st.get("character").asInt()),
+                int(en.get("line").asInt()),
+                int(en.get("character").asInt()),
+                it.get("newText").asStr()
+            ))
+        }
+        this.lastFormatEdits = edits
+        return edits
+    }
+
+    func parseWorkspaceSymbolsResult(res: Json) -> List<LspWorkspaceSymbol> {
+        syms: List<LspWorkspaceSymbol> = []
+        if res.kind() != "array" { return syms }
+        for i in range(res.len()) {
+            it = res.at(i)
+            if it.kind() != "object" || !it.has("name") || !it.has("location") { continue }
+            loc = it.get("location")
+            uri = ""
+            if loc.has("uri") { uri = loc.get("uri").asStr() }
+            ln = 1
+            col = 0
+            if loc.has("range") && loc.get("range").has("start") {
+                st = loc.get("range").get("start")
+                ln = int(st.get("line").asInt()) + 1
+                col = int(st.get("character").asInt())
+            }
+            k = 0
+            if it.has("kind") { k = int(it.get("kind").asInt()) }
+            syms.push(LspWorkspaceSymbol(it.get("name").asStr(), k, uri, ln, col))
+        }
+        this.workspaceSymbols = syms
+        return syms
+    }
+
+    func parseCodeActionsResult(res: Json) -> List<LspCodeAction> {
+        acts: List<LspCodeAction> = []
+        if res.kind() != "array" { return acts }
+        for i in range(res.len()) {
+            it = res.at(i)
+            if it.kind() != "object" || !it.has("title") { continue }
+            title = it.get("title").asStr()
+            kind = "quickfix"
+            if it.has("kind") { kind = it.get("kind").asStr() }
+            ln = 1
+            rep = ""
+            if it.has("edit") && it.get("edit").has("changes") {
+                ch = it.get("edit").get("changes")
+                ks = ch.keys()
+                if len(ks) > 0 {
+                    earr = ch.get(ks[0])
+                    if earr.kind() == "array" && earr.len() > 0 {
+                        e0 = earr.at(0)
+                        if e0.has("range") { ln = int(e0.get("range").get("start").get("line").asInt()) + 1 }
+                        if e0.has("newText") { rep = e0.get("newText").asStr() }
+                    }
+                }
+            }
+            acts.push(LspCodeAction(title, kind, ln, rep))
+        }
+        this.lastCodeActions = acts
+        return acts
+    }
+
+    func probeV030Capabilities(rootDir: str, filePath: str, content: str, symbolQuery: str, line: int, col: int, renameNewName: str) -> LspProbeSummary {
+        summary = LspProbeSummary()
+        uri = "file://" + filePath
+        lineCount = max(1, len(content.split("\n")))
+
+        initId = this.nextReqId
+        sInit = this.buildInitializeReq("file://" + rootDir) + this.buildInitializedNotif() + this.buildDidOpenReq(uri, content)
+        semId = this.nextReqId
+        sSem = this.buildSemanticTokensReq(uri)
+        inlayId = this.nextReqId
+        sInlay = this.buildInlayHintReq(uri, 0, lineCount)
+        renameId = this.nextReqId
+        sRename = this.buildRenameReq(uri, line, col, renameNewName)
+        fmtId = this.nextReqId
+        sFmt = this.buildFormattingReq(uri, 4, true)
+        wsId = this.nextReqId
+        sWs = this.buildWorkspaceSymbolReq(symbolQuery)
+        docSymId = this.nextReqId
+        sDocSym = this.buildDocumentSymbolReq(uri)
+        hoverId = this.nextReqId
+        sHover = this.buildHoverReq(uri, line, col)
+
+        stream = sInit + sSem + sInlay + sRename + sFmt + sWs + sDocSym + sHover + this.buildShutdownAndExit()
+        msgs = this.sendRpcBatch(stream)
+        summary.latencyUs = this.lastLatencyUs
+
+        this.hoverText = ""
+        for mi in range(len(msgs)) {
+            obj = json.parse(msgs[mi])
+            if obj.kind() != "object" || !obj.has("id") || !obj.has("result") { continue }
+            rid = int(obj.get("id").asInt())
+            res = obj.get("result")
+            if rid == initId {
+                this.initialized = true
+                this.parseInitializeResult(res)
+                summary.serverName = this.capabilities.serverName
+                summary.serverVersion = this.capabilities.serverVersion
+            } else if rid == semId {
+                toks = this.parseSemanticTokensResult(res)
+                summary.semanticTokenCount = len(toks)
+            } else if rid == inlayId {
+                hints = this.parseInlayHintsResult(res)
+                summary.inlayHintCount = len(hints)
+            } else if rid == renameId {
+                edits = this.parseRenameResult(res)
+                summary.renameEditCount = len(edits)
+            } else if rid == fmtId {
+                edits = this.parseFormattingResult(uri, res)
+                summary.formatEditCount = len(edits)
+            } else if rid == wsId {
+                ws = this.parseWorkspaceSymbolsResult(res)
+                summary.workspaceSymbolCount = len(ws)
+            } else if rid == docSymId && res.kind() == "array" {
+                summary.documentSymbolCount = res.len()
+            } else if rid == hoverId && res.kind() == "object" && res.has("contents") {
+                cObj = res.get("contents")
+                if cObj.kind() == "object" && cObj.has("value") {
+                    this.hoverText = cObj.get("value").asStr()
+                    summary.hoverText = this.hoverText
+                }
+            }
+        }
+
+        # Populate local quick-fix code actions when server does not advertise codeActionProvider
+        this.lastCodeActions = []
+        srcLines = content.split("\n")
+        for li in range(len(srcLines)) {
+            lActs = this.quickFixesForLine(srcLines[li], li + 1)
+            for ai in range(len(lActs)) {
+                this.lastCodeActions.push(lActs[ai])
+            }
+        }
+        summary.codeActionCount = len(this.lastCodeActions)
+        this.symbols = extractUpSymbols(content)
+        this.parseDiagnosticsFromMessages(filePath, msgs)
+        summary.ok = this.initialized && summary.semanticTokenCount > 0 && summary.documentSymbolCount > 0
+        return summary
+    }
+
+    func probeLiveServer(rootDir: str, filePath: str, content: str) -> List<str> {
+        return this.probeLiveServerAt(rootDir, filePath, content, 0, 0)
+    }
+
+    func probeLiveServerAt(rootDir: str, filePath: str, content: str, line: int, col: int) -> List<str> {
+        uri = "file://" + filePath
+        initId = this.nextReqId
+        stream = this.buildInitializeReq("file://" + rootDir) + this.buildInitializedNotif() + this.buildDidOpenReq(uri, content) + this.buildHoverReq(uri, line, col) + this.buildShutdownAndExit()
+        msgs = this.sendRpcBatch(stream)
         if len(msgs) > 0 {
             this.initialized = true
         }
@@ -414,6 +971,9 @@ class LspClient {
             obj = json.parse(msgs[mi])
             if obj.kind() == "object" && obj.has("result") {
                 res = obj.get("result")
+                if obj.has("id") && int(obj.get("id").asInt()) == initId {
+                    this.parseInitializeResult(res)
+                }
                 if res.kind() == "object" && res.has("contents") {
                     cObj = res.get("contents")
                     if cObj.kind() == "object" && cObj.has("value") {

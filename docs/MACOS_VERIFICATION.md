@@ -4,7 +4,7 @@ Run this checklist on an Apple Silicon (`arm64`) or Intel (`x86_64`) macOS host 
 
 ## Prerequisites on macOS
 
-1. `up` >= 0.2.0 (`up version`)
+1. Standalone `up` v0.3.0 (`up version`, pinned via `[toolchain] up = "0.3.0"` in `upkg.toml`)
 2. `git`, `node` >= 20, `uptrans` (for website build)
 3. Sibling clone of `upkit` (`../upkit`)
 

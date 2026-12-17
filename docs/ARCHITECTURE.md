@@ -10,8 +10,8 @@ This document is for contributors and advanced users interested in how UpStudio 
    - `viewer.up`: Binary header image inspector (PNG, JPEG, WebP, GIF, BMP, SVG), JSON validator and JSONPath evaluator, and CSV grid parser with column type inference and summary statistics.
    - `workspace.up`: `upkg.toml` manifest parser, project-wide symbol index (Go to Definition, Find Usages, Safe Rename), Git branch and diff probe, and fuzzy file finder.
 2. **Toolchain Layer (`src/toolchain/`):**
-   - `lsp_client.up`: JSON-RPC 2.0 client connecting to `up lsp` with CRLF/LF framing, diagnostics, hover, and dot-member completion.
-   - `debugger.up`: Breakpoint manager (line, function, conditional, logpoint), `.upstudio/launch.json` loader, and live `up debug` (`udb`) native and VM session runner.
+   - `lsp_client.up`: Full LSP 3.17 JSON-RPC 2.0 client connecting to standalone `up v0.3.0` (`up lsp`) with CRLF/LF framing, capability negotiation, diagnostics, hover, semantic tokens (`textDocument/semanticTokens/full`), inlay hints (`textDocument/inlayHint`), workspace-wide rename (`textDocument/rename`), document formatting (`textDocument/formatting`), workspace symbols (`workspace/symbol`), code actions (`textDocument/codeAction` with local quick-fix fallback), and dot-member completion.
+   - `debugger.up`: Breakpoint manager (line, function, conditional, logpoint, exception), `.upstudio/launch.json` loader, live `up debug` (`udb`) native/VM runner, and full Debug Adapter Protocol (`up debug --dap`) client supporting `initialize`, `launch`, `setBreakpoints`, `configurationDone`, `stackTrace`, `scopes`, `variables` (Locals & Memory/Runtime telemetry), `evaluate`, and `disconnect`.
    - `profiler.up`: Runner for `up profile` and `up trace calltree` with latency summary parsing (`min`, `mean`, `p95`, `p99`) and baseline regression comparison.
    - `builder.up`: Runner for `up check`, `up build`, `up test --coverage`, and `up lint` with structured diagnostic parsing.
 3. **Extension and Module Layer (`src/extensions/`):**

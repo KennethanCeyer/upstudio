@@ -32,6 +32,7 @@ func printUsage() -> nil {
     print("  upstudio --build <file.up> [out] [prof] Build native binary (debug|default|release|size)")
     print("  upstudio --test [dir]                   Run test suite with LLVM coverage summary")
     print("  upstudio --debug <file.up> [bp]         Run udb debugger batch session with breakpoint")
+    print("  upstudio --dap <file.up> [line] [expr]  Run live up debug --dap session (DAP JSON-RPC)")
     print("  upstudio --profile <file.up>            Run profiler and call-tree flamegraph trace")
     print("  upstudio --lsp <file.up>                Probe live up lsp server and list symbols/diagnostics")
     print("  upstudio --agent <prompt> [profile]     Run migrated OpenCode agent harness (Gemini API)")
@@ -342,6 +343,16 @@ func main() {
             print("UPSTUDIO_GUI_BENCH_OK mode=" + bMode + " startup=" + str(app.startupUs) + "us")
             return
         }
+        if cmd == "--dap" && len(args) >= 3 {
+            bpLine = 0
+            evalExpr = ""
+            if len(args) >= 4 { bpLine = args[3].toInt() }
+            if len(args) >= 5 { evalExpr = args[4] }
+            res = app.debugger.runLiveDapSession(args[2], bpLine, evalExpr)
+            print("dap ok=" + str(res.ok) + " reason=" + res.stoppedReason + " verifiedBp=" + str(res.verifiedBreakpoints) + " frames=" + str(res.frameCount) + " locals=" + str(res.localCount) + " eval=" + res.evalResult + " liveObj=" + str(res.liveObjects) + " liveStr=" + str(res.liveStrings) + " elapsed=" + str(res.elapsedMs) + "ms")
+            if !res.ok { os.exit(1) }
+            return
+        }
         if cmd == "--lsp" && len(args) >= 3 {
             if !file.exists(args[2]) {
                 print("error: file not found:", args[2])
@@ -353,7 +364,9 @@ func main() {
             if len(args) >= 5 { col = args[4].toInt() }
             msgs = app.lsp.probeLiveServerAt(wsDir, args[2], file.readAll(args[2]), ln, col)
             hoverOneLine = app.lsp.hoverText.replace("\n", " ")
-            print("lsp initialized=" + str(app.lsp.initialized) + " responses=" + str(len(msgs)) + " symbols=" + str(len(app.lsp.symbols)) + " diags=" + str(len(app.lsp.diagnostics)) + " latency=" + str(app.lsp.lastLatencyUs) + "us hover=" + hoverOneLine)
+            srvTag = app.lsp.capabilities.serverName
+            if app.lsp.capabilities.serverVersion != "" { srvTag = srvTag + "@" + app.lsp.capabilities.serverVersion }
+            print("lsp initialized=" + str(app.lsp.initialized) + " server=" + srvTag + " responses=" + str(len(msgs)) + " symbols=" + str(len(app.lsp.symbols)) + " diags=" + str(len(app.lsp.diagnostics)) + " latency=" + str(app.lsp.lastLatencyUs) + "us hover=" + hoverOneLine)
             return
         }
         if cmd == "--agent" && len(args) >= 3 {

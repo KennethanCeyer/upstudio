@@ -22,7 +22,7 @@
   <img src="./docs/assets/workflow_light.webp#gh-light-mode-only" width="900" alt="UpStudio desktop IDE preview" />
 </p>
 
-UpStudio compiles directly to native machine code via LLVM 18 without bundling Electron, Chromium, or a JVM. The macOS Apple Silicon `.dmg` is 2.5 MB (portable `.tar.gz`: 2.0 MB, Linux `-O3` binary: 3.3 MB), and it integrates directly with the `up` toolchain (`up lsp`, `up lint`, `udb`, `up profile`, `up trace`, and `up test`).
+UpStudio compiles directly to native machine code via standalone `up v0.3.0` (`[toolchain] up = "0.3.0"`) and LLVM 18 without bundling Electron, Chromium, or a JVM. The macOS Apple Silicon `.dmg` is 2.5 MB (portable `.tar.gz`: 2.0 MB, Linux `-O3` binary: 3.3 MB), and it integrates directly with the `up v0.3.0` toolchain (`up lsp` semantic tokens, inlay hints, rename, formatting, workspace symbols & diagnostics; `up debug --dap` / `udb`, `up lint`, `up profile`, `up trace`, and `up test`).
 
 ## Install
 

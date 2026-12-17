@@ -1,0 +1,192 @@
+# upstudio/tests/lsp_dap_v030_test.up - Live verification of up v0.3.0 LSP 3.17 & DAP capabilities + 0-byte leak checks
+
+import os
+import file
+import path
+import json
+import LspClient, LspTextEdit, decodeSemanticTokens, applyLspTextEdits from toolchain.lsp_client
+import DebugController, dapFrameMessage, dapUnframeMessages, dapIndexOfFrom from toolchain.debugger
+
+func mkV030Tmp(tag: str) -> str {
+    d = path.join(file.tempDir(), "upstudio_v030_" + tag + "_" + str(os.pid()))
+    file.mkdirAll(d)
+    return d
+}
+
+test "live up v0.3.0 LSP semantic tokens, inlay hints, rename, formatting, workspace symbols & code actions" {
+    dir = mkV030Tmp("lsp")
+    fp = path.join(dir, "v030_demo.up")
+    src = "const baseVal = 40\nconst tagLabel = \"ok\"\n\nfunc calcTotal(a: int, b: int) -> int {\n  res = a + b\n  return res\n}\n\nfunc main() {\n  out = calcTotal(baseVal, 2)\n  print(tagLabel + str(out))\n}\n"
+    file.writeAll(fp, src)
+
+    client = LspClient("")
+    # line 9 (0-based) col 10 -> on `calcTotal` call site in main()
+    summary = client.probeV030Capabilities(dir, fp, src, "calc", 9, 10, "computeTotal")
+    assertTrue(summary.ok)
+    assertEq(summary.serverName, "up-lsp")
+    assertEq(summary.serverVersion, "0.3.0")
+    assertTrue(client.capabilities.hover)
+    assertTrue(client.capabilities.inlayHint)
+    assertTrue(client.capabilities.completion)
+    assertTrue(client.capabilities.definition)
+    assertTrue(client.capabilities.documentSymbol)
+    assertTrue(client.capabilities.formatting)
+    assertTrue(client.capabilities.rename)
+    assertTrue(client.capabilities.workspaceSymbol)
+    assertTrue(client.capabilities.semanticTokens)
+    assertGe(len(client.capabilities.tokenTypes), 16)
+    assertGe(len(client.capabilities.tokenModifiers), 4)
+
+    # 1. Semantic tokens
+    assertGe(summary.semanticTokenCount, 20)
+    assertEq(len(client.semanticTokens), summary.semanticTokenCount)
+    hasKw = false
+    hasFn = false
+    for i in range(len(client.semanticTokens)) {
+        tk = client.semanticTokens[i]
+        if tk.tokenType == "keyword" { hasKw = true }
+        if tk.tokenType == "function" { hasFn = true }
+    }
+    assertTrue(hasKw)
+    assertTrue(hasFn)
+
+    # 2. Inlay hints (top-level const inferred types: : int and : str)
+    assertGe(summary.inlayHintCount, 2)
+    hasIntHint = false
+    hasStrHint = false
+    for i in range(len(client.inlayHints)) {
+        h = client.inlayHints[i]
+        if h.label == ": int" { hasIntHint = true }
+        if h.label == ": str" { hasStrHint = true }
+    }
+    assertTrue(hasIntHint)
+    assertTrue(hasStrHint)
+
+    # 3. Rename edits & applying them cleanly
+    assertGe(summary.renameEditCount, 2)
+    renamed = applyLspTextEdits(src, client.lastRenameEdits)
+    assertTrue(renamed.contains("func computeTotal("))
+    assertTrue(renamed.contains("computeTotal(baseVal, 2)"))
+    assertFalse(renamed.contains("calcTotal"))
+
+    # 4. Formatting edits & applying them cleanly
+    assertGe(summary.formatEditCount, 1)
+    formatted = applyLspTextEdits(src, client.lastFormatEdits)
+    assertTrue(formatted.contains("    res = a + b"))
+    assertTrue(formatted.contains("    return res"))
+
+    # 5. Workspace symbols
+    assertGe(summary.workspaceSymbolCount, 1)
+    foundWs = false
+    for i in range(len(client.workspaceSymbols)) {
+        if client.workspaceSymbols[i].name == "calcTotal" { foundWs = true }
+    }
+    assertTrue(foundWs)
+
+    # 6. Document symbols & hover
+    assertGe(summary.documentSymbolCount, 2)
+    assertTrue(summary.hoverText.contains("calcTotal"))
+
+    # 7. Code actions request builder, response parser & local quick-fix fallback
+    assertGe(summary.codeActionCount, 1)
+    caReq = client.buildCodeActionReq("file://" + fp, 0, 12)
+    assertTrue(caReq.contains("textDocument/codeAction"))
+    caJson = json.parse("[{\"title\":\"Rename to camelCase\",\"kind\":\"quickfix\",\"edit\":{\"changes\":{\"file:///a.up\":[{\"range\":{\"start\":{\"line\":3,\"character\":0},\"end\":{\"line\":3,\"character\":10}},\"newText\":\"func okName\"}]}}}]")
+    parsedActs = client.parseCodeActionsResult(caJson)
+    assertEq(len(parsedActs), 1)
+    assertEq(parsedActs[0].title, "Rename to camelCase")
+    assertEq(parsedActs[0].line, 4)
+    assertEq(parsedActs[0].replacement, "func okName")
+
+    # Edge-case parser & helper guards
+    assertEq(len(decodeSemanticTokens([0, 0, 3, 99, 0], ["keyword"])), 1)
+    assertEq(decodeSemanticTokens([0, 0, 3, 99, 0], ["keyword"])[0].tokenType, "unknown")
+    assertEq(applyLspTextEdits("abc", []), "abc")
+    multiEd = [
+        LspTextEdit("u", 0, 0, 0, 1, "X"),
+        LspTextEdit("u", 0, 2, 0, 3, "Z"),
+        LspTextEdit("u", 99, 0, 99, 1, "skip")
+    ]
+    assertEq(applyLspTextEdits("abc", multiEd), "XbZ")
+    assertEq(len(client.parseSemanticTokensResult(json.parse("{}"))), 0)
+    assertEq(len(client.parseInlayHintsResult(json.parse("{}"))), 0)
+    assertEq(len(client.parseRenameResult(json.parse("{}"))), 0)
+    assertEq(len(client.parseFormattingResult("file:///a.up", json.parse("{}"))), 0)
+    assertEq(len(client.parseWorkspaceSymbolsResult(json.parse("{}"))), 0)
+    assertEq(len(client.parseCodeActionsResult(json.parse("{}"))), 0)
+    client.parseInitializeResult(json.parse("[]"))
+
+    file.remove(fp)
+}
+
+test "live up v0.3.0 DAP debugger session (up debug --dap) with breakpoints, stack, locals, memory & eval" {
+    assertEq(dapIndexOfFrom("abc", "a", -1), -1)
+    assertEq(dapIndexOfFrom("abc", "z", 0), -1)
+    fr = dapFrameMessage("{\"type\":\"event\"}")
+    unfr = dapUnframeMessages(fr + "Content-Length: 10\n\n{\"a\":1234}")
+    assertEq(len(unfr), 2)
+
+    dir = mkV030Tmp("dap")
+    fp = path.join(dir, "dap_demo.up")
+    src = "func compute(a: int, b: int) -> int {\n    sum = a + b\n    return sum\n}\n\nfunc main() {\n    r = compute(12, 30)\n    print(str(r))\n}\n"
+    file.writeAll(fp, src)
+
+    dbg = DebugController("native")
+    miss = dbg.runLiveDapSession(path.join(dir, "missing.up"), 3, "sum")
+    assertFalse(miss.ok)
+
+    # 1. Live breakpoint stop at line 3 (`return sum`), inspecting locals + Memory & Runtime + evaluate("sum")
+    res = dbg.runLiveDapSession(fp, 3, "sum")
+    assertTrue(res.ok)
+    assertTrue(dbg.dapCapabilities.supportsConfigDone)
+    assertTrue(dbg.dapCapabilities.supportsFuncBreakpoints)
+    assertTrue(dbg.dapCapabilities.supportsCondBreakpoints)
+    assertTrue(dbg.dapCapabilities.supportsEvaluateForHovers)
+    assertTrue(dbg.dapCapabilities.supportsTerminate)
+    assertEq(res.verifiedBreakpoints, 1)
+    assertEq(res.stoppedReason, "breakpoint")
+    assertGe(res.frameCount, 2)
+    assertGe(res.localCount, 3)
+    assertEq(res.evalResult, "42")
+    assertEq(res.liveObjects, 0)
+    assertEq(res.liveStrings, 0)
+    assertGe(res.scopeDepth, 1)
+    assertGe(res.rssKiB, 1)
+    assertEq(res.exitedCode, 0)
+    assertTrue(res.terminated)
+    assertTrue(dbg.dapScopeRefs.has("Locals"))
+    assertTrue(dbg.dapScopeRefs.has("Memory & Runtime"))
+
+    foundSum = false
+    locs = dbg.activeFrameLocals()
+    for i in range(len(locs)) {
+        if locs[i].name == "sum" && locs[i].value == "42" { foundSum = true }
+    }
+    assertTrue(foundSum)
+
+    # 2. Live stopOnEntry session (bpLine == 0)
+    dbgEntry = DebugController("native")
+    entryRes = dbgEntry.runLiveDapSession(fp, 0, "1 + 2")
+    assertTrue(entryRes.ok)
+    assertEq(entryRes.stoppedReason, "entry")
+    assertEq(entryRes.evalResult, "3")
+    assertEq(entryRes.exitedCode, 0)
+    assertTrue(entryRes.terminated)
+
+    file.remove(fp)
+}
+
+test "zero-byte leak check on LSP 3.17 and DAP v0.3.0 codecs and edits" {
+    assertNoLeak {
+        toks = decodeSemanticTokens([0, 0, 4, 0, 0, 1, 4, 5, 1, 2], ["keyword", "function"])
+        assertEq(len(toks), 2)
+        edited = applyLspTextEdits("func old() {}\nold()\n", [
+            LspTextEdit("file:///t.up", 0, 5, 0, 8, "neo"),
+            LspTextEdit("file:///t.up", 1, 0, 1, 3, "neo")
+        ])
+        assertTrue(edited.contains("func neo()"))
+        pkt = dapFrameMessage("{\"seq\":1,\"type\":\"request\",\"command\":\"threads\"}")
+        out = dapUnframeMessages(pkt)
+        assertEq(len(out), 1)
+    }
+}
