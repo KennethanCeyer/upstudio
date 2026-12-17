@@ -328,6 +328,13 @@ func macFlushStudioIme(ime: MacImeHost, app: UpStudioApp) -> bool {
     return app.flushImeWithText(flushed)
 }
 
+func macSyncStudioClipboard(app: UpStudioApp) -> nil {
+    if app.clipboardDirty && app.lastClipboardText != "" {
+        macClipboardSet(app.lastClipboardText)
+        app.clipboardDirty = false
+    }
+}
+
 func macKeyCodeToShortcutChar(kc: int) -> str {
     if kc == 0 { return "a" }
     if kc == 1 { return "s" }
@@ -346,6 +353,7 @@ func macKeyCodeToShortcutChar(kc: int) -> str {
     if kc == 17 { return "t" }
     if kc == 31 { return "o" }
     if kc == 34 { return "i" }
+    if kc == 37 { return "l" }
     if kc == 38 { return "j" }
     if kc == 40 { return "k" }
     if kc == 43 { return "," }
@@ -379,10 +387,13 @@ func handleMacStudioKey(app: UpStudioApp, ev: Ptr, allowRawChars: bool) -> bool 
     else if kc == 48 { kn = "Tab"; ch = ""; isSpecial = true }
     else if kc == 115 { kn = "Home"; ch = ""; isSpecial = true }
     else if kc == 119 { kn = "End"; ch = ""; isSpecial = true }
+    else if kc == 116 { kn = "PageUp"; ch = ""; isSpecial = true }
+    else if kc == 121 { kn = "PageDown"; ch = ""; isSpecial = true }
     else if kc == 120 { kn = "F2"; ch = ""; isSpecial = true }
     else if kc == 100 { kn = "F8"; ch = ""; isSpecial = true }
     else if kc == 109 { kn = "F10"; ch = ""; isSpecial = true }
     else if kc == 103 { kn = "F11"; ch = ""; isSpecial = true }
+    else if kc == 111 { kn = "F12"; ch = ""; isSpecial = true }
     else if kc == 126 { kn = "Up"; ch = ""; isSpecial = true }
     else if kc == 125 { kn = "Down"; ch = ""; isSpecial = true }
     else if kc == 123 { kn = "Left"; ch = ""; isSpecial = true }
@@ -393,14 +404,12 @@ func handleMacStudioKey(app: UpStudioApp, ev: Ptr, allowRawChars: bool) -> bool 
             return false
         }
     }
-    if cmdMod && kn.toLower() == "v" {
+    if (cmdMod && kn.toLower() == "v") || (app.layout.contextMenuOpen && kn == "Return") {
         clip = macClipboardGet()
         if clip != "" { app.lastClipboardText = clip }
     }
     if handleIdeKeyFull(app, kn, ch, cmdMod, altMod, ctrlMod, shiftMod) {
-        if cmdMod && (kn.toLower() == "c" || kn.toLower() == "x") && app.lastClipboardText != "" {
-            macClipboardSet(app.lastClipboardText)
-        }
+        macSyncStudioClipboard(app)
         return true
     }
     return false
@@ -466,12 +475,16 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
             if ev.isNull() { break }
             hadEv = true
             evType = macMsgU64(ev, macSel("type"))
-            if evType == 1 || evType == 2 || evType == 3 || evType == 6 {
-                # NSEventTypeLeftMouseDown (1), LeftMouseUp (2), RightMouseDown (3), LeftMouseDragged (6)
+            if evType == 1 || evType == 2 || evType == 3 || evType == 6 || evType == 25 {
+                # NSEventTypeLeftMouseDown (1), LeftMouseUp (2), RightMouseDown (3), LeftMouseDragged (6), OtherMouseDown (25)
                 if evType == 1 || evType == 3 {
                     # Flush any active IME preedit before Send click, focus switch, or context menu
                     if macFlushStudioIme(ime, app) {
                         dirty = true
+                    }
+                    if evType == 1 && app.layout.contextMenuOpen {
+                        clip = macClipboardGet()
+                        if clip != "" { app.lastClipboardText = clip }
                     }
                 }
                 mMods = macMsgU64(ev, macSel("modifierFlags"))
@@ -480,6 +493,7 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
                     px = int(ptBuf.readF64(0))
                     py = winH - int(ptBuf.readF64(8))
                     if dispatchMacMouseWithMods(app, lastScene, int(evType), px, py, mAlt) {
+                        macSyncStudioClipboard(app)
                         dirty = true
                     }
                 }
@@ -547,6 +561,9 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
                     if dy < 0.0 { step = 2 }
                     if app.layout.settingsOpen && app.layout.settingsCategory == "keybindings" {
                         app.layout.settingsKeybindScroll = max(0, app.layout.settingsKeybindScroll + step)
+                    } else if app.focusTarget == "terminal" && app.layout.bottomDockOpen && app.layout.bottomDockPanel == "terminal" {
+                        if step < 0 { _ = app.terminals.activeTab().scrollUp(2) }
+                        else { _ = app.terminals.activeTab().scrollDown(2) }
                     } else {
                         app.editorScrollLine = clamp(app.editorScrollLine + step, 0, max(0, app.activeBuffer().lineCount() - 1))
                     }
@@ -925,13 +942,41 @@ func lxStudioOnDraw(widget: Ptr, cr: Ptr, ud: Ptr) -> int32 {
     return 0
 }
 
+func lxStudioClipboardCopy(text: str) -> nil {
+    cb = lxGtkClipboardGet(lxGdkAtomIntern("CLIPBOARD", 0))
+    if !cb.isNull() { lxGtkClipboardSetText(cb, text, -1) }
+}
+
+func lxSyncStudioClipboard(app: UpStudioApp) -> nil {
+    if app.clipboardDirty && app.lastClipboardText != "" {
+        lxStudioClipboardCopy(app.lastClipboardText)
+        app.clipboardDirty = false
+    }
+}
+
+func lxPullClipboardIfPresent(app: UpStudioApp) -> nil {
+    cb = lxGtkClipboardGet(lxGdkAtomIntern("CLIPBOARD", 0))
+    if !cb.isNull() {
+        rawClip = lxGtkClipboardWaitText(cb)
+        if !rawClip.isNull() {
+            clip = rawClip.readStr()
+            lxGFree(rawClip)
+            if clip != "" { app.lastClipboardText = clip }
+        }
+    }
+}
+
 @c.callback
 func lxStudioOnButton(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
     ctx = c.fromHandle<LxStudioGuiCtx>(ud)
     ev = c.load<GdkEventButton>(evPtr)
     flushed = lxStudioFlushIm(ctx)
+    if int(ev.button) == 1 && ctx.app.layout.contextMenuOpen {
+        lxPullClipboardIfPresent(ctx.app)
+    }
     altMod = (int(ev.state) & 8) != 0
     if dispatchIdeMouseWithMods(ctx.app, ctx.lastScene, int(ev.button), int(ev.x), int(ev.y), altMod) || flushed {
+        lxSyncStudioClipboard(ctx.app)
         lxStudioSyncImCursor(ctx)
         lxGtkQueueDraw(widget)
     }
@@ -972,6 +1017,9 @@ func lxStudioOnScroll(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
     if ev.direction == 0 || ev.deltaY < 0.0 { step = -2 }
     if ctx.app.layout.settingsOpen && ctx.app.layout.settingsCategory == "keybindings" {
         ctx.app.layout.settingsKeybindScroll = max(0, ctx.app.layout.settingsKeybindScroll + step)
+    } else if ctx.app.focusTarget == "terminal" && ctx.app.layout.bottomDockOpen && ctx.app.layout.bottomDockPanel == "terminal" {
+        if step < 0 { _ = ctx.app.terminals.activeTab().scrollUp(2) }
+        else { _ = ctx.app.terminals.activeTab().scrollDown(2) }
     } else {
         ctx.app.editorScrollLine = clamp(ctx.app.editorScrollLine + step, 0, max(0, ctx.app.activeBuffer().lineCount() - 1))
     }
@@ -1004,10 +1052,13 @@ func lxStudioOnKey(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
     else if kv == 65289 { kn = "Tab" }
     else if kv == 65360 { kn = "Home" }
     else if kv == 65367 { kn = "End" }
+    else if kv == 65365 { kn = "PageUp" }
+    else if kv == 65366 { kn = "PageDown" }
     else if kv == 65471 { kn = "F2" }
     else if kv == 65477 { kn = "F8" }
     else if kv == 65479 { kn = "F10" }
     else if kv == 65480 { kn = "F11" }
+    else if kv == 65481 { kn = "F12" }
     else if kv == 65362 { kn = "Up" }
     else if kv == 65364 { kn = "Down" }
     else if kv == 65361 { kn = "Left" }
@@ -1019,22 +1070,11 @@ func lxStudioOnKey(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
             kn = ch
         }
     }
-    if ctrlMod && kn.toLower() == "v" {
-        cb = lxGtkClipboardGet(lxGdkAtomIntern("CLIPBOARD", 0))
-        if !cb.isNull() {
-            rawClip = lxGtkClipboardWaitText(cb)
-            if !rawClip.isNull() {
-                clip = rawClip.readStr()
-                lxGFree(rawClip)
-                if clip != "" { ctx.app.lastClipboardText = clip }
-            }
-        }
+    if (ctrlMod && kn.toLower() == "v") || (ctx.app.layout.contextMenuOpen && kn == "Return") {
+        lxPullClipboardIfPresent(ctx.app)
     }
     if kn != "" && handleIdeKeyFull(ctx.app, kn, ch, ctrlMod, altMod, ctrlMod, shiftMod) {
-        if ctrlMod && (kn.toLower() == "c" || kn.toLower() == "x") && ctx.app.lastClipboardText != "" {
-            cb = lxGtkClipboardGet(lxGdkAtomIntern("CLIPBOARD", 0))
-            if !cb.isNull() { lxGtkClipboardSetText(cb, ctx.app.lastClipboardText, -1) }
-        }
+        lxSyncStudioClipboard(ctx.app)
         lxStudioSyncImCursor(ctx)
         if !ctx.da.isNull() { lxGtkQueueDraw(ctx.da) }
         return 1

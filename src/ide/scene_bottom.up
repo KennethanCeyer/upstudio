@@ -193,26 +193,37 @@ func paintProblemsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, 
     }
 }
 
-func paintTerminalOutputPane(sc: IdeScene, pal: IdePalette, tab: TerminalTab, isActive: bool, x: int, y: int, w: int, h: int) -> nil {
+func paintTerminalOutputPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, tab: TerminalTab, isActive: bool, paneArg: str, x: int, y: int, w: int, h: int) -> nil {
     bg = pal.bgCanvas
     if !isActive { bg = pal.bgElevated }
+    focused = isActive && app.focusTarget == "terminal"
     sc.surface(float(x), float(y), float(w), float(h), 7.0, bg)
+    if focused {
+        sc.strokeRoundRect(float(x), float(y), float(w), float(h), 7.0, pal.borderFocus, 0.9)
+    }
 
-    # Compact status strip at top of pane: profile + cwd
+    # Compact status strip at top of pane: profile + cwd + scrollback badge
     cwdShort = path.base(tab.cwd)
     if cwdShort == "" { cwdShort = tab.cwd }
     hdr = shellProfileLabel(tab.profile) + " · " + cwdShort
     if tab.running { hdr = hdr + " · running" }
-    sc.text(truncateText(hdr, max(12, (w - 20) / 7)), float(x + 10), float(y + 5), pal.textMuted, "monoSm")
+    sc.text(truncateText(hdr, max(12, (w - 64) / 7)), float(x + 10), float(y + 5), pal.textMuted, "monoSm")
 
-    # Scrollback lines (tail fit)
+    # Scrollback lines (honors scrollOffset for history review)
     outTop = y + 22
     outH = max(20, h - 46)
     maxRows = max(1, outH / 18)
     total = len(tab.lines)
-    startIdx = max(0, total - maxRows)
+    maxStart = max(0, total - maxRows)
+    effOff = clamp(tab.scrollOffset, 0, maxStart)
+    if effOff > 0 {
+        scTag = "^" + str(effOff) + "L"
+        sc.text(scTag, float(x + w - len(scTag) * 7 - 10), float(y + 5), pal.textSecondary, "monoSm")
+    }
+    startIdx = max(0, maxStart - effOff)
+    endIdx = min(total, startIdx + maxRows)
     ty = outTop
-    for i in range(startIdx, total) {
+    for i in range(startIdx, endIdx) {
         ln = tab.lines[i]
         col = pal.textSecondary
         if ln.startsWith("$ ") { col = pal.tokFn }
@@ -222,26 +233,51 @@ func paintTerminalOutputPane(sc: IdeScene, pal: IdePalette, tab: TerminalTab, is
         ty += 18
     }
 
-    # Interactive prompt line at bottom of terminal pane
+    # Interactive prompt line at bottom of terminal pane (with live caret & IME preedit when focused)
     py = y + h - 22
     sc.line(float(x + 8), float(py - 2), float(x + w - 8), float(py - 2), pal.borderHairline, 0.7)
-    promptTxt = "$ " + tab.inputBuf
-    pCol = pal.textPrimary
-    if tab.inputBuf == "" {
-        promptTxt = "$ Type command… (Enter to run)"
-        pCol = pal.textMuted
+    tPre = ""
+    if focused && app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "terminalInput" {
+        tPre = app.imePreedit
     }
-    sc.text(truncateText(promptTxt, max(14, (w - 20) / 7)), float(x + 10), float(py + 3), pCol, "monoSm")
+    maxChars = max(14, (w - 24) / 7)
+    if tab.inputBuf == "" && tPre == "" {
+        if focused {
+            sc.text("$ ", float(x + 10), float(py + 3), pal.textPrimary, "monoSm")
+            cx = float(x + 24)
+            sc.line(cx, float(py + 2), cx, float(py + 16), pal.textPrimary, 1.5)
+            app.setImeCaret(cx, float(py + 1), 16.0)
+            sc.text(truncateText("Type command… (Enter to run, Ctrl+L clear)", max(8, maxChars - 3)), float(x + 30), float(py + 3), pal.textMuted, "monoSm")
+        } else {
+            sc.text(truncateText("$ Type command… (Click to focus)", maxChars), float(x + 10), float(py + 3), pal.textMuted, "monoSm")
+        }
+    } else {
+        shown = truncateText("$ " + tab.inputBuf, maxChars)
+        sc.text(shown, float(x + 10), float(py + 3), pal.textPrimary, "monoSm")
+        cx = float(x + 10) + estimateTextWidthPx(shown, 7.0)
+        if tPre != "" {
+            pw = paintImePreedit(sc, tPre, cx, float(py + 3), 14.0, 7.0, pal.textPrimary, "monoSm")
+            app.setImeCaret(cx + pw, float(py + 1), 16.0)
+        } else if focused {
+            sc.line(cx, float(py + 2), cx, float(py + 16), pal.textPrimary, 1.5)
+            app.setImeCaret(cx, float(py + 1), 16.0)
+        }
+    }
+    sc.addHit("termPane", paneArg, x, y, w, h)
 }
 
 func paintMultiTabTerminalPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, cy: int, w: int, h: int) -> nil {
     tm = app.terminals
-    # Terminal Tab Strip (26px)
+    # Terminal Tab Strip (26px) with overflow +N indicator
     tx = x + 10
+    shownTabs = 0
     for i in range(len(tm.tabs)) {
         tab = tm.tabs[i]
         tw = clamp(len(tab.title) * 7 + 52, 92, 168)
-        if tx + tw > x + w - 12 { break }
+        reserveEnd = 12
+        if i + 1 < len(tm.tabs) { reserveEnd = 50 }
+        if tx + tw > x + w - reserveEnd { break }
+        shownTabs += 1
         active = i == tm.activeIdx
         bg = pal.bgElevated
         fg = pal.textMuted
@@ -261,6 +297,14 @@ func paintMultiTabTerminalPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
             sc.addHit("closeTermTab", str(i), tx + tw - 20, cy - 2, 20, 24)
         }
         tx += tw + 5
+    }
+    if shownTabs < len(tm.tabs) {
+        ovLbl = "+" + str(len(tm.tabs) - shownTabs)
+        ovW = max(32, len(ovLbl) * 7 + 12)
+        ovX = x + w - ovW - 10
+        sc.surface(float(ovX), float(cy - 2), float(ovW), 24.0, 6.0, pal.bgElevated)
+        sc.text(ovLbl, float(ovX + 6), float(cy + 3), pal.textSecondary, "monoSm")
+        sc.addHit("termTab", str(shownTabs), ovX, cy - 2, ovW, 24)
     }
 
     # Optional inline rename bar when renaming a terminal tab
@@ -289,10 +333,10 @@ func paintMultiTabTerminalPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
         sc.text("No active terminals. Click '+' to open a new shell tab.", float(x + 20), float(bodyTop + 14), pal.textMuted, "monoSm")
     } else if tm.splitEnabled && len(tm.tabs) >= 2 && w >= 480 {
         halfW = (w - 26) / 2
-        paintTerminalOutputPane(sc, pal, tm.activeTab(), true, x + 10, bodyTop, halfW, paneH)
-        paintTerminalOutputPane(sc, pal, tm.secondaryTab(), false, x + 16 + halfW, bodyTop, w - 26 - halfW, paneH)
+        paintTerminalOutputPane(sc, app, pal, tm.activeTab(), true, "primary", x + 10, bodyTop, halfW, paneH)
+        paintTerminalOutputPane(sc, app, pal, tm.secondaryTab(), false, "secondary", x + 16 + halfW, bodyTop, w - 26 - halfW, paneH)
     } else {
-        paintTerminalOutputPane(sc, pal, tm.activeTab(), true, x + 10, bodyTop, w - 20, paneH)
+        paintTerminalOutputPane(sc, app, pal, tm.activeTab(), true, "primary", x + 10, bodyTop, w - 20, paneH)
     }
 
     # Profile selector dropdown popover (drawn over terminal body when open)

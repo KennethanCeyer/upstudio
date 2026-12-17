@@ -114,7 +114,9 @@ class UpStudioApp {
     agentTranscript: List<AgentTranscriptItem>
     terminals: TerminalManager
     statusMessage: str
+    focusTarget: str
     lastClipboardText: str
+    clipboardDirty: bool
     revealedExplorerPath: str
     activeGutterDiffs: List<GutterDiffMark>
     splitSecondaryPath: str
@@ -162,7 +164,9 @@ class UpStudioApp {
         this.agentTranscript = []
         this.terminals = TerminalManager(workspaceDir)
         this.statusMessage = "Ready"
+        this.focusTarget = "editor"
         this.lastClipboardText = ""
+        this.clipboardDirty = false
         this.revealedExplorerPath = ""
         this.activeGutterDiffs = []
         this.splitSecondaryPath = ""
@@ -225,7 +229,16 @@ class UpStudioApp {
         if rel.startsWith(rootPfx) {
             rel = rel.readN(len(rootPfx), len(rel) - len(rootPfx)).toStr()
         }
-        if !this.openFile(rel) { return false }
+        if this.buffers.has(rel) {
+            for i in range(len(this.layout.tabs)) {
+                if this.layout.tabs[i].relPath == rel {
+                    this.layout.activeTabIdx = i
+                    break
+                }
+            }
+        } else if !this.openFile(rel) {
+            return false
+        }
         this.activeBuffer().setCursor(max(1, line), 1)
         this.statusMessage = "Jumped to " + rel + ":" + str(max(1, line))
         return true
@@ -900,6 +913,11 @@ class UpStudioApp {
         return saved
     }
 
+    func copyToClipboard(text: str) -> nil {
+        this.lastClipboardText = text
+        this.clipboardDirty = true
+    }
+
     func runMenuOrEditAction(actionId: str) -> str {
         if actionId.startsWith("menu.toggle:") {
             mid = actionId.readN(12, len(actionId) - 12).toStr()
@@ -955,6 +973,74 @@ class UpStudioApp {
             ok = this.activeBuffer().redo()
             this.statusMessage = "Redo (" + str(ok) + ")"
             return "redo=" + str(ok)
+        }
+        if actionId == "edit.copy" {
+            buf = this.activeBuffer()
+            txt = buf.selectedText()
+            if txt == "" {
+                txt = buf.lineAt(buf.cursorLine)
+            }
+            this.copyToClipboard(txt)
+            this.statusMessage = "Copied (" + str(len(txt)) + " bytes)"
+            return "copy=" + str(len(txt))
+        }
+        if actionId == "edit.cut" {
+            buf = this.activeBuffer()
+            txt = buf.selectedText()
+            if txt != "" {
+                this.copyToClipboard(txt)
+                _ = buf.replacePrimarySelection("")
+            } else {
+                txt = buf.lineAt(buf.cursorLine)
+                this.copyToClipboard(txt)
+                _ = buf.deleteLine(buf.cursorLine)
+            }
+            if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
+                this.layout.tabs[this.layout.activeTabIdx].dirty = true
+            }
+            this.statusMessage = "Cut (" + str(len(txt)) + " bytes)"
+            return "cut=" + str(len(txt))
+        }
+        if actionId == "edit.paste" {
+            buf = this.activeBuffer()
+            if this.lastClipboardText != "" {
+                _ = buf.insertText(this.lastClipboardText)
+                if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
+                    this.layout.tabs[this.layout.activeTabIdx].dirty = true
+                }
+            }
+            this.statusMessage = "Pasted (" + str(len(this.lastClipboardText)) + " bytes)"
+            return "paste=" + str(len(this.lastClipboardText))
+        }
+        if actionId == "go.definition" {
+            sym = this.extractWordAtCursor()
+            if sym != "" {
+                defs = this.indexer.findDefinition(sym)
+                if len(defs) > 0 {
+                    d = defs[0]
+                    _ = this.jumpToSource(d.relPath, d.line)
+                    this.focusTarget = "editor"
+                    this.statusMessage = "Definition: " + d.name + " (" + d.relPath + ":" + str(d.line) + ")"
+                    return "def=" + d.relPath + ":" + str(d.line)
+                }
+            }
+            this.statusMessage = "Definition not found: " + sym
+            return "def=none"
+        }
+        if actionId == "go.references" {
+            sym = this.extractWordAtCursor()
+            if sym != "" {
+                refs = this.indexer.findReferences(this.workspace, sym, 64)
+                this.wsSearch.query = sym
+                this.wsSearch.wholeWord = true
+                this.wsSearch.useRegex = false
+                this.layout.setDockPanel("left", "search")
+                _ = this.runWorkspaceSearch()
+                this.statusMessage = "References for " + sym + ": " + str(len(refs))
+                return "refs=" + str(len(refs))
+            }
+            this.statusMessage = "No symbol at cursor"
+            return "refs=0"
         }
         if actionId == "edit.duplicateLine" {
             buf = this.activeBuffer()
@@ -1141,6 +1227,12 @@ class UpStudioApp {
         if actionId == "tab.togglePinActive" {
             return this.runTabAndTerminalAction("tab.togglePin:" + str(this.layout.activeTabIdx))
         }
+        if actionId == "tab.moveLeftActive" {
+            return this.runTabAndTerminalAction("tab.moveLeft:" + str(this.layout.activeTabIdx))
+        }
+        if actionId == "tab.moveRightActive" {
+            return this.runTabAndTerminalAction("tab.moveRight:" + str(this.layout.activeTabIdx))
+        }
         if actionId == "tab.closeUnmodified" {
             return this.runTabAndTerminalAction("tab.closeUnmodified:0")
         }
@@ -1189,6 +1281,18 @@ class UpStudioApp {
             this.statusMessage = "Toggled tab pin"
             return "tab.togglePin=" + str(ok)
         }
+        if actionId.startsWith("tab.moveLeft:") {
+            idx = actionId.readN(13, len(actionId) - 13).toStr().toInt()
+            ok = this.layout.moveTabLeft(idx)
+            this.statusMessage = "Moved tab left (" + str(ok) + ")"
+            return "tab.moveLeft=" + str(ok)
+        }
+        if actionId.startsWith("tab.moveRight:") {
+            idx = actionId.readN(14, len(actionId) - 14).toStr().toInt()
+            ok = this.layout.moveTabRight(idx)
+            this.statusMessage = "Moved tab right (" + str(ok) + ")"
+            return "tab.moveRight=" + str(ok)
+        }
         if actionId.startsWith("tab.splitRight:") {
             idx = actionId.readN(15, len(actionId) - 15).toStr().toInt()
             if idx >= 0 && idx < len(this.layout.tabs) {
@@ -1205,7 +1309,7 @@ class UpStudioApp {
                 rp = this.layout.tabs[idx].relPath
                 full = rp
                 if !rp.startsWith("/") { full = path.join(this.workspace.rootDir, rp) }
-                this.lastClipboardText = full
+                this.copyToClipboard(full)
                 this.statusMessage = "Copied path: " + full
                 return "tab.copyPath=" + full
             }
@@ -1215,7 +1319,7 @@ class UpStudioApp {
             idx = actionId.readN(16, len(actionId) - 16).toStr().toInt()
             if idx >= 0 && idx < len(this.layout.tabs) {
                 rp = this.layout.tabs[idx].relPath
-                this.lastClipboardText = rp
+                this.copyToClipboard(rp)
                 this.statusMessage = "Copied relative path: " + rp
                 return "tab.copyRelPath=" + rp
             }
@@ -1233,12 +1337,86 @@ class UpStudioApp {
             return "tab.revealExplorer=none"
         }
 
+        # Project Explorer right-click actions
+        if actionId.startsWith("explorer.open:") {
+            rp = actionId.readN(14, len(actionId) - 14).toStr()
+            ok = this.openFile(rp)
+            this.focusTarget = "editor"
+            return "explorer.open=" + str(ok)
+        }
+        if actionId.startsWith("explorer.openSide:") {
+            rp = actionId.readN(18, len(actionId) - 18).toStr()
+            if !this.buffers.has(rp) {
+                full = path.join(this.workspace.rootDir, rp)
+                if file.exists(full) {
+                    this.buffers.set(rp, TextBuffer(full, file.readAll(full)))
+                }
+            }
+            this.splitSecondaryPath = rp
+            this.layout.splitMode = "vertical"
+            this.focusTarget = "editor"
+            this.statusMessage = "Opened to the side: " + rp
+            return "explorer.openSide=" + rp
+        }
+        if actionId.startsWith("explorer.newFile:") {
+            rp = actionId.readN(17, len(actionId) - 17).toStr()
+            dir = path.dir(rp)
+            this.untitledCounter += 1
+            baseName = "untitled_" + str(this.untitledCounter) + ".up"
+            newRp = baseName
+            if dir != "" && dir != "." { newRp = dir + "/" + baseName }
+            this.openVirtualBuffer(newRp, baseName, "# " + newRp + "\nfunc main() {\n    print(\"ready\")\n}\n")
+            this.focusTarget = "editor"
+            this.statusMessage = "New file: " + newRp
+            return "explorer.newFile=" + newRp
+        }
+        if actionId.startsWith("explorer.rename:") {
+            rp = actionId.readN(16, len(actionId) - 16).toStr()
+            _ = this.openFile(rp)
+            this.focusTarget = "editor"
+            _ = this.openRefactorPreview("moveFile", rp, "")
+            return "explorer.rename=" + rp
+        }
+        if actionId.startsWith("explorer.copyPath:") {
+            rp = actionId.readN(18, len(actionId) - 18).toStr()
+            full = rp
+            if !rp.startsWith("/") { full = path.join(this.workspace.rootDir, rp) }
+            this.copyToClipboard(full)
+            this.statusMessage = "Copied path: " + full
+            return "explorer.copyPath=" + full
+        }
+        if actionId.startsWith("explorer.copyRelPath:") {
+            rp = actionId.readN(21, len(actionId) - 21).toStr()
+            this.copyToClipboard(rp)
+            this.statusMessage = "Copied relative path: " + rp
+            return "explorer.copyRelPath=" + rp
+        }
+        if actionId.startsWith("explorer.openTerminal:") {
+            rp = actionId.readN(22, len(actionId) - 22).toStr()
+            full = rp
+            if !rp.startsWith("/") { full = path.join(this.workspace.rootDir, rp) }
+            targetDir = this.workspace.rootDir
+            candDir = path.dir(full)
+            if candDir != "" && file.exists(candDir) {
+                targetDir = candDir
+            }
+            this.layout.setDockPanel("bottom", "terminal")
+            idx = this.terminals.newTab(this.terminals.defaultProfile, path.base(targetDir), targetDir)
+            this.terminals.tabs[idx].appendLine("$ cd " + targetDir)
+            this.focusTarget = "terminal"
+            this.agentComposer.focused = false
+            this.statusMessage = "Opened terminal in " + targetDir
+            return "explorer.openTerminal=" + targetDir
+        }
+
         # Multi-tab Terminal actions
         if actionId == "terminal.new" {
             this.layout.setDockPanel("bottom", "terminal")
             idx = this.terminals.newTab(this.terminals.defaultProfile, "", this.workspace.rootDir)
             this.terminals.profileMenuOpen = false
             this.terminals.tabs[idx].appendLine("$ # " + this.terminals.tabs[idx].profile + " session (" + this.workspace.manifest.name + ")")
+            this.focusTarget = "terminal"
+            this.agentComposer.focused = false
             this.statusMessage = "New terminal tab: " + this.terminals.tabs[idx].title
             return "terminal=new:" + str(idx)
         }
@@ -1249,6 +1427,8 @@ class UpStudioApp {
             idx = this.terminals.newTab(prof, "", this.workspace.rootDir)
             this.terminals.profileMenuOpen = false
             this.terminals.tabs[idx].appendLine("$ # " + this.terminals.tabs[idx].profile + " session (" + this.workspace.manifest.name + ")")
+            this.focusTarget = "terminal"
+            this.agentComposer.focused = false
             this.statusMessage = "New " + this.terminals.tabs[idx].profile + " terminal"
             return "terminal=new:" + prof
         }
@@ -1260,11 +1440,19 @@ class UpStudioApp {
         if actionId == "terminal.split" {
             this.layout.setDockPanel("bottom", "terminal")
             sp = this.terminals.toggleSplit()
+            this.focusTarget = "terminal"
+            this.agentComposer.focused = false
             this.statusMessage = "Terminal split=" + str(sp)
             return "terminal.split=" + str(sp)
         }
         if actionId == "terminal.focus" {
             this.layout.setDockPanel("bottom", "terminal")
+            this.focusTarget = "terminal"
+            this.agentComposer.focused = false
+            this.layout.problemsSearchFocused = false
+            this.wsSearch.focusedField = ""
+            this.git.focusedInput = ""
+            this.profiler.filterFocused = false
             this.statusMessage = "Terminal focused"
             return "terminal=focus"
         }
@@ -1325,6 +1513,18 @@ class UpStudioApp {
             ok = this.terminals.togglePin(idx)
             this.statusMessage = "Toggled terminal tab pin"
             return "termTab.togglePin=" + str(ok)
+        }
+        if actionId.startsWith("termTab.moveLeft:") {
+            idx = actionId.readN(17, len(actionId) - 17).toStr().toInt()
+            ok = this.terminals.moveTabLeft(idx)
+            this.statusMessage = "Moved terminal tab left (" + str(ok) + ")"
+            return "termTab.moveLeft=" + str(ok)
+        }
+        if actionId.startsWith("termTab.moveRight:") {
+            idx = actionId.readN(18, len(actionId) - 18).toStr().toInt()
+            ok = this.terminals.moveTabRight(idx)
+            this.statusMessage = "Moved terminal tab right (" + str(ok) + ")"
+            return "termTab.moveRight=" + str(ok)
         }
         if actionId.startsWith("termTab.clear:") {
             idx = actionId.readN(14, len(actionId) - 14).toStr().toInt()
@@ -2660,6 +2860,7 @@ class UpStudioApp {
     func focusAgentComposer() -> str {
         this.layout.rightDockOpen = true
         this.agentComposer.focused = true
+        this.focusTarget = "editor"
         this.agentComposer.cursor = clamp(this.agentComposer.cursor, 0, len(this.agentPromptInput))
         this.wsSearch.focusedField = ""
         this.git.focusedInput = ""
@@ -3008,6 +3209,9 @@ class UpStudioApp {
         if this.layout.bottomDockOpen && this.layout.bottomDockPanel == "debug" && this.debugger.activeSubTab == "console" {
             return "debugConsole"
         }
+        if this.focusTarget == "terminal" && this.layout.bottomDockOpen && this.layout.bottomDockPanel == "terminal" {
+            return "terminalInput"
+        }
         return "editor"
     }
 
@@ -3085,6 +3289,12 @@ class UpStudioApp {
         }
         if target == "debugConsole" {
             this.debugger.consoleInput = this.debugger.consoleInput + committed
+            return true
+        }
+        if target == "terminalInput" {
+            t = this.terminals.activeTab()
+            t.inputBuf = t.inputBuf + committed
+            t.scrollToBottom()
             return true
         }
         buf = this.activeBuffer()

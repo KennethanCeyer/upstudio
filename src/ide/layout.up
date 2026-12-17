@@ -83,6 +83,8 @@ class IdeLayout {
     contextMenuOpen: bool
     contextMenuKind: str
     contextMenuTargetIdx: int
+    contextMenuTargetPath: str
+    contextMenuSelectedIdx: int
     contextMenuX: int
     contextMenuY: int
     minimapVisible: bool
@@ -139,6 +141,8 @@ class IdeLayout {
         this.contextMenuOpen = false
         this.contextMenuKind = ""
         this.contextMenuTargetIdx = -1
+        this.contextMenuTargetPath = ""
+        this.contextMenuSelectedIdx = -1
         this.contextMenuX = 0
         this.contextMenuY = 0
         this.minimapVisible = true
@@ -204,6 +208,13 @@ class IdeLayout {
         this.commands.push(PaletteCommand("tab.closeUnmodified", "Tabs: Close Unmodified Tabs", "", "Tabs"))
         this.commands.push(PaletteCommand("tab.closeAll", "Tabs: Close All Editor Tabs", "", "Tabs"))
         this.commands.push(PaletteCommand("tab.togglePinActive", "Tabs: Pin / Unpin Active Tab", "", "Tabs"))
+        this.commands.push(PaletteCommand("tab.moveLeftActive", "Tabs: Move Active Tab Left", "", "Tabs"))
+        this.commands.push(PaletteCommand("tab.moveRightActive", "Tabs: Move Active Tab Right", "", "Tabs"))
+        this.commands.push(PaletteCommand("go.definition", "Go to Definition", "F12", "Navigate"))
+        this.commands.push(PaletteCommand("go.references", "Find All References", "Shift+F12", "Navigate"))
+        this.commands.push(PaletteCommand("edit.copy", "Edit: Copy", "Cmd+C", "Edit"))
+        this.commands.push(PaletteCommand("edit.cut", "Edit: Cut", "Cmd+X", "Edit"))
+        this.commands.push(PaletteCommand("edit.paste", "Edit: Paste", "Cmd+V", "Edit"))
         this.commands.push(PaletteCommand("nav.gotoLine", "Go to Line…", "Cmd+G", "Navigate"))
         this.commands.push(PaletteCommand("nav.fileSymbols", "Go to Symbol in File…", "Cmd+Shift+O", "Navigate"))
         this.commands.push(PaletteCommand("nav.workspaceSymbols", "Go to Symbol in Workspace…", "Cmd+T", "Navigate"))
@@ -247,6 +258,8 @@ class IdeLayout {
         this.contextMenuOpen = true
         this.contextMenuKind = kind
         this.contextMenuTargetIdx = targetIdx
+        this.contextMenuTargetPath = ""
+        this.contextMenuSelectedIdx = 0
         this.contextMenuX = px
         this.contextMenuY = py
         this.openMenuId = ""
@@ -258,10 +271,17 @@ class IdeLayout {
         this.refactorPreviewOpen = false
     }
 
+    func openContextMenuForPath(kind: str, targetPath: str, px: int, py: int) -> nil {
+        this.openContextMenu(kind, -1, px, py)
+        this.contextMenuTargetPath = targetPath
+    }
+
     func closeContextMenu() -> nil {
         this.contextMenuOpen = false
         this.contextMenuKind = ""
         this.contextMenuTargetIdx = -1
+        this.contextMenuTargetPath = ""
+        this.contextMenuSelectedIdx = -1
     }
 
     func openTab(id: str, title: str, relPath: str, langId: str, viewerKind: str) -> int {
@@ -323,6 +343,28 @@ class IdeLayout {
         for i in range(len(normalList)) { reordered.push(normalList[i]) }
         this.tabs = reordered
         this.syncActiveTab(activeId)
+        return true
+    }
+
+    func moveTabLeft(idx: int) -> bool {
+        if idx <= 0 || idx >= len(this.tabs) { return false }
+        if this.tabs[idx].pinned != this.tabs[idx - 1].pinned { return false }
+        tmp = this.tabs[idx - 1]
+        this.tabs[idx - 1] = this.tabs[idx]
+        this.tabs[idx] = tmp
+        if this.activeTabIdx == idx { this.activeTabIdx = idx - 1 }
+        else if this.activeTabIdx == idx - 1 { this.activeTabIdx = idx }
+        return true
+    }
+
+    func moveTabRight(idx: int) -> bool {
+        if idx < 0 || idx + 1 >= len(this.tabs) { return false }
+        if this.tabs[idx].pinned != this.tabs[idx + 1].pinned { return false }
+        tmp = this.tabs[idx + 1]
+        this.tabs[idx + 1] = this.tabs[idx]
+        this.tabs[idx] = tmp
+        if this.activeTabIdx == idx { this.activeTabIdx = idx + 1 }
+        else if this.activeTabIdx == idx + 1 { this.activeTabIdx = idx }
         return true
     }
 

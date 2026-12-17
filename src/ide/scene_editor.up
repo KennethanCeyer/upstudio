@@ -649,14 +649,18 @@ func paintCenterWorkspace(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: in
     # Clean flat rounded editor canvas (ZERO outer border clutter!)
     sc.surface(float(x), float(y), float(w), float(h), 10.0, pal.bgCanvas)
 
-    # Tonal Editor Tab Strip (36px) with authentic Remix file icons + subtle active accent bar
+    # Tonal Editor Tab Strip (36px) with authentic Remix file icons + subtle active accent bar + overflow +N badge
     sc.roundRect(float(x), float(y), float(w), 36.0, 10.0, pal.bgSubtle, 1.0)
     sc.fillRect(float(x), float(y + 26), float(w), 10.0, pal.bgSubtle, 1.0)
     tx = x + 8
+    shownTabs = 0
     for i in range(len(app.layout.tabs)) {
         tab = app.layout.tabs[i]
         tw = clamp(len(tab.title) * 8 + 52, 120, 214)
-        if tx + tw > x + w - 8 { break }
+        reserveRight = 8
+        if i + 1 < len(app.layout.tabs) { reserveRight = 48 }
+        if tx + tw > x + w - reserveRight { break }
+        shownTabs += 1
         active = i == app.layout.activeTabIdx
         if active {
             sc.surface(float(tx), float(y + 6), float(tw), 24.0, 6.0, pal.bgCanvas)
@@ -680,6 +684,15 @@ func paintCenterWorkspace(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: in
             sc.addHit("closeTab", str(i), tx + tw - 22, y + 6, 22, 24)
         }
         tx += tw + 4
+    }
+    if shownTabs < len(app.layout.tabs) {
+        hiddenN = len(app.layout.tabs) - shownTabs
+        ovLbl = "+" + str(hiddenN)
+        ovW = max(34, len(ovLbl) * 7 + 14)
+        ovX = x + w - ovW - 8
+        sc.surface(float(ovX), float(y + 6), float(ovW), 24.0, 6.0, pal.bgElevated)
+        sc.text(ovLbl, float(ovX + 7), float(y + 11), pal.textSecondary, "monoSm")
+        sc.addHit("action", "go.nextTab", ovX, y + 6, ovW, 24)
     }
 
     # Clean Breadcrumb Bar with monochrome Remix Icons + live diagnostic counter (24px)

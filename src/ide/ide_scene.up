@@ -7,7 +7,7 @@ import DrawCmd, HitBox, IdePalette, IdeScene, truncateText, estimateTextWidthPx,
 import paintToolbar, paintLeftRailAndDock, paintRightAgentDock, paintStatusBar from ide.scene_chrome
 import paintMenuBar, paintOpenMenuDropdown, cycleOpenMenu, stepMenuSelection, executeSelectedMenuItem from ide.menu_bar
 import paintSettingsModal, formatCapturedKeyChord from ide.settings_ui
-import paintContextMenu from ide.context_menu
+import paintContextMenu, stepContextMenuSelection, executeSelectedContextMenuItem from ide.context_menu
 import paintBreakpointEditorPopover from ide.debug_ui
 import paintRefactorPopup, paintRefactorPreviewModal, refactorPopupEntries from ide.refactor_ui
 import paintNavPopup, handleNavPopupKey from ide.nav_ui
@@ -214,9 +214,49 @@ func handleIdeRightClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bo
             return true
         }
     }
+    if h.id == "editorLine" {
+        ln = h.arg.toInt()
+        if ln > 0 {
+            buf = app.activeBuffer()
+            col = max(1, (px - h.x - 10) / 8 + 1)
+            buf.setCursor(ln, col)
+            app.focusTarget = "editor"
+            app.layout.openContextMenu("editorArea", ln, px, py)
+            app.terminals.profileMenuOpen = false
+            return true
+        }
+    }
+    if h.id == "openFile" {
+        if h.arg != "" {
+            app.layout.openContextMenuForPath("explorerItem", h.arg, px, py)
+            app.terminals.profileMenuOpen = false
+            return true
+        }
+    }
     if app.layout.contextMenuOpen {
         app.layout.closeContextMenu()
         return true
+    }
+    return false
+}
+
+func handleIdeMiddleClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
+    hitOpt = sc.hitTest(px, py)
+    if isNil(hitOpt) { return false }
+    h = expect(hitOpt, "hitbox")
+    if h.id == "selectTab" || h.id == "closeTab" {
+        idx = h.arg.toInt()
+        if idx >= 0 && idx < len(app.layout.tabs) && !app.layout.tabs[idx].pinned {
+            return app.layout.closeTab(idx)
+        }
+        return false
+    }
+    if h.id == "termTab" || h.id == "closeTermTab" {
+        idx = h.arg.toInt()
+        if idx >= 0 && idx < len(app.terminals.tabs) && !app.terminals.tabs[idx].pinned {
+            return app.terminals.closeTab(idx)
+        }
+        return false
     }
     return false
 }
@@ -229,6 +269,9 @@ func dispatchIdeMouseWithMods(app: UpStudioApp, sc: IdeScene, button: int, px: i
     if button == 3 {
         return handleIdeRightClick(app, sc, px, py)
     }
+    if button == 2 {
+        return handleIdeMiddleClick(app, sc, px, py)
+    }
     if button == 1 {
         return handleIdeClickWithMods(app, sc, px, py, altMod)
     }
@@ -240,9 +283,12 @@ func dispatchMacMouse(app: UpStudioApp, sc: IdeScene, evType: int, px: int, py: 
 }
 
 func dispatchMacMouseWithMods(app: UpStudioApp, sc: IdeScene, evType: int, px: int, py: int, altMod: bool) -> bool {
-    # macOS NSEventTypeLeftMouseDown = 1, NSEventTypeLeftMouseUp = 2, NSEventTypeRightMouseDown = 3, NSEventTypeLeftMouseDragged = 6
+    # macOS NSEventTypeLeftMouseDown = 1, LeftMouseUp = 2, RightMouseDown = 3, LeftMouseDragged = 6, OtherMouseDown (middle) = 25
     if evType == 3 {
         return handleIdeRightClick(app, sc, px, py)
+    }
+    if evType == 25 {
+        return handleIdeMiddleClick(app, sc, px, py)
     }
     if evType == 1 {
         return handleIdeClickWithMods(app, sc, px, py, altMod)
@@ -326,15 +372,36 @@ func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, al
     }
     if h.id == "bottomPanel" {
         app.layout.setDockPanel("bottom", h.arg)
+        if h.arg == "terminal" {
+            app.focusTarget = "terminal"
+        } else if app.focusTarget == "terminal" {
+            app.focusTarget = "editor"
+        }
+        return true
+    }
+    if h.id == "termPane" {
+        app.layout.setDockPanel("bottom", "terminal")
+        app.focusTarget = "terminal"
+        app.agentComposer.focused = false
+        app.layout.problemsSearchFocused = false
+        app.wsSearch.focusedField = ""
+        app.git.focusedInput = ""
+        app.profiler.filterFocused = false
+        if h.arg == "secondary" {
+            _ = app.terminals.focusSecondaryPane()
+        }
+        app.statusMessage = "Terminal focused: " + app.terminals.activeTab().title
         return true
     }
     if h.id == "openFile" {
+        app.focusTarget = "editor"
         return app.openFile(h.arg)
     }
     if h.id == "selectTab" {
         idx = h.arg.toInt()
         if idx >= 0 && idx < len(app.layout.tabs) {
             app.layout.activeTabIdx = idx
+            app.focusTarget = "editor"
             return true
         }
     }
@@ -342,6 +409,7 @@ func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, al
         return app.layout.closeTab(h.arg.toInt())
     }
     if h.id == "termTab" {
+        app.focusTarget = "terminal"
         return app.terminals.selectTab(h.arg.toInt())
     }
     if h.id == "closeTermTab" {
@@ -349,11 +417,13 @@ func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, al
     }
     if h.id == "toggleBp" {
         ln = h.arg.toInt()
+        app.focusTarget = "editor"
         app.debugger.toggleLineBreakpoint(app.activeRelPath(), ln)
         return true
     }
     if h.id == "toggleFold" {
         ln = h.arg.toInt()
+        app.focusTarget = "editor"
         return app.activeBuffer().toggleFoldAt(ln)
     }
     if h.id == "editBp" {
@@ -362,6 +432,7 @@ func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, al
     }
     if h.id == "editorLine" || h.id == "jumpLine" {
         ln = h.arg.toInt()
+        app.focusTarget = "editor"
         buf = app.activeBuffer()
         col = max(1, (px - h.x - 10) / 8 + 1)
         if h.id == "editorLine" && altMod {
@@ -469,7 +540,29 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
             }
         }
     }
+    # Open right-click Context Menu keyboard navigation (Up/Down/Enter/Escape)
+    if app.layout.contextMenuOpen {
+        if keyName == "Escape" {
+            app.layout.closeContextMenu()
+            return true
+        }
+        if keyName == "Down" {
+            return stepContextMenuSelection(app, 1)
+        }
+        if keyName == "Up" {
+            return stepContextMenuSelection(app, -1)
+        }
+        if keyName == "Return" {
+            return executeSelectedContextMenuItem(app)
+        }
+    }
     lowKey = keyName.toLower()
+    # Direct terminal Ctrl+L clear when terminal has keyboard focus
+    if ctrlMod && !shiftMod && lowKey == "l" && app.focusTarget == "terminal" && app.layout.bottomDockOpen && app.layout.bottomDockPanel == "terminal" && !app.layout.paletteOpen && !app.layout.settingsOpen && !app.agentComposer.focused {
+        app.terminals.activeTab().clear()
+        app.statusMessage = "Terminal cleared"
+        return true
+    }
     # Refactor This triggers: Ctrl+T and Cmd+Shift+R
     if (ctrlMod && !cmdMod && lowKey == "t") || (cmdMod && shiftMod && lowKey == "r") {
         app.runAction("refactor.popup")
@@ -638,11 +731,11 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
                 return true
             }
             if low == "c" {
-                app.lastClipboardText = app.agentPromptInput
+                app.copyToClipboard(app.agentPromptInput)
                 return true
             }
             if low == "x" {
-                app.lastClipboardText = app.agentPromptInput
+                app.copyToClipboard(app.agentPromptInput)
                 app.agentPromptInput = ""
                 app.agentComposer.cursor = 0
                 return true
@@ -655,6 +748,10 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         }
         if shiftMod && low == "o" { app.runAction("nav.fileSymbols"); return true }
         if shiftMod && low == "t" { app.runAction("theme.toggle"); return true }
+        if low == "c" && !shiftMod && !altMod { app.runAction("edit.copy"); return true }
+        if low == "x" && !shiftMod && !altMod { app.runAction("edit.cut"); return true }
+        if low == "v" && !shiftMod && !altMod { app.runAction("edit.paste"); return true }
+        if low == "a" && !shiftMod && !altMod { app.runAction("selection.selectAll"); return true }
         if low == "d" { app.runAction("edit.selectNextOccurrence"); return true }
         if low == "g" { app.runAction("nav.gotoLine"); return true }
         if low == "t" { app.runAction("nav.workspaceSymbols"); return true }
@@ -686,9 +783,19 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
     }
     if keyName == "F10" { app.runAction("debug.stepOver"); return true }
     if keyName == "F11" { app.runAction("debug.stepInto"); return true }
+    if keyName == "F12" && !cmdMod && !altMod {
+        if shiftMod { app.runAction("go.references") }
+        else { app.runAction("go.definition") }
+        return true
+    }
     if keyName == "Escape" {
         if app.agentComposer.focused {
             app.agentComposer.focused = false
+            return true
+        }
+        if app.focusTarget == "terminal" {
+            app.focusTarget = "editor"
+            app.statusMessage = "Editor focused"
             return true
         }
         if app.layout.problemsSearchFocused {
@@ -875,6 +982,45 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         }
         if ch != "" {
             app.debugger.consoleInput = app.debugger.consoleInput + ch
+            return true
+        }
+    }
+    # Direct Terminal keyboard focus (typing, history Up/Down, scrollback PageUp/PageDown, BackSpace, Enter live exec)
+    if app.focusTarget == "terminal" && app.layout.bottomDockOpen && app.layout.bottomDockPanel == "terminal" && !app.layout.paletteOpen && !app.layout.settingsOpen && !app.layout.findBarOpen && !app.layout.quickFixOpen {
+        t = app.terminals.activeTab()
+        if keyName == "Up" {
+            _ = t.historyPrev()
+            return true
+        }
+        if keyName == "Down" {
+            _ = t.historyNext()
+            return true
+        }
+        if keyName == "PageUp" {
+            _ = t.scrollUp(5)
+            return true
+        }
+        if keyName == "PageDown" {
+            _ = t.scrollDown(5)
+            return true
+        }
+        if keyName == "BackSpace" {
+            if len(t.inputBuf) > 0 {
+                t.inputBuf = utf8PopLastChar(t.inputBuf)
+            }
+            return true
+        }
+        if keyName == "Return" {
+            cmd = t.inputBuf.trim()
+            if cmd != "" {
+                _ = app.terminals.runCommandInActive(cmd, true)
+                app.statusMessage = "Terminal ran: " + cmd
+            }
+            return true
+        }
+        if ch != "" && !cmdMod && !ctrlMod {
+            t.inputBuf = t.inputBuf + ch
+            t.scrollToBottom()
             return true
         }
     }

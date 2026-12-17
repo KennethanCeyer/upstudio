@@ -3,8 +3,8 @@
 import TerminalManager, TerminalTab, normalizeShellProfile, shellProfileLabel, shellProfileIcon from toolchain.terminal_mgr
 import UpStudioApp from ide.studio_app
 import IdeScene from ide.scene_types
-import buildIdeScene, handleIdeClick, handleIdeRightClick, dispatchIdeMouse, dispatchMacMouse, handleIdeKeyWithMods from ide.ide_scene
-import buildEditorTabContextMenu, buildTerminalTabContextMenu, contextMenuItemsForState from ide.context_menu
+import buildIdeScene, handleIdeClick, handleIdeRightClick, handleIdeMiddleClick, dispatchIdeMouse, dispatchMacMouse, handleIdeKeyWithMods, handleIdeKeyFull from ide.ide_scene
+import buildEditorTabContextMenu, buildTerminalTabContextMenu, buildEditorAreaContextMenu, buildExplorerItemContextMenu, contextMenuItemsForState, stepContextMenuSelection, executeSelectedContextMenuItem from ide.context_menu
 import ideHasRemixIcon, remixClassName from ide.ide_icons
 
 func findHit(sc: IdeScene, id: str, arg: str) -> List<int> {
@@ -290,4 +290,322 @@ test "right-click context menus for editor and terminal tabs with macOS and Linu
     assertEq(len(ptCloseT1), 2)
     assertTrue(handleIdeClick(app, scTermHits, ptCloseT1[0], ptCloseT1[1]))
     assertEq(len(app.terminals.tabs), 1)
+}
+
+test "editor area & explorer right-click context menus, keyboard navigation and clipboard actions" {
+    app = UpStudioApp(".", "dark", "gemini-2.5-flash")
+    app.openVirtualBuffer("src/demo_ctx.up", "demo_ctx.up", "func helperFn(x: int) -> int {\n    return x + 1\n}\nfunc main() {\n    v = helperFn(41)\n    print(str(v))\n}\n")
+    _ = app.indexer.indexSourceFile("src/demo_ctx.up", app.activeBuffer().text())
+    app.layout.setDockPanel("left", "project")
+
+    # 1. Right-click inside Editor Area -> opens "editorArea" context menu
+    sc = buildIdeScene(app, 1440, 900)
+    ptLine5 = findHit(sc, "editorLine", "5")
+    assertEq(len(ptLine5), 2)
+    assertTrue(dispatchIdeMouse(app, sc, 3, ptLine5[0], ptLine5[1]))
+    assertTrue(app.layout.contextMenuOpen)
+    assertEq(app.layout.contextMenuKind, "editorArea")
+    assertEq(app.layout.contextMenuTargetIdx, 5)
+    assertEq(app.layout.contextMenuSelectedIdx, 0)
+    assertEq(app.focusTarget, "editor")
+
+    edAreaItems = contextMenuItemsForState(app)
+    assertTrue(len(edAreaItems) >= 10)
+    assertEq(len(buildEditorAreaContextMenu(app, 0)), len(edAreaItems))
+
+    # Paint scene with context menu open and verify keyboard Up/Down/Enter skips separator
+    scOpen = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scOpen.cmds) > 30)
+    assertTrue(handleIdeKeyFull(app, "Down", "", false, false, false, false))
+    assertEq(app.layout.contextMenuSelectedIdx, 1)
+    assertTrue(handleIdeKeyFull(app, "Up", "", false, false, false, false))
+    assertEq(app.layout.contextMenuSelectedIdx, 0)
+    # Wrap upward to last item (Select All)
+    assertTrue(handleIdeKeyFull(app, "Up", "", false, false, false, false))
+    assertEq(app.layout.contextMenuSelectedIdx, len(edAreaItems) - 1)
+    # Step up across separator safely
+    for _ in range(5) {
+        assertTrue(stepContextMenuSelection(app, -1))
+        assertFalse(edAreaItems[app.layout.contextMenuSelectedIdx].separator)
+    }
+    # Step down across separator safely
+    for _ in range(5) {
+        assertTrue(stepContextMenuSelection(app, 1))
+        assertFalse(edAreaItems[app.layout.contextMenuSelectedIdx].separator)
+    }
+    # Reset to last item (Select All) and execute via Return key
+    app.layout.contextMenuSelectedIdx = len(edAreaItems) - 1
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    assertFalse(app.layout.contextMenuOpen)
+    assertTrue(app.activeBuffer().hasSelection())
+
+    # Empty/closed guards for context menu navigation helpers
+    assertFalse(stepContextMenuSelection(app, 1))
+    assertFalse(executeSelectedContextMenuItem(app))
+    assertEq(len(buildExplorerItemContextMenu(app, "")), 0)
+
+    # Copy, Cut, Paste & Cmd shortcuts + clipboardDirty flag
+    app.activeBuffer().setSelection(2, 5, 2, 11)
+    assertEq(app.runAction("edit.copy"), "copy=6")
+    assertEq(app.lastClipboardText, "return")
+    assertTrue(app.clipboardDirty)
+    app.clipboardDirty = false
+
+    # Copy full line when no selection
+    app.activeBuffer().clearSelection()
+    app.activeBuffer().setCursor(2, 1)
+    assertTrue(app.runAction("edit.copy").startsWith("copy="))
+    assertTrue(app.lastClipboardText.contains("return x + 1"))
+    assertTrue(app.clipboardDirty)
+
+    # Cut selection & Paste back via Cmd+X / Cmd+V / Cmd+C / Cmd+A
+    app.activeBuffer().setSelection(2, 5, 2, 11)
+    assertTrue(handleIdeKeyFull(app, "x", "x", true, false, false, false))
+    assertEq(app.lastClipboardText, "return")
+    assertTrue(handleIdeKeyFull(app, "v", "v", true, false, false, false))
+    assertTrue(app.activeBuffer().lineAt(2).contains("return"))
+    # Cut whole line when no selection
+    app.activeBuffer().clearSelection()
+    app.activeBuffer().setCursor(6, 1)
+    assertTrue(app.runAction("edit.cut").startsWith("cut="))
+    assertTrue(handleIdeKeyFull(app, "c", "c", true, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "a", "a", true, false, false, false))
+    assertTrue(app.activeBuffer().hasSelection())
+
+    # Go to Definition & Find References (both via action and F12 / Shift+F12)
+    app.activeBuffer().clearSelection()
+    app.activeBuffer().setCursor(5, 10)
+    defRes = app.runAction("go.definition")
+    assertEq(defRes, "def=src/demo_ctx.up:1")
+    assertEq(app.activeBuffer().cursorLine, 1)
+    app.activeBuffer().setCursor(5, 10)
+    assertTrue(handleIdeKeyFull(app, "F12", "", false, false, false, false))
+    assertEq(app.activeBuffer().cursorLine, 1)
+    app.activeBuffer().setCursor(5, 10)
+    assertTrue(handleIdeKeyFull(app, "F12", "", false, false, false, true))
+    assertEq(app.layout.leftDockPanel, "search")
+    assertEq(app.wsSearch.query, "helperFn")
+    # Missing symbol guard
+    app.activeBuffer().setCursor(2, 1)
+    assertEq(app.runAction("go.definition"), "def=none")
+    assertEq(app.runAction("go.references"), "refs=0")
+
+    # 2. Project Explorer right-click context menu ("explorerItem")
+    app.layout.setDockPanel("left", "project")
+    scExp = buildIdeScene(app, 1440, 900)
+    ptFile = findHit(scExp, "openFile", "")
+    assertEq(len(ptFile), 2)
+    assertTrue(dispatchMacMouse(app, scExp, 3, ptFile[0], ptFile[1]))
+    assertTrue(app.layout.contextMenuOpen)
+    assertEq(app.layout.contextMenuKind, "explorerItem")
+    targetPath = app.layout.contextMenuTargetPath
+    assertTrue(targetPath != "")
+    expItems = contextMenuItemsForState(app)
+    assertTrue(len(expItems) >= 8)
+    scExpMenu = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scExpMenu.cmds) > 30)
+
+    # Execute all Explorer context actions
+    assertEq(app.runAction("explorer.open:" + targetPath), "explorer.open=true")
+    assertEq(app.runAction("explorer.openSide:" + targetPath), "explorer.openSide=" + targetPath)
+    assertEq(app.layout.splitMode, "vertical")
+    newFileRes = app.runAction("explorer.newFile:" + targetPath)
+    assertTrue(newFileRes.startsWith("explorer.newFile="))
+    assertEq(app.runAction("explorer.rename:" + targetPath), "explorer.rename=" + targetPath)
+    assertTrue(app.layout.refactorPreviewOpen)
+    app.layout.refactorPreviewOpen = false
+
+    app.clipboardDirty = false
+    assertTrue(app.runAction("explorer.copyPath:" + targetPath).contains(targetPath))
+    assertTrue(app.clipboardDirty)
+    app.clipboardDirty = false
+    assertEq(app.runAction("explorer.copyRelPath:" + targetPath), "explorer.copyRelPath=" + targetPath)
+    assertEq(app.lastClipboardText, targetPath)
+    assertTrue(app.clipboardDirty)
+
+    openTermRes = app.runAction("explorer.openTerminal:" + targetPath)
+    assertTrue(openTermRes.startsWith("explorer.openTerminal="))
+    assertEq(app.layout.bottomDockPanel, "terminal")
+    assertEq(app.focusTarget, "terminal")
+}
+
+test "direct terminal keyboard focus, split pane click switch, scrollback and IME input" {
+    app = UpStudioApp(".", "dark", "gemini-2.5-flash")
+    app.layout.setDockPanel("bottom", "terminal")
+    app.focusTarget = "editor"
+
+    # Click terminal pane to focus terminal keyboard input
+    sc = buildIdeScene(app, 1440, 900)
+    ptTermPane = findHit(sc, "termPane", "primary")
+    assertEq(len(ptTermPane), 2)
+    assertTrue(handleIdeClick(app, sc, ptTermPane[0], ptTermPane[1]))
+    assertEq(app.focusTarget, "terminal")
+    assertEq(app.activeImeTarget(), "terminalInput")
+
+    # Render focused terminal with empty prompt and with IME preedit
+    app.setImePreedit("한글", true)
+    scPre = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scPre.cmds) > 20)
+    assertTrue(app.flushImeWithText("한글"))
+    assertEq(app.terminals.activeTab().inputBuf, "한글")
+
+    # UTF-8 BackSpace removes 1 full Korean syllable cleanly
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    assertEq(app.terminals.activeTab().inputBuf, "한")
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    assertEq(app.terminals.activeTab().inputBuf, "")
+
+    # Direct typing + Return executes command live in active tab
+    cmd = "echo m4_direct_ok"
+    for i in range(len(cmd)) {
+        c = cmd.readN(i, 1).toStr()
+        assertTrue(handleIdeKeyFull(app, c, c, false, false, false, false))
+    }
+    assertEq(app.terminals.activeTab().inputBuf, cmd)
+    scTyped = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scTyped.cmds) > 20)
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    assertEq(app.terminals.activeTab().inputBuf, "")
+    foundLive = false
+    for i in range(len(app.terminals.activeTab().lines)) {
+        if app.terminals.activeTab().lines[i].contains("m4_direct_ok") { foundLive = true }
+    }
+    assertTrue(foundLive)
+
+    # Up/Down command history navigation
+    assertTrue(handleIdeKeyFull(app, "Up", "", false, false, false, false))
+    assertEq(app.terminals.activeTab().inputBuf, cmd)
+    assertTrue(handleIdeKeyFull(app, "Down", "", false, false, false, false))
+    assertEq(app.terminals.activeTab().inputBuf, "")
+
+    # Scrollback PageUp / PageDown + ^NL badge rendering
+    for i in range(15) {
+        app.terminals.activeTab().appendLine("output line #" + str(i))
+    }
+    assertTrue(handleIdeKeyFull(app, "PageUp", "", false, false, false, false))
+    assertTrue(app.terminals.activeTab().scrollOffset > 0)
+    scScroll = buildIdeScene(app, 1440, 900)
+    hasScrollBadge = false
+    for i in range(len(scScroll.cmds)) {
+        if scScroll.cmds[i].kind == "text" && scScroll.cmds[i].text.startsWith("^") {
+            hasScrollBadge = true
+        }
+    }
+    assertTrue(hasScrollBadge)
+    assertTrue(handleIdeKeyFull(app, "PageDown", "", false, false, false, false))
+    assertEq(app.terminals.activeTab().scrollOffset, 0)
+
+    # Ctrl+L clears active terminal tab (works both on macOS ctrlMod-only and Linux cmdMod+ctrlMod)
+    assertTrue(len(app.terminals.activeTab().lines) > 0)
+    assertTrue(handleIdeKeyFull(app, "l", "l", false, false, true, false))
+    assertEq(len(app.terminals.activeTab().lines), 0)
+
+    # Split terminal: clicking secondary pane switches active focus between split panes
+    assertFalse(app.terminals.focusSecondaryPane())
+    assertEq(app.runAction("terminal.split"), "terminal.split=true")
+    firstId = app.terminals.activeTab().id
+    secId = app.terminals.secondaryTab().id
+    assertTrue(firstId != secId)
+    scSplit = buildIdeScene(app, 1440, 900)
+    ptSec = findHit(scSplit, "termPane", "secondary")
+    assertEq(len(ptSec), 2)
+    assertTrue(handleIdeClick(app, scSplit, ptSec[0], ptSec[1]))
+    assertEq(app.terminals.activeTab().id, secId)
+    assertEq(app.terminals.secondaryTab().id, firstId)
+    assertEq(app.focusTarget, "terminal")
+
+    # Escape returns focus cleanly to editor
+    assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
+    assertEq(app.focusTarget, "editor")
+}
+
+test "middle-click tab close, tab reorder (left/right) and overflow +N indicator" {
+    app = UpStudioApp(".", "dark", "gemini-2.5-flash")
+    app.layout.tabs.clear()
+    app.layout.activeTabIdx = -1
+    app.openVirtualBuffer("src/t0.up", "t0.up", "func t0() {}\n")
+    app.openVirtualBuffer("src/t1.up", "t1.up", "func t1() {}\n")
+    app.openVirtualBuffer("src/t2.up", "t2.up", "func t2() {}\n")
+    app.openVirtualBuffer("src/t3.up", "t3.up", "func t3() {}\n")
+    assertEq(len(app.layout.tabs), 4)
+
+    # Pin t0.up so it's protected from middle-click close & reorder barrier
+    assertEq(app.runAction("tab.togglePin:0"), "tab.togglePin=true")
+    assertTrue(app.layout.tabs[0].pinned)
+
+    # Tab reorder: move t2.up (idx 2) left -> idx 1, then right -> idx 2
+    app.layout.activeTabIdx = 2
+    assertEq(app.runAction("tab.moveLeftActive"), "tab.moveLeft=true")
+    assertEq(app.layout.tabs[1].title, "t2.up")
+    assertEq(app.layout.activeTabIdx, 1)
+    # Cannot move unpinned tab across pinned boundary (idx 1 -> 0)
+    assertEq(app.runAction("tab.moveLeft:1"), "tab.moveLeft=false")
+    assertEq(app.runAction("tab.moveRightActive"), "tab.moveRight=true")
+    assertEq(app.layout.tabs[2].title, "t2.up")
+    assertEq(app.layout.activeTabIdx, 2)
+    assertEq(app.runAction("tab.moveRight:3"), "tab.moveRight=false")
+
+    # Middle-click unpinned editor tab #2 via Linux button==2 closes it
+    sc = buildIdeScene(app, 1440, 900)
+    ptTab2 = findHit(sc, "selectTab", "2")
+    assertEq(len(ptTab2), 2)
+    assertTrue(dispatchIdeMouse(app, sc, 2, ptTab2[0], ptTab2[1]))
+    assertEq(len(app.layout.tabs), 3)
+
+    # Middle-click pinned editor tab #0 via macOS evType==25 is blocked (stays open)
+    sc2 = buildIdeScene(app, 1440, 900)
+    ptTab0 = findHit(sc2, "selectTab", "0")
+    assertEq(len(ptTab0), 2)
+    assertFalse(dispatchMacMouse(app, sc2, 25, ptTab0[0], ptTab0[1]))
+    assertEq(len(app.layout.tabs), 3)
+
+    # Middle-click unpinned editor tab #1 via macOS evType==25 closes it
+    ptTab1 = findHit(sc2, "selectTab", "1")
+    assertEq(len(ptTab1), 2)
+    assertTrue(dispatchMacMouse(app, sc2, 25, ptTab1[0], ptTab1[1]))
+    assertEq(len(app.layout.tabs), 2)
+
+    # Middle-click empty space returns false
+    assertFalse(handleIdeMiddleClick(app, sc2, 1, 1))
+
+    # Terminal tab reorder & middle-click close (unpinned vs pinned)
+    app.layout.setDockPanel("bottom", "terminal")
+    _ = app.runAction("terminal.new:zsh")
+    _ = app.runAction("terminal.new:bash")
+    assertEq(len(app.terminals.tabs), 3)
+    assertEq(app.runAction("termTab.togglePin:0"), "termTab.togglePin=true")
+    assertEq(app.runAction("termTab.moveLeft:2"), "termTab.moveLeft=true")
+    assertEq(app.runAction("termTab.moveRight:1"), "termTab.moveRight=true")
+    assertEq(app.runAction("termTab.moveLeft:1"), "termTab.moveLeft=false")
+    assertEq(app.runAction("termTab.moveRight:2"), "termTab.moveRight=false")
+
+    scT = buildIdeScene(app, 1440, 900)
+    ptTT0 = findHit(scT, "termTab", "0")
+    ptTT2 = findHit(scT, "termTab", "2")
+    assertEq(len(ptTT0), 2)
+    assertEq(len(ptTT2), 2)
+    # Pinned terminal tab protected from middle-click
+    assertFalse(dispatchIdeMouse(app, scT, 2, ptTT0[0], ptTT0[1]))
+    assertEq(len(app.terminals.tabs), 3)
+    # Unpinned terminal tab closed by macOS middle-click (evType==25)
+    assertTrue(dispatchMacMouse(app, scT, 25, ptTT2[0], ptTT2[1]))
+    assertEq(len(app.terminals.tabs), 2)
+
+    # Tab Bar Overflow +N indicator for both Editor tabs and Terminal tabs
+    for i in range(10) {
+        nm = "extra_" + str(i) + ".up"
+        app.openVirtualBuffer("src/" + nm, nm, "func f() {}\n")
+        _ = app.terminals.newTab("upterm", "shell_" + str(i), ".")
+    }
+    scOv = buildIdeScene(app, 1280, 800)
+    edOverflow = false
+    termOverflow = false
+    for i in range(len(scOv.cmds)) {
+        if scOv.cmds[i].kind == "text" && scOv.cmds[i].text.startsWith("+") {
+            if scOv.cmds[i].y < 140.0 { edOverflow = true }
+            if scOv.cmds[i].y > 500.0 { termOverflow = true }
+        }
+    }
+    assertTrue(edOverflow)
+    assertTrue(termOverflow)
 }

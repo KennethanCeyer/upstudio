@@ -1,4 +1,4 @@
-# upstudio/src/ide/context_menu.up - Flat monochrome floating right-click Context Menu for Editor & Terminal Tabs
+# upstudio/src/ide/context_menu.up - Flat monochrome floating right-click Context Menus (Editor Tab, Terminal Tab, Editor Area, Project Explorer, Breakpoint) with keyboard navigation
 
 import UpStudioApp from ide.studio_app
 import IdeScene, IdePalette from ide.scene_types
@@ -51,6 +51,8 @@ func buildEditorTabContextMenu(app: UpStudioApp, tabIdx: int) -> List<ContextMen
     }
     items.push(ctxItem(pinLbl, "tab.togglePin:" + sIdx, pinIc, "", false))
     items.push(ctxItem("Split Right", "tab.splitRight:" + sIdx, "split", "Cmd+\\", false))
+    items.push(ctxItem("Move Tab Left", "tab.moveLeft:" + sIdx, "arrow-left", "", false))
+    items.push(ctxItem("Move Tab Right", "tab.moveRight:" + sIdx, "arrow-right", "", false))
     items.push(ctxSep())
 
     items.push(ctxItem("Copy Path", "tab.copyPath:" + sIdx, "copy", "", false))
@@ -76,6 +78,8 @@ func buildTerminalTabContextMenu(app: UpStudioApp, tabIdx: int) -> List<ContextM
         pinIc = "unpin"
     }
     items.push(ctxItem(pinLbl, "termTab.togglePin:" + sIdx, pinIc, "", false))
+    items.push(ctxItem("Move Tab Left", "termTab.moveLeft:" + sIdx, "arrow-left", "", false))
+    items.push(ctxItem("Move Tab Right", "termTab.moveRight:" + sIdx, "arrow-right", "", false))
     items.push(ctxSep())
 
     items.push(ctxItem("Close", "termTab.close:" + sIdx, "close", "", false))
@@ -83,6 +87,38 @@ func buildTerminalTabContextMenu(app: UpStudioApp, tabIdx: int) -> List<ContextM
     items.push(ctxItem("Close Tabs to the Right", "termTab.closeRight:" + sIdx, "arrow-right", "", false))
     items.push(ctxItem("Close Tabs to the Left", "termTab.closeLeft:" + sIdx, "arrow-left", "", false))
     items.push(ctxItem("Close All", "termTab.closeAll:" + sIdx, "error-circle", "", true))
+    return items
+}
+
+func buildEditorAreaContextMenu(app: UpStudioApp, lineNo: int) -> List<ContextMenuItem> {
+    items: List<ContextMenuItem> = []
+    items.push(ctxItem("Go to Definition", "go.definition", "compass", "F12", false))
+    items.push(ctxItem("Find References", "go.references", "search", "Shift+F12", false))
+    items.push(ctxItem("Quick Fix…", "edit.quickFix", "lightbulb", "Alt+Enter", false))
+    items.push(ctxItem("Rename Symbol", "refactor.rename", "edit", "F2", false))
+    items.push(ctxItem("Format Document", "format.active", "wand", "Shift+Alt+F", false))
+    bpAct = "debug.toggleBp"
+    if lineNo > 0 { bpAct = "debug.toggleBpAtLine:" + str(lineNo) }
+    items.push(ctxItem("Toggle Breakpoint", bpAct, "debug", "Cmd+F8", false))
+    items.push(ctxSep())
+    items.push(ctxItem("Cut", "edit.cut", "edit", "Cmd+X", false))
+    items.push(ctxItem("Copy", "edit.copy", "copy", "Cmd+C", false))
+    items.push(ctxItem("Paste", "edit.paste", "file-text", "Cmd+V", false))
+    items.push(ctxItem("Select All", "selection.selectAll", "check", "Cmd+A", false))
+    return items
+}
+
+func buildExplorerItemContextMenu(app: UpStudioApp, relPath: str) -> List<ContextMenuItem> {
+    items: List<ContextMenuItem> = []
+    if relPath.trim() == "" { return items }
+    items.push(ctxItem("Open", "explorer.open:" + relPath, "file-code", "", false))
+    items.push(ctxItem("Open to the Side", "explorer.openSide:" + relPath, "split", "", false))
+    items.push(ctxItem("New File", "explorer.newFile:" + relPath, "add", "", false))
+    items.push(ctxItem("Rename", "explorer.rename:" + relPath, "edit", "", false))
+    items.push(ctxSep())
+    items.push(ctxItem("Copy Path", "explorer.copyPath:" + relPath, "copy", "", false))
+    items.push(ctxItem("Copy Relative Path", "explorer.copyRelPath:" + relPath, "copy", "", false))
+    items.push(ctxItem("Open in Integrated Terminal", "explorer.openTerminal:" + relPath, "terminal", "", false))
     return items
 }
 
@@ -119,10 +155,64 @@ func contextMenuItemsForState(app: UpStudioApp) -> List<ContextMenuItem> {
     if app.layout.contextMenuKind == "terminalTab" {
         return buildTerminalTabContextMenu(app, app.layout.contextMenuTargetIdx)
     }
+    if app.layout.contextMenuKind == "editorArea" {
+        return buildEditorAreaContextMenu(app, app.layout.contextMenuTargetIdx)
+    }
+    if app.layout.contextMenuKind == "explorerItem" {
+        return buildExplorerItemContextMenu(app, app.layout.contextMenuTargetPath)
+    }
     if app.layout.contextMenuKind == "breakpoint" {
         return buildBreakpointContextMenu(app, app.layout.contextMenuTargetIdx)
     }
     return []
+}
+
+func firstSelectableContextItem(items: List<ContextMenuItem>) -> int {
+    for i in range(len(items)) {
+        if !items[i].separator { return i }
+    }
+    return -1
+}
+
+func stepContextMenuSelection(app: UpStudioApp, delta: int) -> bool {
+    items = contextMenuItemsForState(app)
+    n = len(items)
+    if n == 0 { return false }
+    cur = app.layout.contextMenuSelectedIdx
+    if cur < 0 || cur >= n {
+        if delta >= 0 {
+            app.layout.contextMenuSelectedIdx = firstSelectableContextItem(items)
+        } else {
+            idx = n - 1
+            while idx >= 0 && items[idx].separator { idx -= 1 }
+            app.layout.contextMenuSelectedIdx = idx
+        }
+        return app.layout.contextMenuSelectedIdx >= 0
+    }
+    step = 1
+    if delta < 0 { step = -1 }
+    for _ in range(n) {
+        cur = (cur + step + n) % n
+        if !items[cur].separator {
+            app.layout.contextMenuSelectedIdx = cur
+            return true
+        }
+    }
+    return false
+}
+
+func executeSelectedContextMenuItem(app: UpStudioApp) -> bool {
+    items = contextMenuItemsForState(app)
+    if len(items) == 0 { return false }
+    idx = app.layout.contextMenuSelectedIdx
+    if idx < 0 || idx >= len(items) || items[idx].separator {
+        idx = firstSelectableContextItem(items)
+    }
+    if idx < 0 || idx >= len(items) { return false }
+    act = items[idx].actionId
+    app.layout.closeContextMenu()
+    _ = app.runAction(act)
+    return true
 }
 
 func paintContextMenu(sc: IdeScene, app: UpStudioApp, pal: IdePalette, winW: int, winH: int) -> nil {
@@ -130,7 +220,7 @@ func paintContextMenu(sc: IdeScene, app: UpStudioApp, pal: IdePalette, winW: int
     items = contextMenuItemsForState(app)
     if len(items) == 0 { return }
 
-    menuW = 248
+    menuW = 264
     menuH = 12
     for i in range(len(items)) {
         if items[i].separator { menuH += 9 } else { menuH += 25 }
@@ -148,8 +238,13 @@ func paintContextMenu(sc: IdeScene, app: UpStudioApp, pal: IdePalette, winW: int
             sc.line(float(mx + 10), float(ry + 4), float(mx + menuW - 10), float(ry + 4), pal.borderHairline, 0.8)
             ry += 9
         } else {
+            isSel = i == app.layout.contextMenuSelectedIdx
+            if isSel {
+                sc.surface(float(mx + 6), float(ry), float(menuW - 12), 24.0, 6.0, pal.bgActive)
+            }
             icCol = pal.textMuted
             txCol = pal.textPrimary
+            if isSel { icCol = pal.textPrimary }
             if it.danger {
                 icCol = pal.bpRed
                 txCol = pal.bpRed
@@ -159,7 +254,9 @@ func paintContextMenu(sc: IdeScene, app: UpStudioApp, pal: IdePalette, winW: int
             }
             sc.text(it.label, float(mx + 30), float(ry + 5), txCol, "uiSm")
             if it.shortcut != "" {
-                sc.text(it.shortcut, float(mx + menuW - len(it.shortcut) * 7 - 12), float(ry + 5), pal.textMuted, "monoSm")
+                scCol = pal.textMuted
+                if isSel { scCol = pal.textSecondary }
+                sc.text(it.shortcut, float(mx + menuW - len(it.shortcut) * 7 - 12), float(ry + 5), scCol, "monoSm")
             }
             sc.addHit("ctxAction", it.actionId, mx + 6, ry, menuW - 12, 24)
             ry += 25
