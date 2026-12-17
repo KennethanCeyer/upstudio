@@ -107,36 +107,36 @@ class StudioTheme {
 func studioDarkTheme() -> StudioTheme {
     return StudioTheme(
         "uplight-dark", "UpLight Dark", "dark",
-        "#06070A", "#0A0C10", "#101217", "#161920", "#1F242D", "#1C2028",
-        "#F2F5FA", "#AAB4C4", "#7A8496", "#6EB8FF", "#F7969B",
-        "#6EB8FF", "#7BE5C2", "#7FE5F2", "#A6E89F", "#F9C48C", "#C5DCFA", "#F7A6BE", "#7D889B"
+        "#0A0A0A", "#111111", "#161616", "#1E1E1E", "#282828", "#2A2A2A",
+        "#F5F5F5", "#B8B8B8", "#888888", "#F5F5F5", "#E57373",
+        "#6EB8FF", "#7BE5C2", "#7FE5F2", "#A6E89F", "#F9C48C", "#C5DCFA", "#F7A6BE", "#858585"
     )
 }
 
 func studioLightTheme() -> StudioTheme {
     return StudioTheme(
         "uplight-light", "UpLight Light", "light",
-        "#EAECEF", "#FFFFFF", "#F3F4F6", "#E8EAEE", "#DCE0E6", "#DFE2E7",
-        "#0E131B", "#3D4858", "#596577", "#1864CF", "#BE3445",
-        "#1864CF", "#0A7568", "#07718A", "#1E753E", "#B04E18", "#2858AD", "#AE3762", "#5A6678"
+        "#EFEFEF", "#FFFFFF", "#F6F6F6", "#EBEBEB", "#E0E0E0", "#E2E2E2",
+        "#111111", "#474747", "#6E6E6E", "#111111", "#C62828",
+        "#1864CF", "#0A7568", "#07718A", "#1E753E", "#B04E18", "#2858AD", "#AE3762", "#6E6E6E"
     )
 }
 
 func studioDuskTheme() -> StudioTheme {
     return StudioTheme(
         "uplight-dusk", "UpLight Dusk", "dark",
-        "#0C0E14", "#11141B", "#161A23", "#1D222D", "#262D3B", "#222836",
-        "#F3F6FC", "#AEB8C8", "#808B9E", "#7EC2FF", "#F9A3A8",
-        "#7EC2FF", "#87ECCB", "#8AEAF6", "#B2EDA9", "#FAD09E", "#CFE2FC", "#F9B4C9", "#8490A4"
+        "#121212", "#181818", "#1E1E1E", "#262626", "#303030", "#303030",
+        "#F4F4F4", "#B8B8B8", "#8B8B8B", "#F4F4F4", "#EA8080",
+        "#7EC2FF", "#87ECCB", "#8AEAF6", "#B2EDA9", "#FAD09E", "#CFE2FC", "#F9B4C9", "#8A8A8A"
     )
 }
 
 func studioPaperTheme() -> StudioTheme {
     return StudioTheme(
         "uplight-paper", "UpLight Paper", "light",
-        "#EAE7E0", "#FAF8F5", "#F1EFE9", "#E6E3DB", "#DAD6CC", "#DFDBD2",
-        "#131820", "#414A59", "#5C6675", "#1760C6", "#B73242",
-        "#1760C6", "#0A7063", "#076C84", "#1C703B", "#A94A16", "#2653A4", "#A8355E", "#5C6675"
+        "#ECEAE4", "#FAF9F6", "#F2F0EB", "#E8E5DE", "#DDD9D0", "#E0DDD5",
+        "#141413", "#484744", "#6E6C67", "#141413", "#B73242",
+        "#1760C6", "#0A7063", "#076C84", "#1C703B", "#A94A16", "#2653A4", "#A8355E", "#6E6C67"
     )
 }
 

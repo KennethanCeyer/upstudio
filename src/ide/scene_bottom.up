@@ -83,7 +83,7 @@ func paintLiveDebuggerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: i
             }
             col = pal.textSecondary
             if i == 0 { col = pal.textPrimary }
-            sc.icon("sym-func", float(x + 15), float(fy + 1), 11.0, pal.tokFn)
+            sc.icon("sym-func", float(x + 15), float(fy + 1), 11.0, pal.textMuted)
             sc.text(truncateText(frames[i], (colW - 38) / 7), float(x + 30), float(fy), col, "monoSm")
             fy += 22
         }
@@ -212,7 +212,7 @@ func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y:
             sc.surface(float(tx), float(y + 6), float(tw), 24.0, 6.0, pal.bgActive)
         }
         iCol = pal.textMuted
-        if active { iCol = pal.accent }
+        if active { iCol = pal.textPrimary }
         tCol = pal.textMuted
         if active { tCol = pal.textPrimary }
         sc.icon(icons[i], float(tx + 9), float(y + 12), 12.0, iCol)
@@ -221,25 +221,23 @@ func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y:
         tx += tw + 5
     }
 
-    # Right header controls for Debugger / Profiler
+    # Right header controls for Debugger / Profiler — crisp monochrome icons
     if app.layout.bottomDockPanel == "debug" {
         dbgIcons = ["continue", "step-over", "step-into", "step-out", "restart", "stop"]
         dbgActs = ["debug.start", "debug.stepOver", "debug.stepInto", "debug.stepOut", "debug.restart", "debug.stop"]
         dx = x + w - 196
         for i in range(len(dbgIcons)) {
             sc.surface(float(dx), float(y + 6), 26.0, 24.0, 6.0, pal.bgElevated)
-            col = pal.accent
-            if dbgIcons[i] == "continue" { col = pal.diffAdd }
-            else if dbgIcons[i] == "stop" { col = pal.bpRed }
-            else if dbgIcons[i] == "restart" { col = pal.tokNumber }
+            col = pal.textPrimary
+            if dbgIcons[i] == "stop" { col = pal.bpRed }
             sc.icon(dbgIcons[i], float(dx + 7), float(y + 12), 12.0, col)
             sc.addHit("action", dbgActs[i], dx, y + 6, 26, 24)
             dx += 31
         }
     } else if app.layout.bottomDockPanel == "profile" {
         sc.surface(float(x + w - 114), float(y + 6), 102.0, 24.0, 6.0, pal.bgElevated)
-        sc.circle(float(x + w - 102), float(y + 18), 3.2, pal.diffAdd, 1.0)
-        sc.text("Live 2 Hz", float(x + w - 92), float(y + 11), pal.diffAdd, "monoSm")
+        sc.circle(float(x + w - 102), float(y + 18), 3.0, pal.diffAdd, 1.0)
+        sc.text("Live 2 Hz", float(x + w - 92), float(y + 11), pal.textPrimary, "monoSm")
         sc.addHit("action", "profile.liveTick", x + w - 114, y + 6, 102, 24)
     }
 

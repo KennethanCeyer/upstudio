@@ -88,145 +88,145 @@ class IdePalette {
         low = themeId.trim().toLower()
         if low == "light" || low == "uplight-light" {
             this.isDark = false
-            this.bgChrome = 0xEAECEF
+            this.bgChrome = 0xEFEFEF
             this.bgCanvas = 0xFFFFFF
-            this.bgSubtle = 0xF3F4F6
-            this.bgElevated = 0xE8EAEE
-            this.bgActive = 0xDCE0E6
-            this.bgSelection = 0xCCE2FF
-            this.borderHairline = 0xDFE2E7
-            this.borderFocus = 0x7FA4D4
-            this.textPrimary = 0x0E131B
-            this.textSecondary = 0x3D4858
-            this.textMuted = 0x596577
-            this.accent = 0x1864CF
-            this.accentSoft = 0xE6F0FF
+            this.bgSubtle = 0xF6F6F6
+            this.bgElevated = 0xEBEBEB
+            this.bgActive = 0xE0E0E0
+            this.bgSelection = 0xDCEAFF
+            this.borderHairline = 0xE2E2E2
+            this.borderFocus = 0xBDBDBD
+            this.textPrimary = 0x111111
+            this.textSecondary = 0x474747
+            this.textMuted = 0x6E6E6E
+            this.accent = 0x111111
+            this.accentSoft = 0xEAEAEA
             this.tokKeyword = 0x1864CF
             this.tokType = 0x0A7568
             this.tokString = 0x1E753E
             this.tokNumber = 0xB04E18
             this.tokProperty = 0x2858AD
             this.tokDecorator = 0xAE3762
-            this.tokComment = 0x5A6678
+            this.tokComment = 0x6E6E6E
             this.tokFn = 0x07718A
-            this.tokOp = 0x4B5768
-            this.bpRed = 0xBE3445
+            this.tokOp = 0x474747
+            this.bpRed = 0xC62828
             this.warnYellow = 0x9A5D06
-            this.diffAdd = 0x13734A
+            this.diffAdd = 0x1E753E
             this.diffMod = 0x1864CF
-            this.diffDel = 0xBE3445
-            this.debugLineBg = 0xFCE8EA
-            this.flame0 = 0xFAD7DC
-            this.flame1 = 0xFDE2CC
-            this.flame2 = 0xD4E8FF
-            this.flame3 = 0xCBEFF4
-            this.flame4 = 0xCEF0DC
+            this.diffDel = 0xC62828
+            this.debugLineBg = 0xFBE9EB
+            this.flame0 = 0xE8E8E8
+            this.flame1 = 0xDFDFDF
+            this.flame2 = 0xD6D6D6
+            this.flame3 = 0xCCCCCC
+            this.flame4 = 0xC4C4C4
         } else if low == "paper" || low == "uplight-paper" {
             this.isDark = false
-            this.bgChrome = 0xEAE7E0
-            this.bgCanvas = 0xFAF8F5
-            this.bgSubtle = 0xF1EFE9
-            this.bgElevated = 0xE6E3DB
-            this.bgActive = 0xDAD6CC
-            this.bgSelection = 0xCFE2FA
-            this.borderHairline = 0xDFDBD2
-            this.borderFocus = 0x8A9AB2
-            this.textPrimary = 0x131820
-            this.textSecondary = 0x414A59
-            this.textMuted = 0x5C6675
-            this.accent = 0x1760C6
-            this.accentSoft = 0xE5EFFD
+            this.bgChrome = 0xECEAE4
+            this.bgCanvas = 0xFAF9F6
+            this.bgSubtle = 0xF2F0EB
+            this.bgElevated = 0xE8E5DE
+            this.bgActive = 0xDDD9D0
+            this.bgSelection = 0xDCE7F7
+            this.borderHairline = 0xE0DDD5
+            this.borderFocus = 0xB8B4AA
+            this.textPrimary = 0x141413
+            this.textSecondary = 0x484744
+            this.textMuted = 0x6E6C67
+            this.accent = 0x141413
+            this.accentSoft = 0xE8E5DE
             this.tokKeyword = 0x1760C6
             this.tokType = 0x0A7063
             this.tokString = 0x1C703B
             this.tokNumber = 0xA94A16
             this.tokProperty = 0x2653A4
             this.tokDecorator = 0xA8355E
-            this.tokComment = 0x5C6675
+            this.tokComment = 0x6E6C67
             this.tokFn = 0x076C84
-            this.tokOp = 0x4E5868
+            this.tokOp = 0x484744
             this.bpRed = 0xB73242
             this.warnYellow = 0x945906
-            this.diffAdd = 0x126E47
+            this.diffAdd = 0x1C703B
             this.diffMod = 0x1760C6
             this.diffDel = 0xB73242
-            this.debugLineBg = 0xFBE6E8
-            this.flame0 = 0xFAD7DC
-            this.flame1 = 0xFDE2CC
-            this.flame2 = 0xD4E8FF
-            this.flame3 = 0xCBEFF4
-            this.flame4 = 0xCEF0DC
+            this.debugLineBg = 0xF8E7E9
+            this.flame0 = 0xE6E3DC
+            this.flame1 = 0xDDDAD2
+            this.flame2 = 0xD4D0C7
+            this.flame3 = 0xCBC7BE
+            this.flame4 = 0xC2BEB4
         } else if low == "dusk" || low == "uplight-dusk" {
             this.isDark = true
-            this.bgChrome = 0x0C0E14
-            this.bgCanvas = 0x11141B
-            this.bgSubtle = 0x161A23
-            this.bgElevated = 0x1D222D
-            this.bgActive = 0x262D3B
-            this.bgSelection = 0x20395C
-            this.borderHairline = 0x222836
-            this.borderFocus = 0x445A7D
-            this.textPrimary = 0xF3F6FC
-            this.textSecondary = 0xAEB8C8
-            this.textMuted = 0x808B9E
-            this.accent = 0x7EC2FF
-            this.accentSoft = 0x1B304D
+            this.bgChrome = 0x121212
+            this.bgCanvas = 0x181818
+            this.bgSubtle = 0x1E1E1E
+            this.bgElevated = 0x262626
+            this.bgActive = 0x303030
+            this.bgSelection = 0x2A3A4F
+            this.borderHairline = 0x303030
+            this.borderFocus = 0x525252
+            this.textPrimary = 0xF4F4F4
+            this.textSecondary = 0xB8B8B8
+            this.textMuted = 0x8B8B8B
+            this.accent = 0xF4F4F4
+            this.accentSoft = 0x2A2A2A
             this.tokKeyword = 0x7EC2FF
             this.tokType = 0x87ECCB
             this.tokString = 0xB2EDA9
             this.tokNumber = 0xFAD09E
             this.tokProperty = 0xCFE2FC
             this.tokDecorator = 0xF9B4C9
-            this.tokComment = 0x8490A4
+            this.tokComment = 0x8A8A8A
             this.tokFn = 0x8AEAF6
-            this.tokOp = 0xA2AEBF
-            this.bpRed = 0xF9A3A8
-            this.warnYellow = 0xFAE19B
-            this.diffAdd = 0x90ECBF
+            this.tokOp = 0xB0B0B0
+            this.bpRed = 0xEA8080
+            this.warnYellow = 0xF2D48B
+            this.diffAdd = 0x8BE0B0
             this.diffMod = 0x7EC2FF
-            this.diffDel = 0xF9A3A8
-            this.debugLineBg = 0x2A1D24
-            this.flame0 = 0x452229
-            this.flame1 = 0x442F1F
-            this.flame2 = 0x19314A
-            this.flame3 = 0x173740
-            this.flame4 = 0x1A372E
+            this.diffDel = 0xEA8080
+            this.debugLineBg = 0x2D1E20
+            this.flame0 = 0x383838
+            this.flame1 = 0x323232
+            this.flame2 = 0x2C2C2C
+            this.flame3 = 0x272727
+            this.flame4 = 0x232323
         } else {
-            # Default: UpLight Dark
+            # Default: UpLight Dark — pure neutral monochrome chrome + high WCAG contrast + vivid code syntax
             this.isDark = true
-            this.bgChrome = 0x06070A
-            this.bgCanvas = 0x0A0C10
-            this.bgSubtle = 0x101217
-            this.bgElevated = 0x161920
-            this.bgActive = 0x1F242D
-            this.bgSelection = 0x1A3252
-            this.borderHairline = 0x1C2028
-            this.borderFocus = 0x3A4E6E
-            this.textPrimary = 0xF2F5FA
-            this.textSecondary = 0xAAB4C4
-            this.textMuted = 0x7A8496
-            this.accent = 0x6EB8FF
-            this.accentSoft = 0x162942
+            this.bgChrome = 0x0A0A0A
+            this.bgCanvas = 0x111111
+            this.bgSubtle = 0x161616
+            this.bgElevated = 0x1E1E1E
+            this.bgActive = 0x282828
+            this.bgSelection = 0x23354A
+            this.borderHairline = 0x2A2A2A
+            this.borderFocus = 0x4A4A4A
+            this.textPrimary = 0xF5F5F5
+            this.textSecondary = 0xB8B8B8
+            this.textMuted = 0x888888
+            this.accent = 0xF5F5F5
+            this.accentSoft = 0x242424
             this.tokKeyword = 0x6EB8FF
             this.tokType = 0x7BE5C2
             this.tokString = 0xA6E89F
             this.tokNumber = 0xF9C48C
             this.tokProperty = 0xC5DCFA
             this.tokDecorator = 0xF7A6BE
-            this.tokComment = 0x7D889B
+            this.tokComment = 0x858585
             this.tokFn = 0x7FE5F2
-            this.tokOp = 0x9BA7B8
-            this.bpRed = 0xF7969B
-            this.warnYellow = 0xF7DA8C
+            this.tokOp = 0xB0B0B0
+            this.bpRed = 0xE57373
+            this.warnYellow = 0xF0CF7E
             this.diffAdd = 0x82E5B4
             this.diffMod = 0x6EB8FF
-            this.diffDel = 0xF7969B
-            this.debugLineBg = 0x24181F
-            this.flame0 = 0x3D1F25
-            this.flame1 = 0x3D2A1C
-            this.flame2 = 0x162B42
-            this.flame3 = 0x14313A
-            this.flame4 = 0x173129
+            this.diffDel = 0xE57373
+            this.debugLineBg = 0x281A1C
+            this.flame0 = 0x343434
+            this.flame1 = 0x2E2E2E
+            this.flame2 = 0x282828
+            this.flame3 = 0x232323
+            this.flame4 = 0x1F1F1F
         }
     }
 
@@ -243,13 +243,15 @@ class IdePalette {
         return this.textPrimary
     }
 
+    # Unified calm monochrome icon tint across explorer & tabs (no distracting rainbow chrome)
     func colorForFileLang(langId: str, viewerKind: str) -> int {
-        if viewerKind == "csv" { return this.tokString }
-        if viewerKind == "json" { return this.tokNumber }
-        if viewerKind == "image" { return this.tokDecorator }
-        if langId == "up" || langId == "upx" { return this.accent }
-        if langId == "markdown" { return this.tokType }
-        return this.textSecondary
+        if viewerKind == "image" || viewerKind == "csv" || viewerKind == "json" {
+            return this.textSecondary
+        }
+        if langId == "up" || langId == "upx" {
+            return this.textPrimary
+        }
+        return this.textMuted
     }
 }
 

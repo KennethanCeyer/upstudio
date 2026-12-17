@@ -75,15 +75,15 @@ func paintAutocompletePopup(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: 
     sc.popover(float(x), float(y), float(pw), float(ph), 9.0, pal.bgSubtle, pal.borderFocus)
     items = ["openFile(relPath: str) -> bool", "setThemeId(id: str) -> str", "probeLiveServer(...) -> LspStatus", "toggleLineBreakpoint(path, ln)"]
     symIcons = ["sym-func", "sym-func", "sym-class", "sym-enum"]
-    cols = [pal.tokFn, pal.tokFn, pal.tokType, pal.tokKeyword]
     ry = y + 8
     for i in range(len(items)) {
         if i == 0 {
             sc.surface(float(x + 6), float(ry), float(pw - 12), 26.0, 6.0, pal.bgActive)
         }
-        sc.surface(float(x + 12), float(ry + 4), 20.0, 18.0, 5.0, pal.bgElevated)
-        sc.icon(symIcons[i], float(x + 16), float(ry + 7), 12.0, cols[i])
-        sc.text(truncateText(items[i], 30), float(x + 40), float(ry + 7), pal.textPrimary, "monoSm")
+        icCol = pal.textMuted
+        if i == 0 { icCol = pal.textPrimary }
+        sc.icon(symIcons[i], float(x + 14), float(ry + 7), 12.0, icCol)
+        sc.text(truncateText(items[i], 30), float(x + 34), float(ry + 7), pal.textPrimary, "monoSm")
         ry += 28
     }
 }
@@ -315,10 +315,12 @@ func paintCenterWorkspace(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: in
         active = i == app.layout.activeTabIdx
         if active {
             sc.surface(float(tx), float(y + 6), float(tw), 24.0, 6.0, pal.bgCanvas)
-            sc.roundRect(float(tx + 10), float(y + 6), float(tw - 20), 2.0, 1.0, pal.accent, 0.95)
+            sc.roundRect(float(tx + 10), float(y + 6), float(tw - 20), 2.0, 1.0, pal.textPrimary, 0.85)
         }
         icName = iconForFile(tab.langId, tab.viewerKind)
-        sc.icon(icName, float(tx + 9), float(y + 12), 12.0, pal.colorForFileLang(tab.langId, tab.viewerKind))
+        icCol = pal.textMuted
+        if active { icCol = pal.textPrimary }
+        sc.icon(icName, float(tx + 9), float(y + 12), 12.0, icCol)
         tCol = pal.textMuted
         if active { tCol = pal.textPrimary }
         lbl = tab.title
@@ -330,7 +332,7 @@ func paintCenterWorkspace(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: in
         tx += tw + 4
     }
 
-    # Clean Breadcrumb Bar with Remix Icons (24px)
+    # Clean Breadcrumb Bar with monochrome Remix Icons (24px)
     by = y + 38
     syms = app.indexer.fileOutline(app.activeRelPath())
     symTail = ""
@@ -338,7 +340,7 @@ func paintCenterWorkspace(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: in
     crumb = app.workspace.manifest.name + "  /  " + app.activeRelPath().replace("/", "  /  ") + symTail
     sc.icon("file-code", float(x + 12), float(by + 4), 11.0, pal.textMuted)
     sc.text(truncateText(crumb, max(20, (w - 180) / 7)), float(x + 28), float(by + 4), pal.textMuted, "monoSm")
-    sc.icon("check-circle", float(x + w - 102), float(by + 4), 11.0, pal.diffAdd)
+    sc.icon("check-circle", float(x + w - 102), float(by + 4), 11.0, pal.textMuted)
     sc.text("LSP Ready", float(x + w - 87), float(by + 4), pal.textSecondary, "monoSm")
 
     edY = by + 22

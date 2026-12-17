@@ -53,7 +53,7 @@ func paintSettingsModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int,
     sc.text("UPLIGHT STANDARD THEMES", float(mx + 18), float(my + 52), pal.textMuted, "monoSm")
     tids = ["uplight-dark", "uplight-light", "uplight-dusk", "uplight-paper"]
     tnames = ["Dark", "Light", "Dusk", "Paper"]
-    tbgs = [0x0A0C10, 0xFFFFFF, 0x11141B, 0xFAF8F5]
+    tbgs = [0x111111, 0xFFFFFF, 0x181818, 0xFAF9F6]
     tsyn = [0x6EB8FF, 0x1864CF, 0x7EC2FF, 0x1760C6]
     tfns = [0x7FE5F2, 0x07718A, 0x8AEAF6, 0x076C84]
     tstr = [0xA6E89F, 0x1E753E, 0xB2EDA9, 0x1C703B]
