@@ -22,7 +22,7 @@
   <img src="./docs/assets/workflow_light.webp#gh-light-mode-only" width="900" alt="UpStudio desktop IDE preview" />
 </p>
 
-UpStudio compiles directly to native machine code via standalone `up v0.3.0` (`[toolchain] up = "0.3.0"`) and LLVM 18 without bundling Electron, Chromium, or a JVM. The macOS Apple Silicon `.dmg` is 2.5 MB (portable `.tar.gz`: 2.0 MB, Linux `-O3` binary: 3.3 MB), and it integrates directly with the `up v0.3.0` toolchain (`up lsp` semantic tokens, inlay hints, rename, formatting, workspace symbols & diagnostics; `up debug --dap` / `udb`, `up lint`, `up profile`, `up trace`, and `up test`).
+UpStudio compiles directly to native machine code via standalone `up v0.3.0` (`[toolchain] up = "0.3.0"`) and LLVM 18 without bundling Electron, Chromium, or a JVM. The macOS Apple Silicon `.dmg` is 3.0 MB (portable `.tar.gz`: 2.5 MB, Linux `-O3` `.deb`: 1.2 MB), and it integrates directly with the `up v0.3.0` toolchain (`up lsp` semantic tokens, inlay hints, rename, formatting, workspace symbols & diagnostics; `up debug --dap` / `udb`, `up lint`, `up profile`, `up trace`, and `up test`).
 
 ## Install
 
@@ -44,15 +44,16 @@ irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 |
 
 | Platform | Package | Size | Download |
 | --- | --- | ---: | --- |
-| macOS Apple Silicon (`arm64`) | Disk Image (`.dmg`, `UpStudio.app`) | 2.6 MB | [UpStudio-v0.2.0-darwin-arm64.dmg](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.dmg) |
-| macOS Apple Silicon (`arm64`) | Portable Bundle (`.tar.gz`) | 1.0 MB | [UpStudio-v0.2.0-darwin-arm64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.tar.gz) |
-| macOS Intel (`x86_64`) | Disk Image (`.dmg`, `UpStudio.app`) | 2.8 MB | [UpStudio-v0.2.0-darwin-x86_64.dmg](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-x86_64.dmg) |
+| macOS Apple Silicon (`arm64`) | Disk Image (`.dmg`, `UpStudio.app`) | 3.0 MB | [UpStudio-v0.2.0-darwin-arm64.dmg](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.dmg) |
+| macOS Apple Silicon (`arm64`) | Portable Bundle (`.tar.gz`) | 2.5 MB | [UpStudio-v0.2.0-darwin-arm64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.tar.gz) |
+| macOS Intel (`x86_64`) | Disk Image (`.dmg`, `UpStudio.app`) | 2.9 MB | [UpStudio-v0.2.0-darwin-x86_64.dmg](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-x86_64.dmg) |
 | macOS Intel (`x86_64`) | Portable Bundle (`.tar.gz`) | 1.1 MB | [UpStudio-v0.2.0-darwin-x86_64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-x86_64.tar.gz) |
-| Linux `x86_64` | Debian / Ubuntu (`.deb`) | 1.4 MB | [upstudio-v0.2.0-linux-x86_64.deb](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.deb) |
+| Linux `x86_64` | Debian / Ubuntu (`.deb`) | 1.2 MB | [upstudio-v0.2.0-linux-x86_64.deb](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.deb) |
+| Linux `x86_64` | Portable Archive (`.tar.gz`) | 1.6 MB | [upstudio-v0.2.0-linux-x86_64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.tar.gz) |
 | Linux `aarch64` | Debian / Ubuntu (`.deb`) | 1.3 MB | [upstudio-v0.2.0-linux-aarch64.deb](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-aarch64.deb) |
 | Windows `x86_64` | Setup Installer (`.msi`) | 2.1 MB | [UpStudio-v0.2.0-windows-x86_64.msi](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-windows-x86_64.msi) |
 | Windows `x86_64` | Portable Bundle (`.zip`) | 1.8 MB | [upstudio-v0.2.0-windows-x86_64.zip](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-windows-x86_64.zip) |
-| Checksums | SHA-256 Manifest | 2.2 KB | [SHA256SUMS.txt](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/SHA256SUMS.txt) |
+| Checksums | SHA-256 Manifest | 2.1 KB | [SHA256SUMS.txt](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/SHA256SUMS.txt) |
 
 ### Step-by-Step Platform Setup
 

@@ -11,11 +11,11 @@ export const INSTALLER_PACKAGES = [
         recommended: true,
         label: "macOS Apple Silicon",
         format: "Disk Image (.dmg · UpStudio.app)",
-        size: "2.5 MB",
+        size: "3.0 MB",
         icon: "ri-apple-fill",
         file: "UpStudio-v0.2.0-darwin-arm64.dmg",
         url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.dmg",
-        sha256: "4230c0f2b96d1583bc5c0a349c334d712a5ad5bb76883116d8722afe4ad1d067",
+        sha256: "08bc0d24566ed3a8341acbd97973a5a92d63093fc90cb50b535e49d969e70544",
         cmd: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh"
     },
     {
@@ -25,11 +25,11 @@ export const INSTALLER_PACKAGES = [
         recommended: false,
         label: "macOS Apple Silicon (Archive)",
         format: "Portable Bundle (.tar.gz)",
-        size: "2.0 MB",
+        size: "2.5 MB",
         icon: "ri-apple-fill",
         file: "UpStudio-v0.2.0-darwin-arm64.tar.gz",
         url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.tar.gz",
-        sha256: "290cf3b2143cdf679120c36e83f311e6e72cc2734c06669901f44790eaf64628",
+        sha256: "ba21584fc870e5bc7582a23b0eb51669f89f802c84a17d949af345bdbdfe990c",
         cmd: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh"
     },
     {
@@ -39,11 +39,11 @@ export const INSTALLER_PACKAGES = [
         recommended: true,
         label: "macOS Intel (x64)",
         format: "UpStudio.app (.tar.gz)",
-        size: "643 KB",
+        size: "1.1 MB",
         icon: "ri-apple-fill",
         file: "UpStudio-v0.2.0-darwin-x86_64.tar.gz",
         url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-x86_64.tar.gz",
-        sha256: "e3d18ce20ba446d613494fae90279453bb64064130668cbb6179f360f26981fc",
+        sha256: "f1e624e92709da147f71cad27340e5f1e7c6cf86b5a3bcb426247b8f560dc0e6",
         cmd: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh"
     },
     {
@@ -53,11 +53,11 @@ export const INSTALLER_PACKAGES = [
         recommended: true,
         label: "Linux x86_64 (.deb)",
         format: "Debian / Ubuntu Package (.deb)",
-        size: "671 KB",
+        size: "1.2 MB",
         icon: "ri-ubuntu-line",
         file: "upstudio-v0.2.0-linux-x86_64.deb",
         url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.deb",
-        sha256: "a54ce1a5de956967d8504f59f766bbd952643ab540562dc8277f05c01f71619b",
+        sha256: "8b17e679d3b1cb2cc3b334bdd3486a5be11aba2fa1e5f8cb1174df642cece548",
         cmd: "sudo apt install ./upstudio-v0.2.0-linux-x86_64.deb"
     },
     {
@@ -67,11 +67,11 @@ export const INSTALLER_PACKAGES = [
         recommended: false,
         label: "Linux x86_64 (Archive)",
         format: "Portable Tarball (.tar.gz)",
-        size: "841 KB",
+        size: "1.6 MB",
         icon: "ri-terminal-box-line",
         file: "upstudio-v0.2.0-linux-x86_64.tar.gz",
         url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.tar.gz",
-        sha256: "5e5aecb646fe72e133a6b9dafde74ea904d9842b01e478dd439d102e66bdfdad",
+        sha256: "bb9673fc8cd3a35d0a5fcfafa2397489903c4371dd4d28da69a57ff89ea8a0fb",
         cmd: "tar -xzf upstudio-v0.2.0-linux-x86_64.tar.gz"
     },
     {
@@ -81,11 +81,11 @@ export const INSTALLER_PACKAGES = [
         recommended: true,
         label: "Linux ARM64 (.deb)",
         format: "Debian / Ubuntu Package (.deb)",
-        size: "603 KB",
+        size: "1.3 MB",
         icon: "ri-ubuntu-line",
         file: "upstudio-v0.2.0-linux-aarch64.deb",
         url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-aarch64.deb",
-        sha256: "67060999deb4ba38fda29aaf076b87d947afbed714f71f2960e7fd33d0134bd4",
+        sha256: "5f2131dc993b63d02adda8d640657f0670c1a149b40daaab4c736f7ecbe7afe6",
         cmd: "sudo apt install ./upstudio-v0.2.0-linux-aarch64.deb"
     },
     {
@@ -95,11 +95,11 @@ export const INSTALLER_PACKAGES = [
         recommended: false,
         label: "Linux ARM64 (Archive)",
         format: "Portable Tarball (.tar.gz)",
-        size: "755 KB",
+        size: "1.7 MB",
         icon: "ri-terminal-box-line",
         file: "upstudio-v0.2.0-linux-aarch64.tar.gz",
         url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-aarch64.tar.gz",
-        sha256: "a7628f81fdc9ba34d955360dc85c2759372d02af00b47ab5fcccf82c367d5d7a",
+        sha256: "c486c33f271f725053c0ba809fe79216e621e2ed7072cf10b4b6d811fe1e1e3e",
         cmd: "tar -xzf upstudio-v0.2.0-linux-aarch64.tar.gz"
     },
     {
@@ -109,11 +109,11 @@ export const INSTALLER_PACKAGES = [
         recommended: true,
         label: "Windows x64",
         format: "Portable Bundle (.zip) · WiX .msi ready",
-        size: "773 KB",
+        size: "1.8 MB",
         icon: "ri-windows-fill",
         file: "upstudio-v0.2.0-windows-x86_64.zip",
         url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-windows-x86_64.zip",
-        sha256: "c2d92adc3d83e3ce5c86bc17bbfbe5cb7ef85c96e2cd2ba0fdd15fd39ff33a6b",
+        sha256: "c1c6ae77a1438ce163fe26b872b973583a60e9ecd09004527578727822085218",
         cmd: "irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex"
     }
 ]
