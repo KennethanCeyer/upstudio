@@ -560,7 +560,8 @@ class UpStudioApp {
 
     func runDiagnosticsForFile(relPath: str, runCheck: bool, runLint: bool) -> int {
         full = relPath
-        if !relPath.startsWith("/") {
+        isAbs = relPath.startsWith("/") || (len(relPath) >= 2 && relPath.byteAt(1) == 58)
+        if !isAbs {
             full = path.join(this.workspace.rootDir, relPath)
         }
         if !file.exists(full) { return 0 }
@@ -902,7 +903,8 @@ class UpStudioApp {
             rp = this.layout.tabs[i].relPath
             if this.buffers.has(rp) {
                 b = this.buffers.get(rp)
-                if b.filePath != "" && b.filePath.startsWith("/") {
+                isAbs = b.filePath.startsWith("/") || (len(b.filePath) >= 2 && b.filePath.byteAt(1) == 58)
+                if b.filePath != "" && isAbs {
                     if b.saveToDisk() {
                         this.layout.tabs[i].dirty = false
                         saved += 1
@@ -1309,7 +1311,7 @@ class UpStudioApp {
             if idx >= 0 && idx < len(this.layout.tabs) {
                 rp = this.layout.tabs[idx].relPath
                 full = rp
-                if !rp.startsWith("/") { full = path.join(this.workspace.rootDir, rp) }
+                if !rp.startsWith("/") && !(len(rp) >= 2 && rp.byteAt(1) == 58) { full = path.join(this.workspace.rootDir, rp) }
                 this.copyToClipboard(full)
                 this.statusMessage = "Copied path: " + full
                 return "tab.copyPath=" + full
@@ -1381,7 +1383,7 @@ class UpStudioApp {
         if actionId.startsWith("explorer.copyPath:") {
             rp = actionId.readN(18, len(actionId) - 18).toStr()
             full = rp
-            if !rp.startsWith("/") { full = path.join(this.workspace.rootDir, rp) }
+            if !rp.startsWith("/") && !(len(rp) >= 2 && rp.byteAt(1) == 58) { full = path.join(this.workspace.rootDir, rp) }
             this.copyToClipboard(full)
             this.statusMessage = "Copied path: " + full
             return "explorer.copyPath=" + full
@@ -1395,7 +1397,7 @@ class UpStudioApp {
         if actionId.startsWith("explorer.openTerminal:") {
             rp = actionId.readN(22, len(actionId) - 22).toStr()
             full = rp
-            if !rp.startsWith("/") { full = path.join(this.workspace.rootDir, rp) }
+            if !rp.startsWith("/") && !(len(rp) >= 2 && rp.byteAt(1) == 58) { full = path.join(this.workspace.rootDir, rp) }
             targetDir = this.workspace.rootDir
             candDir = path.dir(full)
             if candDir != "" && file.exists(candDir) {

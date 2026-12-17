@@ -327,7 +327,8 @@ class BuildController {
     func discoverTests(testFile: str) -> List<TestCaseInfo> {
         tests: List<TestCaseInfo> = []
         full = testFile
-        if !testFile.startsWith("/") {
+        isAbs = testFile.startsWith("/") || (len(testFile) >= 2 && testFile.byteAt(1) == 58)
+        if !isAbs {
             full = path.join(this.workspaceDir, testFile)
         }
         if !file.exists(full) { return tests }
