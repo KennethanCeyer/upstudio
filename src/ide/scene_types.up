@@ -260,12 +260,14 @@ class IdeScene {
     hits: List<HitBox>
     winW: int
     winH: int
+    monoFontSize: int
 
     func init(winW: int, winH: int) {
         this.cmds = []
         this.hits = []
         this.winW = max(640, winW)
         this.winH = max(420, winH)
+        this.monoFontSize = 13
     }
 
     func fillRect(x: float, y: float, w: float, h: float, col: int, alpha: float) -> nil {
@@ -408,4 +410,28 @@ func paintImePreedit(sc: IdeScene, preedit: str, x: float, y: float, lineH: floa
     sc.line(x, y + lineH - 2.0, x + pw, y + lineH - 2.0, fgCol, 1.0)
     sc.line(x + pw, y - 1.0, x + pw, y + lineH - 1.0, fgCol, 1.5)
     return pw
+}
+
+# Cross-OS runtime monospace font scaling helpers (macOS CoreText & Linux Pango)
+func macMonoPointSize(ptSize: int, small: bool) -> float {
+    fs = clamp(ptSize, 10, 28)
+    if small {
+        sz = float(fs) - 2.0
+        if sz < 8.5 { return 8.5 }
+        return sz
+    }
+    return float(fs) - 0.5
+}
+
+func linuxMonoPangoDesc(ptSize: int, bold: bool, small: bool) -> str {
+    fs = clamp(ptSize, 10, 28)
+    tenths = (fs * 735) / 100
+    if small {
+        tenths = max(65, tenths - 10)
+    }
+    whole = tenths / 10
+    frac = tenths - whole * 10
+    weight = ""
+    if bold { weight = " Bold" }
+    return "DejaVu Sans Mono" + weight + " " + str(whole) + "." + str(frac)
 }

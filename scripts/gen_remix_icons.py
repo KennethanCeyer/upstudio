@@ -32,6 +32,7 @@ ICONS = {
     "terminal": "ri-terminal-box-line",
     "close": "ri-close-line",
     "chevron-down": "ri-arrow-down-s-line",
+    "chevron-up": "ri-arrow-up-s-line",
     "chevron-right": "ri-arrow-right-s-line",
     "file-code": "ri-file-code-line",
     "file-json": "ri-braces-line",

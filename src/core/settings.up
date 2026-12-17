@@ -495,6 +495,12 @@ class StudioSettings {
         if actionId == "settings.tabSize:2" { this.tabSize = 2; return "tabSize=2" }
         if actionId == "settings.tabSize:4" { this.tabSize = 4; return "tabSize=4" }
         if actionId == "settings.tabSize:8" { this.tabSize = 8; return "tabSize=8" }
+        if actionId == "settings.tabSize.cycle" {
+            if this.tabSize == 2 { this.tabSize = 4 }
+            else if this.tabSize == 4 { this.tabSize = 8 }
+            else { this.tabSize = 2 }
+            return "tabSize=" + str(this.tabSize)
+        }
         if actionId == "settings.insertSpaces.toggle" {
             this.insertSpaces = !this.insertSpaces
             return "insertSpaces=" + str(this.insertSpaces)

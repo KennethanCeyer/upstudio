@@ -714,8 +714,10 @@ class UpStudioApp {
             mid = actionId.readN(12, len(actionId) - 12).toStr()
             if this.layout.openMenuId == mid {
                 this.layout.openMenuId = ""
+                this.layout.openMenuSelectedIdx = -1
             } else {
                 this.layout.openMenuId = mid
+                this.layout.openMenuSelectedIdx = 0
                 this.layout.paletteOpen = false
                 this.layout.settingsOpen = false
             }
@@ -723,6 +725,7 @@ class UpStudioApp {
         }
         if actionId == "menu.close" {
             this.layout.openMenuId = ""
+            this.layout.openMenuSelectedIdx = -1
             return "menu="
         }
         if actionId == "file.new" {
@@ -1683,9 +1686,51 @@ class UpStudioApp {
         return ""
     }
 
+    func settingFieldCurrentValue(fieldKey: str) -> str {
+        if fieldKey == "upBin" { return this.settings.upBin }
+        if fieldKey == "lspBin" { return this.settings.lspBin }
+        if fieldKey == "lintBin" { return this.settings.lintBin }
+        if fieldKey == "udbBin" { return this.settings.udbBin }
+        if fieldKey == "sshConfigPath" { return this.settings.sshConfigPath }
+        return ""
+    }
+
+    func commitSettingsFieldEdit() -> str {
+        fld = this.layout.settingsEditingField
+        draft = this.layout.settingsEditDraft.trim()
+        this.layout.settingsEditingField = ""
+        this.layout.settingsEditDraft = ""
+        if fld == "" || draft == "" { return "settings.field=empty" }
+        res = this.settings.applyAction("settings.set:" + fld + "=" + draft)
+        if res != "" {
+            this.applySettingsToLiveState()
+            this.statusMessage = "Updated " + res
+            return res
+        }
+        return "settings.field=noop"
+    }
+
+    func openSettingsJsonInEditor() -> bool {
+        _ = this.saveCurrentSettings()
+        relOrPath = ".upstudio/settings.json"
+        if this.layout.settingsScope == "user" {
+            relOrPath = this.settings.userConfigPath
+        }
+        this.layout.settingsOpen = false
+        this.layout.settingsSearchFocused = false
+        this.layout.settingsEditingField = ""
+        this.layout.settingsCaptureKeybindId = ""
+        ok = this.openFile(relOrPath)
+        if ok {
+            this.statusMessage = "Opened " + relOrPath
+        }
+        return ok
+    }
+
     func runAction(actionId: str) -> str {
         if actionId != "" && !actionId.startsWith("menu.toggle:") {
             this.layout.openMenuId = ""
+            this.layout.openMenuSelectedIdx = -1
         }
         this.layout.closeContextMenu()
         menuRes = this.runMenuOrEditAction(actionId)
@@ -1700,11 +1745,72 @@ class UpStudioApp {
         if actionId == "settings.toggle" {
             this.layout.settingsOpen = !this.layout.settingsOpen
             this.layout.paletteOpen = false
+            this.layout.settingsSearchFocused = false
+            this.layout.settingsEditingField = ""
+            this.layout.settingsCaptureKeybindId = ""
             return "settings=" + str(this.layout.settingsOpen)
+        }
+        if actionId == "settings.search.focus" {
+            this.layout.settingsOpen = true
+            this.layout.settingsSearchFocused = true
+            this.layout.settingsEditingField = ""
+            this.layout.settingsCaptureKeybindId = ""
+            return "settings.search=focused"
+        }
+        if actionId == "settings.search.clear" {
+            this.layout.settingsSearchQuery = ""
+            this.layout.settingsSearchFocused = true
+            return "settings.search=cleared"
+        }
+        if actionId.startsWith("settings.field.edit:") {
+            fld = actionId.readN(20, len(actionId) - 20).toStr()
+            this.layout.settingsEditingField = fld
+            this.layout.settingsEditDraft = this.settingFieldCurrentValue(fld)
+            this.layout.settingsSearchFocused = false
+            this.layout.settingsCaptureKeybindId = ""
+            this.statusMessage = "Editing " + fld + " (Enter to save, Esc to cancel)"
+            return "settings.field.edit=" + fld
+        }
+        if actionId == "settings.field.commit" {
+            return this.commitSettingsFieldEdit()
+        }
+        if actionId == "settings.field.cancel" {
+            this.layout.settingsEditingField = ""
+            this.layout.settingsEditDraft = ""
+            return "settings.field=cancelled"
+        }
+        if actionId.startsWith("settings.keybind.scroll:") {
+            delta = actionId.readN(24, len(actionId) - 24).toStr().toInt()
+            this.layout.settingsKeybindScroll = max(0, this.layout.settingsKeybindScroll + delta)
+            return "settings.keybind.scroll=" + str(this.layout.settingsKeybindScroll)
+        }
+        if actionId.startsWith("settings.keybind.capture:") {
+            aid = actionId.readN(25, len(actionId) - 25).toStr()
+            if this.layout.settingsCaptureKeybindId == aid {
+                this.layout.settingsCaptureKeybindId = ""
+                return "settings.keybind.capture=off"
+            }
+            this.layout.settingsCaptureKeybindId = aid
+            this.layout.settingsSearchFocused = false
+            this.layout.settingsEditingField = ""
+            this.statusMessage = "Press key chord for " + aid + " (Esc to cancel)"
+            return "settings.keybind.capture=" + aid
+        }
+        if actionId == "settings.keybind.cancelCapture" {
+            this.layout.settingsCaptureKeybindId = ""
+            return "settings.keybind.capture=off"
+        }
+        if actionId == "settings.openJson" {
+            ok = this.openSettingsJsonInEditor()
+            return "settings.openJson=" + str(ok)
         }
         if actionId.startsWith("settings.category:") {
             this.layout.settingsCategory = actionId.readN(18, len(actionId) - 18).toStr()
             this.layout.settingsOpen = true
+            this.layout.settingsSearchQuery = ""
+            this.layout.settingsSearchFocused = false
+            this.layout.settingsEditingField = ""
+            this.layout.settingsCaptureKeybindId = ""
             return "category=" + this.layout.settingsCategory
         }
         if actionId.startsWith("settings.scope:") {
@@ -2635,7 +2741,12 @@ class UpStudioApp {
         }
         if this.debugger.editingBpId >= 0 { return "bpEditor" }
         if this.terminals.renamingTabIdx >= 0 { return "termRename" }
-        if this.layout.settingsOpen || this.layout.refactorPopupOpen || this.layout.quickFixOpen || this.layout.contextMenuOpen || this.layout.openMenuId != "" {
+        if this.layout.settingsOpen {
+            if this.layout.settingsEditingField != "" { return "settingsField" }
+            if this.layout.settingsSearchFocused { return "settingsSearch" }
+            return "none"
+        }
+        if this.layout.refactorPopupOpen || this.layout.quickFixOpen || this.layout.contextMenuOpen || this.layout.openMenuId != "" {
             return "none"
         }
         if this.layout.findBarOpen { return "findBar" }
@@ -2687,6 +2798,14 @@ class UpStudioApp {
         }
         if target == "termRename" {
             this.terminals.renameDraft = this.terminals.renameDraft + committed
+            return true
+        }
+        if target == "settingsField" {
+            this.layout.settingsEditDraft = this.layout.settingsEditDraft + committed
+            return true
+        }
+        if target == "settingsSearch" {
+            this.layout.settingsSearchQuery = this.layout.settingsSearchQuery + committed
             return true
         }
         if target == "findBar" {

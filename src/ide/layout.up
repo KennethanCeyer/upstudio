@@ -67,7 +67,14 @@ class IdeLayout {
     settingsOpen: bool
     settingsCategory: str
     settingsScope: str
+    settingsSearchQuery: str
+    settingsSearchFocused: bool
+    settingsEditingField: str
+    settingsEditDraft: str
+    settingsKeybindScroll: int
+    settingsCaptureKeybindId: str
     openMenuId: str
+    openMenuSelectedIdx: int
     contextMenuOpen: bool
     contextMenuKind: str
     contextMenuTargetIdx: int
@@ -111,7 +118,14 @@ class IdeLayout {
         this.settingsOpen = false
         this.settingsCategory = "editor"
         this.settingsScope = "workspace"
+        this.settingsSearchQuery = ""
+        this.settingsSearchFocused = false
+        this.settingsEditingField = ""
+        this.settingsEditDraft = ""
+        this.settingsKeybindScroll = 0
+        this.settingsCaptureKeybindId = ""
         this.openMenuId = ""
+        this.openMenuSelectedIdx = -1
         this.contextMenuOpen = false
         this.contextMenuKind = ""
         this.contextMenuTargetIdx = -1

@@ -187,8 +187,108 @@ func buildIdeMenus(app: UpStudioApp) -> List<MenuGroup> {
     return menus
 }
 
+class MacMenuKeyEquiv {
+    key: str
+    mask: int
+    valid: bool
+
+    func init(key: str, mask: int, valid: bool) {
+        this.key = key
+        this.mask = mask
+        this.valid = valid
+    }
+}
+
+func parseMacMenuKeyEquiv(shortcut: str) -> MacMenuKeyEquiv {
+    raw = shortcut.trim()
+    if raw == "" || raw.contains(" ") {
+        return MacMenuKeyEquiv("", 0, false)
+    }
+    parts = raw.split("+")
+    if len(parts) < 2 {
+        return MacMenuKeyEquiv("", 0, false)
+    }
+    mask = 0
+    for i in range(len(parts) - 1) {
+        mod = parts[i].trim().toLower()
+        if mod == "cmd" || mod == "meta" { mask = mask | 1048576 }
+        else if mod == "shift" { mask = mask | 131072 }
+        else if mod == "alt" || mod == "opt" { mask = mask | 524288 }
+        else if mod == "ctrl" { mask = mask | 262144 }
+        else { return MacMenuKeyEquiv("", 0, false) }
+    }
+    keyTok = parts[len(parts) - 1].trim()
+    if mask == 0 || len(keyTok) != 1 {
+        return MacMenuKeyEquiv("", 0, false)
+    }
+    return MacMenuKeyEquiv(keyTok.toLower(), mask, true)
+}
+
 func menuIdsOrder() -> List<str> {
     return ["file", "edit", "selection", "view", "go", "run", "refactor", "terminal", "help"]
+}
+
+func findOpenMenuGroup(app: UpStudioApp) -> MenuGroup? {
+    if app.layout.openMenuId == "" { return nil }
+    menus = buildIdeMenus(app)
+    for i in range(len(menus)) {
+        if menus[i].id == app.layout.openMenuId {
+            return menus[i]
+        }
+    }
+    return nil
+}
+
+func firstSelectableMenuItem(grp: MenuGroup) -> int {
+    for i in range(len(grp.items)) {
+        if !grp.items[i].separator { return i }
+    }
+    return -1
+}
+
+func stepMenuSelection(app: UpStudioApp, delta: int) -> bool {
+    grpOpt = findOpenMenuGroup(app)
+    if isNil(grpOpt) { return false }
+    grp = expect(grpOpt, "menuGroup")
+    n = len(grp.items)
+    if n == 0 { return false }
+    cur = app.layout.openMenuSelectedIdx
+    if cur < 0 || cur >= n {
+        if delta >= 0 {
+            app.layout.openMenuSelectedIdx = firstSelectableMenuItem(grp)
+        } else {
+            idx = n - 1
+            while idx >= 0 && grp.items[idx].separator { idx -= 1 }
+            app.layout.openMenuSelectedIdx = idx
+        }
+        return app.layout.openMenuSelectedIdx >= 0
+    }
+    step = 1
+    if delta < 0 { step = -1 }
+    for _ in range(n) {
+        cur = (cur + step + n) % n
+        if !grp.items[cur].separator {
+            app.layout.openMenuSelectedIdx = cur
+            return true
+        }
+    }
+    return false
+}
+
+func executeSelectedMenuItem(app: UpStudioApp) -> bool {
+    grpOpt = findOpenMenuGroup(app)
+    if isNil(grpOpt) { return false }
+    grp = expect(grpOpt, "menuGroup")
+    idx = app.layout.openMenuSelectedIdx
+    if idx < 0 || idx >= len(grp.items) || grp.items[idx].separator {
+        idx = firstSelectableMenuItem(grp)
+    }
+    if idx < 0 || idx >= len(grp.items) { return false }
+    act = grp.items[idx].actionId
+    app.layout.openMenuSelectedIdx = -1
+    app.layout.openMenuId = ""
+    _ = app.runAction(act)
+    return true
 }
 
 func cycleOpenMenu(app: UpStudioApp, delta: int) -> bool {
@@ -198,6 +298,12 @@ func cycleOpenMenu(app: UpStudioApp, delta: int) -> bool {
         if ids[i] == app.layout.openMenuId {
             nextIdx = (i + delta + len(ids)) % len(ids)
             app.layout.openMenuId = ids[nextIdx]
+            grpOpt = findOpenMenuGroup(app)
+            if !isNil(grpOpt) {
+                app.layout.openMenuSelectedIdx = firstSelectableMenuItem(expect(grpOpt, "menuGroup"))
+            } else {
+                app.layout.openMenuSelectedIdx = -1
+            }
             return true
         }
     }
@@ -267,12 +373,18 @@ func paintOpenMenuDropdown(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: i
             sc.line(float(mx + 10), float(ry + 4), float(mx + dropW - 10), float(ry + 4), pal.borderHairline, 0.8)
             ry += 9
         } else {
+            isSel = i == app.layout.openMenuSelectedIdx
+            if isSel {
+                sc.surface(float(mx + 6), float(ry), float(dropW - 12), 24.0, 6.0, pal.bgActive)
+            }
             if it.checked {
                 sc.icon("check", float(mx + 12), float(ry + 7), 11.0, pal.textPrimary)
             }
             sc.text(it.label, float(mx + 30), float(ry + 6), pal.textPrimary, "uiSm")
             if it.shortcut != "" {
-                sc.text(it.shortcut, float(mx + dropW - len(it.shortcut) * 7 - 12), float(ry + 6), pal.textMuted, "monoSm")
+                scCol = pal.textMuted
+                if isSel { scCol = pal.textSecondary }
+                sc.text(it.shortcut, float(mx + dropW - len(it.shortcut) * 7 - 12), float(ry + 6), scCol, "monoSm")
             }
             sc.addHit("action", it.actionId, mx + 6, ry, dropW - 12, 24)
             ry += 26

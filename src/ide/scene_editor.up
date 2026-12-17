@@ -130,6 +130,82 @@ func paintAutocompletePopup(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: 
     }
 }
 
+class WrapSegment {
+    startCol: int
+    endCol: int
+    indentCols: int
+    isContinuation: bool
+
+    func init(startCol: int, endCol: int, indentCols: int, isContinuation: bool) {
+        this.startCol = startCol
+        this.endCol = endCol
+        this.indentCols = indentCols
+        this.isContinuation = isContinuation
+    }
+}
+
+func editorCharWidthPx(fontSize: int) -> int {
+    fs = clamp(fontSize, 10, 28)
+    return max(6, (fs * 62 + 50) / 100)
+}
+
+func editorLineHeightPx(fontSize: int, density: str) -> int {
+    fs = clamp(fontSize, 10, 28)
+    if density == "compact" {
+        return max(15, fs + 5)
+    }
+    return max(16, fs + 7)
+}
+
+func computeSoftWrapSegments(srcLine: str, maxChars: int) -> List<WrapSegment> {
+    out: List<WrapSegment> = []
+    n = len(srcLine)
+    if maxChars < 8 || n <= maxChars {
+        out.push(WrapSegment(0, n, 0, false))
+        return out
+    }
+    lead = 0
+    while lead < n && (srcLine.byteAt(lead) == 32 || srcLine.byteAt(lead) == 9) {
+        lead += 1
+    }
+    contIndent = min(lead + 2, max(0, maxChars / 2))
+    pos = 0
+    segIdx = 0
+    while pos < n {
+        indent = 0
+        isCont = false
+        if segIdx > 0 {
+            indent = contIndent
+            isCont = true
+        }
+        cap = max(4, maxChars - indent)
+        if n - pos <= cap {
+            out.push(WrapSegment(pos, n, indent, isCont))
+            break
+        }
+        hardEnd = pos + cap
+        while hardEnd > pos + 1 && (srcLine.byteAt(hardEnd) & 192) == 128 {
+            hardEnd -= 1
+        }
+        endCol = hardEnd
+        minBrk = pos + cap / 2
+        scan = hardEnd - 1
+        while scan >= minBrk {
+            b = srcLine.byteAt(scan)
+            if b == 32 || b == 9 || b == 44 || b == 40 || b == 46 || b == 58 || b == 59 {
+                endCol = scan + 1
+                break
+            }
+            scan -= 1
+        }
+        if endCol <= pos { endCol = pos + 1 }
+        out.push(WrapSegment(pos, endCol, indent, isCont))
+        pos = endCol
+        segIdx += 1
+    }
+    return out
+}
+
 func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: TextBuffer, lang: str, relPath: str, isPrimary: bool, x: int, y: int, w: int, h: int) -> nil {
     gutterW = 66
     miniW = 0
@@ -137,8 +213,8 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
         miniW = 68
     }
     codeW = w - gutterW - miniW - 14
-    lineH = 20
-    if app.settings.uiDensity == "compact" { lineH = 18 }
+    charW = editorCharWidthPx(app.settings.fontSize)
+    lineH = editorLineHeightPx(app.settings.fontSize, app.settings.uiDensity)
 
     visLines = max(1, (h - 14) / lineH)
     visibleNums = buf.visibleLineNumbers()
@@ -146,232 +222,278 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
     if isPrimary {
         startLn = clamp(app.editorScrollLine, 0, max(0, len(visibleNums) - 1))
     }
-    maxChars = max(16, codeW / 8)
+    maxChars = max(16, codeW / charW)
     caretPx = x + gutterW + 12
     caretPy = y + 28
     cursorFixes = app.activeQuickFixes()
     cursorDiags = app.diagnosticsForLine(relPath, buf.cursorLine)
 
-    for row in range(visLines) {
-        vIdx = startLn + row
-        if vIdx >= len(visibleNums) { break }
+    visRow = 0
+    vIdx = startLn
+    while visRow < visLines && vIdx < len(visibleNums) {
         lineNo = visibleNums[vIdx]
-        ry = y + 8 + row * lineH
+        vIdx += 1
         srcLine = buf.lineAt(lineNo)
         lineDiags = app.diagnosticsForLine(relPath, lineNo)
-
-        # Active line or paused debugger highlight
-        if isPrimary && app.debugger.state == "paused" && app.debugger.currentLine == lineNo {
-            sc.roundRect(float(x + 8), float(ry - 2), float(w - miniW - 16), float(lineH), 5.0, pal.debugLineBg, 1.0)
-            sc.roundRect(float(x + 8), float(ry - 1), 3.0, float(lineH - 2), 1.5, pal.bpRed, 1.0)
-        } else if isPrimary && buf.cursorLine == lineNo {
-            sc.roundRect(float(x + 8), float(ry - 2), float(w - miniW - 16), float(lineH), 5.0, pal.bgElevated, 0.78)
-        } else if isPrimary && app.layout.findBarOpen && app.layout.findQuery != "" && srcLine.toLower().contains(app.layout.findQuery.toLower()) {
-            sc.roundRect(float(x + gutterW + 6), float(ry - 2), float(codeW), float(lineH), 4.0, pal.accentSoft, 0.72)
-        }
-
-        # Gutter indicator: Distinct Breakpoint badge (normal/conditional/logpoint/disabled), Lightbulb Quick Fix icon, or Diagnostic severity badge
-        bpOpt = app.debugger.breakpointAt(relPath, lineNo)
-        if !isNil(bpOpt) {
-            paintBreakpointBadge(sc, pal, expect(bpOpt, "bp"), float(x + 16), float(ry + 8))
-            if isPrimary { sc.addHit("toggleBp", str(lineNo), x, ry - 2, 24, lineH) }
-        } else if isPrimary && buf.cursorLine == lineNo && len(cursorFixes) > 0 {
-            sc.icon("lightbulb", float(x + 10), float(ry + 2), 12.0, pal.warnYellow)
-            sc.addHit("action", "edit.quickFix", x + 4, ry - 2, 22, lineH)
-        } else if len(lineDiags) > 0 {
-            dSev = lineDiags[0].severity
-            if dSev == "error" {
-                sc.icon("error-circle", float(x + 10), float(ry + 2), 11.0, pal.bpRed)
-            } else if dSev == "warning" {
-                sc.icon("warn", float(x + 10), float(ry + 2), 11.0, pal.warnYellow)
-            } else {
-                sc.icon("info", float(x + 10), float(ry + 2), 11.0, pal.tokKeyword)
-            }
-            if isPrimary { sc.addHit("action", "edit.quickFix", x + 4, ry - 2, 22, lineH) }
-        } else if isPrimary {
-            sc.addHit("toggleBp", str(lineNo), x, ry - 2, 24, lineH)
-        }
-
-        # Line number
-        if app.settings.lineNumbers {
-            lnCol = pal.textMuted
-            if isPrimary && buf.cursorLine == lineNo { lnCol = pal.textPrimary }
-            sc.text(padLineNum(lineNo), float(x + 24), float(ry + 2), lnCol, "monoSm")
-        }
-
-        # Interactive Code Folding chevron (collapses/expands real FoldRegion blocks)
-        foldOpt = buf.foldStartingAt(lineNo)
-        if !isNil(foldOpt) {
-            fr = expect(foldOpt, "fold")
-            fIc = "chevron-down"
-            if fr.collapsed { fIc = "chevron-right" }
-            sc.icon(fIc, float(x + 51), float(ry + 4), 9.0, pal.textSecondary)
-            if isPrimary {
-                sc.addHit("toggleFold", str(lineNo), x + 47, ry - 2, 16, lineH)
-            }
-        }
-
-        # LLVM line coverage gutter bar (green=covered, red=uncovered) or Git diff gutter bar
-        if isPrimary {
-            covState = app.testExplorer.coverageStateForLine(relPath, lineNo)
-            if covState != "" {
-                cBarCol = pal.diffAdd
-                if covState == "uncovered" { cBarCol = pal.diffDel }
-                sc.roundRect(float(x + gutterW - 3), float(ry - 1), 2.5, float(lineH - 2), 1.2, cBarCol, 0.92)
-            } else {
-                for d in range(len(app.activeGutterDiffs)) {
-                    if app.activeGutterDiffs[d].line == lineNo {
-                        dCol = pal.diffAdd
-                        if app.activeGutterDiffs[d].kind == "deleted" { dCol = pal.diffDel }
-                        sc.roundRect(float(x + gutterW - 3), float(ry - 1), 2.5, float(lineH - 2), 1.2, dCol, 1.0)
-                    }
-                }
-            }
-        }
-
-        # Primary & Multi-Cursor selection highlight
-        if isPrimary && buf.hasSelection() && buf.selAnchorLine == lineNo && buf.cursorLine == lineNo {
-            sC = min(buf.selAnchorCol, buf.cursorCol)
-            eC = max(buf.selAnchorCol, buf.cursorCol)
-            sx = float(x + gutterW + 10 + (sC - 1) * 8)
-            sw = float(max(1, eC - sC) * 8)
-            sc.roundRect(sx, float(ry - 1), sw, float(lineH - 2), 3.0, pal.accentSoft, 0.9)
-        }
-        if isPrimary && buf.hasMultiCursor() {
-            for ci in range(len(buf.extraCursors)) {
-                ec = buf.extraCursors[ci]
-                if ec.line == lineNo && ec.hasSelection() && ec.anchorLine == lineNo {
-                    sC = min(ec.anchorCol, ec.col)
-                    eC = max(ec.anchorCol, ec.col)
-                    sx = float(x + gutterW + 10 + (sC - 1) * 8)
-                    sw = float(max(1, eC - sC) * 8)
-                    sc.roundRect(sx, float(ry - 1), sw, float(lineH - 2), 3.0, pal.accentSoft, 0.85)
-                }
-            }
-        }
-
-        # Subtle vertical indent guides
-        if app.layout.indentGuidesVisible {
-            lead = 0
-            while lead < len(srcLine) && srcLine.byteAt(lead) == 32 { lead += 1 }
-            ts = max(2, app.settings.tabSize)
-            levels = lead / ts
-            for lv in range(1, min(levels + 1, 5)) {
-                gx = float(x + gutterW + 10 + (lv - 1) * ts * 8)
-                sc.line(gx, float(ry - 2), gx, float(ry + lineH - 2), pal.borderHairline, 1.0)
-            }
-        }
-
-        # Vivid UpLight syntax tokens
         toks = tokenizeLine(srcLine, lang)
-        for t in range(len(toks)) {
-            tk = toks[t]
-            if tk.start >= maxChars { break }
-            avail = maxChars - tk.start
-            takeLen = tk.length
-            if takeLen > avail { takeLen = avail }
-            if takeLen <= 0 { continue }
-            piece = srcLine.readN(tk.start, takeLen).toStr()
-            if piece.trim() != "" {
-                fk = "mono"
-                if tk.kind == "keyword" { fk = "monoBold" }
-                sc.text(piece, float(x + gutterW + 10 + tk.start * 8), float(ry + 2), pal.colorForToken(tk.kind), fk)
-            }
+        foldOpt = buf.foldStartingAt(lineNo)
+
+        segs: List<WrapSegment> = []
+        if app.settings.wordWrap {
+            segs = computeSoftWrapSegments(srcLine, maxChars)
+        } else {
+            segs.push(WrapSegment(0, min(len(srcLine), maxChars), 0, false))
         }
 
-        # Folded block summary pill (`... N lines`)
-        if !isNil(foldOpt) {
-            fr = expect(foldOpt, "fold")
-            if fr.collapsed {
-                hiddenCnt = max(1, fr.endLine - fr.startLine)
-                fPill = "... " + str(hiddenCnt) + " lines"
-                fx = x + gutterW + 16 + min(len(srcLine), maxChars - 14) * 8
-                fw = float(len(fPill) * 7 + 12)
-                if fx + int(fw) < x + w - miniW - 8 {
-                    sc.surface(float(fx), float(ry), fw, 16.0, 4.0, pal.bgActive)
-                    sc.text(fPill, float(fx + 6), float(ry + 2), pal.textSecondary, "monoSm")
-                    if isPrimary { sc.addHit("toggleFold", str(lineNo), fx, ry - 1, int(fw), lineH) }
+        for si in range(len(segs)) {
+            if visRow >= visLines { break }
+            seg = segs[si]
+            ry = y + 8 + visRow * lineH
+            visRow += 1
+            isFirstSeg = !seg.isContinuation
+            isLastSeg = si == len(segs) - 1
+
+            # Active line or paused debugger highlight
+            if isPrimary && app.debugger.state == "paused" && app.debugger.currentLine == lineNo {
+                sc.roundRect(float(x + 8), float(ry - 2), float(w - miniW - 16), float(lineH), 5.0, pal.debugLineBg, 1.0)
+                if isFirstSeg {
+                    sc.roundRect(float(x + 8), float(ry - 1), 3.0, float(lineH - 2), 1.5, pal.bpRed, 1.0)
                 }
+            } else if isPrimary && buf.cursorLine == lineNo {
+                sc.roundRect(float(x + 8), float(ry - 2), float(w - miniW - 16), float(lineH), 5.0, pal.bgElevated, 0.78)
+            } else if isPrimary && app.layout.findBarOpen && app.layout.findQuery != "" && srcLine.toLower().contains(app.layout.findQuery.toLower()) {
+                sc.roundRect(float(x + gutterW + 6), float(ry - 2), float(codeW), float(lineH), 4.0, pal.accentSoft, 0.72)
             }
-        }
 
-        # Crisp inline diagnostic squiggle underline
-        if len(lineDiags) > 0 && srcLine.trim() != "" {
-            d0 = lineDiags[0]
-            sqCol = pal.warnYellow
-            if d0.severity == "error" { sqCol = pal.bpRed }
-            else if d0.severity == "info" { sqCol = pal.tokKeyword }
-            leadCh = 0
-            while leadCh < len(srcLine) && (srcLine.byteAt(leadCh) == 32 || srcLine.byteAt(leadCh) == 9) {
-                leadCh += 1
+            if isFirstSeg {
+                # Gutter indicator: Distinct Breakpoint badge, Lightbulb Quick Fix icon, or Diagnostic severity badge
+                bpOpt = app.debugger.breakpointAt(relPath, lineNo)
+                if !isNil(bpOpt) {
+                    paintBreakpointBadge(sc, pal, expect(bpOpt, "bp"), float(x + 16), float(ry + 8))
+                    if isPrimary { sc.addHit("toggleBp", str(lineNo), x, ry - 2, 24, lineH) }
+                } else if isPrimary && buf.cursorLine == lineNo && len(cursorFixes) > 0 {
+                    sc.icon("lightbulb", float(x + 10), float(ry + 2), 12.0, pal.warnYellow)
+                    sc.addHit("action", "edit.quickFix", x + 4, ry - 2, 22, lineH)
+                } else if len(lineDiags) > 0 {
+                    dSev = lineDiags[0].severity
+                    if dSev == "error" {
+                        sc.icon("error-circle", float(x + 10), float(ry + 2), 11.0, pal.bpRed)
+                    } else if dSev == "warning" {
+                        sc.icon("warn", float(x + 10), float(ry + 2), 11.0, pal.warnYellow)
+                    } else {
+                        sc.icon("info", float(x + 10), float(ry + 2), 11.0, pal.tokKeyword)
+                    }
+                    if isPrimary { sc.addHit("action", "edit.quickFix", x + 4, ry - 2, 22, lineH) }
+                } else if isPrimary {
+                    sc.addHit("toggleBp", str(lineNo), x, ry - 2, 24, lineH)
+                }
+
+                # Line number
+                if app.settings.lineNumbers {
+                    lnCol = pal.textMuted
+                    if isPrimary && buf.cursorLine == lineNo { lnCol = pal.textPrimary }
+                    sc.text(padLineNum(lineNo), float(x + 24), float(ry + 2), lnCol, "monoSm")
+                }
+
+                # Interactive Code Folding chevron
+                if !isNil(foldOpt) {
+                    fr = expect(foldOpt, "fold")
+                    fIc = "chevron-down"
+                    if fr.collapsed { fIc = "chevron-right" }
+                    sc.icon(fIc, float(x + 51), float(ry + 4), 9.0, pal.textSecondary)
+                    if isPrimary {
+                        sc.addHit("toggleFold", str(lineNo), x + 47, ry - 2, 16, lineH)
+                    }
+                }
+            } else {
+                # Soft-wrapped continuation row gutter marker (clean monochrome hairline)
+                sc.line(float(x + 42), float(ry + 2), float(x + 42), float(ry + lineH - 4), pal.borderHairline, 1.0)
+                sc.line(float(x + 42), float(ry + lineH - 4), float(x + 48), float(ry + lineH - 4), pal.borderHairline, 1.0)
             }
-            startCh = leadCh
-            if d0.col > 1 && d0.col - 1 < len(srcLine) { startCh = d0.col - 1 }
-            spanChars = clamp(len(srcLine.trimEnd()) - startCh, 4, max(4, maxChars - startCh))
-            sqX = float(x + gutterW + 10 + startCh * 8)
-            sqW = float(spanChars * 8)
-            sc.polyline(buildSquigglePoints(sqX, float(ry + lineH - 2), sqW), sqCol, 1.3)
-        }
 
-        # Crisp primary & multi-cursor carets + inline IME preedit
-        if isPrimary && buf.cursorLine == lineNo {
-            preSlice = srcLine.readN(0, clamp(buf.cursorCol - 1, 0, len(srcLine))).toStr()
-            cx = x + gutterW + 10 + int(estimateTextWidthPx(preSlice, 8.0))
-            if cx < x + w - miniW - 10 {
-                if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "editor" {
-                    estW = max(8.0, estimateTextWidthPx(app.imePreedit, 8.0))
-                    sc.fillRect(float(cx), float(ry), estW + 2.0, 17.0, pal.bgElevated, 1.0)
-                    pw = paintImePreedit(sc, app.imePreedit, float(cx), float(ry + 2), 16.0, 8.0, pal.textPrimary, "mono")
-                    caretPx = cx + int(pw)
-                    caretPy = ry + 22
-                    app.setImeCaret(float(cx) + pw, float(ry), 18.0)
+            # LLVM line coverage gutter bar or Git diff gutter bar
+            if isPrimary {
+                covState = app.testExplorer.coverageStateForLine(relPath, lineNo)
+                if covState != "" {
+                    cBarCol = pal.diffAdd
+                    if covState == "uncovered" { cBarCol = pal.diffDel }
+                    sc.roundRect(float(x + gutterW - 3), float(ry - 1), 2.5, float(lineH - 2), 1.2, cBarCol, 0.92)
                 } else {
-                    sc.roundRect(float(cx), float(ry), 2.0, 16.0, 1.0, pal.accent, 1.0)
-                    caretPx = cx
-                    caretPy = ry + 22
-                    if app.activeImeTarget() == "editor" {
-                        app.setImeCaret(float(cx), float(ry), 18.0)
+                    for d in range(len(app.activeGutterDiffs)) {
+                        if app.activeGutterDiffs[d].line == lineNo {
+                            dCol = pal.diffAdd
+                            if app.activeGutterDiffs[d].kind == "deleted" { dCol = pal.diffDel }
+                            sc.roundRect(float(x + gutterW - 3), float(ry - 1), 2.5, float(lineH - 2), 1.2, dCol, 1.0)
+                        }
                     }
                 }
             }
-        }
-        if isPrimary && buf.hasMultiCursor() {
-            for ci in range(len(buf.extraCursors)) {
-                ec = buf.extraCursors[ci]
-                if ec.line == lineNo {
-                    ecx = x + gutterW + 10 + (ec.col - 1) * 8
-                    if ecx < x + w - miniW - 10 {
-                        sc.roundRect(float(ecx), float(ry), 2.0, 16.0, 1.0, pal.textPrimary, 0.92)
-                    }
-                }
-            }
-        }
 
-        # Real-time inline debugger variable values OR inline Git Blame annotation
-        if isPrimary && app.settings.inlineValues && app.debugger.state == "paused" {
-            hint = app.debugger.inlineHintForLine(lineNo)
-            if hint != "" {
-                hx = x + gutterW + 18 + min(len(srcLine), maxChars - 14) * 8
-                availPx = (x + w - miniW - 12) - hx
-                if availPx >= 96 {
-                    lbl = truncateText(hint, availPx / 7 - 2)
-                    pw = min(float(availPx), float(len(lbl) * 7 + 14))
-                    sc.roundRect(float(hx), float(ry), pw, 16.0, 4.0, pal.accentSoft, 0.82)
-                    sc.text(lbl, float(hx + 7), float(ry + 2), pal.tokProperty, "monoSm")
+            # Primary & Multi-Cursor selection highlight
+            if isPrimary && buf.hasSelection() && buf.selAnchorLine == lineNo && buf.cursorLine == lineNo {
+                sC = min(buf.selAnchorCol, buf.cursorCol) - 1
+                eC = max(buf.selAnchorCol, buf.cursorCol) - 1
+                ovS = max(sC, seg.startCol)
+                ovE = min(eC, seg.endCol)
+                if ovE > ovS {
+                    sx = float(x + gutterW + 10 + (seg.indentCols + (ovS - seg.startCol)) * charW)
+                    sw = float(max(1, ovE - ovS) * charW)
+                    sc.roundRect(sx, float(ry - 1), sw, float(lineH - 2), 3.0, pal.accentSoft, 0.9)
                 }
             }
-        } else if isPrimary && app.gitBlameVisible {
-            blameTxt = app.git.blameForLine(relPath, lineNo)
-            if blameTxt != "" {
-                bx = x + gutterW + 22 + min(len(srcLine), maxChars - 18) * 8
-                availPx = (x + w - miniW - 12) - bx
-                if availPx >= 110 {
-                    sc.text(truncateText(blameTxt, availPx / 7), float(bx), float(ry + 2), pal.textMuted, "monoSm")
+            if isPrimary && buf.hasMultiCursor() {
+                for ci in range(len(buf.extraCursors)) {
+                    ec = buf.extraCursors[ci]
+                    if ec.line == lineNo && ec.hasSelection() && ec.anchorLine == lineNo {
+                        sC = min(ec.anchorCol, ec.col) - 1
+                        eC = max(ec.anchorCol, ec.col) - 1
+                        ovS = max(sC, seg.startCol)
+                        ovE = min(eC, seg.endCol)
+                        if ovE > ovS {
+                            sx = float(x + gutterW + 10 + (seg.indentCols + (ovS - seg.startCol)) * charW)
+                            sw = float(max(1, ovE - ovS) * charW)
+                            sc.roundRect(sx, float(ry - 1), sw, float(lineH - 2), 3.0, pal.accentSoft, 0.85)
+                        }
+                    }
                 }
             }
-        }
-        if isPrimary {
-            sc.addHit("editorLine", str(lineNo), x + gutterW, ry - 2, w - gutterW - miniW, lineH)
+
+            # Subtle vertical indent guides on primary visual row
+            if isFirstSeg && app.layout.indentGuidesVisible {
+                lead = 0
+                while lead < len(srcLine) && srcLine.byteAt(lead) == 32 { lead += 1 }
+                ts = max(2, app.settings.tabSize)
+                levels = lead / ts
+                for lv in range(1, min(levels + 1, 5)) {
+                    gx = float(x + gutterW + 10 + (lv - 1) * ts * charW)
+                    sc.line(gx, float(ry - 2), gx, float(ry + lineH - 2), pal.borderHairline, 1.0)
+                }
+            }
+
+            # Vivid UpLight syntax tokens clipped cleanly to this visual segment
+            for t in range(len(toks)) {
+                tk = toks[t]
+                tkEnd = tk.start + tk.length
+                if tkEnd <= seg.startCol { continue }
+                if tk.start >= seg.endCol { break }
+                ovStart = max(tk.start, seg.startCol)
+                ovEnd = min(tkEnd, seg.endCol)
+                takeLen = ovEnd - ovStart
+                if takeLen <= 0 { continue }
+                piece = srcLine.readN(ovStart, takeLen).toStr()
+                if piece.trim() != "" {
+                    fk = "mono"
+                    if tk.kind == "keyword" { fk = "monoBold" }
+                    visCol = seg.indentCols + (ovStart - seg.startCol)
+                    sc.text(piece, float(x + gutterW + 10 + visCol * charW), float(ry + 2), pal.colorForToken(tk.kind), fk)
+                }
+            }
+
+            # Folded block summary pill (`... N lines`)
+            if isFirstSeg && !isNil(foldOpt) {
+                fr = expect(foldOpt, "fold")
+                if fr.collapsed {
+                    hiddenCnt = max(1, fr.endLine - fr.startLine)
+                    fPill = "... " + str(hiddenCnt) + " lines"
+                    fx = x + gutterW + 16 + min(len(srcLine), maxChars - 14) * charW
+                    fw = float(len(fPill) * 7 + 12)
+                    if fx + int(fw) < x + w - miniW - 8 {
+                        sc.surface(float(fx), float(ry), fw, 16.0, 4.0, pal.bgActive)
+                        sc.text(fPill, float(fx + 6), float(ry + 2), pal.textSecondary, "monoSm")
+                        if isPrimary { sc.addHit("toggleFold", str(lineNo), fx, ry - 1, int(fw), lineH) }
+                    }
+                }
+            }
+
+            # Crisp inline diagnostic squiggle underline on first row
+            if isFirstSeg && len(lineDiags) > 0 && srcLine.trim() != "" {
+                d0 = lineDiags[0]
+                sqCol = pal.warnYellow
+                if d0.severity == "error" { sqCol = pal.bpRed }
+                else if d0.severity == "info" { sqCol = pal.tokKeyword }
+                leadCh = 0
+                while leadCh < len(srcLine) && (srcLine.byteAt(leadCh) == 32 || srcLine.byteAt(leadCh) == 9) {
+                    leadCh += 1
+                }
+                startCh = leadCh
+                if d0.col > 1 && d0.col - 1 < len(srcLine) { startCh = d0.col - 1 }
+                spanChars = clamp(min(len(srcLine.trimEnd()), seg.endCol) - startCh, 4, max(4, maxChars - startCh))
+                sqX = float(x + gutterW + 10 + startCh * charW)
+                sqW = float(spanChars * charW)
+                sc.polyline(buildSquigglePoints(sqX, float(ry + lineH - 2), sqW), sqCol, 1.3)
+            }
+
+            # Crisp primary & multi-cursor carets + inline IME preedit
+            if isPrimary && buf.cursorLine == lineNo {
+                cIdx = clamp(buf.cursorCol - 1, 0, len(srcLine))
+                inSeg = (cIdx >= seg.startCol && cIdx < seg.endCol) || (isLastSeg && cIdx >= seg.startCol)
+                if inSeg {
+                    segSlice = srcLine.readN(seg.startCol, clamp(cIdx - seg.startCol, 0, max(0, seg.endCol - seg.startCol))).toStr()
+                    cx = x + gutterW + 10 + seg.indentCols * charW + int(estimateTextWidthPx(segSlice, float(charW)))
+                    if cx < x + w - miniW - 10 {
+                        if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "editor" {
+                            estW = max(float(charW), estimateTextWidthPx(app.imePreedit, float(charW)))
+                            sc.fillRect(float(cx), float(ry), estW + 2.0, float(lineH - 3), pal.bgElevated, 1.0)
+                            pw = paintImePreedit(sc, app.imePreedit, float(cx), float(ry + 2), float(lineH - 4), float(charW), pal.textPrimary, "mono")
+                            caretPx = cx + int(pw)
+                            caretPy = ry + lineH + 2
+                            app.setImeCaret(float(cx) + pw, float(ry), float(lineH - 2))
+                        } else {
+                            sc.roundRect(float(cx), float(ry), 2.0, float(lineH - 4), 1.0, pal.accent, 1.0)
+                            caretPx = cx
+                            caretPy = ry + lineH + 2
+                            if app.activeImeTarget() == "editor" {
+                                app.setImeCaret(float(cx), float(ry), float(lineH - 2))
+                            }
+                        }
+                    }
+                }
+            }
+            if isPrimary && buf.hasMultiCursor() {
+                for ci in range(len(buf.extraCursors)) {
+                    ec = buf.extraCursors[ci]
+                    if ec.line == lineNo {
+                        eIdx = clamp(ec.col - 1, 0, len(srcLine))
+                        eInSeg = (eIdx >= seg.startCol && eIdx < seg.endCol) || (isLastSeg && eIdx >= seg.startCol)
+                        if eInSeg {
+                            ecx = x + gutterW + 10 + (seg.indentCols + (eIdx - seg.startCol)) * charW
+                            if ecx < x + w - miniW - 10 {
+                                sc.roundRect(float(ecx), float(ry), 2.0, float(lineH - 4), 1.0, pal.textPrimary, 0.92)
+                            }
+                        }
+                    }
+                }
+            }
+
+            # Real-time inline debugger variable values OR inline Git Blame annotation on last segment
+            if isLastSeg {
+                segColsUsed = seg.indentCols + (seg.endCol - seg.startCol)
+                if isPrimary && app.settings.inlineValues && app.debugger.state == "paused" {
+                    hint = app.debugger.inlineHintForLine(lineNo)
+                    if hint != "" {
+                        hx = x + gutterW + 18 + min(segColsUsed, maxChars - 14) * charW
+                        availPx = (x + w - miniW - 12) - hx
+                        if availPx >= 96 {
+                            lbl = truncateText(hint, availPx / 7 - 2)
+                            pw = min(float(availPx), float(len(lbl) * 7 + 14))
+                            sc.roundRect(float(hx), float(ry), pw, 16.0, 4.0, pal.accentSoft, 0.82)
+                            sc.text(lbl, float(hx + 7), float(ry + 2), pal.tokProperty, "monoSm")
+                        }
+                    }
+                } else if isPrimary && app.gitBlameVisible {
+                    blameTxt = app.git.blameForLine(relPath, lineNo)
+                    if blameTxt != "" {
+                        bx = x + gutterW + 22 + min(segColsUsed, maxChars - 18) * charW
+                        availPx = (x + w - miniW - 12) - bx
+                        if availPx >= 110 {
+                            sc.text(truncateText(blameTxt, availPx / 7), float(bx), float(ry + 2), pal.textMuted, "monoSm")
+                        }
+                    }
+                }
+            }
+            if isPrimary {
+                sc.addHit("editorLine", str(lineNo), x + gutterW, ry - 2, w - gutterW - miniW, lineH)
+            }
         }
     }
 

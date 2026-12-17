@@ -5,8 +5,11 @@ import file
 import path
 import StudioSettings, settingsCategories, settingsCategoryLabel, defaultUserSettingsPath, workspaceSettingsPath, keybindingActionIds from core.settings
 import UpStudioApp from ide.studio_app
-import buildIdeMenus, menuIdsOrder, cycleOpenMenu from ide.menu_bar
-import buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
+import buildIdeMenus, menuIdsOrder, cycleOpenMenu, stepMenuSelection, executeSelectedMenuItem, parseMacMenuKeyEquiv from ide.menu_bar
+import formatCapturedKeyChord, searchAllSettings, settingBoolVal, settingTextVal from ide.settings_ui
+import computeSoftWrapSegments, editorCharWidthPx, editorLineHeightPx from ide.scene_editor
+import macMonoPointSize, linuxMonoPangoDesc from ide.scene_types
+import buildIdeScene, handleIdeClick, handleIdeKey, handleIdeKeyFull from ide.ide_scene
 
 func mkSettingsTmp(tag: str) -> str {
     d = path.join(file.tempDir(), "upstudio_m2_test_" + tag + "_" + str(os.pid()))
@@ -112,6 +115,9 @@ test "StudioSettings layered persistence, validation, keybindings and actions" {
     assertEq(s2.applyAction("settings.tabSize:2"), "tabSize=2")
     assertEq(s2.applyAction("settings.tabSize:8"), "tabSize=8")
     assertEq(s2.applyAction("settings.tabSize:4"), "tabSize=4")
+    assertEq(s2.applyAction("settings.tabSize.cycle"), "tabSize=8")
+    assertEq(s2.applyAction("settings.tabSize.cycle"), "tabSize=2")
+    assertEq(s2.applyAction("settings.tabSize.cycle"), "tabSize=4")
     assertEq(s2.applyAction("settings.insertSpaces.toggle"), "insertSpaces=false")
     assertEq(s2.applyAction("settings.wordWrap.toggle"), "wordWrap=true")
     assertEq(s2.applyAction("settings.lineNumbers.toggle"), "lineNumbers=false")
@@ -287,4 +293,298 @@ test "Top Menu Bar 9 menus, interactive dropdowns, all wired actions and 7-categ
     assertEq(app.layout.openMenuId, "")
     assertTrue(handleIdeKey(app, "n", "n", true))
     assertTrue(handleIdeKey(app, "w", "w", true))
+}
+
+test "M2-Followup: Settings live search, inline text editing, scrollable keybind capture & Open Settings JSON" {
+    dir = mkSettingsTmp("m2_followup_settings")
+    file.mkdirAll(path.join(dir, "src"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"m2pol\"\nversion = \"0.2.0\"\n")
+    file.writeAll(path.join(dir, "src/main.up"), "func main() {\n    print(\"ok\")\n}\n")
+
+    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    app.settings.userConfigPath = path.join(dir, "user_settings.json")
+    assertTrue(app.openFile("src/main.up"))
+    assertEq(app.runAction("settings.toggle"), "settings=true")
+
+    # 1. Live cross-category Settings Search across all 7 categories
+    allItems = searchAllSettings(app, "")
+    assertGe(len(allItems), 45)
+    assertGe(len(searchAllSettings(app, "font")), 1)
+    assertGe(len(searchAllSettings(app, "theme")), 1)
+    assertGe(len(searchAllSettings(app, "lint")), 3)
+    assertGe(len(searchAllSettings(app, "hex")), 1)
+    assertGe(len(searchAllSettings(app, "ssh")), 4)
+    assertGe(len(searchAllSettings(app, "model")), 1)
+    assertGe(len(searchAllSettings(app, "cmd+s")), 1)
+    assertEq(len(searchAllSettings(app, "zzz_no_setting_here")), 0)
+
+    # Exercise settingBoolVal and settingTextVal helpers
+    assertFalse(settingBoolVal(app, "wordWrap"))
+    assertTrue(settingBoolVal(app, "minimap"))
+    assertTrue(settingBoolVal(app, "indentGuides"))
+    assertTrue(settingBoolVal(app, "lineNumbers"))
+    assertFalse(settingBoolVal(app, "formatOnSave"))
+    assertTrue(settingBoolVal(app, "showMenuBar"))
+    assertTrue(settingBoolVal(app, "showStatusBar"))
+    assertTrue(settingBoolVal(app, "lintOnSave"))
+    assertTrue(settingBoolVal(app, "lintOnOpen"))
+    assertTrue(settingBoolVal(app, "inlineValues"))
+    assertFalse(settingBoolVal(app, "stopOnEntry"))
+    assertFalse(settingBoolVal(app, "showHex"))
+    assertFalse(settingBoolVal(app, "sshForwardAgent"))
+    assertTrue(settingBoolVal(app, "sshAutoProbe"))
+    assertTrue(settingBoolVal(app, "agentAutoApproveRead"))
+    assertFalse(settingBoolVal(app, "unknown"))
+    assertEq(settingTextVal(app, "fontSize"), "13px")
+    assertEq(settingTextVal(app, "tabSize"), "4 spaces")
+    assertEq(settingTextVal(app, "autoSave"), "off")
+    assertTrue(settingTextVal(app, "themeId") != "")
+    assertEq(settingTextVal(app, "uiDensity"), "comfortable")
+    assertEq(settingTextVal(app, "buildProfile"), "release")
+    assertEq(settingTextVal(app, "upBin"), "up")
+    assertEq(settingTextVal(app, "lspBin"), "up lsp")
+    assertEq(settingTextVal(app, "lintBin"), "up lint")
+    assertEq(settingTextVal(app, "udbBin"), "udb")
+    assertEq(settingTextVal(app, "debuggerEngine"), "native")
+    assertEq(settingTextVal(app, "sshConfigPath"), "~/.ssh/config")
+    assertEq(settingTextVal(app, "sshTimeoutSec"), "5s")
+    assertEq(settingTextVal(app, "agentModel"), "gemini-2.5-flash")
+    assertEq(settingTextVal(app, "agentDefaultProfile"), "build")
+    assertEq(settingTextVal(app, "agentMaxContextFiles"), "16")
+    assertEq(settingTextVal(app, "unknown"), "")
+
+    # Focus search bar, IME preedit + commit + UTF-8 BackSpace + live render across control types
+    assertEq(app.runAction("settings.search.focus"), "settings.search=focused")
+    assertEq(app.activeImeTarget(), "settingsSearch")
+    app.setImePreedit("검색", true)
+    scSearchPre = buildIdeScene(app, 1440, 900)
+    assertGt(len(scSearchPre.cmds), 80)
+    assertTrue(app.flushImeWithText("한"))
+    assertEq(app.layout.settingsSearchQuery, "한")
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    assertEq(app.layout.settingsSearchQuery, "")
+
+    # Type "ssh" and render search results (includes text, stepper, toggle)
+    assertTrue(handleIdeKeyFull(app, "s", "s", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "s", "s", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "h", "h", false, false, false, false))
+    assertEq(app.layout.settingsSearchQuery, "ssh")
+    scSsh = buildIdeScene(app, 1440, 900)
+    assertGt(len(scSsh.cmds), 90)
+    # Search matching keybindings + cycle + zero matches
+    app.layout.settingsSearchQuery = "file.save"
+    scKbSearch = buildIdeScene(app, 1440, 900)
+    assertGt(len(scKbSearch.cmds), 80)
+    app.layout.settingsSearchQuery = "auto save"
+    scCycSearch = buildIdeScene(app, 1440, 900)
+    assertGt(len(scCycSearch.cmds), 80)
+    app.layout.settingsSearchQuery = "zzz_nothing"
+    scNone = buildIdeScene(app, 1440, 900)
+    assertGt(len(scNone.cmds), 60)
+    # Escape clears query first, second Escape unfocuses search
+    assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
+    assertEq(app.layout.settingsSearchQuery, "")
+    assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
+    assertFalse(app.layout.settingsSearchFocused)
+    assertEq(app.runAction("settings.search.clear"), "settings.search=cleared")
+
+    # 2. Inline click-to-edit text fields (upBin, lspBin, lintBin, udbBin, sshConfigPath)
+    assertEq(app.runAction("settings.category:toolchain"), "category=toolchain")
+    assertEq(app.runAction("settings.field.edit:upBin"), "settings.field.edit=upBin")
+    assertEq(app.activeImeTarget(), "settingsField")
+    assertEq(app.layout.settingsEditDraft, "up")
+    app.setImePreedit("경", true)
+    scEdPre = buildIdeScene(app, 1440, 900)
+    assertGt(len(scEdPre.cmds), 90)
+    assertTrue(app.flushImeWithText("한"))
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    app.layout.settingsEditDraft = "/opt/up/bin/up"
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    assertEq(app.settings.upBin, "/opt/up/bin/up")
+    assertEq(app.layout.settingsEditingField, "")
+
+    # Edit & cancel via Escape
+    assertEq(app.runAction("settings.field.edit:lspBin"), "settings.field.edit=lspBin")
+    assertTrue(handleIdeKeyFull(app, "x", "x", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
+    assertEq(app.settings.lspBin, "up lsp")
+
+    # Edit lintBin, udbBin, sshConfigPath + commit/cancel actions
+    assertEq(app.runAction("settings.field.edit:lintBin"), "settings.field.edit=lintBin")
+    app.layout.settingsEditDraft = "/opt/up lint"
+    assertEq(app.runAction("settings.field.commit"), "lintBin=/opt/up lint")
+    assertEq(app.settings.lintBin, "/opt/up lint")
+    assertEq(app.runAction("settings.field.edit:udbBin"), "settings.field.edit=udbBin")
+    assertEq(app.runAction("settings.field.cancel"), "settings.field=cancelled")
+    assertEq(app.runAction("settings.category:remote"), "category=remote")
+    assertEq(app.runAction("settings.field.edit:sshConfigPath"), "settings.field.edit=sshConfigPath")
+    app.layout.settingsEditDraft = "/tmp/my_ssh_config"
+    assertEq(app.runAction("settings.field.commit"), "sshConfigPath=/tmp/my_ssh_config")
+    assertEq(app.settings.sshConfigPath, "/tmp/my_ssh_config")
+    assertEq(app.settingFieldCurrentValue("unknown"), "")
+    assertEq(app.commitSettingsFieldEdit(), "settings.field=empty")
+
+    # 3. Scrollable Keybindings (all 19+) + Live Key-Chord Capture
+    assertEq(formatCapturedKeyChord("s", "s", true, false, false, true), "Cmd+Shift+S")
+    assertEq(formatCapturedKeyChord("Return", "", false, true, false, false), "Alt+Enter")
+    assertEq(formatCapturedKeyChord("Space", " ", false, false, true, false), "Ctrl+Space")
+    assertEq(formatCapturedKeyChord("BackSpace", "", true, false, false, false), "Cmd+BackSpace")
+    assertEq(formatCapturedKeyChord("Shift", "", false, false, false, true), "")
+    assertEq(formatCapturedKeyChord("Escape", "", false, false, false, false), "")
+
+    assertEq(app.runAction("settings.category:keybindings"), "category=keybindings")
+    assertEq(app.runAction("settings.keybind.scroll:6"), "settings.keybind.scroll=6")
+    scKb1 = buildIdeScene(app, 1440, 900)
+    assertGt(len(scKb1.cmds), 90)
+    assertTrue(handleIdeKeyFull(app, "Down", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "Up", "", false, false, false, false))
+    assertEq(app.runAction("settings.keybind.scroll:-3"), "settings.keybind.scroll=3")
+
+    # Start capture, render highlight, capture live chord, verify persisted in settings
+    assertEq(app.runAction("settings.keybind.capture:file.save"), "settings.keybind.capture=file.save")
+    scCap = buildIdeScene(app, 1440, 900)
+    assertGt(len(scCap.cmds), 90)
+    assertFalse(handleIdeKeyFull(app, "Shift", "", false, false, false, true))
+    assertTrue(handleIdeKeyFull(app, "s", "s", false, true, true, true))
+    assertEq(app.settings.shortcutFor("file.save"), "Ctrl+Alt+Shift+S")
+    assertEq(app.layout.settingsCaptureKeybindId, "")
+
+    # Capture toggle off & Escape cancel
+    assertEq(app.runAction("settings.keybind.capture:go.line"), "settings.keybind.capture=go.line")
+    assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
+    assertEq(app.layout.settingsCaptureKeybindId, "")
+    assertEq(app.runAction("settings.keybind.capture:go.line"), "settings.keybind.capture=go.line")
+    assertEq(app.runAction("settings.keybind.capture:go.line"), "settings.keybind.capture=off")
+    assertEq(app.runAction("settings.keybind.cancelCapture"), "settings.keybind.capture=off")
+
+    # 4. Open Settings (JSON) directly in editor tab (workspace + user scope)
+    assertEq(app.runAction("settings.scope:workspace"), "scope=workspace")
+    assertEq(app.runAction("settings.openJson"), "settings.openJson=true")
+    assertFalse(app.layout.settingsOpen)
+    assertEq(app.activeRelPath(), ".upstudio/settings.json")
+    assertEq(app.activeViewerKind(), "json")
+
+    assertEq(app.runAction("settings.toggle"), "settings=true")
+    assertEq(app.runAction("settings.scope:user"), "scope=user")
+    assertEq(app.runAction("settings.openJson"), "settings.openJson=true")
+    assertFalse(app.layout.settingsOpen)
+    assertEq(app.activeViewerKind(), "json")
+}
+
+test "M2-Followup: Runtime font scaling, visual soft word-wrap & keyboard menu navigation + macOS key equivalents" {
+    dir = mkSettingsTmp("m2_followup_wrap_menu")
+    file.mkdirAll(path.join(dir, "src"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"wrapapp\"\nversion = \"0.2.0\"\n")
+    longLine = "    result = computeExtremelyLongExpressionWithManyArguments(alphaParam, betaParam, gammaParam, deltaParam, epsilonParam, zetaParam) + 42"
+    utfLongLine = "    msg = \"한글테스트문자열이아주길게이어져서소프트래핑이경계를깨뜨리지않고자연스럽게줄바꿈되는지검증합니다\""
+    file.writeAll(path.join(dir, "src/main.up"), "func main() {\n" + longLine + "\n" + utfLongLine + "\n    print(result)\n}\n")
+
+    # 1. Runtime font scaling helpers & LinuxIdeFonts live rebuild
+    assertEq(int(macMonoPointSize(13, false) * 10.0), 125)
+    assertEq(int(macMonoPointSize(13, true) * 10.0), 110)
+    assertEq(int(macMonoPointSize(10, true) * 10.0), 85)
+    assertEq(int(macMonoPointSize(20, false) * 10.0), 195)
+    assertEq(linuxMonoPangoDesc(13, false, false), "DejaVu Sans Mono 9.5")
+    assertEq(linuxMonoPangoDesc(13, true, false), "DejaVu Sans Mono Bold 9.5")
+    assertEq(linuxMonoPangoDesc(13, false, true), "DejaVu Sans Mono 8.5")
+    assertEq(linuxMonoPangoDesc(18, false, false), "DejaVu Sans Mono 13.2")
+    assertEq(editorCharWidthPx(13), 8)
+    assertGt(editorCharWidthPx(20), editorCharWidthPx(13))
+    assertEq(editorLineHeightPx(13, "comfortable"), 20)
+    assertEq(editorLineHeightPx(13, "compact"), 18)
+    assertGt(editorLineHeightPx(20, "comfortable"), 20)
+
+    # 2. Visual soft word-wrap segment splitter (ASCII word break + UTF-8 safe hard break)
+    shortSegs = computeSoftWrapSegments("short line", 40)
+    assertEq(len(shortSegs), 1)
+    assertFalse(shortSegs[0].isContinuation)
+
+    longSegs = computeSoftWrapSegments(longLine, 48)
+    assertGe(len(longSegs), 3)
+    assertFalse(longSegs[0].isContinuation)
+    assertTrue(longSegs[1].isContinuation)
+    assertGt(longSegs[1].indentCols, 0)
+    assertEq(longSegs[len(longSegs) - 1].endCol, len(longLine))
+
+    utfSegs = computeSoftWrapSegments(utfLongLine, 32)
+    assertGe(len(utfSegs), 3)
+    assertEq(utfSegs[len(utfSegs) - 1].endCol, len(utfLongLine))
+
+    # Render scene with wordWrap=true & fontSize=16 + selection + multi-cursor + IME preedit on continuation row
+    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    assertTrue(app.openFile("src/main.up"))
+    assertEq(app.runAction("settings.wordWrap.toggle"), "wordWrap=true")
+    app.settings.fontSize = 16
+    buf = app.activeBuffer()
+    buf.setSelection(2, 60, 2, 95)
+    _ = buf.addCursor(2, 105)
+    app.setImePreedit("래", true)
+    scWrap = buildIdeScene(app, 1280, 800)
+    assertEq(scWrap.monoFontSize, 16)
+    line2Hits = 0
+    for i in range(len(scWrap.hits)) {
+        if scWrap.hits[i].id == "editorLine" && scWrap.hits[i].arg == "2" {
+            line2Hits += 1
+        }
+    }
+    assertGe(line2Hits, 2)
+    app.clearImeState()
+    buf.clearExtraCursors()
+
+    # 3. Keyboard Menu Navigation (Up/Down skipping separators + Enter execution)
+    assertFalse(stepMenuSelection(app, 1))
+    assertFalse(executeSelectedMenuItem(app))
+    assertEq(app.runAction("menu.toggle:file"), "menu=file")
+    assertEq(app.layout.openMenuSelectedIdx, 0)
+    assertTrue(handleIdeKeyFull(app, "Down", "", false, false, false, false))
+    assertEq(app.layout.openMenuSelectedIdx, 1)
+    assertTrue(handleIdeKeyFull(app, "Down", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "Down", "", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "Down", "", false, false, false, false))
+    # Index 4 in File menu is a separator, so stepping down skips straight to index 5 ("Close Tab")
+    assertEq(app.layout.openMenuSelectedIdx, 5)
+    assertTrue(handleIdeKeyFull(app, "Up", "", false, false, false, false))
+    assertEq(app.layout.openMenuSelectedIdx, 3)
+
+    # Render highlighted open menu dropdown
+    scMenu = buildIdeScene(app, 1440, 900)
+    assertGt(len(scMenu.cmds), 80)
+
+    # Press Up from index 0 wraps to last non-separator item ("Preferences…") and Enter opens Settings!
+    app.layout.openMenuSelectedIdx = -1
+    assertTrue(stepMenuSelection(app, -1))
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    assertEq(app.layout.openMenuId, "")
+    assertTrue(app.layout.settingsOpen)
+
+    # 4. Native macOS NSMenu key equivalent parser
+    eqSave = parseMacMenuKeyEquiv("Cmd+S")
+    assertTrue(eqSave.valid)
+    assertEq(eqSave.key, "s")
+    assertEq(eqSave.mask, 1048576)
+
+    eqSaveAll = parseMacMenuKeyEquiv("Cmd+Shift+S")
+    assertTrue(eqSaveAll.valid)
+    assertEq(eqSaveAll.key, "s")
+    assertEq(eqSaveAll.mask, 1048576 | 131072)
+
+    eqExtVar = parseMacMenuKeyEquiv("Cmd+Alt+V")
+    assertTrue(eqExtVar.valid)
+    assertEq(eqExtVar.key, "v")
+    assertEq(eqExtVar.mask, 1048576 | 524288)
+
+    eqTerm = parseMacMenuKeyEquiv("Ctrl+`")
+    assertTrue(eqTerm.valid)
+    assertEq(eqTerm.key, "`")
+    assertEq(eqTerm.mask, 262144)
+
+    eqPrefs = parseMacMenuKeyEquiv("Cmd+,")
+    assertTrue(eqPrefs.valid)
+    assertEq(eqPrefs.key, ",")
+
+    assertFalse(parseMacMenuKeyEquiv("").valid)
+    assertFalse(parseMacMenuKeyEquiv("F2").valid)
+    assertFalse(parseMacMenuKeyEquiv("Alt+Enter").valid)
+    assertFalse(parseMacMenuKeyEquiv("Cmd+K Cmd+S").valid)
+    assertFalse(parseMacMenuKeyEquiv("Bogus+S").valid)
 }

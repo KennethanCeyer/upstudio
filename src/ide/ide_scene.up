@@ -5,8 +5,8 @@ import utf8PopLastChar from upkit.native.term_state
 import UpStudioApp from ide.studio_app
 import DrawCmd, HitBox, IdePalette, IdeScene, truncateText, estimateTextWidthPx, paintImePreedit from ide.scene_types
 import paintToolbar, paintLeftRailAndDock, paintRightAgentDock, paintStatusBar from ide.scene_chrome
-import paintMenuBar, paintOpenMenuDropdown, cycleOpenMenu from ide.menu_bar
-import paintSettingsModal from ide.settings_ui
+import paintMenuBar, paintOpenMenuDropdown, cycleOpenMenu, stepMenuSelection, executeSelectedMenuItem from ide.menu_bar
+import paintSettingsModal, formatCapturedKeyChord from ide.settings_ui
 import paintContextMenu from ide.context_menu
 import paintBreakpointEditorPopover from ide.debug_ui
 import paintRefactorPopup, paintRefactorPreviewModal, refactorPopupEntries from ide.refactor_ui
@@ -66,6 +66,7 @@ func paintCommandPalette(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
 func buildIdeScene(app: UpStudioApp, winW: int, winH: int) -> IdeScene {
     tFrame0 = time.nowUs()
     sc = IdeScene(winW, winH)
+    sc.monoFontSize = app.settings.fontSize
     pal = IdePalette(app.theme.id)
 
     sc.fillRect(0.0, 0.0, float(sc.winW), float(sc.winH), pal.bgChrome, 1.0)
@@ -267,11 +268,15 @@ func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, al
             app.layout.paletteOpen = false
             app.layout.closeNavPopup()
             app.layout.settingsOpen = false
+            app.layout.settingsSearchFocused = false
+            app.layout.settingsEditingField = ""
+            app.layout.settingsCaptureKeybindId = ""
             app.layout.completionOpen = false
             app.layout.quickFixOpen = false
             app.layout.refactorPopupOpen = false
             app.layout.refactorPreviewOpen = false
             app.layout.openMenuId = ""
+            app.layout.openMenuSelectedIdx = -1
             app.layout.closeContextMenu()
             app.terminals.profileMenuOpen = false
             app.debugger.cancelBreakpointEditor()
@@ -387,6 +392,77 @@ func handleIdeKeyWithMods(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool,
 }
 
 func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, altMod: bool, ctrlMod: bool, shiftMod: bool) -> bool {
+    # Settings modal live key-chord capture, inline text editing & live search
+    if app.layout.settingsOpen {
+        if app.layout.settingsCaptureKeybindId != "" {
+            if keyName == "Escape" {
+                app.layout.settingsCaptureKeybindId = ""
+                app.statusMessage = "Cancelled shortcut capture"
+                return true
+            }
+            chord = formatCapturedKeyChord(keyName, ch, cmdMod, altMod, ctrlMod, shiftMod)
+            if chord != "" {
+                aid = app.layout.settingsCaptureKeybindId
+                _ = app.settings.setKeybinding(aid, chord)
+                app.layout.settingsCaptureKeybindId = ""
+                app.statusMessage = "Bound " + aid + " -> " + chord
+                return true
+            }
+            return false
+        }
+        if app.layout.settingsEditingField != "" {
+            if keyName == "Escape" {
+                app.layout.settingsEditingField = ""
+                app.layout.settingsEditDraft = ""
+                return true
+            }
+            if keyName == "Return" {
+                _ = app.commitSettingsFieldEdit()
+                return true
+            }
+            if keyName == "BackSpace" {
+                if len(app.layout.settingsEditDraft) > 0 {
+                    app.layout.settingsEditDraft = utf8PopLastChar(app.layout.settingsEditDraft)
+                }
+                return true
+            }
+            if ch != "" && !cmdMod && !ctrlMod {
+                app.layout.settingsEditDraft = app.layout.settingsEditDraft + ch
+                return true
+            }
+            return false
+        }
+        if app.layout.settingsSearchFocused {
+            if keyName == "Escape" {
+                if app.layout.settingsSearchQuery != "" {
+                    app.layout.settingsSearchQuery = ""
+                } else {
+                    app.layout.settingsSearchFocused = false
+                }
+                return true
+            }
+            if keyName == "BackSpace" {
+                if len(app.layout.settingsSearchQuery) > 0 {
+                    app.layout.settingsSearchQuery = utf8PopLastChar(app.layout.settingsSearchQuery)
+                }
+                return true
+            }
+            if ch != "" && !cmdMod && !ctrlMod {
+                app.layout.settingsSearchQuery = app.layout.settingsSearchQuery + ch
+                return true
+            }
+        }
+        if app.layout.settingsCategory == "keybindings" && app.layout.settingsSearchQuery.trim() == "" && !cmdMod && !ctrlMod {
+            if keyName == "Down" {
+                app.layout.settingsKeybindScroll += 1
+                return true
+            }
+            if keyName == "Up" {
+                app.layout.settingsKeybindScroll = max(0, app.layout.settingsKeybindScroll - 1)
+                return true
+            }
+        }
+    }
     lowKey = keyName.toLower()
     # Refactor This triggers: Ctrl+T and Cmd+Shift+R
     if (ctrlMod && !cmdMod && lowKey == "t") || (cmdMod && shiftMod && lowKey == "r") {
@@ -612,9 +688,13 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
             app.layout.closeNavPopup()
             app.layout.findBarOpen = false
             app.layout.settingsOpen = false
+            app.layout.settingsSearchFocused = false
+            app.layout.settingsEditingField = ""
+            app.layout.settingsCaptureKeybindId = ""
             app.layout.completionOpen = false
             app.layout.quickFixOpen = false
             app.layout.openMenuId = ""
+            app.layout.openMenuSelectedIdx = -1
             app.layout.closeContextMenu()
             app.terminals.profileMenuOpen = false
             app.debugger.activeDataTip = nil
@@ -624,6 +704,9 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
     if app.layout.openMenuId != "" {
         if keyName == "Right" { return cycleOpenMenu(app, 1) }
         if keyName == "Left" { return cycleOpenMenu(app, -1) }
+        if keyName == "Down" { return stepMenuSelection(app, 1) }
+        if keyName == "Up" { return stepMenuSelection(app, -1) }
+        if keyName == "Return" { return executeSelectedMenuItem(app) }
     }
     # Command Palette input (Search Everywhere)
     if app.layout.paletteOpen && !cmdMod && !ctrlMod {

@@ -1,8 +1,28 @@
-# upstudio/src/ide/settings_ui.up - Multi-category flat monochrome Settings & Preferences modal (Editor, Appearance, Toolchain, Debugger, Keybindings, Remote SSH, AI Agent)
+# upstudio/src/ide/settings_ui.up - Multi-category flat monochrome Settings & Preferences modal with live cross-category search, inline text editing, scrollable key-chord capture & JSON toggle
 
 import UpStudioApp from ide.studio_app
 import settingsCategories, settingsCategoryLabel, keybindingActionIds from core.settings
-import IdeScene, IdePalette, truncateText from ide.scene_types
+import IdeScene, IdePalette, truncateText, estimateTextWidthPx, paintImePreedit from ide.scene_types
+
+class SettingSearchItem {
+    category: str
+    title: str
+    desc: str
+    kind: str
+    key: str
+    actionA: str
+    actionB: str
+
+    func init(category: str, title: str, desc: str, kind: str, key: str, actionA: str, actionB: str) {
+        this.category = category
+        this.title = title
+        this.desc = desc
+        this.kind = kind
+        this.key = key
+        this.actionA = actionA
+        this.actionB = actionB
+    }
+}
 
 func settingsCatIcon(cat: str) -> str {
     if cat == "editor" { return "file-code" }
@@ -13,6 +33,141 @@ func settingsCatIcon(cat: str) -> str {
     if cat == "remote" { return "remote" }
     if cat == "agent" { return "sparkle" }
     return "settings"
+}
+
+func formatCapturedKeyChord(keyName: str, ch: str, cmdMod: bool, altMod: bool, ctrlMod: bool, shiftMod: bool) -> str {
+    rawKey = keyName.trim()
+    if rawKey == "" { rawKey = ch.trim() }
+    if rawKey == "" || rawKey == "Escape" { return "" }
+    low = rawKey.toLower()
+    if low == "shift" || low == "control" || low == "ctrl" || low == "alt" || low == "meta" || low == "super" || low == "cmd" {
+        return ""
+    }
+    normKey = rawKey
+    if low == "return" || low == "enter" { normKey = "Enter" }
+    else if low == "backspace" { normKey = "BackSpace" }
+    else if low == "space" || ch == " " { normKey = "Space" }
+    else if len(rawKey) == 1 { normKey = rawKey.toUpper() }
+
+    parts: List<str> = []
+    if cmdMod { parts.push("Cmd") }
+    if ctrlMod { parts.push("Ctrl") }
+    if altMod { parts.push("Alt") }
+    if shiftMod { parts.push("Shift") }
+    parts.push(normKey)
+    return parts.join("+")
+}
+
+func allSearchableSettings() -> List<SettingSearchItem> {
+    items: List<SettingSearchItem> = []
+    # Editor
+    items.push(SettingSearchItem("editor", "Font Size", "Editor monospace point size (10-28px)", "stepper", "fontSize", "settings.fontSize.dec", "settings.fontSize.inc"))
+    items.push(SettingSearchItem("editor", "Tab Size", "Spaces per indentation level (2, 4, 8)", "cycle", "tabSize", "settings.tabSize.cycle", ""))
+    items.push(SettingSearchItem("editor", "Word Wrap", "Wrap long source lines at viewport edge", "toggle", "wordWrap", "settings.wordWrap.toggle", ""))
+    items.push(SettingSearchItem("editor", "Minimap & Overview Ruler", "Render code minimap & breakpoint ruler", "toggle", "minimap", "minimap.toggle", ""))
+    items.push(SettingSearchItem("editor", "Indent Guides", "Display vertical indentation guide lines", "toggle", "indentGuides", "guides.toggle", ""))
+    items.push(SettingSearchItem("editor", "Line Numbers", "Show line numbers in editor gutter", "toggle", "lineNumbers", "settings.lineNumbers.toggle", ""))
+    items.push(SettingSearchItem("editor", "Format on Save", "Run builtin.up-fmt automatically on save", "toggle", "formatOnSave", "settings.formatOnSave.toggle", ""))
+    items.push(SettingSearchItem("editor", "Auto Save", "off · afterDelay · onFocusChange", "cycle", "autoSave", "settings.autoSave.cycle", ""))
+
+    # Appearance
+    items.push(SettingSearchItem("appearance", "Color Theme (UpLight)", "Dark · Light · Dusk · Paper monochrome theme", "cycle", "themeId", "theme.toggle", ""))
+    items.push(SettingSearchItem("appearance", "Top Application Menu Bar", "Show File, Edit, Selection, View, Go, Run, Refactor, Terminal, Help", "toggle", "showMenuBar", "settings.showMenuBar.toggle", ""))
+    items.push(SettingSearchItem("appearance", "Bottom Status Bar", "Show Remote SSH pill, branch, telemetry & cursor coordinates", "toggle", "showStatusBar", "settings.showStatusBar.toggle", ""))
+    items.push(SettingSearchItem("appearance", "UI Density", "Adjust spacing density (comfortable · compact)", "cycle", "uiDensity", "settings.uiDensity.cycle", ""))
+
+    # Toolchain & Lint
+    items.push(SettingSearchItem("toolchain", "Lint on Save", "Run up lint automatically when saving buffers", "toggle", "lintOnSave", "settings.lintOnSave.toggle", ""))
+    items.push(SettingSearchItem("toolchain", "Lint on Open", "Analyze diagnostics immediately on file open", "toggle", "lintOnOpen", "settings.lintOnOpen.toggle", ""))
+    items.push(SettingSearchItem("toolchain", "Default Build Profile", "debug · default · release (-O3) · size", "cycle", "buildProfile", "settings.buildProfile.cycle", ""))
+    items.push(SettingSearchItem("toolchain", "Compiler Binary (up)", "Path to up compiler executable", "text", "upBin", "", ""))
+    items.push(SettingSearchItem("toolchain", "Language Server (up lsp)", "Command used for live LSP diagnostics & hover", "text", "lspBin", "", ""))
+    items.push(SettingSearchItem("toolchain", "Linter Command (up lint)", "Static linter invoked on workspace files", "text", "lintBin", "", ""))
+    items.push(SettingSearchItem("toolchain", "Debugger Binary (udb)", "Native debugger executable path", "text", "udbBin", "", ""))
+
+    # Debugger
+    items.push(SettingSearchItem("debugger", "Debugger Backend", "native (udb) · lldb · gdb", "cycle", "debuggerEngine", "settings.debuggerEngine.cycle", ""))
+    items.push(SettingSearchItem("debugger", "Inline Variable Values", "Render live local values inline beside stopped line", "toggle", "inlineValues", "settings.inlineValues.toggle", ""))
+    items.push(SettingSearchItem("debugger", "Stop on Entry", "Break automatically at main() entry point", "toggle", "stopOnEntry", "settings.stopOnEntry.toggle", ""))
+    items.push(SettingSearchItem("debugger", "Hexadecimal Values", "Display integer variables in base-16", "toggle", "showHex", "settings.showHex.toggle", ""))
+
+    # Remote SSH
+    items.push(SettingSearchItem("remote", "SSH Config Path", "Auto-discovered host alias config file", "text", "sshConfigPath", "", ""))
+    items.push(SettingSearchItem("remote", "Connect Timeout", "BatchMode SSH probe timeout (2-60s)", "stepper", "sshTimeoutSec", "settings.sshTimeout.dec", "settings.sshTimeout.inc"))
+    items.push(SettingSearchItem("remote", "Forward SSH Agent (-A)", "Forward local SSH keys to remote hosts", "toggle", "sshForwardAgent", "settings.sshForwardAgent.toggle", ""))
+    items.push(SettingSearchItem("remote", "Auto-Probe Toolchain", "Detect remote up & up lsp latency on connect", "toggle", "sshAutoProbe", "settings.sshAutoProbe.toggle", ""))
+
+    # AI Agent
+    items.push(SettingSearchItem("agent", "Default LLM Model", "Cycle Gemini model used by integrated agent", "cycle", "agentModel", "settings.agentModel.cycle", ""))
+    items.push(SettingSearchItem("agent", "Default Agent Profile", "build · plan · explore · debug · review", "cycle", "agentDefaultProfile", "settings.agentProfile.cycle", ""))
+    items.push(SettingSearchItem("agent", "Auto-Approve Read Tools", "Allow read/search/lsp inspection without prompts", "toggle", "agentAutoApproveRead", "settings.agentAutoApprove.toggle", ""))
+    items.push(SettingSearchItem("agent", "Max Context Files", "Maximum files attached per agent turn (1-64)", "stepper", "agentMaxContextFiles", "settings.agentMaxCtx.dec", "settings.agentMaxCtx.inc"))
+
+    # Keybindings (all 19+ actions)
+    ids = keybindingActionIds()
+    for i in range(len(ids)) {
+        aid = ids[i]
+        items.push(SettingSearchItem("keybindings", "Keybinding: " + aid, "Click to capture live shortcut chord", "keybind", aid, "settings.keybind.capture:" + aid, "settings.keybind.cycle:" + aid))
+    }
+    return items
+}
+
+func searchAllSettings(app: UpStudioApp, query: str) -> List<SettingSearchItem> {
+    q = query.trim().toLower()
+    all = allSearchableSettings()
+    if q == "" { return all }
+    out: List<SettingSearchItem> = []
+    for i in range(len(all)) {
+        it = all[i]
+        catLbl = settingsCategoryLabel(it.category).toLower()
+        matched = it.title.toLower().contains(q) || it.desc.toLower().contains(q) || it.key.toLower().contains(q) || catLbl.contains(q)
+        if !matched && it.kind == "keybind" {
+            matched = app.settings.shortcutFor(it.key).toLower().contains(q)
+        }
+        if matched { out.push(it) }
+    }
+    return out
+}
+
+func settingBoolVal(app: UpStudioApp, key: str) -> bool {
+    s = app.settings
+    if key == "wordWrap" { return s.wordWrap }
+    if key == "minimap" { return s.minimap }
+    if key == "indentGuides" { return s.indentGuides }
+    if key == "lineNumbers" { return s.lineNumbers }
+    if key == "formatOnSave" { return s.formatOnSave }
+    if key == "showMenuBar" { return s.showMenuBar }
+    if key == "showStatusBar" { return s.showStatusBar }
+    if key == "lintOnSave" { return s.lintOnSave }
+    if key == "lintOnOpen" { return s.lintOnOpen }
+    if key == "inlineValues" { return s.inlineValues }
+    if key == "stopOnEntry" { return s.stopOnEntry }
+    if key == "showHex" { return s.showHex }
+    if key == "sshForwardAgent" { return s.sshForwardAgent }
+    if key == "sshAutoProbe" { return s.sshAutoProbe }
+    if key == "agentAutoApproveRead" { return s.agentAutoApproveRead }
+    return false
+}
+
+func settingTextVal(app: UpStudioApp, key: str) -> str {
+    s = app.settings
+    if key == "fontSize" { return str(s.fontSize) + "px" }
+    if key == "tabSize" { return str(s.tabSize) + " spaces" }
+    if key == "autoSave" { return s.autoSave }
+    if key == "themeId" { return app.theme.name }
+    if key == "uiDensity" { return s.uiDensity }
+    if key == "buildProfile" { return s.buildProfile }
+    if key == "upBin" { return s.upBin }
+    if key == "lspBin" { return s.lspBin }
+    if key == "lintBin" { return s.lintBin }
+    if key == "udbBin" { return s.udbBin }
+    if key == "debuggerEngine" { return s.debuggerEngine }
+    if key == "sshConfigPath" { return s.sshConfigPath }
+    if key == "sshTimeoutSec" { return str(s.sshTimeoutSec) + "s" }
+    if key == "agentModel" { return s.agentModel }
+    if key == "agentDefaultProfile" { return s.agentDefaultProfile }
+    if key == "agentMaxContextFiles" { return str(s.agentMaxContextFiles) }
+    return ""
 }
 
 func paintSettingToggleRow(sc: IdeScene, pal: IdePalette, x: int, y: int, w: int, title: str, desc: str, enabled: bool, actionId: str) -> int {
@@ -47,6 +202,44 @@ func paintSettingCycleRow(sc: IdeScene, pal: IdePalette, x: int, y: int, w: int,
     return y + 44
 }
 
+func paintSettingTextRow(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, title: str, desc: str, fieldKey: str, currentValue: str) -> int {
+    sc.text(title, float(x), float(y + 4), pal.textPrimary, "uiSm")
+    sc.text(truncateText(desc, 36), float(x), float(y + 20), pal.textMuted, "monoSm")
+    editing = app.layout.settingsEditingField == fieldKey
+    if editing {
+        inW = clamp(w / 2, 180, 260)
+        inX = x + w - inW - 56
+        sc.popover(float(inX), float(y + 5), float(inW), 26.0, 6.0, pal.bgCanvas, pal.borderFocus)
+        shown = truncateText(app.layout.settingsEditDraft, max(12, (inW - 18) / 7))
+        sc.text(shown, float(inX + 8), float(y + 11), pal.textPrimary, "monoSm")
+        cx = float(inX + 8) + estimateTextWidthPx(shown, 7.0)
+        if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "settingsField" {
+            pw = paintImePreedit(sc, app.imePreedit, cx, float(y + 11), 15.0, 7.0, pal.textPrimary, "monoSm")
+            app.setImeCaret(cx + pw, float(y + 8), 18.0)
+        } else {
+            sc.line(cx, float(y + 9), cx, float(y + 25), pal.textPrimary, 1.5)
+            app.setImeCaret(cx, float(y + 8), 18.0)
+        }
+        # Save + Cancel compact controls
+        sc.surface(float(x + w - 50), float(y + 6), 22.0, 24.0, 5.0, pal.bgActive)
+        sc.icon("check", float(x + w - 45), float(y + 12), 11.0, pal.textPrimary)
+        sc.addHit("action", "settings.field.commit", x + w - 50, y + 6, 22, 24)
+        sc.surface(float(x + w - 24), float(y + 6), 22.0, 24.0, 5.0, pal.bgElevated)
+        sc.icon("close", float(x + w - 19), float(y + 12), 10.0, pal.textMuted)
+        sc.addHit("action", "settings.field.cancel", x + w - 24, y + 6, 22, 24)
+    } else {
+        disp = truncateText(currentValue, 24)
+        valW = clamp(len(disp) * 7 + 34, 118, 220)
+        valX = x + w - valW
+        sc.surface(float(valX), float(y + 6), float(valW), 24.0, 6.0, pal.bgElevated)
+        sc.text(disp, float(valX + 10), float(y + 11), pal.textPrimary, "monoSm")
+        sc.icon("edit", float(valX + valW - 18), float(y + 12), 11.0, pal.textMuted)
+        sc.addHit("action", "settings.field.edit:" + fieldKey, x, y + 2, w, 34)
+    }
+    sc.line(float(x), float(y + 39), float(x + w), float(y + 39), pal.borderHairline, 0.7)
+    return y + 44
+}
+
 func paintSettingStepperRow(sc: IdeScene, pal: IdePalette, x: int, y: int, w: int, title: str, desc: str, value: str, decAction: str, incAction: str) -> int {
     sc.text(title, float(x), float(y + 4), pal.textPrimary, "uiSm")
     sc.text(truncateText(desc, 42), float(x), float(y + 20), pal.textMuted, "monoSm")
@@ -62,6 +255,32 @@ func paintSettingStepperRow(sc: IdeScene, pal: IdePalette, x: int, y: int, w: in
     sc.addHit("action", incAction, incX, y + 6, 28, 24)
     sc.line(float(x), float(y + 39), float(x + w), float(y + 39), pal.borderHairline, 0.7)
     return y + 44
+}
+
+func paintKeybindingRow(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, aid: str, rowH: int) -> int {
+    capturing = app.layout.settingsCaptureKeybindId == aid
+    if capturing {
+        sc.popover(float(x - 4), float(y), float(w + 8), float(rowH - 2), 6.0, pal.bgActive, pal.borderFocus)
+    }
+    sc.text(aid, float(x + 2), float(y + 6), pal.textPrimary, "monoSm")
+    kbd = app.settings.shortcutFor(aid)
+    pillTxt = kbd
+    if capturing { pillTxt = "Press chord... (Esc)" }
+    bw = max(84, len(pillTxt) * 7 + 18)
+    pillX = x + w - bw - 28
+    pillBg = pal.bgElevated
+    if capturing { pillBg = pal.bgCanvas }
+    sc.surface(float(pillX), float(y + 2), float(bw), 22.0, 5.0, pillBg)
+    sc.text(pillTxt, float(pillX + 9), float(y + 6), pal.textPrimary, "monoSm")
+    sc.addHit("action", "settings.keybind.capture:" + aid, x, y, w - 28, rowH - 2)
+
+    # Compact preset cycle icon button on right
+    sc.surface(float(x + w - 24), float(y + 2), 22.0, 22.0, 5.0, pal.bgElevated)
+    sc.icon("refresh", float(x + w - 18), float(y + 8), 10.0, pal.textMuted)
+    sc.addHit("action", "settings.keybind.cycle:" + aid, x + w - 24, y + 2, 22, 22)
+
+    sc.line(float(x), float(y + rowH - 1), float(x + w), float(y + rowH - 1), pal.borderHairline, 0.6)
+    return y + rowH
 }
 
 func paintEditorSettingsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, px: int, py: int, pw: int) -> nil {
@@ -128,10 +347,10 @@ func paintToolchainSettingsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette,
     y = paintSettingToggleRow(sc, pal, px, py, pw, "Lint on Save", "Run up lint automatically when saving buffers", s.lintOnSave, "settings.lintOnSave.toggle")
     y = paintSettingToggleRow(sc, pal, px, y, pw, "Lint on Open", "Analyze diagnostics immediately on file open", s.lintOnOpen, "settings.lintOnOpen.toggle")
     y = paintSettingCycleRow(sc, pal, px, y, pw, "Default Build Profile", "debug · default · release (-O3) · size", s.buildProfile, "settings.buildProfile.cycle")
-    y = paintSettingCycleRow(sc, pal, px, y, pw, "Compiler Binary (up)", "Path to up compiler executable", s.upBin, "settings.set:upBin=up")
-    y = paintSettingCycleRow(sc, pal, px, y, pw, "Language Server (up lsp)", "Command used for live LSP diagnostics & hover", s.lspBin, "settings.set:lspBin=up lsp")
-    y = paintSettingCycleRow(sc, pal, px, y, pw, "Linter Command (up lint)", "Static linter invoked on workspace files", s.lintBin, "settings.set:lintBin=up lint")
-    paintSettingCycleRow(sc, pal, px, y, pw, "Debugger Binary (udb)", "Native debugger executable path", s.udbBin, "settings.set:udbBin=udb")
+    y = paintSettingTextRow(sc, app, pal, px, y, pw, "Compiler Binary (up)", "Click to edit up compiler executable path", "upBin", s.upBin)
+    y = paintSettingTextRow(sc, app, pal, px, y, pw, "Language Server (up lsp)", "Click to edit live LSP server command", "lspBin", s.lspBin)
+    y = paintSettingTextRow(sc, app, pal, px, y, pw, "Linter Command (up lint)", "Click to edit static linter command", "lintBin", s.lintBin)
+    paintSettingTextRow(sc, app, pal, px, y, pw, "Debugger Binary (udb)", "Click to edit native debugger path", "udbBin", s.udbBin)
 }
 
 func paintDebuggerSettingsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, px: int, py: int, pw: int) -> nil {
@@ -142,26 +361,40 @@ func paintDebuggerSettingsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
     paintSettingToggleRow(sc, pal, px, y, pw, "Hexadecimal Values", "Display integer variables in base-16", s.showHex, "settings.showHex.toggle")
 }
 
-func paintKeybindingsSettingsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, px: int, py: int, pw: int) -> nil {
-    sc.text("CLICK ANY ROW TO CYCLE MACOS / CROSS-PLATFORM SHORTCUT PRESET", float(px), float(py), pal.textMuted, "monoSm")
+func paintKeybindingsSettingsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, px: int, py: int, pw: int, bodyH: int) -> nil {
     ids = keybindingActionIds()
-    y = py + 22
-    for i in range(min(len(ids), 10)) {
-        aid = ids[i]
-        kbd = app.settings.shortcutFor(aid)
-        sc.text(aid, float(px), float(y + 5), pal.textPrimary, "monoSm")
-        bw = max(72, len(kbd) * 7 + 18)
-        sc.surface(float(px + pw - bw), float(y + 1), float(bw), 22.0, 5.0, pal.bgElevated)
-        sc.text(kbd, float(px + pw - bw + 9), float(y + 5), pal.textPrimary, "monoSm")
-        sc.addHit("action", "settings.keybind.cycle:" + aid, px, y, pw, 26)
-        sc.line(float(px), float(y + 27), float(px + pw), float(y + 27), pal.borderHairline, 0.6)
-        y += 30
+    total = len(ids)
+    rowH = 30
+    visCount = clamp((bodyH - 42) / rowH, 6, 11)
+    maxOff = max(0, total - visCount)
+    off = clamp(app.layout.settingsKeybindScroll, 0, maxOff)
+    app.layout.settingsKeybindScroll = off
+
+    endIdx = min(total, off + visCount)
+    hdr = "CLICK ROW TO CAPTURE KEY CHORD · " + str(off + 1) + "-" + str(endIdx) + " OF " + str(total)
+    sc.text(hdr, float(px), float(py + 2), pal.textMuted, "monoSm")
+
+    # Scroll Up / Down buttons
+    upBg = pal.bgElevated
+    dnBg = pal.bgElevated
+    if off > 0 { upBg = pal.bgActive }
+    if off < maxOff { dnBg = pal.bgActive }
+    sc.surface(float(px + pw - 52), float(py - 2), 24.0, 20.0, 5.0, upBg)
+    sc.icon("chevron-up", float(px + pw - 45), float(py + 3), 10.0, pal.textPrimary)
+    sc.addHit("action", "settings.keybind.scroll:-3", px + pw - 52, py - 2, 24, 20)
+    sc.surface(float(px + pw - 24), float(py - 2), 24.0, 20.0, 5.0, dnBg)
+    sc.icon("chevron-down", float(px + pw - 17), float(py + 3), 10.0, pal.textPrimary)
+    sc.addHit("action", "settings.keybind.scroll:3", px + pw - 24, py - 2, 24, 20)
+
+    y = py + 24
+    for i in range(off, endIdx) {
+        y = paintKeybindingRow(sc, app, pal, px, y, pw, ids[i], rowH)
     }
 }
 
 func paintRemoteSettingsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, px: int, py: int, pw: int) -> nil {
     s = app.settings
-    y = paintSettingCycleRow(sc, pal, px, py, pw, "SSH Config Path", "Auto-discovered host alias config file", s.sshConfigPath, "settings.set:sshConfigPath=~/.ssh/config")
+    y = paintSettingTextRow(sc, app, pal, px, py, pw, "SSH Config Path", "Click to edit host alias config path", "sshConfigPath", s.sshConfigPath)
     y = paintSettingStepperRow(sc, pal, px, y, pw, "Connect Timeout", "BatchMode SSH probe timeout (2-60s)", str(s.sshTimeoutSec) + "s", "settings.sshTimeout.dec", "settings.sshTimeout.inc")
     y = paintSettingToggleRow(sc, pal, px, y, pw, "Forward SSH Agent (-A)", "Forward local SSH keys to remote hosts", s.sshForwardAgent, "settings.sshForwardAgent.toggle")
     paintSettingToggleRow(sc, pal, px, y, pw, "Auto-Probe Toolchain", "Detect remote up & up lsp latency on connect", s.sshAutoProbe, "settings.sshAutoProbe.toggle")
@@ -175,11 +408,39 @@ func paintAgentSettingsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, px:
     paintSettingStepperRow(sc, pal, px, y, pw, "Max Context Files", "Maximum files attached per agent turn (1-64)", str(s.agentMaxContextFiles), "settings.agentMaxCtx.dec", "settings.agentMaxCtx.inc")
 }
 
+func paintSettingsSearchResultsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, px: int, py: int, pw: int, bodyH: int) -> nil {
+    matches = searchAllSettings(app, app.layout.settingsSearchQuery)
+    hdr = "SEARCH RESULTS ACROSS ALL 7 CATEGORIES · " + str(len(matches)) + " MATCH(ES)"
+    sc.text(hdr, float(px), float(py), pal.textMuted, "monoSm")
+    if len(matches) == 0 {
+        sc.text("No settings matching '" + truncateText(app.layout.settingsSearchQuery, 36) + "'", float(px), float(py + 32), pal.textSecondary, "uiSm")
+        return
+    }
+    y = py + 22
+    maxY = py + bodyH - 44
+    for i in range(len(matches)) {
+        it = matches[i]
+        if y > maxY { break }
+        catTag = "[" + settingsCategoryLabel(it.category) + "] " + it.title
+        if it.kind == "toggle" {
+            y = paintSettingToggleRow(sc, pal, px, y, pw, truncateText(catTag, 46), it.desc, settingBoolVal(app, it.key), it.actionA)
+        } else if it.kind == "stepper" {
+            y = paintSettingStepperRow(sc, pal, px, y, pw, truncateText(catTag, 42), it.desc, settingTextVal(app, it.key), it.actionA, it.actionB)
+        } else if it.kind == "text" {
+            y = paintSettingTextRow(sc, app, pal, px, y, pw, truncateText(catTag, 38), it.desc, it.key, settingTextVal(app, it.key))
+        } else if it.kind == "keybind" {
+            y = paintKeybindingRow(sc, app, pal, px, y, pw, it.key, 30)
+        } else {
+            y = paintSettingCycleRow(sc, pal, px, y, pw, truncateText(catTag, 44), it.desc, settingTextVal(app, it.key), it.actionA)
+        }
+    }
+}
+
 func paintSettingsModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, h: int) -> nil {
     if !app.layout.settingsOpen { return }
     sc.fillRect(0.0, 0.0, float(w), float(h), 0x000000, 0.48)
-    mw = clamp(w - 160, 660, 820)
-    mh = clamp(h - 140, 440, 520)
+    mw = clamp(w - 140, 680, 840)
+    mh = clamp(h - 120, 480, 560)
     mx = (w - mw) / 2
     my = (h - mh) / 2
     sc.popover(float(mx), float(my), float(mw), float(mh), 12.0, pal.bgSubtle, pal.borderFocus)
@@ -206,16 +467,56 @@ func paintSettingsModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int,
     sc.addHit("action", "settings.toggle", mx + mw - 36, my + 10, 26, 26)
     sc.line(float(mx), float(my + 44), float(mx + mw), float(my + 44), pal.borderHairline, 1.0)
 
+    # Live Search Settings bar across all 7 categories
+    sbX = mx + 14
+    sbY = my + 50
+    sbW = mw - 28
+    sbStroke = pal.borderHairline
+    if app.layout.settingsSearchFocused { sbStroke = pal.borderFocus }
+    sc.popover(float(sbX), float(sbY), float(sbW), 28.0, 7.0, pal.bgCanvas, sbStroke)
+    sc.icon("search", float(sbX + 10), float(sbY + 8), 12.0, pal.textMuted)
+    sPre = ""
+    if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "settingsSearch" {
+        sPre = app.imePreedit
+    }
+    inX = float(sbX + 28)
+    inY = float(sbY + 8)
+    if app.layout.settingsSearchQuery == "" && sPre == "" {
+        sc.text("Search settings…", inX, inY, pal.textMuted, "uiSm")
+        if app.layout.settingsSearchFocused {
+            sc.line(inX, float(sbY + 6), inX, float(sbY + 22), pal.textPrimary, 1.5)
+            app.setImeCaret(inX, float(sbY + 6), 18.0)
+        }
+    } else {
+        shownQ = truncateText(app.layout.settingsSearchQuery, 58)
+        sc.text(shownQ, inX, inY, pal.textPrimary, "uiSm")
+        cx = inX + estimateTextWidthPx(shownQ, 7.0)
+        if sPre != "" {
+            pw = paintImePreedit(sc, sPre, cx, inY, 15.0, 7.0, pal.textPrimary, "uiSm")
+            app.setImeCaret(cx + pw, float(sbY + 6), 18.0)
+        } else if app.layout.settingsSearchFocused {
+            sc.line(cx, float(sbY + 6), cx, float(sbY + 22), pal.textPrimary, 1.5)
+            app.setImeCaret(cx, float(sbY + 6), 18.0)
+        }
+    }
+    sc.addHit("action", "settings.search.focus", sbX, sbY, sbW - 28, 28)
+    if app.layout.settingsSearchQuery != "" {
+        sc.icon("close", float(sbX + sbW - 20), float(sbY + 9), 10.0, pal.textMuted)
+        sc.addHit("action", "settings.search.clear", sbX + sbW - 26, sbY + 2, 24, 24)
+    }
+    sc.line(float(mx), float(my + 84), float(mx + mw), float(my + 84), pal.borderHairline, 1.0)
+
     # Left category navigation sidebar
     navW = 186
-    bodyY = my + 44
-    bodyH = mh - 88
+    bodyY = my + 84
+    bodyH = mh - 128
     sc.line(float(mx + navW), float(bodyY), float(mx + navW), float(bodyY + bodyH), pal.borderHairline, 1.0)
     cats = settingsCategories()
     ny = bodyY + 12
+    searching = app.layout.settingsSearchQuery.trim() != ""
     for i in range(len(cats)) {
         cid = cats[i]
-        act = app.layout.settingsCategory == cid
+        act = !searching && app.layout.settingsCategory == cid
         if act {
             sc.surface(float(mx + 10), float(ny), float(navW - 20), 30.0, 7.0, pal.bgActive)
         }
@@ -227,33 +528,44 @@ func paintSettingsModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int,
         ny += 34
     }
 
-    # Right active category pane
+    # Right active category pane OR live cross-category search results
     px = mx + navW + 20
-    py = bodyY + 14
+    py = bodyY + 12
     pw = mw - navW - 40
-    cat = app.layout.settingsCategory
-    if cat == "appearance" {
-        paintAppearanceSettingsPane(sc, app, pal, px, py, pw)
-    } else if cat == "toolchain" {
-        paintToolchainSettingsPane(sc, app, pal, px, py, pw)
-    } else if cat == "debugger" {
-        paintDebuggerSettingsPane(sc, app, pal, px, py, pw)
-    } else if cat == "keybindings" {
-        paintKeybindingsSettingsPane(sc, app, pal, px, py, pw)
-    } else if cat == "remote" {
-        paintRemoteSettingsPane(sc, app, pal, px, py, pw)
-    } else if cat == "agent" {
-        paintAgentSettingsPane(sc, app, pal, px, py, pw)
+    if searching {
+        paintSettingsSearchResultsPane(sc, app, pal, px, py, pw, bodyH - 12)
     } else {
-        paintEditorSettingsPane(sc, app, pal, px, py, pw)
+        cat = app.layout.settingsCategory
+        if cat == "appearance" {
+            paintAppearanceSettingsPane(sc, app, pal, px, py, pw)
+        } else if cat == "toolchain" {
+            paintToolchainSettingsPane(sc, app, pal, px, py, pw)
+        } else if cat == "debugger" {
+            paintDebuggerSettingsPane(sc, app, pal, px, py, pw)
+        } else if cat == "keybindings" {
+            paintKeybindingsSettingsPane(sc, app, pal, px, py, pw, bodyH - 12)
+        } else if cat == "remote" {
+            paintRemoteSettingsPane(sc, app, pal, px, py, pw)
+        } else if cat == "agent" {
+            paintAgentSettingsPane(sc, app, pal, px, py, pw)
+        } else {
+            paintEditorSettingsPane(sc, app, pal, px, py, pw)
+        }
     }
 
-    # Bottom footer bar with active JSON persistence path + Reset / Save
+    # Bottom footer bar with JSON persistence path + Open Settings (JSON) + Reset + Save
     footY = my + mh - 44
     sc.line(float(mx), float(footY), float(mx + mw), float(footY), pal.borderHairline, 1.0)
     destLabel = ".upstudio/settings.json"
     if app.layout.settingsScope == "user" { destLabel = "~/.config/upstudio/settings.json" }
-    sc.text("Persists to " + destLabel + " · Live apply", float(mx + 18), float(footY + 15), pal.textMuted, "monoSm")
+    sc.text(destLabel + " · Live apply", float(mx + 18), float(footY + 15), pal.textMuted, "monoSm")
+
+    jsonBtnW = 152
+    jsonBtnX = mx + mw - 178 - jsonBtnW - 10
+    sc.surface(float(jsonBtnX), float(footY + 10), float(jsonBtnW), 24.0, 6.0, pal.bgElevated)
+    sc.icon("file-code", float(jsonBtnX + 9), float(footY + 16), 11.0, pal.textPrimary)
+    sc.text("Open Settings (JSON)", float(jsonBtnX + 25), float(footY + 15), pal.textPrimary, "monoSm")
+    sc.addHit("action", "settings.openJson", jsonBtnX, footY + 10, jsonBtnW, 24)
 
     sc.surface(float(mx + mw - 178), float(footY + 10), 80.0, 24.0, 6.0, pal.bgElevated)
     sc.text("Reset", float(mx + mw - 156), float(footY + 15), pal.textSecondary, "uiSm")
