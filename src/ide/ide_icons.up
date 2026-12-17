@@ -4,7 +4,7 @@ import remixIconPolys, remixIconClass from ide.remix_paths
 import macCgBeginPath, macCgMoveTo, macCgLineTo, macCgClosePath, macCgFillPath, macSetHexFill from upkit.native.macos_api
 import lxCairoSetHex, lxCairoNewPath, lxCairoMoveTo, lxCairoLineTo, lxCairoClosePath, lxCairoFill from upkit.native.linux_api
 
-func hasRemixIcon(name: str) -> bool {
+func ideHasRemixIcon(name: str) -> bool {
     return remixIconPolys(name) != ""
 }
 

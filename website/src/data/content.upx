@@ -11,11 +11,11 @@ export const INSTALLER_PACKAGES = [
         recommended: true,
         label: "macOS Apple Silicon",
         format: "Disk Image (.dmg · UpStudio.app)",
-        size: "1.1 MB",
+        size: "1.3 MB",
         icon: "ri-apple-fill",
         file: "UpStudio-v0.2.0-darwin-arm64.dmg",
         url: "https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.dmg",
-        sha256: "verified-via-SHA256SUMS",
+        sha256: "45c2dd35b7faeb5258f877a58d7dfd3309e81792fdc200ca47e8030bdbfc7172",
         cmd: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh"
     },
     {
@@ -134,7 +134,7 @@ export const DOC_CHAPTERS = [
         imageBase: "ide_editor",
         code: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh\nupstudio .\nupstudio --index UpStudioApp\nupstudio --lsp src/main.up\nupstudio --debug src/main.up main",
         sections: [
-            { heading: "Single Native Desktop Executable", body: "UpStudio compiles with up and LLVM into a 1.1 MB macOS Apple Silicon .dmg (2.52 MB Linux -O3 binary) with authentic Remix Icons, UpLight color themes, native Cocoa/CoreText Retina rendering on macOS, GTK3/Cairo on Linux, and zero Electron or JVM overhead." },
+            { heading: "Single Native Desktop Executable", body: "UpStudio compiles with up and LLVM into a 1.3 MB macOS Apple Silicon .dmg (2.52 MB Linux -O3 binary) with authentic Remix Icons, UpLight color themes, native Cocoa/CoreText Retina rendering on macOS, GTK3/Cairo on Linux, and zero Electron or JVM overhead." },
             { heading: "Instant Project Indexing", body: "Opening any workspace parses upkg.toml, indexes classes, methods, functions, and enums across the project in milliseconds, tracks Git gutter diff markers, and loads 6 built-in productivity tools." }
         ]
     },

@@ -11,7 +11,7 @@ import SshHostConfig from remote.ssh_remote
 import IdeScene, DrawCmd from ide.scene_types
 import buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
 import drawVectorIconMac, drawVectorIconCairo from ide.ide_icons
-import macLoadFrameworks, macCls, macSel, macNsStr, macStrFromNs, macCfStr, macResolveCtAttrKey, macResolveCfCallbacks, macInvokeWindowInit, macInvokeGetRect, macInvokeGetPoint, macInvokeGetF64, macMsgPtr0, macMsgPtr1, macMsgPtr2, macMsgPtrNextEvent, macMsgVoid0, macMsgVoid1, macMsgVoidBool, macMsgVoidI64, macMsgBool0, macMsgU64, macMsgU16, macCfRelease, macCfDictCreateMutable, macCfDictSetValue, macCfAttrStrCreate, macCgColorSpaceRgb, macCgColorSpaceRelease, macCgColorCreate, macCgColorRelease, macCgBitmapCreate, macCgBitmapCreateImage, macCgImageRelease, macCgContextRelease, macCgSave, macCgRestore, macCgScale, macCgSetLineWidth, macCgBeginPath, macCgMoveTo, macCgLineTo, macCgAddArc, macCgClosePath, macCgFillPath, macCgStrokePath, macCgSetTextPos, macCgSetAntialias, macCgSetAllowsFontSmooth, macCgSetShouldSmoothFonts, macCtFontCreate, macCtLineCreate, macCtLineDraw, macSetHexFill, macSetHexStroke, macFillRectTd, macStrokeRectTd, macFillRoundRectTd from upkit.native.macos_api
+import macLoadFrameworks, macCls, macSel, macNsStr, macStrFromNs, macCfStr, macResolveCtAttrKey, macResolveCfCallbacks, macInvokeWindowInit, macInvokeGetRect, macInvokeGetPoint, macInvokeGetF64, macMsgPtr0, macMsgPtr1, macMsgPtr2, macMsgPtrNextEvent, macMsgVoid0, macMsgVoid1, macMsgVoidBool, macMsgVoidI64, macMsgBool0, macMsgU64, macMsgU16, macCfRelease, macCfDictCreateMutable, macCfDictSetValue, macCfAttrStrCreate, macCgColorSpaceRgb, macCgColorSpaceRelease, macCgColorCreate, macCgColorRelease, macCgBitmapCreate, macCgBitmapCreateImage, macCgImageRelease, macCgContextRelease, macCgSave, macCgRestore, macCgScale, macCgSetLineWidth, macCgBeginPath, macCgMoveTo, macCgLineTo, macCgAddArc, macCgClosePath, macCgFillPath, macCgStrokePath, macCgSetTextPos, macCgSetAntialias, macCgSetAllowsFontSmooth, macCgSetShouldSmoothFonts, macCtFontCreate, macCtLineCreate, macCtLineDraw, macSetHexFill, macSetHexStroke, macFillRectTd, macStrokeRectTd, macFillRoundRectTd, macStrokeRoundRectTd from upkit.native.macos_api
 import lxGtkInitCheck, lxGtkEventsPending, lxGtkMainIterDo, lxGtkWindowNew, lxGtkWindowSetTitle, lxGtkWindowSetDefSize, lxGtkDrawingAreaNew, lxGtkContainerAdd, lxGtkSetCanFocus, lxGtkGrabFocus, lxGtkAddEvents, lxGtkQueueDraw, lxGtkShowAll, lxGtkAllocW, lxGtkAllocH, lxGSignalConnect, lxGObjectUnref, lxGdkKeyvalToUnicode, lxCairoImgSurfCreate, lxCairoCreate, lxCairoDestroy, lxCairoSurfDestroy, lxCairoSurfWritePng, lxCairoSetHex, lxCairoRect, lxCairoFill, lxCairoStroke, lxCairoLineWidth, lxCairoMoveTo, lxCairoLineTo, lxCairoNewPath, lxCairoClosePath, lxCairoArc, lxCairoSave, lxCairoRestore, lxCairoScale, lxPangoCreateLayout, lxPangoShowLayout, lxPangoSetText, lxPangoSetFontDesc, lxPangoFontFromStr, lxPangoFontFree from upkit.native.linux_api
 
 # Exact normalized `up` wing logo silhouette coordinates (from repos/up/docs/logo.svg viewBox 0 0 160 112)
@@ -27,37 +27,6 @@ func upLogoPointsY() -> List<float> {
         110.2, 102.3, 85.3, 70.5, 77.6, 54.0, 1.8, 28.2, 41.6, 56.2,
         42.8, 46.8, 56.2, 41.6, 28.2, 1.8, 54.0, 77.6, 70.5, 85.3, 102.3
     ]
-}
-
-func macStrokeRoundRectTd(cg: Ptr, winH: float, x: float, y: float, w: float, h: float, rad: float) -> nil {
-    if w <= 1.0 || h <= 1.0 { return }
-    ix = x + 0.5
-    iy = y + 0.5
-    iw = w - 1.0
-    ih = h - 1.0
-    r = rad
-    if r > iw * 0.5 { r = iw * 0.5 }
-    if r > ih * 0.5 { r = ih * 0.5 }
-    if r <= 0.5 {
-        macStrokeRectTd(cg, winH, ix, iy, iw, ih)
-        return
-    }
-    pi = 3.141592653589793
-    halfPi = pi * 0.5
-    yTop = winH - iy
-    yBot = winH - (iy + ih)
-    macCgBeginPath(cg)
-    macCgMoveTo(cg, ix + r, yBot)
-    macCgLineTo(cg, ix + iw - r, yBot)
-    macCgAddArc(cg, ix + iw - r, yBot + r, r, 0.0 - halfPi, 0.0, 0)
-    macCgLineTo(cg, ix + iw, yTop - r)
-    macCgAddArc(cg, ix + iw - r, yTop - r, r, 0.0, halfPi, 0)
-    macCgLineTo(cg, ix + r, yTop)
-    macCgAddArc(cg, ix + r, yTop - r, r, halfPi, pi, 0)
-    macCgLineTo(cg, ix, yBot + r)
-    macCgAddArc(cg, ix + r, yBot + r, r, pi, pi + halfPi, 0)
-    macCgClosePath(cg)
-    macCgStrokePath(cg)
 }
 
 # === macOS CoreGraphics + CoreText Native Renderer ===
@@ -677,6 +646,9 @@ func setupCaptureScenario(app: UpStudioApp, scenario: str, mode: str) -> nil {
     app.layout.bottomDockOpen = true
     app.debugger.state = "idle"
     app.debugger.breakpoints.clear()
+    app.remote.hosts.clear()
+    app.remote.activeAlias = ""
+    app.remote.connected = false
 
     # Ensure rich open tabs
     app.layout.tabs.clear()
