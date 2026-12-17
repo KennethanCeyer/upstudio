@@ -309,7 +309,7 @@ func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
 func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, altMod: bool) -> bool {
     hitOpt = sc.hitTest(px, py)
     if isNil(hitOpt) {
-        if app.agentComposer.focused || app.layout.problemsSearchFocused || app.layout.paletteOpen || app.layout.navPopupOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.refactorPopupOpen || app.layout.refactorPreviewOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen || app.debugger.editingBpId >= 0 {
+        if app.agentComposer.focused || app.layout.problemsSearchFocused || app.layout.paletteOpen || app.layout.navPopupOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.refactorPopupOpen || app.layout.refactorPreviewOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen || app.debugger.editingBpId >= 0 || app.debugger.editingVarId != "" || app.debugger.editingWatchIdx != -2 {
             app.agentComposer.focused = false
             app.layout.problemsSearchFocused = false
             app.layout.paletteOpen = false
@@ -327,6 +327,8 @@ func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, al
             app.layout.closeContextMenu()
             app.terminals.profileMenuOpen = false
             app.debugger.cancelBreakpointEditor()
+            app.debugger.cancelEditVariable()
+            app.debugger.cancelWatchEdit()
             return true
         }
         return false
@@ -662,6 +664,50 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         }
         return false
     }
+    # Inline live variable Set-Value edit mode
+    if app.debugger.editingVarId != "" {
+        if keyName == "Escape" {
+            app.debugger.cancelEditVariable()
+            return true
+        }
+        if keyName == "Return" {
+            _ = app.runAction("debug.varEditCommit")
+            return true
+        }
+        if keyName == "BackSpace" {
+            if len(app.debugger.editVarDraft) > 0 {
+                app.debugger.editVarDraft = utf8PopLastChar(app.debugger.editVarDraft)
+            }
+            return true
+        }
+        if ch != "" && !cmdMod && !ctrlMod {
+            app.debugger.editVarDraft = app.debugger.editVarDraft + ch
+            return true
+        }
+        return false
+    }
+    # Inline + Watch / Edit Watch input mode
+    if app.debugger.editingWatchIdx != -2 {
+        if keyName == "Escape" {
+            app.debugger.cancelWatchEdit()
+            return true
+        }
+        if keyName == "Return" {
+            _ = app.runAction("debug.watchCommit")
+            return true
+        }
+        if keyName == "BackSpace" {
+            if len(app.debugger.watchDraft) > 0 {
+                app.debugger.watchDraft = utf8PopLastChar(app.debugger.watchDraft)
+            }
+            return true
+        }
+        if ch != "" && !cmdMod && !ctrlMod {
+            app.debugger.watchDraft = app.debugger.watchDraft + ch
+            return true
+        }
+        return false
+    }
     # Inline terminal tab rename mode
     if app.terminals.renamingTabIdx >= 0 {
         if keyName == "Escape" {
@@ -970,6 +1016,12 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         }
     }
     if app.layout.bottomDockOpen && app.layout.bottomDockPanel == "debug" && app.debugger.activeSubTab == "console" && !app.layout.paletteOpen && !app.layout.settingsOpen && !app.layout.findBarOpen && !app.layout.quickFixOpen {
+        if keyName == "Up" {
+            return app.debugger.consoleHistoryPrev()
+        }
+        if keyName == "Down" {
+            return app.debugger.consoleHistoryNext()
+        }
         if keyName == "Return" {
             app.runAction("debug.evalInput")
             return true

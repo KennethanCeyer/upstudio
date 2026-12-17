@@ -42,6 +42,8 @@ class DapSessionResult {
     terminated: bool
     elapsedMs: int
     rawMessages: int
+    stdoutOutput: str
+    stepStops: int
 
     func init(ok: bool, targetFile: str) {
         this.ok = ok
@@ -59,7 +61,14 @@ class DapSessionResult {
         this.terminated = false
         this.elapsedMs = 0
         this.rawMessages = 0
+        this.stdoutOutput = ""
+        this.stepStops = 0
     }
+}
+
+func breakpointsFilePath(rootDir: str) -> str {
+    if rootDir.trim() == "" { return "" }
+    return path.join(path.join(rootDir, ".upstudio"), "breakpoints.json")
 }
 
 func dapFrameMessage(jsonBody: str) -> str {
@@ -441,6 +450,13 @@ class DebugController {
     editLogDraft: str
     editBpX: int
     editBpY: int
+    editingVarId: str
+    editVarDraft: str
+    editingWatchIdx: int
+    watchDraft: str
+    consoleHistory: List<str>
+    consoleHistoryIdx: int
+    consoleSavedDraft: str
     dapCapabilities: DapCapabilities
     dapMemoryStats: Map<str, int>
     dapScopeRefs: Map<str, int>
@@ -450,6 +466,8 @@ class DebugController {
     dapLastEvalResult: str
     dapExitedCode: int
     dapTerminated: bool
+    dapStdout: str
+    dapStepStops: int
 
     func init(engine: str) {
         this.breakpoints = []
@@ -484,6 +502,13 @@ class DebugController {
         this.editLogDraft = ""
         this.editBpX = 120
         this.editBpY = 120
+        this.editingVarId = ""
+        this.editVarDraft = ""
+        this.editingWatchIdx = -2
+        this.watchDraft = ""
+        this.consoleHistory = []
+        this.consoleHistoryIdx = -1
+        this.consoleSavedDraft = ""
         this.dapCapabilities = DapCapabilities()
         this.dapMemoryStats = Map<str, int>()
         this.dapScopeRefs = Map<str, int>()
@@ -493,6 +518,8 @@ class DebugController {
         this.dapLastEvalResult = ""
         this.dapExitedCode = -1
         this.dapTerminated = false
+        this.dapStdout = ""
+        this.dapStepStops = 0
     }
 
     func activeFrameLocals() -> List<VariableNode> {
@@ -583,14 +610,119 @@ class DebugController {
     }
 
     func toggleVariableExpand(varId: str) -> bool {
+        found = this.findActiveVariable(varId)
+        if !isNil(found) {
+            return expect(found, "var").toggleExpand()
+        }
+        return false
+    }
+
+    func findActiveVariable(varId: str) -> VariableNode? {
         locs = this.activeFrameLocals()
         for i in range(len(locs)) {
             found = locs[i].findById(varId)
-            if !isNil(found) {
-                return expect(found, "var").toggleExpand()
+            if !isNil(found) { return found }
+        }
+        return nil
+    }
+
+    func refreshActiveFrameInlineHints() -> nil {
+        if this.activeFrameIdx < 0 || this.activeFrameIdx >= len(this.frames) { return }
+        f = this.frames[this.activeFrameIdx]
+        f.inlineHints.clear()
+        ln = max(1, f.line)
+        summary = StrBuf()
+        shown = 0
+        for i in range(len(f.locals)) {
+            nd = f.locals[i]
+            if nd.hasChildren() { continue }
+            if shown > 0 { summary.append("  ") }
+            summary.append(nd.name + " = " + nd.value)
+            shown += 1
+            if shown >= 3 { break }
+        }
+        if shown > 0 {
+            f.inlineHints.push(InlineVarHint(ln, summary.str()))
+        }
+        extra = StrBuf()
+        extraCnt = 0
+        for i in range(len(f.locals)) {
+            nd = f.locals[i]
+            if nd.hasChildren() {
+                for j in range(len(nd.children)) {
+                    ch = nd.children[j]
+                    if ch.changed {
+                        if extraCnt > 0 { extra.append("  ") }
+                        extra.append(nd.name + "." + ch.name + " = " + ch.value)
+                        extraCnt += 1
+                    }
+                    for k in range(len(ch.children)) {
+                        gc = ch.children[k]
+                        if gc.changed {
+                            if extraCnt > 0 { extra.append("  ") }
+                            extra.append(nd.name + "." + ch.name + "." + gc.name + " = " + gc.value)
+                            extraCnt += 1
+                        }
+                    }
+                }
             }
         }
-        return false
+        if extraCnt > 0 {
+            f.inlineHints.push(InlineVarHint(ln + 1, extra.str()))
+        }
+    }
+
+    func setVariableValue(varId: str, rawValue: str) -> bool {
+        if this.state != "paused" { return false }
+        clean = rawValue.trim()
+        if clean == "" { return false }
+        foundOpt = this.findActiveVariable(varId)
+        if isNil(foundOpt) { return false }
+        nd = expect(foundOpt, "var")
+        if nd.hasChildren() { return false }
+        finalVal = clean
+        if nd.typeName == "str" && !clean.startsWith("\"") && !clean.startsWith("'") {
+            finalVal = "\"" + clean + "\""
+        } else if nd.typeName == "" {
+            nd.typeName = inferValueType(clean)
+        }
+        nd.value = finalVal
+        nd.changed = true
+        this.refreshActiveFrameInlineHints()
+        this.syncFrameDerivedState()
+        if !isNil(this.activeDataTip) {
+            tip = expect(this.activeDataTip, "tip")
+            _ = this.resolveDataTip(tip.expr, tip.line, tip.col)
+        }
+        this.recordTrace("set-var", nd.name + " = " + finalVal)
+        return true
+    }
+
+    func beginEditVariable(varId: str) -> bool {
+        if this.state != "paused" { return false }
+        foundOpt = this.findActiveVariable(varId)
+        if isNil(foundOpt) { return false }
+        nd = expect(foundOpt, "var")
+        if nd.hasChildren() { return false }
+        this.editingVarId = varId
+        this.editVarDraft = nd.value
+        this.editingWatchIdx = -2
+        this.watchDraft = ""
+        return true
+    }
+
+    func commitEditVariable() -> bool {
+        if this.editingVarId == "" { return false }
+        vid = this.editingVarId
+        draft = this.editVarDraft
+        this.editingVarId = ""
+        this.editVarDraft = ""
+        return this.setVariableValue(vid, draft)
+    }
+
+    func cancelEditVariable() -> nil {
+        this.editingVarId = ""
+        this.editVarDraft = ""
     }
 
     func inlineHintForLine(line: int) -> str {
@@ -821,7 +953,137 @@ class DebugController {
         if idx < 0 || idx >= len(this.watchItems) { return false }
         this.watchItems.remove(idx)
         if idx < len(this.watches) { this.watches.remove(idx) }
+        if this.editingWatchIdx == idx {
+            this.editingWatchIdx = -2
+            this.watchDraft = ""
+        } else if this.editingWatchIdx > idx {
+            this.editingWatchIdx -= 1
+        }
         return true
+    }
+
+    func beginAddWatch() -> nil {
+        this.editingWatchIdx = -1
+        this.watchDraft = ""
+        this.editingVarId = ""
+        this.editVarDraft = ""
+    }
+
+    func beginEditWatch(idx: int) -> bool {
+        if idx < 0 || idx >= len(this.watchItems) { return false }
+        this.editingWatchIdx = idx
+        this.watchDraft = this.watchItems[idx].expr
+        this.editingVarId = ""
+        this.editVarDraft = ""
+        return true
+    }
+
+    func commitWatchEdit() -> bool {
+        mode = this.editingWatchIdx
+        clean = this.watchDraft.trim()
+        this.editingWatchIdx = -2
+        this.watchDraft = ""
+        if mode == -1 {
+            if clean == "" { return false }
+            this.addWatch(clean)
+            return true
+        }
+        if mode >= 0 {
+            return this.editWatch(mode, clean)
+        }
+        return false
+    }
+
+    func cancelWatchEdit() -> nil {
+        this.editingWatchIdx = -2
+        this.watchDraft = ""
+    }
+
+    func serializeBreakpointsJson() -> str {
+        bpArr = json.array()
+        for i in range(len(this.breakpoints)) {
+            bp = this.breakpoints[i]
+            o = json.object()
+                .setInt("id", bp.id)
+                .setStr("kind", bp.kind)
+                .setStr("filePath", bp.filePath)
+                .setInt("line", bp.line)
+                .setStr("funcName", bp.funcName)
+                .setStr("exceptionFilter", bp.exceptionFilter)
+                .setStr("condition", bp.condition)
+                .setStr("hitCondition", bp.hitCondition)
+                .setStr("logMessage", bp.logMessage)
+                .setBool("enabled", bp.enabled)
+            bpArr.push(o)
+        }
+        wArr = json.array()
+        for i in range(len(this.watchItems)) {
+            wArr.pushStr(this.watchItems[i].expr)
+        }
+        root = json.object()
+            .setStr("version", "0.2.0")
+            .set("breakpoints", bpArr)
+            .set("watches", wArr)
+        return root.stringify() + "\n"
+    }
+
+    func saveBreakpointsState(rootDir: str) -> bool {
+        fp = breakpointsFilePath(rootDir)
+        if fp == "" { return false }
+        file.mkdirAll(path.join(rootDir, ".upstudio"))
+        file.writeAll(fp, this.serializeBreakpointsJson())
+        return true
+    }
+
+    func loadBreakpointsState(rootDir: str) -> int {
+        fp = breakpointsFilePath(rootDir)
+        if fp == "" || !file.exists(fp) { return 0 }
+        obj = json.parse(file.readAll(fp))
+        if obj.kind() != "object" { return 0 }
+        if obj.has("breakpoints") && obj.get("breakpoints").kind() == "array" {
+            this.breakpoints.clear()
+            arr = obj.get("breakpoints")
+            for i in range(arr.len()) {
+                it = arr.at(i)
+                if it.kind() != "object" { continue }
+                bid = this.nextBpId
+                if it.has("id") && int(it.get("id").asInt()) > 0 {
+                    bid = int(it.get("id").asInt())
+                }
+                if bid >= this.nextBpId { this.nextBpId = bid + 1 }
+                fpVal = ""
+                if it.has("filePath") { fpVal = it.get("filePath").asStr() }
+                lnVal = 0
+                if it.has("line") { lnVal = int(it.get("line").asInt()) }
+                fnVal = ""
+                if it.has("funcName") { fnVal = it.get("funcName").asStr() }
+                condVal = ""
+                if it.has("condition") { condVal = it.get("condition").asStr() }
+                bp = Breakpoint(bid, fpVal, lnVal, fnVal, condVal)
+                if it.has("kind") && it.get("kind").asStr() != "" {
+                    bp.kind = it.get("kind").asStr()
+                }
+                if it.has("exceptionFilter") { bp.exceptionFilter = it.get("exceptionFilter").asStr() }
+                if it.has("hitCondition") { bp.hitCondition = it.get("hitCondition").asStr() }
+                if it.has("logMessage") { bp.logMessage = it.get("logMessage").asStr() }
+                if it.has("enabled") { bp.enabled = it.get("enabled").asBool() }
+                this.breakpoints.push(bp)
+            }
+        }
+        if obj.has("watches") && obj.get("watches").kind() == "array" {
+            this.watches.clear()
+            this.watchItems.clear()
+            wArr = obj.get("watches")
+            for i in range(wArr.len()) {
+                ex = wArr.at(i).asStr().trim()
+                if ex != "" {
+                    this.watches.push(ex)
+                    this.watchItems.push(WatchItem(ex))
+                }
+            }
+            this.evaluateWatches()
+        }
+        return len(this.breakpoints) + len(this.watchItems)
     }
 
     func evaluateWatches() -> nil {
@@ -844,11 +1106,50 @@ class DebugController {
         }
     }
 
+    func recordConsoleHistory(expr: str) -> nil {
+        n = len(this.consoleHistory)
+        if n == 0 || this.consoleHistory[n - 1] != expr {
+            this.consoleHistory.push(expr)
+            if len(this.consoleHistory) > 50 {
+                this.consoleHistory.remove(0)
+            }
+        }
+        this.consoleHistoryIdx = -1
+        this.consoleSavedDraft = ""
+    }
+
+    func consoleHistoryPrev() -> bool {
+        n = len(this.consoleHistory)
+        if n == 0 { return false }
+        if this.consoleHistoryIdx < 0 {
+            this.consoleSavedDraft = this.consoleInput
+            this.consoleHistoryIdx = n - 1
+        } else if this.consoleHistoryIdx > 0 {
+            this.consoleHistoryIdx -= 1
+        }
+        this.consoleInput = this.consoleHistory[this.consoleHistoryIdx]
+        return true
+    }
+
+    func consoleHistoryNext() -> bool {
+        if this.consoleHistoryIdx < 0 { return false }
+        if this.consoleHistoryIdx + 1 < len(this.consoleHistory) {
+            this.consoleHistoryIdx += 1
+            this.consoleInput = this.consoleHistory[this.consoleHistoryIdx]
+        } else {
+            this.consoleHistoryIdx = -1
+            this.consoleInput = this.consoleSavedDraft
+            this.consoleSavedDraft = ""
+        }
+        return true
+    }
+
     func evalConsole(expr: str) -> ConsoleEntry {
         clean = expr.trim()
         if clean == "" {
             return ConsoleEntry("error", "", "empty expression")
         }
+        this.recordConsoleHistory(clean)
         if clean == ":bt" {
             sb = StrBuf()
             for i in range(len(this.frames)) {
@@ -934,6 +1235,27 @@ class DebugController {
         this.stepHistory.push("until:" + str(targetLine))
         this.recordTrace("run-to-cursor", "paused at line " + str(this.currentLine))
         return "paused:" + str(this.currentLine)
+    }
+
+    func setNextStatement(filePath: str, targetLine: int) -> str {
+        ln = max(1, targetLine)
+        if this.state != "paused" || len(this.frames) == 0 {
+            this.seedLivePause(filePath, ln)
+        }
+        this.currentFile = filePath
+        this.currentLine = ln
+        this.state = "paused"
+        if this.activeFrameIdx >= 0 && this.activeFrameIdx < len(this.frames) {
+            f = this.frames[this.activeFrameIdx]
+            f.filePath = filePath
+            f.line = ln
+            f.location = path.base(filePath) + ":" + str(ln)
+            this.refreshActiveFrameInlineHints()
+            this.syncFrameDerivedState()
+        }
+        this.stepHistory.push("set-next:" + str(ln))
+        this.recordTrace("set-next", "jumped IP to line " + str(ln))
+        return "nextLine:" + str(ln)
     }
 
     func saveLaunchConfig(rootDir: str, cfg: RunConfiguration) -> bool {
@@ -1111,6 +1433,30 @@ class DebugController {
         return this.buildDapReq("evaluate", args)
     }
 
+    func buildDapNextReq(threadId: int) -> str {
+        return this.buildDapReq("next", json.object().setInt("threadId", threadId))
+    }
+
+    func buildDapStepInReq(threadId: int) -> str {
+        return this.buildDapReq("stepIn", json.object().setInt("threadId", threadId))
+    }
+
+    func buildDapStepOutReq(threadId: int) -> str {
+        return this.buildDapReq("stepOut", json.object().setInt("threadId", threadId))
+    }
+
+    func buildDapContinueReq(threadId: int) -> str {
+        return this.buildDapReq("continue", json.object().setInt("threadId", threadId))
+    }
+
+    func buildDapSetVariableReq(varRef: int, name: str, value: str) -> str {
+        args = json.object()
+            .setInt("variablesReference", varRef)
+            .setStr("name", name)
+            .setStr("value", value)
+        return this.buildDapReq("setVariable", args)
+    }
+
     func buildDapDisconnectReq() -> str {
         return this.buildDapReq("disconnect", json.object())
     }
@@ -1129,7 +1475,23 @@ class DebugController {
                     reason = obj.get("body").get("reason").asStr()
                 }
                 this.dapLastStoppedReason = reason
+                if reason == "step" { this.dapStepStops += 1 }
                 this.recordTrace("dap-stopped", "reason=" + reason)
+                return true
+            }
+            if evName == "continued" {
+                this.state = "running"
+                return true
+            }
+            if evName == "output" {
+                if obj.has("body") && obj.get("body").has("output") {
+                    chunk = obj.get("body").get("output").asStr()
+                    this.dapStdout = this.dapStdout + chunk
+                    cleanOut = chunk.trim()
+                    if cleanOut != "" {
+                        this.consoleEntries.push(ConsoleEntry("system", "stdout", cleanOut))
+                    }
+                }
                 return true
             }
             if evName == "exited" {
@@ -1272,6 +1634,8 @@ class DebugController {
         this.dapLastEvalResult = ""
         this.dapExitedCode = -1
         this.dapTerminated = false
+        this.dapStdout = ""
+        this.dapStepStops = 0
         this.dapMemoryStats = Map<str, int>()
 
         sb = StrBuf()
@@ -1317,6 +1681,77 @@ class DebugController {
         res.terminated = this.dapTerminated
         res.elapsedMs = max(1, time.nowMs() - t0)
         res.rawMessages = len(msgs)
+        res.stdoutOutput = this.dapStdout
+        res.stepStops = this.dapStepStops
+        return res
+    }
+
+    func runLiveDapStepSession(targetFile: str, bpLine: int, steps: List<str>, evalExpr: str) -> DapSessionResult {
+        t0 = time.nowMs()
+        if !file.exists(targetFile) {
+            return DapSessionResult(false, targetFile)
+        }
+        this.currentFile = targetFile
+        this.dapLastStoppedReason = ""
+        this.dapVerifiedBpCount = 0
+        this.dapLastEvalResult = ""
+        this.dapExitedCode = -1
+        this.dapTerminated = false
+        this.dapStdout = ""
+        this.dapStepStops = 0
+        this.dapMemoryStats = Map<str, int>()
+
+        sb = StrBuf()
+        sb.append(this.buildDapInitializeReq())
+        sb.append(this.buildDapLaunchReq(targetFile, bpLine <= 0))
+        if bpLine > 0 {
+            sb.append(this.buildDapSetBreakpointsReq(targetFile, [bpLine]))
+        }
+        sb.append(this.buildDapConfigDoneReq())
+        sb.append(this.buildDapStackTraceReq(1))
+        for i in range(len(steps)) {
+            st = steps[i]
+            if st == "next" {
+                sb.append(this.buildDapNextReq(1))
+            } else if st == "stepIn" {
+                sb.append(this.buildDapStepInReq(1))
+            } else if st == "stepOut" {
+                sb.append(this.buildDapStepOutReq(1))
+            } else if st == "continue" {
+                sb.append(this.buildDapContinueReq(1))
+            } else if st == "variables" {
+                sb.append(this.buildDapScopesReq(0))
+                sb.append(this.buildDapVariablesReq(1001))
+            } else if st == "evaluate" && evalExpr != "" {
+                sb.append(this.buildDapEvaluateReq(evalExpr, 0))
+            }
+        }
+        sb.append(this.buildDapDisconnectReq())
+
+        tmpIn = path.join(file.tempDir(), "upstudio_dap_step_" + str(os.pid()) + "_" + str(time.nowUs()) + ".dap")
+        file.writeAll(tmpIn, sb.str())
+        errRedir = "2>/dev/null"
+        if os.platform() == "windows" { errRedir = "2>nul" }
+        raw = process.capture("up debug --dap < \"" + tmpIn + "\" " + errRedir)
+        if file.exists(tmpIn) { file.remove(tmpIn) }
+
+        msgs = dapUnframeMessages(raw)
+        for i in range(len(msgs)) {
+            _ = this.parseDapMessage(msgs[i])
+        }
+
+        res = DapSessionResult(len(msgs) > 0 && this.dapCapabilities.supportsConfigDone, targetFile)
+        res.stoppedReason = this.dapLastStoppedReason
+        res.verifiedBreakpoints = this.dapVerifiedBpCount
+        res.frameCount = len(this.frames)
+        res.localCount = len(this.activeFrameLocals())
+        res.evalResult = this.dapLastEvalResult
+        res.exitedCode = this.dapExitedCode
+        res.terminated = this.dapTerminated
+        res.elapsedMs = max(1, time.nowMs() - t0)
+        res.rawMessages = len(msgs)
+        res.stdoutOutput = this.dapStdout
+        res.stepStops = this.dapStepStops
         return res
     }
 

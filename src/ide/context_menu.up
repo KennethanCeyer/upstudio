@@ -135,6 +135,7 @@ func buildBreakpointContextMenu(app: UpStudioApp, lineNo: int) -> List<ContextMe
         if !bp.enabled { enLbl = "Enable Breakpoint" }
         items.push(ctxItem(enLbl, "debug.toggleBpId:" + sId, "check", "", false))
         items.push(ctxItem("Run to Line " + sLn, "debug.runToLine:" + sLn, "cursor", "", false))
+        items.push(ctxItem("Set Next Statement (Line " + sLn + ")", "debug.setNextLine:" + sLn, "arrow-right", "", false))
         items.push(ctxSep())
         items.push(ctxItem("Remove Breakpoint", "debug.removeBpId:" + sId, "trash", "", true))
     } else {
@@ -143,6 +144,7 @@ func buildBreakpointContextMenu(app: UpStudioApp, lineNo: int) -> List<ContextMe
         items.push(ctxItem("Add Logpoint…", "debug.addLogpointAtLine:" + sLn, "message", "", false))
         items.push(ctxSep())
         items.push(ctxItem("Run to Line " + sLn, "debug.runToLine:" + sLn, "cursor", "", false))
+        items.push(ctxItem("Set Next Statement (Line " + sLn + ")", "debug.setNextLine:" + sLn, "arrow-right", "", false))
     }
     return items
 }

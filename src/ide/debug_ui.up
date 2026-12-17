@@ -206,7 +206,7 @@ func paintDebugConsolePane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: i
         dcPre = app.imePreedit
     }
     if inp == "" && dcPre == "" {
-        sc.text(truncateText("Evaluate expression (e.g. startupUs > 8000, app.modules[0])…", max(16, (w - 104) / 7)), float(x + 20), float(inY + 5), pal.textMuted, "monoSm")
+        sc.text(truncateText("Evaluate expression (Up/Down history, e.g. startupUs > 8000)…", max(16, (w - 104) / 7)), float(x + 20), float(inY + 5), pal.textMuted, "monoSm")
         if app.activeImeTarget() == "debugConsole" {
             app.setImeCaret(float(x + 20), float(inY + 3), 16.0)
         }
@@ -295,19 +295,21 @@ func paintLiveDebuggerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: i
         }
     }
 
-    # Column 2: Expandable VariableNode Tree + Live Watches
+    # Column 2: Expandable VariableNode Tree (with live Set-Value inline edit) + Live Watches (+ Watch & Edit Watch)
     c2x = x + 14 + col1W
     sc.text("VARIABLES & WATCHES", float(c2x), float(bodyY), pal.textMuted, "monoSm")
     vy = bodyY + 18
     rows = app.debugger.activeFlatVariables()
-    watchReserve = 0
-    if len(app.debugger.watchItems) > 0 { watchReserve = min(len(app.debugger.watchItems), 2) * 18 + 18 }
+    watchRowsNeed = len(app.debugger.watchItems)
+    if app.debugger.editingWatchIdx == -1 { watchRowsNeed += 1 }
+    watchReserve = 24 + min(watchRowsNeed, 2) * 19
     maxVarRows = max(1, (bodyH - 20 - watchReserve) / 18)
     for i in range(min(len(rows), maxVarRows)) {
         r: FlatVarRow = rows[i]
         nd = r.node
         indent = r.depth * 12
-        if nd.changed {
+        isVarEditing = !nd.hasChildren() && app.debugger.editingVarId == nd.id
+        if nd.changed && !isVarEditing {
             sc.roundRect(float(c2x - 2), float(vy - 2), float(col2W - 8), 17.0, 4.0, pal.accentSoft, 0.85)
         }
         if nd.hasChildren() {
@@ -319,34 +321,120 @@ func paintLiveDebuggerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: i
         kTxt = nd.name
         if nd.typeName != "" { kTxt = kTxt + ":" + nd.typeName }
         kX = c2x + indent + 13
-        kMax = max(8, min(len(kTxt), 22))
+        kMax = max(8, min(len(kTxt), 18))
         sc.text(truncateText(kTxt, kMax), float(kX), float(vy), pal.tokProperty, "monoSm")
         vX = kX + kMax * 7 + 4
-        vCol = pal.tokString
-        if nd.changed { vCol = pal.warnYellow }
-        if vX < c2x + col2W - 20 {
-            vTxt = "= " + nd.value
-            if nd.memoryTag != "" && r.depth == 0 { vTxt = vTxt + " [" + nd.memoryTag + "]" }
-            sc.text(truncateText(vTxt, max(6, (c2x + col2W - vX - 10) / 7)), float(vX), float(vy), vCol, "monoSm")
+        if isVarEditing {
+            edW = max(56, c2x + col2W - vX - 48)
+            sc.surface(float(vX - 2), float(vy - 2), float(edW), 17.0, 4.0, pal.bgCanvas)
+            sc.roundRect(float(vX - 2), float(vy - 1), 2.0, 15.0, 1.0, pal.textPrimary, 0.9)
+            draftV = truncateText(app.debugger.editVarDraft, max(6, (edW - 8) / 7))
+            sc.text(draftV, float(vX + 3), float(vy), pal.textPrimary, "monoSm")
+            curX = float(vX + 3) + estimateTextWidthPx(draftV, 7.0)
+            if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "debugVarEdit" {
+                preW = paintImePreedit(sc, app.imePreedit, curX, float(vy), 13.0, 7.0, pal.textPrimary, "monoSm")
+                app.setImeCaret(curX + preW, float(vy - 1), 15.0)
+            } else {
+                sc.line(curX, float(vy - 1), curX, float(vy + 13), pal.textPrimary, 1.4)
+                app.setImeCaret(curX, float(vy - 1), 15.0)
+            }
+            okX = vX + edW + 2
+            sc.surface(float(okX), float(vy - 2), 22.0, 17.0, 4.0, pal.bgActive)
+            sc.text("OK", float(okX + 4), float(vy), pal.textPrimary, "monoSm")
+            sc.addHit("action", "debug.varEditCommit", okX, vy - 2, 22, 17)
+            sc.icon("close", float(okX + 27), float(vy + 2), 9.0, pal.textMuted)
+            sc.addHit("action", "debug.varEditCancel", okX + 24, vy - 2, 16, 17)
+        } else {
+            vCol = pal.tokString
+            if nd.changed { vCol = pal.warnYellow }
+            if vX < c2x + col2W - 20 {
+                vTxt = "= " + nd.value
+                if nd.memoryTag != "" && r.depth == 0 { vTxt = vTxt + " [" + nd.memoryTag + "]" }
+                sc.text(truncateText(vTxt, max(6, (c2x + col2W - vX - 10) / 7)), float(vX), float(vy), vCol, "monoSm")
+            }
+            if !nd.hasChildren() && app.debugger.state == "paused" {
+                sc.addHit("action", "debug.editVar:" + nd.id, kX, vy - 2, max(24, c2x + col2W - kX - 8), 17)
+            }
         }
         vy += 18
     }
 
-    # Live Watch Expressions section
-    if len(app.debugger.watchItems) > 0 && vy + 24 < bodyY + bodyH {
+    # Live Watch Expressions section (always visible with inline + Watch & Edit Watch)
+    if vy + 22 < bodyY + bodyH {
         vy += 4
         sc.line(float(c2x), float(vy - 2), float(c2x + col2W - 14), float(vy - 2), pal.borderHairline, 0.7)
         sc.text("WATCHES", float(c2x), float(vy + 2), pal.textMuted, "monoSm")
-        vy += 17
-        for i in range(min(len(app.debugger.watchItems), 2)) {
+        addWBtnX = c2x + col2W - 68
+        sc.surface(float(addWBtnX), float(vy), 56.0, 16.0, 4.0, pal.bgElevated)
+        sc.text("+ Watch", float(addWBtnX + 5), float(vy + 2), pal.textSecondary, "monoSm")
+        sc.addHit("action", "debug.watchAddStart", addWBtnX, vy, 56, 16)
+        vy += 19
+
+        if app.debugger.editingWatchIdx == -1 && vy + 16 <= bodyY + bodyH {
+            inW = max(60, col2W - 66)
+            sc.surface(float(c2x), float(vy - 2), float(inW), 18.0, 4.0, pal.bgCanvas)
+            sc.roundRect(float(c2x), float(vy - 1), 2.0, 16.0, 1.0, pal.textPrimary, 0.9)
+            wDraft = app.debugger.watchDraft
+            wPre = ""
+            if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "debugWatchEdit" {
+                wPre = app.imePreedit
+            }
+            if wDraft == "" && wPre == "" {
+                sc.text(truncateText("Add watch expr…", max(8, (inW - 10) / 7)), float(c2x + 6), float(vy + 1), pal.textMuted, "monoSm")
+                sc.line(float(c2x + 6), float(vy), float(c2x + 6), float(vy + 13), pal.textPrimary, 1.4)
+                app.setImeCaret(float(c2x + 6), float(vy), 15.0)
+            } else {
+                shownW = truncateText(wDraft, max(8, (inW - 10) / 7))
+                sc.text(shownW, float(c2x + 6), float(vy + 1), pal.textPrimary, "monoSm")
+                wx = float(c2x + 6) + estimateTextWidthPx(shownW, 7.0)
+                if wPre != "" {
+                    preW = paintImePreedit(sc, wPre, wx, float(vy + 1), 13.0, 7.0, pal.textPrimary, "monoSm")
+                    app.setImeCaret(wx + preW, float(vy), 15.0)
+                } else {
+                    sc.line(wx, float(vy), wx, float(vy + 13), pal.textPrimary, 1.4)
+                    app.setImeCaret(wx, float(vy), 15.0)
+                }
+            }
+            sc.surface(float(c2x + inW + 4), float(vy - 2), 32.0, 18.0, 4.0, pal.bgActive)
+            sc.text("Add", float(c2x + inW + 9), float(vy + 1), pal.textPrimary, "monoSm")
+            sc.addHit("action", "debug.watchCommit", c2x + inW + 4, vy - 2, 32, 18)
+            sc.icon("close", float(c2x + inW + 41), float(vy + 2), 9.0, pal.textMuted)
+            sc.addHit("action", "debug.watchCancel", c2x + inW + 38, vy - 2, 16, 18)
+            vy += 19
+        }
+
+        for i in range(min(len(app.debugger.watchItems), 3)) {
             if vy + 16 > bodyY + bodyH { break }
             wItem = app.debugger.watchItems[i]
+            if app.debugger.editingWatchIdx == i {
+                inW = max(60, col2W - 66)
+                sc.surface(float(c2x), float(vy - 2), float(inW), 18.0, 4.0, pal.bgCanvas)
+                sc.roundRect(float(c2x), float(vy - 1), 2.0, 16.0, 1.0, pal.textPrimary, 0.9)
+                shownW = truncateText(app.debugger.watchDraft, max(8, (inW - 10) / 7))
+                sc.text(shownW, float(c2x + 6), float(vy + 1), pal.textPrimary, "monoSm")
+                wx = float(c2x + 6) + estimateTextWidthPx(shownW, 7.0)
+                if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "debugWatchEdit" {
+                    preW = paintImePreedit(sc, app.imePreedit, wx, float(vy + 1), 13.0, 7.0, pal.textPrimary, "monoSm")
+                    app.setImeCaret(wx + preW, float(vy), 15.0)
+                } else {
+                    sc.line(wx, float(vy), wx, float(vy + 13), pal.textPrimary, 1.4)
+                    app.setImeCaret(wx, float(vy), 15.0)
+                }
+                sc.surface(float(c2x + inW + 4), float(vy - 2), 34.0, 18.0, 4.0, pal.bgActive)
+                sc.text("Save", float(c2x + inW + 7), float(vy + 1), pal.textPrimary, "monoSm")
+                sc.addHit("action", "debug.watchCommit", c2x + inW + 4, vy - 2, 34, 18)
+                sc.icon("close", float(c2x + inW + 42), float(vy + 2), 9.0, pal.textMuted)
+                sc.addHit("action", "debug.watchCancel", c2x + inW + 39, vy - 2, 16, 18)
+                vy += 19
+                continue
+            }
             wCol = pal.tokFn
             if !wItem.ok { wCol = pal.bpRed }
             else if wItem.changed { wCol = pal.warnYellow }
             sc.icon("eye", float(c2x), float(vy + 2), 10.0, pal.textMuted)
             wTxt = wItem.expr + " = " + wItem.value
             sc.text(truncateText(wTxt, max(10, (col2W - 34) / 7)), float(c2x + 14), float(vy), wCol, "monoSm")
+            sc.addHit("action", "debug.watchEditStart:" + str(i), c2x, vy - 2, max(20, col2W - 30), 16)
             sc.icon("close", float(c2x + col2W - 22), float(vy + 2), 9.0, pal.textMuted)
             sc.addHit("action", "debug.removeWatch:" + str(i), c2x + col2W - 26, vy - 2, 18, 16)
             vy += 17

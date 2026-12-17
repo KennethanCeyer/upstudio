@@ -391,3 +391,253 @@ test "debugger UI rendering, distinct breakpoint badges, breakpoint editor popov
     file.remove(path.join(tmpDir, "src/main.up"))
     file.remove(path.join(tmpDir, "up.json"))
 }
+
+test "M5-Polish: live Variable Set-Value, .upstudio/breakpoints.json persistence, inline +Watch/EditWatch, Console Up/Down history & Set Next Statement" {
+    tmpDir = path.join(file.tempDir(), "upstudio_m5_polish_ui")
+    file.mkdirAll(path.join(tmpDir, "src"))
+    file.writeAll(path.join(tmpDir, "up.json"), "{\"name\":\"m5-polish\",\"version\":\"0.1.0\",\"entry\":\"src/main.up\"}\n")
+    file.writeAll(path.join(tmpDir, "src/main.up"), "func main() {\n    startupUs = 8240\n    workspaceDir = \"repos/upstudio\"\n    stepCount = 0\n    print(startupUs)\n}\n")
+    bpJsonPath = path.join(path.join(tmpDir, ".upstudio"), "breakpoints.json")
+    if file.exists(bpJsonPath) { file.remove(bpJsonPath) }
+
+    app = UpStudioApp(tmpDir, "dark", "gemini-2.5-flash")
+    assertTrue(app.openFile("src/main.up"))
+
+    # Not paused guards
+    assertFalse(app.debugger.setVariableValue("f0.startupUs", "9999"))
+    assertFalse(app.debugger.beginEditVariable("f0.startupUs"))
+    assertFalse(app.debugger.commitEditVariable())
+    assertFalse(app.debugger.consoleHistoryPrev())
+    assertFalse(app.debugger.consoleHistoryNext())
+
+    # Start paused debugger
+    assertTrue(app.runAction("debug.start").contains("paused"))
+    app.activeBuffer().setCursor(2, 6)
+    assertTrue(app.runAction("debug.datatip").contains("DataTip:"))
+
+    # 1. Live Variable Mutation (Set Value) via action + immediate Watch & inline hint & DataTip re-eval
+    app.debugger.addWatch("startupUs * 2")
+    assertEq(app.runAction("debug.setVar:f0.startupUs=12500"), "setVar:f0.startupUs=true")
+    vStartup = expect(app.debugger.findActiveVariable("f0.startupUs"), "startupUs")
+    assertEq(vStartup.value, "12500")
+    assertTrue(vStartup.changed)
+    lastW = app.debugger.watchItems[len(app.debugger.watchItems) - 1]
+    assertEq(lastW.value, "25000")
+    assertTrue(app.debugger.inlineHintForLine(app.debugger.currentLine).contains("startupUs = 12500"))
+    assertFalse(isNil(app.debugger.activeDataTip))
+    assertEq(expect(app.debugger.activeDataTip, "tip").value, "12500")
+
+    # Mutate nested scalar & string auto-quoting + container/invalid guards
+    assertEq(app.runAction("debug.setVar:f0.workspaceDir=repos/demo"), "setVar:f0.workspaceDir=true")
+    assertEq(expect(app.debugger.findActiveVariable("f0.workspaceDir"), "ws").value, "\"repos/demo\"")
+    assertEq(app.runAction("debug.setVar:f0.app.theme.id=uplight-light"), "setVar:f0.app.theme.id=true")
+    assertEq(app.runAction("debug.setVar:f0.app=bad"), "setVar:f0.app=false")
+    assertEq(app.runAction("debug.setVar:missing=1"), "setVar:missing=false")
+    assertEq(app.runAction("debug.setVar:badNoEq"), "setVar=false")
+    assertFalse(app.debugger.setVariableValue("f0.startupUs", "   "))
+    assertFalse(app.debugger.beginEditVariable("f0.app"))
+
+    # Inline Variable Set-Value edit UI + keyboard + IME + commit & cancel (row 0 visible in pane!)
+    assertEq(app.runAction("debug.editVar:f0.workspaceDir"), "editVar:f0.workspaceDir=true")
+    assertEq(app.activeImeTarget(), "debugVarEdit")
+    scVarCaret = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scVarCaret.cmds) > 150)
+    app.setImePreedit("9", true)
+    scVarIme = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scVarIme.cmds) > 150)
+    app.clearImeState()
+    assertEq(app.runAction("debug.varEditCommit"), "varEditCommit=true")
+
+    assertEq(app.runAction("debug.editVar:f0.stepCount"), "editVar:f0.stepCount=true")
+    assertTrue(handleIdeKeyWithMods(app, "BackSpace", "", false, false))
+    assertTrue(app.routeImeCommit("7"))
+    assertTrue(handleIdeKeyWithMods(app, "7", "7", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "Return", "", false, false))
+    assertEq(app.debugger.editingVarId, "")
+    assertEq(expect(app.debugger.findActiveVariable("f0.stepCount"), "sc").value, "77")
+
+    assertEq(app.runAction("debug.editVar:f0.stepCount"), "editVar:f0.stepCount=true")
+    assertTrue(handleIdeKeyWithMods(app, "Escape", "", false, false))
+    assertEq(app.debugger.editingVarId, "")
+    assertEq(app.runAction("debug.varEditCancel"), "varEditCancel")
+
+    # 2. Inline + Watch Input Strip & Edit Watch (including IME + BackSpace + commit/cancel)
+    assertEq(app.runAction("debug.watchAddStart"), "watchAddStart")
+    assertEq(app.activeImeTarget(), "debugWatchEdit")
+    scWatchEmpty = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scWatchEmpty.cmds) > 150)
+    app.setImePreedit("step", true)
+    scWatchPre = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scWatchPre.cmds) > 150)
+    app.clearImeState()
+    assertTrue(app.routeImeCommit("stepCount"))
+    assertTrue(handleIdeKeyWithMods(app, "+", "+", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "9", "9", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "BackSpace", "", false, false))
+    assertTrue(handleIdeKeyWithMods(app, "3", "3", false, false))
+    scWatchTyped = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scWatchTyped.cmds) > 150)
+    assertTrue(handleIdeKeyWithMods(app, "Return", "", false, false))
+    assertEq(app.debugger.editingWatchIdx, -2)
+    addedW = app.debugger.watchItems[len(app.debugger.watchItems) - 1]
+    assertEq(addedW.expr, "stepCount+3")
+    assertEq(addedW.value, "80")
+
+    # Edit Watch inline & cancel & removeWatch index adjustment
+    assertEq(app.runAction("debug.watchEditStart:0"), "watchEditStart=true")
+    scEditWatchCaret = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scEditWatchCaret.cmds) > 150)
+    app.setImePreedit("1", true)
+    scEditWatch = buildIdeScene(app, 1440, 900)
+    assertTrue(len(scEditWatch.cmds) > 150)
+    app.clearImeState()
+    app.debugger.watchDraft = "stepCount * 2"
+    assertEq(app.runAction("debug.watchCommit"), "watchCommit=true")
+    assertEq(app.debugger.watchItems[0].expr, "stepCount * 2")
+    assertEq(app.debugger.watchItems[0].value, "154")
+    assertEq(app.runAction("debug.watchEditStart:99"), "watchEditStart=false")
+    assertEq(app.runAction("debug.watchAddStart"), "watchAddStart")
+    assertTrue(handleIdeKeyWithMods(app, "Escape", "", false, false))
+    assertEq(app.runAction("debug.watchCancel"), "watchCancel")
+    assertFalse(app.debugger.commitWatchEdit())
+    assertEq(app.runAction("debug.watchEditStart:1"), "watchEditStart=true")
+    assertTrue(app.debugger.removeWatch(0))
+    assertEq(app.debugger.editingWatchIdx, 0)
+    assertTrue(app.debugger.removeWatch(0))
+    assertEq(app.debugger.editingWatchIdx, -2)
+
+    # 3. Debug Console Up/Down REPL History Navigation
+    assertEq(app.runAction("debug.subTab:console"), "debugSubTab=console")
+    _ = app.runAction("debug.eval:stepCount + 1")
+    _ = app.runAction("debug.eval:stepCount + 1")
+    _ = app.runAction("debug.eval:startupUs - 500")
+    assertEq(len(app.debugger.consoleHistory), 2)
+    app.debugger.consoleInput = "unsent_draft"
+    assertTrue(handleIdeKeyWithMods(app, "Up", "", false, false))
+    assertEq(app.debugger.consoleInput, "startupUs - 500")
+    assertTrue(handleIdeKeyWithMods(app, "Up", "", false, false))
+    assertEq(app.debugger.consoleInput, "stepCount + 1")
+    assertTrue(handleIdeKeyWithMods(app, "Down", "", false, false))
+    assertEq(app.debugger.consoleInput, "startupUs - 500")
+    assertTrue(handleIdeKeyWithMods(app, "Down", "", false, false))
+    assertEq(app.debugger.consoleInput, "unsent_draft")
+    assertFalse(handleIdeKeyWithMods(app, "Down", "", false, false))
+    app.debugger.consoleInput = ""
+
+    # 4. Set Next Statement via gutter breakpoint context menu & direct action
+    assertEq(app.runAction("debug.subTab:inspect"), "debugSubTab=inspect")
+    assertTrue(app.runAction("debug.setNextLine:4").contains("nextLine:4"))
+    assertEq(app.debugger.currentLine, 4)
+    assertEq(app.activeBuffer().cursorLine, 4)
+    assertEq(app.debugger.frames[0].line, 4)
+
+    # Verify Set Next Statement appears in gutter context menu (both with & without breakpoint)
+    assertTrue(app.runAction("debug.toggleBpAtLine:2").contains("active=true"))
+    scBpMenu = buildIdeScene(app, 1440, 900)
+    bpGutterX = -1
+    bpGutterY = -1
+    for i in range(len(scBpMenu.hits)) {
+        if scBpMenu.hits[i].id == "toggleBp" && scBpMenu.hits[i].arg == "2" {
+            bpGutterX = scBpMenu.hits[i].x + 5
+            bpGutterY = scBpMenu.hits[i].y + 5
+            break
+        }
+    }
+    assertTrue(bpGutterX > 0)
+    assertTrue(handleIdeRightClick(app, scBpMenu, bpGutterX, bpGutterY))
+    scMenuOpen = buildIdeScene(app, 1440, 900)
+    foundSetNextHit = false
+    for i in range(len(scMenuOpen.hits)) {
+        if scMenuOpen.hits[i].id == "ctxAction" && scMenuOpen.hits[i].arg == "debug.setNextLine:2" {
+            foundSetNextHit = true
+            break
+        }
+    }
+    assertTrue(foundSetNextHit)
+    assertTrue(handleIdeKeyWithMods(app, "Escape", "", false, false))
+
+    # 5. .upstudio/breakpoints.json Persistence (all kinds + watches + fresh UpStudioApp reload)
+    bpCond = app.debugger.addConditionalBreakpoint("src/main.up", 3, "startupUs > 8000", ">= 2")
+    bpCond.enabled = false
+    _ = app.debugger.addLogpoint("src/main.up", 5, "Step {stepCount}")
+    _ = app.debugger.addFuncBreakpoint("main", "stepCount > 0")
+    _ = app.debugger.addExceptionBreakpoint("uncaught", "")
+    assertEq(app.runAction("debug.saveBreakpoints"), "breakpoints.save=true")
+    assertTrue(file.exists(bpJsonPath))
+
+    # Reload into a brand-new UpStudioApp instance (auto-loaded in init!) & explicit load action
+    app2 = UpStudioApp(tmpDir, "dark", "gemini-2.5-flash")
+    assertGe(len(app2.debugger.breakpoints), 5)
+    assertGe(len(app2.debugger.watchItems), 1)
+    foundCond = false
+    foundLog = false
+    foundFn = false
+    foundExc = false
+    for i in range(len(app2.debugger.breakpoints)) {
+        bp = app2.debugger.breakpoints[i]
+        if bp.line == 3 && bp.condition == "startupUs > 8000" && bp.hitCondition == ">= 2" && !bp.enabled {
+            foundCond = true
+        }
+        if bp.kind == "logpoint" && bp.logMessage == "Step {stepCount}" { foundLog = true }
+        if bp.kind == "function" && bp.funcName == "main" { foundFn = true }
+        if bp.kind == "exception" && bp.exceptionFilter == "uncaught" { foundExc = true }
+    }
+    assertTrue(foundCond)
+    assertTrue(foundLog)
+    assertTrue(foundFn)
+    assertTrue(foundExc)
+    assertTrue(app2.runAction("debug.loadBreakpoints").startsWith("breakpoints.load="))
+
+    # Edge cases for persistence
+    assertFalse(app2.debugger.saveBreakpointsState(""))
+    assertEq(app2.debugger.loadBreakpointsState(""), 0)
+    assertEq(app2.debugger.loadBreakpointsState(path.join(tmpDir, "no_such_dir")), 0)
+
+    file.remove(bpJsonPath)
+    file.remove(path.join(tmpDir, "src/main.up"))
+    file.remove(path.join(tmpDir, "up.json"))
+}
+
+test "M5-Polish: DAP Content-Length request builders (next/stepIn/stepOut/continue/setVariable) & live up debug --dap stepping roundtrip" {
+    dbg = DebugController("native")
+    rInit = dbg.buildDapInitializeReq()
+    rBp = dbg.buildDapSetBreakpointsReq("a.up", [6])
+    rSt = dbg.buildDapStackTraceReq(1)
+    rVars = dbg.buildDapVariablesReq(1001)
+    rEval = dbg.buildDapEvaluateReq("a + 1", 0)
+    rNext = dbg.buildDapNextReq(1)
+    rIn = dbg.buildDapStepInReq(1)
+    rOut = dbg.buildDapStepOutReq(1)
+    rCont = dbg.buildDapContinueReq(1)
+    rSetVar = dbg.buildDapSetVariableReq(1001, "x", "42")
+
+    assertTrue(rInit.startsWith("Content-Length:") && rInit.contains("\"command\":\"initialize\""))
+    assertTrue(rBp.startsWith("Content-Length:") && rBp.contains("\"command\":\"setBreakpoints\""))
+    assertTrue(rSt.startsWith("Content-Length:") && rSt.contains("\"command\":\"stackTrace\""))
+    assertTrue(rVars.startsWith("Content-Length:") && rVars.contains("\"command\":\"variables\""))
+    assertTrue(rEval.startsWith("Content-Length:") && rEval.contains("\"command\":\"evaluate\""))
+    assertTrue(rNext.startsWith("Content-Length:") && rNext.contains("\"command\":\"next\""))
+    assertTrue(rIn.startsWith("Content-Length:") && rIn.contains("\"command\":\"stepIn\""))
+    assertTrue(rOut.startsWith("Content-Length:") && rOut.contains("\"command\":\"stepOut\""))
+    assertTrue(rCont.startsWith("Content-Length:") && rCont.contains("\"command\":\"continue\""))
+    assertTrue(rSetVar.startsWith("Content-Length:") && rSetVar.contains("\"command\":\"setVariable\""))
+
+    # Missing file guard
+    miss = dbg.runLiveDapStepSession(path.join(file.tempDir(), "no_such_dap_step.up"), 1, ["continue"], "")
+    assertFalse(miss.ok)
+
+    # Live roundtrip against `up debug --dap` exercising initialize, launch, setBreakpoints, stackTrace, next, stepIn, variables, evaluate, stepOut, continue, disconnect
+    tmpFile = path.join(file.tempDir(), "upstudio_m5_dap_step_roundtrip.up")
+    file.writeAll(tmpFile, "func helper(x: int) -> int {\n    y = x + 1\n    return y\n}\nfunc main() {\n    a = 10\n    b = helper(a)\n    print(str(b))\n}\n")
+    liveDbg = DebugController("native")
+    res = liveDbg.runLiveDapStepSession(tmpFile, 6, ["next", "stepIn", "variables", "evaluate", "stepOut", "continue"], "x")
+    assertTrue(res.ok)
+    assertEq(res.verifiedBreakpoints, 1)
+    assertGe(res.stepStops, 3)
+    assertGe(res.frameCount, 1)
+    assertEq(res.evalResult, "10")
+    assertTrue(res.stdoutOutput.contains("11"))
+    assertEq(res.exitedCode, 0)
+    assertTrue(res.terminated)
+    file.remove(tmpFile)
+}

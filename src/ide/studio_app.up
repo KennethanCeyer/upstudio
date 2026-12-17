@@ -206,6 +206,7 @@ class UpStudioApp {
         this.syncProfilerSources()
         this.seedDefaultWorkspaceState()
         _ = this.restoreWorkspaceSession()
+        _ = this.debugger.loadBreakpointsState(this.workspace.rootDir)
         this.startupUs = max(1, time.nowUs() - t0)
     }
 
@@ -404,6 +405,7 @@ class UpStudioApp {
     func saveWorkspaceSession() -> bool {
         ok = saveSessionToWorkspace(this.workspace.rootDir, this.buildSessionState())
         if ok {
+            _ = this.debugger.saveBreakpointsState(this.workspace.rootDir)
             this.statusMessage = "Session saved (.upstudio/session.json)"
         }
         return ok
@@ -2803,6 +2805,14 @@ class UpStudioApp {
             this.statusMessage = "Run to line " + str(ln) + " -> " + res
             return this.statusMessage
         }
+        if actionId.startsWith("debug.setNextLine:") {
+            ln = actionId.readN(18, len(actionId) - 18).toStr().toInt()
+            this.layout.setDockPanel("bottom", "debug")
+            res = this.debugger.setNextStatement(this.activeRelPath(), ln)
+            this.activeBuffer().setCursor(max(1, ln), 1)
+            this.statusMessage = "Set next statement -> " + res
+            return this.statusMessage
+        }
         if actionId.startsWith("debug.selectFrame:") {
             idx = actionId.readN(18, len(actionId) - 18).toStr().toInt()
             if this.debugger.selectFrame(idx) {
@@ -2820,6 +2830,63 @@ class UpStudioApp {
             vid = actionId.readN(16, len(actionId) - 16).toStr()
             exp = this.debugger.toggleVariableExpand(vid)
             return "var:" + vid + "=" + str(exp)
+        }
+        if actionId.startsWith("debug.setVar:") {
+            rest = actionId.readN(13, len(actionId) - 13).toStr()
+            eq = rest.indexOf("=")
+            if eq <= 0 { return "setVar=false" }
+            vid = rest.readN(0, eq).toStr().trim()
+            val = rest.readN(eq + 1, len(rest) - eq - 1).toStr()
+            ok = this.debugger.setVariableValue(vid, val)
+            if ok { this.statusMessage = "Updated variable " + vid + " = " + val.trim() }
+            return "setVar:" + vid + "=" + str(ok)
+        }
+        if actionId.startsWith("debug.editVar:") {
+            vid = actionId.readN(14, len(actionId) - 14).toStr()
+            ok = this.debugger.beginEditVariable(vid)
+            if ok { this.statusMessage = "Editing variable " + vid }
+            return "editVar:" + vid + "=" + str(ok)
+        }
+        if actionId == "debug.varEditCommit" {
+            ok = this.debugger.commitEditVariable()
+            this.statusMessage = "Variable updated=" + str(ok)
+            return "varEditCommit=" + str(ok)
+        }
+        if actionId == "debug.varEditCancel" {
+            this.debugger.cancelEditVariable()
+            return "varEditCancel"
+        }
+        if actionId == "debug.watchAddStart" {
+            this.layout.setDockPanel("bottom", "debug")
+            this.debugger.activeSubTab = "inspect"
+            this.debugger.beginAddWatch()
+            this.statusMessage = "Add watch expression"
+            return "watchAddStart"
+        }
+        if actionId.startsWith("debug.watchEditStart:") {
+            idx = actionId.readN(21, len(actionId) - 21).toStr().toInt()
+            ok = this.debugger.beginEditWatch(idx)
+            if ok { this.statusMessage = "Editing watch #" + str(idx) }
+            return "watchEditStart=" + str(ok)
+        }
+        if actionId == "debug.watchCommit" {
+            ok = this.debugger.commitWatchEdit()
+            this.statusMessage = "Watch updated=" + str(ok)
+            return "watchCommit=" + str(ok)
+        }
+        if actionId == "debug.watchCancel" {
+            this.debugger.cancelWatchEdit()
+            return "watchCancel"
+        }
+        if actionId == "debug.saveBreakpoints" {
+            ok = this.debugger.saveBreakpointsState(this.workspace.rootDir)
+            if ok { this.statusMessage = "Saved .upstudio/breakpoints.json" }
+            return "breakpoints.save=" + str(ok)
+        }
+        if actionId == "debug.loadBreakpoints" {
+            cnt = this.debugger.loadBreakpointsState(this.workspace.rootDir)
+            this.statusMessage = "Loaded " + str(cnt) + " breakpoint/watch item(s)"
+            return "breakpoints.load=" + str(cnt)
         }
         if actionId.startsWith("debug.subTab:") {
             tab = actionId.readN(13, len(actionId) - 13).toStr()
@@ -3184,6 +3251,8 @@ class UpStudioApp {
             return "none"
         }
         if this.debugger.editingBpId >= 0 { return "bpEditor" }
+        if this.debugger.editingVarId != "" { return "debugVarEdit" }
+        if this.debugger.editingWatchIdx != -2 { return "debugWatchEdit" }
         if this.terminals.renamingTabIdx >= 0 { return "termRename" }
         if this.layout.settingsOpen {
             if this.layout.settingsEditingField != "" { return "settingsField" }
@@ -3244,6 +3313,14 @@ class UpStudioApp {
             } else {
                 this.debugger.editLogDraft = this.debugger.editLogDraft + committed
             }
+            return true
+        }
+        if target == "debugVarEdit" {
+            this.debugger.editVarDraft = this.debugger.editVarDraft + committed
+            return true
+        }
+        if target == "debugWatchEdit" {
+            this.debugger.watchDraft = this.debugger.watchDraft + committed
             return true
         }
         if target == "termRename" {
