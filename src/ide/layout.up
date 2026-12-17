@@ -51,8 +51,12 @@ class IdeLayout {
     findRegex: bool
     completionOpen: bool
     settingsOpen: bool
+    settingsCategory: str
+    settingsScope: str
+    openMenuId: str
     minimapVisible: bool
     indentGuidesVisible: bool
+    wordWrapEnabled: bool
     commands: List<PaletteCommand>
 
     func init() {
@@ -72,8 +76,12 @@ class IdeLayout {
         this.findRegex = false
         this.completionOpen = false
         this.settingsOpen = false
+        this.settingsCategory = "editor"
+        this.settingsScope = "workspace"
+        this.openMenuId = ""
         this.minimapVisible = true
         this.indentGuidesVisible = true
+        this.wordWrapEnabled = false
         this.commands = []
         this.registerDefaultCommands()
     }

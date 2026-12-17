@@ -1,0 +1,244 @@
+# upstudio/src/ide/menu_bar.up - Commercial-grade flat monochrome top application menu bar & interactive dropdowns
+
+import UpStudioApp from ide.studio_app
+import IdeScene, IdePalette from ide.scene_types
+
+class MenuItem {
+    label: str
+    actionId: str
+    shortcut: str
+    separator: bool
+    checked: bool
+
+    func init(label: str, actionId: str, shortcut: str, separator: bool, checked: bool) {
+        this.label = label
+        this.actionId = actionId
+        this.shortcut = shortcut
+        this.separator = separator
+        this.checked = checked
+    }
+}
+
+class MenuGroup {
+    id: str
+    label: str
+    items: List<MenuItem>
+
+    func init(id: str, label: str) {
+        this.id = id
+        this.label = label
+        this.items = []
+    }
+
+    func add(label: str, actionId: str, shortcut: str, checked: bool) -> nil {
+        this.items.push(MenuItem(label, actionId, shortcut, false, checked))
+    }
+
+    func sep() -> nil {
+        this.items.push(MenuItem("", "", "", true, false))
+    }
+}
+
+func scOr(app: UpStudioApp, actionId: str, fallback: str) -> str {
+    custom = app.settings.shortcutFor(actionId)
+    if custom != "" { return custom }
+    return fallback
+}
+
+func buildIdeMenus(app: UpStudioApp) -> List<MenuGroup> {
+    menus: List<MenuGroup> = []
+
+    mFile = MenuGroup("file", "File")
+    mFile.add("New File", "file.new", scOr(app, "file.new", "Cmd+N"), false)
+    mFile.add("Open File…", "file.open", "Cmd+P", false)
+    mFile.add("Save", "file.save", scOr(app, "file.save", "Cmd+S"), false)
+    mFile.add("Save All", "file.saveAll", scOr(app, "file.saveAll", "Cmd+Shift+S"), false)
+    mFile.sep()
+    mFile.add("Close Tab", "file.closeTab", scOr(app, "file.closeTab", "Cmd+W"), false)
+    mFile.sep()
+    mFile.add("Preferences…", "settings.toggle", scOr(app, "settings.toggle", "Cmd+,"), false)
+    menus.push(mFile)
+
+    mEdit = MenuGroup("edit", "Edit")
+    mEdit.add("Undo", "edit.undo", scOr(app, "edit.undo", "Cmd+Z"), false)
+    mEdit.add("Redo", "edit.redo", scOr(app, "edit.redo", "Cmd+Shift+Z"), false)
+    mEdit.sep()
+    mEdit.add("Find & Replace", "find.toggle", scOr(app, "find.toggle", "Cmd+F"), app.layout.findBarOpen)
+    mEdit.add("Trigger Autocomplete", "completion.toggle", "Ctrl+Space", app.layout.completionOpen)
+    mEdit.add("Quick Fix…", "edit.quickFix", scOr(app, "edit.quickFix", "Alt+Enter"), false)
+    mEdit.sep()
+    mEdit.add("Duplicate Line", "edit.duplicateLine", "Cmd+D", false)
+    mEdit.add("Toggle Line Comment", "edit.toggleComment", "Cmd+/", false)
+    mEdit.add("Format Document", "format.active", "Shift+Alt+F", false)
+    menus.push(mEdit)
+
+    mSel = MenuGroup("selection", "Selection")
+    mSel.add("Select All", "selection.selectAll", "Cmd+A", false)
+    mSel.sep()
+    mSel.add("Move Line Up", "selection.moveLineUp", "Alt+Up", false)
+    mSel.add("Move Line Down", "selection.moveLineDown", "Alt+Down", false)
+    mSel.sep()
+    mSel.add("Indent Line", "selection.indent", "Cmd+]", false)
+    mSel.add("Outdent Line", "selection.outdent", "Cmd+[", false)
+    menus.push(mSel)
+
+    mView = MenuGroup("view", "View")
+    mView.add("Command Palette…", "palette.toggle", scOr(app, "palette.toggle", "Cmd+K"), app.layout.paletteOpen)
+    mView.sep()
+    mView.add("Explorer Dock", "dock.left", "Cmd+B", app.layout.leftDockOpen)
+    mView.add("Bottom Tool Dock", "dock.bottom", "Cmd+J", app.layout.bottomDockOpen)
+    mView.add("AI Agent Dock", "dock.right", "Cmd+I", app.layout.rightDockOpen)
+    mView.sep()
+    mView.add("Split Editor Right", "split.vertical", scOr(app, "split.vertical", "Cmd+\\"), app.layout.splitMode == "vertical")
+    mView.add("Minimap", "minimap.toggle", scOr(app, "minimap.toggle", "Cmd+M"), app.layout.minimapVisible)
+    mView.add("Indent Guides", "guides.toggle", "", app.layout.indentGuidesVisible)
+    mView.add("Word Wrap", "editor.wordWrap.toggle", "Alt+Z", app.layout.wordWrapEnabled)
+    mView.sep()
+    mView.add("Switch UpLight Theme", "theme.toggle", "Cmd+Shift+T", false)
+    menus.push(mView)
+
+    mGo = MenuGroup("go", "Go")
+    mGo.add("Go to File…", "file.find", "Cmd+P", false)
+    mGo.add("Go to Symbol…", "go.symbol", scOr(app, "go.symbol", "Cmd+O"), false)
+    mGo.add("Go to Line…", "go.line", scOr(app, "go.line", "Cmd+G"), false)
+    mGo.sep()
+    mGo.add("Next Editor Tab", "go.nextTab", "Ctrl+Tab", false)
+    mGo.add("Previous Editor Tab", "go.prevTab", "Ctrl+Shift+Tab", false)
+    mGo.sep()
+    mGo.add("Remote SSH Hosts…", "remote.panel", "Cmd+Shift+R", false)
+    menus.push(mGo)
+
+    mRun = MenuGroup("run", "Run")
+    mRun.add("Type & Borrow Check", "build.check", "Cmd+Shift+B", false)
+    mRun.add("Build Project (-O3)", "build.run", scOr(app, "build.run", "Cmd+F9"), false)
+    mRun.sep()
+    mRun.add("Start Debugging (udb)", "debug.start", scOr(app, "debug.start", "Ctrl+D"), app.debugger.state == "paused")
+    mRun.add("Toggle Breakpoint", "debug.toggleBp", "Cmd+F8", false)
+    mRun.add("Step Over", "debug.stepOver", "F10", false)
+    mRun.add("Step Into", "debug.stepInto", "F11", false)
+    mRun.add("Step Out", "debug.stepOut", "Shift+F11", false)
+    mRun.add("Stop Debugger", "debug.stop", "Shift+F5", false)
+    mRun.sep()
+    mRun.add("Start Live Profiler", "profile.run", scOr(app, "profile.run", "Cmd+Shift+P"), false)
+    menus.push(mRun)
+
+    mRef = MenuGroup("refactor", "Refactor")
+    mRef.add("Rename Symbol…", "refactor.rename", scOr(app, "refactor.rename", "F2"), false)
+    mRef.add("Extract Function…", "refactor.extractFunc", "Cmd+Alt+M", false)
+    mRef.add("Extract Variable…", "refactor.extractVar", "Cmd+Alt+V", false)
+    mRef.sep()
+    mRef.add("Optimize Imports", "refactor.optimizeImports", "Ctrl+Alt+O", false)
+    mRef.add("Quick Fix…", "edit.quickFix", scOr(app, "edit.quickFix", "Alt+Enter"), false)
+    menus.push(mRef)
+
+    mTerm = MenuGroup("terminal", "Terminal")
+    mTerm.add("New Terminal", "terminal.new", scOr(app, "terminal.new", "Ctrl+`"), false)
+    mTerm.add("Focus Terminal", "terminal.focus", "", false)
+    mTerm.add("Clear Terminal", "terminal.clear", "", false)
+    mTerm.sep()
+    mTerm.add("Run Test Suite", "terminal.runTests", "", false)
+    menus.push(mTerm)
+
+    mHelp = MenuGroup("help", "Help")
+    mHelp.add("Command Palette…", "palette.toggle", scOr(app, "palette.toggle", "Cmd+K"), false)
+    mHelp.add("Keyboard Shortcuts", "help.shortcuts", "Cmd+K Cmd+S", false)
+    mHelp.add("Settings & Preferences", "settings.toggle", scOr(app, "settings.toggle", "Cmd+,"), false)
+    mHelp.sep()
+    mHelp.add("About UpStudio", "help.about", "", false)
+    menus.push(mHelp)
+
+    return menus
+}
+
+func menuIdsOrder() -> List<str> {
+    return ["file", "edit", "selection", "view", "go", "run", "refactor", "terminal", "help"]
+}
+
+func cycleOpenMenu(app: UpStudioApp, delta: int) -> bool {
+    if app.layout.openMenuId == "" { return false }
+    ids = menuIdsOrder()
+    for i in range(len(ids)) {
+        if ids[i] == app.layout.openMenuId {
+            nextIdx = (i + delta + len(ids)) % len(ids)
+            app.layout.openMenuId = ids[nextIdx]
+            return true
+        }
+    }
+    return false
+}
+
+func paintMenuBar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int) -> int {
+    if !app.settings.showMenuBar { return 44 }
+    barY = 40
+    barH = 26
+    sc.fillRect(0.0, float(barY), float(w), float(barH), pal.bgChrome, 1.0)
+    sc.line(8.0, float(barY + barH - 1), float(w - 8), float(barY + barH - 1), pal.borderHairline, 0.7)
+
+    menus = buildIdeMenus(app)
+    mx = 12
+    for i in range(len(menus)) {
+        m = menus[i]
+        mw = max(44, len(m.label) * 7 + 18)
+        isOpen = app.layout.openMenuId == m.id
+        if isOpen {
+            sc.surface(float(mx), float(barY + 2), float(mw), 20.0, 6.0, pal.bgActive)
+        }
+        fg = pal.textSecondary
+        if isOpen { fg = pal.textPrimary }
+        sc.text(m.label, float(mx + 9), float(barY + 6), fg, "uiSm")
+        sc.addHit("action", "menu.toggle:" + m.id, mx, barY + 1, mw, 22)
+        mx += mw + 2
+    }
+
+    # Right-side quiet settings summary indicator (Font · Tab · Wrap)
+    wrapTag = ""
+    if app.settings.wordWrap { wrapTag = " · Wrap" }
+    meta = str(app.settings.fontSize) + "px · " + str(app.settings.tabSize) + "sp" + wrapTag
+    sc.text(meta, float(w - len(meta) * 7 - 16), float(barY + 6), pal.textMuted, "monoSm")
+    sc.addHit("action", "settings.toggle", w - len(meta) * 7 - 24, barY + 1, len(meta) * 7 + 18, 22)
+    return barY + barH + 4
+}
+
+func paintOpenMenuDropdown(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int) -> nil {
+    if !app.settings.showMenuBar || app.layout.openMenuId == "" { return }
+    menus = buildIdeMenus(app)
+    mx = 12
+    foundIdx = -1
+    for i in range(len(menus)) {
+        if menus[i].id == app.layout.openMenuId {
+            foundIdx = i
+            break
+        }
+        mx += max(44, len(menus[i].label) * 7 + 18) + 2
+    }
+    if foundIdx < 0 { return }
+
+    grp = menus[foundIdx]
+    dropW = 264
+    if mx + dropW > w - 12 { mx = max(12, w - dropW - 12) }
+    dropH = 12
+    for i in range(len(grp.items)) {
+        if grp.items[i].separator { dropH += 9 } else { dropH += 26 }
+    }
+    dropY = 66
+    sc.popover(float(mx), float(dropY), float(dropW), float(dropH), 10.0, pal.bgSubtle, pal.borderFocus)
+
+    ry = dropY + 6
+    for i in range(len(grp.items)) {
+        it = grp.items[i]
+        if it.separator {
+            sc.line(float(mx + 10), float(ry + 4), float(mx + dropW - 10), float(ry + 4), pal.borderHairline, 0.8)
+            ry += 9
+        } else {
+            if it.checked {
+                sc.icon("check", float(mx + 12), float(ry + 7), 11.0, pal.textPrimary)
+            }
+            sc.text(it.label, float(mx + 30), float(ry + 6), pal.textPrimary, "uiSm")
+            if it.shortcut != "" {
+                sc.text(it.shortcut, float(mx + dropW - len(it.shortcut) * 7 - 12), float(ry + 6), pal.textMuted, "monoSm")
+            }
+            sc.addHit("action", it.actionId, mx + 6, ry, dropW - 12, 24)
+            ry += 26
+        }
+    }
+}

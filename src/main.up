@@ -32,6 +32,7 @@ func printUsage() -> nil {
     print("  upstudio --ssh-list                     List auto-discovered ~/.ssh/config and saved SSH hosts")
     print("  upstudio --ssh-setup <user@host:/path>  Save SSH profile and print ~/.ssh/config + bootstrap command")
     print("  upstudio --ssh-probe <alias>            Probe remote SSH host for up toolchain and latency")
+    print("  upstudio --settings                     Show effective layered user/workspace IDE settings")
     print("  upstudio --languages                    List all supported syntax highlighting languages")
     print("  upstudio --check-design                 Render Dark/Light IDE shells and audit design compliance")
     print("  upstudio --version                      Print version")
@@ -245,6 +246,10 @@ func main() {
             resp = app.modules.invoke(args[2], args[3], pay, "")
             print("module ok=" + str(resp.ok) + " elapsed=" + str(resp.elapsedUs) + "us")
             if resp.ok { print(resp.output) } else { print("error:", resp.error); os.exit(1) }
+            return
+        }
+        if cmd == "--settings" {
+            print("settings | " + app.settings.summaryLine() + " | user=" + str(app.settings.loadedUser) + " | workspace=" + str(app.settings.loadedWorkspace))
             return
         }
         if cmd == "--check-design" {

@@ -1,0 +1,648 @@
+# upstudio/src/core/settings.up - Multi-category persistent IDE settings & preferences (user + workspace layered JSON)
+
+import file
+import json
+import os
+import path
+
+func settingsCategories() -> List<str> {
+    return ["editor", "appearance", "toolchain", "debugger", "keybindings", "remote", "agent"]
+}
+
+func settingsCategoryLabel(cat: str) -> str {
+    if cat == "editor" { return "Editor" }
+    if cat == "appearance" { return "Appearance" }
+    if cat == "toolchain" { return "Toolchain & Lint" }
+    if cat == "debugger" { return "Debugger" }
+    if cat == "keybindings" { return "Keybindings" }
+    if cat == "remote" { return "Remote SSH" }
+    if cat == "agent" { return "AI Agent" }
+    return "Editor"
+}
+
+func defaultUserSettingsPath() -> str {
+    xdg = os.env("XDG_CONFIG_HOME")
+    if xdg != "" {
+        return path.join(xdg, "upstudio/settings.json")
+    }
+    home = os.env("HOME")
+    if home != "" {
+        return path.join(home, ".config/upstudio/settings.json")
+    }
+    return path.join(file.tempDir(), "upstudio_settings.json")
+}
+
+func workspaceSettingsPath(workspaceDir: str) -> str {
+    if workspaceDir == "" { return "" }
+    return path.join(workspaceDir, ".upstudio/settings.json")
+}
+
+func isValidThemeId(v: str) -> bool {
+    return v == "uplight-dark" || v == "uplight-light" || v == "uplight-dusk" || v == "uplight-paper"
+}
+
+func isValidAutoSave(v: str) -> bool {
+    return v == "off" || v == "afterDelay" || v == "onFocusChange"
+}
+
+func isValidDensity(v: str) -> bool {
+    return v == "comfortable" || v == "compact"
+}
+
+func isValidBuildProfile(v: str) -> bool {
+    return v == "debug" || v == "default" || v == "release" || v == "size"
+}
+
+func isValidDebuggerEngine(v: str) -> bool {
+    return v == "native" || v == "lldb" || v == "gdb"
+}
+
+func isValidAgentProfile(v: str) -> bool {
+    return v == "build" || v == "plan" || v == "explore" || v == "debug" || v == "review"
+}
+
+func keybindingActionIds() -> List<str> {
+    return [
+        "file.new",
+        "file.save",
+        "file.saveAll",
+        "file.closeTab",
+        "edit.undo",
+        "edit.redo",
+        "find.toggle",
+        "edit.quickFix",
+        "palette.toggle",
+        "settings.toggle",
+        "minimap.toggle",
+        "split.vertical",
+        "go.line",
+        "go.symbol",
+        "build.run",
+        "debug.start",
+        "profile.run",
+        "refactor.rename",
+        "terminal.new"
+    ]
+}
+
+class StudioSettings {
+    # Editor
+    fontSize: int
+    tabSize: int
+    insertSpaces: bool
+    wordWrap: bool
+    minimap: bool
+    indentGuides: bool
+    lineNumbers: bool
+    formatOnSave: bool
+    autoSave: str
+
+    # Appearance
+    themeId: str
+    showMenuBar: bool
+    showStatusBar: bool
+    uiDensity: str
+
+    # Toolchain & Lint
+    upBin: str
+    lspBin: str
+    lintBin: str
+    udbBin: str
+    lintOnSave: bool
+    lintOnOpen: bool
+    buildProfile: str
+
+    # Debugger
+    debuggerEngine: str
+    stopOnEntry: bool
+    inlineValues: bool
+    showHex: bool
+
+    # Keybindings
+    keybindings: Map<str, str>
+
+    # Remote SSH
+    sshConfigPath: str
+    sshTimeoutSec: int
+    sshForwardAgent: bool
+    sshAutoProbe: bool
+
+    # AI Agent
+    agentModel: str
+    agentDefaultProfile: str
+    agentAutoApproveRead: bool
+    agentMaxContextFiles: int
+
+    # Persistence metadata
+    userConfigPath: str
+    workspaceConfigPath: str
+    loadedUser: bool
+    loadedWorkspace: bool
+    lastWarnings: List<str>
+
+    func init() {
+        this.keybindings = Map<str, str>()
+        this.userConfigPath = defaultUserSettingsPath()
+        this.workspaceConfigPath = ""
+        this.loadedUser = false
+        this.loadedWorkspace = false
+        this.lastWarnings = []
+        this.resetToDefaults()
+    }
+
+    func resetToDefaults() -> nil {
+        this.fontSize = 13
+        this.tabSize = 4
+        this.insertSpaces = true
+        this.wordWrap = false
+        this.minimap = true
+        this.indentGuides = true
+        this.lineNumbers = true
+        this.formatOnSave = false
+        this.autoSave = "off"
+
+        this.themeId = "uplight-dark"
+        this.showMenuBar = true
+        this.showStatusBar = true
+        this.uiDensity = "comfortable"
+
+        this.upBin = "up"
+        this.lspBin = "up lsp"
+        this.lintBin = "up lint"
+        this.udbBin = "udb"
+        this.lintOnSave = true
+        this.lintOnOpen = true
+        this.buildProfile = "release"
+
+        this.debuggerEngine = "native"
+        this.stopOnEntry = false
+        this.inlineValues = true
+        this.showHex = false
+
+        this.sshConfigPath = "~/.ssh/config"
+        this.sshTimeoutSec = 5
+        this.sshForwardAgent = false
+        this.sshAutoProbe = true
+
+        this.agentModel = "gemini-2.5-flash"
+        this.agentDefaultProfile = "build"
+        this.agentAutoApproveRead = true
+        this.agentMaxContextFiles = 16
+
+        this.keybindings = Map<str, str>()
+        this.keybindings.set("file.new", "Cmd+N")
+        this.keybindings.set("file.save", "Cmd+S")
+        this.keybindings.set("file.saveAll", "Cmd+Shift+S")
+        this.keybindings.set("file.closeTab", "Cmd+W")
+        this.keybindings.set("edit.undo", "Cmd+Z")
+        this.keybindings.set("edit.redo", "Cmd+Shift+Z")
+        this.keybindings.set("find.toggle", "Cmd+F")
+        this.keybindings.set("edit.quickFix", "Alt+Enter")
+        this.keybindings.set("palette.toggle", "Cmd+K")
+        this.keybindings.set("settings.toggle", "Cmd+,")
+        this.keybindings.set("minimap.toggle", "Cmd+M")
+        this.keybindings.set("split.vertical", "Cmd+\\")
+        this.keybindings.set("go.line", "Cmd+G")
+        this.keybindings.set("go.symbol", "Cmd+O")
+        this.keybindings.set("build.run", "Cmd+F9")
+        this.keybindings.set("debug.start", "Ctrl+D")
+        this.keybindings.set("profile.run", "Cmd+Shift+P")
+        this.keybindings.set("refactor.rename", "F2")
+        this.keybindings.set("terminal.new", "Ctrl+`")
+    }
+
+    func tabString() -> str {
+        if !this.insertSpaces { return "\t" }
+        sb = StrBuf()
+        for _ in range(this.tabSize) { sb.append(" ") }
+        return sb.str()
+    }
+
+    func shortcutFor(actionId: str) -> str {
+        if this.keybindings.has(actionId) {
+            return this.keybindings.get(actionId)
+        }
+        return ""
+    }
+
+    func setKeybinding(actionId: str, shortcut: str) -> bool {
+        aid = actionId.trim()
+        sc = shortcut.trim()
+        if aid == "" || sc == "" { return false }
+        this.keybindings.set(aid, sc)
+        return true
+    }
+
+    func actionForCmdKey(keyName: str) -> str {
+        target = "cmd+" + keyName.toLower()
+        ids = keybindingActionIds()
+        for i in range(len(ids)) {
+            aid = ids[i]
+            if this.shortcutFor(aid).toLower() == target {
+                return aid
+            }
+        }
+        return ""
+    }
+
+    func applyJsonText(raw: str) -> List<str> {
+        warns: List<str> = []
+        if raw.trim() == "" { return warns }
+        obj = json.parse(raw)
+        if obj.kind() != "object" {
+            warns.push("settings JSON root must be an object")
+            return warns
+        }
+
+        if obj.has("editor") && obj.get("editor").kind() == "object" {
+            ed = obj.get("editor")
+            if ed.has("fontSize") {
+                fs = ed.get("fontSize").asInt()
+                if fs < 10 || fs > 28 {
+                    warns.push("editor.fontSize clamped to 10..28")
+                }
+                this.fontSize = clamp(fs, 10, 28)
+            }
+            if ed.has("tabSize") {
+                ts = ed.get("tabSize").asInt()
+                if ts == 2 || ts == 4 || ts == 8 {
+                    this.tabSize = ts
+                } else {
+                    warns.push("editor.tabSize must be 2, 4, or 8")
+                }
+            }
+            if ed.has("insertSpaces") { this.insertSpaces = ed.get("insertSpaces").asBool() }
+            if ed.has("wordWrap") { this.wordWrap = ed.get("wordWrap").asBool() }
+            if ed.has("minimap") { this.minimap = ed.get("minimap").asBool() }
+            if ed.has("indentGuides") { this.indentGuides = ed.get("indentGuides").asBool() }
+            if ed.has("lineNumbers") { this.lineNumbers = ed.get("lineNumbers").asBool() }
+            if ed.has("formatOnSave") { this.formatOnSave = ed.get("formatOnSave").asBool() }
+            if ed.has("autoSave") {
+                asv = ed.get("autoSave").asStr()
+                if isValidAutoSave(asv) { this.autoSave = asv } else { warns.push("invalid editor.autoSave") }
+            }
+        }
+
+        if obj.has("appearance") && obj.get("appearance").kind() == "object" {
+            ap = obj.get("appearance")
+            if ap.has("themeId") {
+                tid = ap.get("themeId").asStr()
+                if isValidThemeId(tid) { this.themeId = tid } else { warns.push("invalid appearance.themeId") }
+            }
+            if ap.has("showMenuBar") { this.showMenuBar = ap.get("showMenuBar").asBool() }
+            if ap.has("showStatusBar") { this.showStatusBar = ap.get("showStatusBar").asBool() }
+            if ap.has("uiDensity") {
+                den = ap.get("uiDensity").asStr()
+                if isValidDensity(den) { this.uiDensity = den } else { warns.push("invalid appearance.uiDensity") }
+            }
+        }
+
+        if obj.has("toolchain") && obj.get("toolchain").kind() == "object" {
+            tc = obj.get("toolchain")
+            if tc.has("upBin") && tc.get("upBin").asStr().trim() != "" { this.upBin = tc.get("upBin").asStr().trim() }
+            if tc.has("lspBin") && tc.get("lspBin").asStr().trim() != "" { this.lspBin = tc.get("lspBin").asStr().trim() }
+            if tc.has("lintBin") && tc.get("lintBin").asStr().trim() != "" { this.lintBin = tc.get("lintBin").asStr().trim() }
+            if tc.has("udbBin") && tc.get("udbBin").asStr().trim() != "" { this.udbBin = tc.get("udbBin").asStr().trim() }
+            if tc.has("lintOnSave") { this.lintOnSave = tc.get("lintOnSave").asBool() }
+            if tc.has("lintOnOpen") { this.lintOnOpen = tc.get("lintOnOpen").asBool() }
+            if tc.has("buildProfile") {
+                bp = tc.get("buildProfile").asStr()
+                if isValidBuildProfile(bp) { this.buildProfile = bp } else { warns.push("invalid toolchain.buildProfile") }
+            }
+        }
+
+        if obj.has("debugger") && obj.get("debugger").kind() == "object" {
+            db = obj.get("debugger")
+            if db.has("engine") {
+                eng = db.get("engine").asStr()
+                if isValidDebuggerEngine(eng) { this.debuggerEngine = eng } else { warns.push("invalid debugger.engine") }
+            }
+            if db.has("stopOnEntry") { this.stopOnEntry = db.get("stopOnEntry").asBool() }
+            if db.has("inlineValues") { this.inlineValues = db.get("inlineValues").asBool() }
+            if db.has("showHex") { this.showHex = db.get("showHex").asBool() }
+        }
+
+        if obj.has("remote") && obj.get("remote").kind() == "object" {
+            rm = obj.get("remote")
+            if rm.has("sshConfigPath") && rm.get("sshConfigPath").asStr().trim() != "" {
+                this.sshConfigPath = rm.get("sshConfigPath").asStr().trim()
+            }
+            if rm.has("connectTimeoutSec") {
+                tm = rm.get("connectTimeoutSec").asInt()
+                if tm < 2 || tm > 60 { warns.push("remote.connectTimeoutSec clamped to 2..60") }
+                this.sshTimeoutSec = clamp(tm, 2, 60)
+            }
+            if rm.has("forwardAgent") { this.sshForwardAgent = rm.get("forwardAgent").asBool() }
+            if rm.has("autoProbe") { this.sshAutoProbe = rm.get("autoProbe").asBool() }
+        }
+
+        if obj.has("agent") && obj.get("agent").kind() == "object" {
+            ag = obj.get("agent")
+            if ag.has("model") && ag.get("model").asStr().trim() != "" {
+                this.agentModel = ag.get("model").asStr().trim()
+            }
+            if ag.has("defaultProfile") {
+                pr = ag.get("defaultProfile").asStr()
+                if isValidAgentProfile(pr) { this.agentDefaultProfile = pr } else { warns.push("invalid agent.defaultProfile") }
+            }
+            if ag.has("autoApproveRead") { this.agentAutoApproveRead = ag.get("autoApproveRead").asBool() }
+            if ag.has("maxContextFiles") {
+                mc = ag.get("maxContextFiles").asInt()
+                if mc < 1 || mc > 64 { warns.push("agent.maxContextFiles clamped to 1..64") }
+                this.agentMaxContextFiles = clamp(mc, 1, 64)
+            }
+        }
+
+        if obj.has("keybindings") && obj.get("keybindings").kind() == "object" {
+            kb = obj.get("keybindings")
+            ids = keybindingActionIds()
+            for i in range(len(ids)) {
+                aid = ids[i]
+                if kb.has(aid) {
+                    val = kb.get(aid).asStr().trim()
+                    if val != "" { this.keybindings.set(aid, val) }
+                }
+            }
+        }
+        return warns
+    }
+
+    func toJsonString() -> str {
+        ed = json.object()
+            .setInt("fontSize", this.fontSize)
+            .setInt("tabSize", this.tabSize)
+            .setBool("insertSpaces", this.insertSpaces)
+            .setBool("wordWrap", this.wordWrap)
+            .setBool("minimap", this.minimap)
+            .setBool("indentGuides", this.indentGuides)
+            .setBool("lineNumbers", this.lineNumbers)
+            .setBool("formatOnSave", this.formatOnSave)
+            .setStr("autoSave", this.autoSave)
+
+        ap = json.object()
+            .setStr("themeId", this.themeId)
+            .setBool("showMenuBar", this.showMenuBar)
+            .setBool("showStatusBar", this.showStatusBar)
+            .setStr("uiDensity", this.uiDensity)
+
+        tc = json.object()
+            .setStr("upBin", this.upBin)
+            .setStr("lspBin", this.lspBin)
+            .setStr("lintBin", this.lintBin)
+            .setStr("udbBin", this.udbBin)
+            .setBool("lintOnSave", this.lintOnSave)
+            .setBool("lintOnOpen", this.lintOnOpen)
+            .setStr("buildProfile", this.buildProfile)
+
+        db = json.object()
+            .setStr("engine", this.debuggerEngine)
+            .setBool("stopOnEntry", this.stopOnEntry)
+            .setBool("inlineValues", this.inlineValues)
+            .setBool("showHex", this.showHex)
+
+        rm = json.object()
+            .setStr("sshConfigPath", this.sshConfigPath)
+            .setInt("connectTimeoutSec", this.sshTimeoutSec)
+            .setBool("forwardAgent", this.sshForwardAgent)
+            .setBool("autoProbe", this.sshAutoProbe)
+
+        ag = json.object()
+            .setStr("model", this.agentModel)
+            .setStr("defaultProfile", this.agentDefaultProfile)
+            .setBool("autoApproveRead", this.agentAutoApproveRead)
+            .setInt("maxContextFiles", this.agentMaxContextFiles)
+
+        kb = json.object()
+        ids = keybindingActionIds()
+        for i in range(len(ids)) {
+            aid = ids[i]
+            sc = this.shortcutFor(aid)
+            if sc != "" { kb.setStr(aid, sc) }
+        }
+
+        root = json.object()
+            .setStr("version", "0.2.0")
+            .set("editor", ed)
+            .set("appearance", ap)
+            .set("toolchain", tc)
+            .set("debugger", db)
+            .set("remote", rm)
+            .set("agent", ag)
+            .set("keybindings", kb)
+        return root.stringify() + "\n"
+    }
+
+    func loadLayered(userPath: str, workspaceDir: str) -> List<str> {
+        this.resetToDefaults()
+        this.userConfigPath = userPath
+        this.workspaceConfigPath = workspaceSettingsPath(workspaceDir)
+        this.loadedUser = false
+        this.loadedWorkspace = false
+        allWarns: List<str> = []
+
+        if userPath != "" && file.exists(userPath) {
+            w1 = this.applyJsonText(file.readAll(userPath))
+            for i in range(len(w1)) { allWarns.push("user: " + w1[i]) }
+            this.loadedUser = true
+        }
+        if this.workspaceConfigPath != "" && file.exists(this.workspaceConfigPath) {
+            w2 = this.applyJsonText(file.readAll(this.workspaceConfigPath))
+            for i in range(len(w2)) { allWarns.push("workspace: " + w2[i]) }
+            this.loadedWorkspace = true
+        }
+        this.lastWarnings = allWarns
+        return allWarns
+    }
+
+    func saveToFile(destPath: str) -> bool {
+        if destPath == "" { return false }
+        parent = path.dir(destPath)
+        if parent != "" { file.mkdirAll(parent) }
+        file.writeAll(destPath, this.toJsonString())
+        return file.exists(destPath)
+    }
+
+    func saveWorkspace(workspaceDir: str) -> bool {
+        p = workspaceSettingsPath(workspaceDir)
+        if p == "" { return false }
+        this.workspaceConfigPath = p
+        ok = this.saveToFile(p)
+        if ok { this.loadedWorkspace = true }
+        return ok
+    }
+
+    func saveUser(userPath: str) -> bool {
+        if userPath == "" { return false }
+        this.userConfigPath = userPath
+        ok = this.saveToFile(userPath)
+        if ok { this.loadedUser = true }
+        return ok
+    }
+
+    func summaryLine() -> str {
+        return "theme=" + this.themeId + " font=" + str(this.fontSize) + "px tab=" + str(this.tabSize) + " wrap=" + str(this.wordWrap) + " minimap=" + str(this.minimap) + " lintOnSave=" + str(this.lintOnSave) + " profile=" + this.buildProfile
+    }
+
+    func applyAction(actionId: str) -> str {
+        if actionId == "settings.fontSize.inc" {
+            this.fontSize = clamp(this.fontSize + 1, 10, 28)
+            return "fontSize=" + str(this.fontSize)
+        }
+        if actionId == "settings.fontSize.dec" {
+            this.fontSize = clamp(this.fontSize - 1, 10, 28)
+            return "fontSize=" + str(this.fontSize)
+        }
+        if actionId == "settings.tabSize:2" { this.tabSize = 2; return "tabSize=2" }
+        if actionId == "settings.tabSize:4" { this.tabSize = 4; return "tabSize=4" }
+        if actionId == "settings.tabSize:8" { this.tabSize = 8; return "tabSize=8" }
+        if actionId == "settings.insertSpaces.toggle" {
+            this.insertSpaces = !this.insertSpaces
+            return "insertSpaces=" + str(this.insertSpaces)
+        }
+        if actionId == "settings.wordWrap.toggle" || actionId == "editor.wordWrap.toggle" {
+            this.wordWrap = !this.wordWrap
+            return "wordWrap=" + str(this.wordWrap)
+        }
+        if actionId == "settings.lineNumbers.toggle" {
+            this.lineNumbers = !this.lineNumbers
+            return "lineNumbers=" + str(this.lineNumbers)
+        }
+        if actionId == "settings.formatOnSave.toggle" {
+            this.formatOnSave = !this.formatOnSave
+            return "formatOnSave=" + str(this.formatOnSave)
+        }
+        if actionId == "settings.autoSave.cycle" {
+            if this.autoSave == "off" { this.autoSave = "afterDelay" }
+            else if this.autoSave == "afterDelay" { this.autoSave = "onFocusChange" }
+            else { this.autoSave = "off" }
+            return "autoSave=" + this.autoSave
+        }
+        if actionId == "settings.showMenuBar.toggle" {
+            this.showMenuBar = !this.showMenuBar
+            return "showMenuBar=" + str(this.showMenuBar)
+        }
+        if actionId == "settings.showStatusBar.toggle" {
+            this.showStatusBar = !this.showStatusBar
+            return "showStatusBar=" + str(this.showStatusBar)
+        }
+        if actionId == "settings.uiDensity.cycle" {
+            if this.uiDensity == "comfortable" { this.uiDensity = "compact" }
+            else { this.uiDensity = "comfortable" }
+            return "uiDensity=" + this.uiDensity
+        }
+        if actionId == "settings.lintOnSave.toggle" {
+            this.lintOnSave = !this.lintOnSave
+            return "lintOnSave=" + str(this.lintOnSave)
+        }
+        if actionId == "settings.lintOnOpen.toggle" {
+            this.lintOnOpen = !this.lintOnOpen
+            return "lintOnOpen=" + str(this.lintOnOpen)
+        }
+        if actionId == "settings.buildProfile.cycle" {
+            if this.buildProfile == "release" { this.buildProfile = "debug" }
+            else if this.buildProfile == "debug" { this.buildProfile = "default" }
+            else if this.buildProfile == "default" { this.buildProfile = "size" }
+            else { this.buildProfile = "release" }
+            return "buildProfile=" + this.buildProfile
+        }
+        if actionId == "settings.debuggerEngine.cycle" {
+            if this.debuggerEngine == "native" { this.debuggerEngine = "lldb" }
+            else if this.debuggerEngine == "lldb" { this.debuggerEngine = "gdb" }
+            else { this.debuggerEngine = "native" }
+            return "debuggerEngine=" + this.debuggerEngine
+        }
+        if actionId == "settings.stopOnEntry.toggle" {
+            this.stopOnEntry = !this.stopOnEntry
+            return "stopOnEntry=" + str(this.stopOnEntry)
+        }
+        if actionId == "settings.inlineValues.toggle" {
+            this.inlineValues = !this.inlineValues
+            return "inlineValues=" + str(this.inlineValues)
+        }
+        if actionId == "settings.showHex.toggle" {
+            this.showHex = !this.showHex
+            return "showHex=" + str(this.showHex)
+        }
+        if actionId == "settings.sshTimeout.inc" {
+            this.sshTimeoutSec = clamp(this.sshTimeoutSec + 5, 2, 60)
+            return "sshTimeout=" + str(this.sshTimeoutSec)
+        }
+        if actionId == "settings.sshTimeout.dec" {
+            this.sshTimeoutSec = clamp(this.sshTimeoutSec - 5, 2, 60)
+            return "sshTimeout=" + str(this.sshTimeoutSec)
+        }
+        if actionId == "settings.sshForwardAgent.toggle" {
+            this.sshForwardAgent = !this.sshForwardAgent
+            return "sshForwardAgent=" + str(this.sshForwardAgent)
+        }
+        if actionId == "settings.sshAutoProbe.toggle" {
+            this.sshAutoProbe = !this.sshAutoProbe
+            return "sshAutoProbe=" + str(this.sshAutoProbe)
+        }
+        if actionId == "settings.agentModel.cycle" {
+            if this.agentModel == "gemini-2.5-flash" { this.agentModel = "gemini-2.5-pro" }
+            else if this.agentModel == "gemini-2.5-pro" { this.agentModel = "gemini-4-neon" }
+            else { this.agentModel = "gemini-2.5-flash" }
+            return "agentModel=" + this.agentModel
+        }
+        if actionId == "settings.agentProfile.cycle" {
+            if this.agentDefaultProfile == "build" { this.agentDefaultProfile = "plan" }
+            else if this.agentDefaultProfile == "plan" { this.agentDefaultProfile = "explore" }
+            else if this.agentDefaultProfile == "explore" { this.agentDefaultProfile = "debug" }
+            else if this.agentDefaultProfile == "debug" { this.agentDefaultProfile = "review" }
+            else { this.agentDefaultProfile = "build" }
+            return "agentProfile=" + this.agentDefaultProfile
+        }
+        if actionId == "settings.agentAutoApprove.toggle" {
+            this.agentAutoApproveRead = !this.agentAutoApproveRead
+            return "agentAutoApproveRead=" + str(this.agentAutoApproveRead)
+        }
+        if actionId == "settings.agentMaxCtx.inc" {
+            this.agentMaxContextFiles = clamp(this.agentMaxContextFiles + 4, 1, 64)
+            return "maxContextFiles=" + str(this.agentMaxContextFiles)
+        }
+        if actionId == "settings.agentMaxCtx.dec" {
+            this.agentMaxContextFiles = clamp(this.agentMaxContextFiles - 4, 1, 64)
+            return "maxContextFiles=" + str(this.agentMaxContextFiles)
+        }
+        if actionId.startsWith("settings.keybind.cycle:") {
+            aid = actionId.readN(23, len(actionId) - 23).toStr()
+            cur = this.shortcutFor(aid)
+            if cur == "Alt+Enter" {
+                this.setKeybinding(aid, "Cmd+.")
+            } else if cur == "Cmd+." {
+                this.setKeybinding(aid, "Alt+Enter")
+            } else if cur == "F2" {
+                this.setKeybinding(aid, "Shift+F6")
+            } else if cur == "Shift+F6" {
+                this.setKeybinding(aid, "F2")
+            } else if cur.startsWith("Cmd+") {
+                this.setKeybinding(aid, "Ctrl+" + cur.readN(4, len(cur) - 4).toStr())
+            } else if cur.startsWith("Ctrl+") {
+                this.setKeybinding(aid, "Cmd+" + cur.readN(5, len(cur) - 5).toStr())
+            } else {
+                this.setKeybinding(aid, "F2")
+            }
+            return aid + "=" + this.shortcutFor(aid)
+        }
+        if actionId.startsWith("settings.set:") {
+            pair = actionId.readN(13, len(actionId) - 13).toStr()
+            eq = pair.indexOf("=")
+            if eq > 0 {
+                k = pair.readN(0, eq).toStr().trim()
+                v = pair.readN(eq + 1, len(pair) - eq - 1).toStr().trim()
+                if k == "upBin" && v != "" { this.upBin = v; return "upBin=" + v }
+                if k == "lspBin" && v != "" { this.lspBin = v; return "lspBin=" + v }
+                if k == "lintBin" && v != "" { this.lintBin = v; return "lintBin=" + v }
+                if k == "udbBin" && v != "" { this.udbBin = v; return "udbBin=" + v }
+                if k == "sshConfigPath" && v != "" { this.sshConfigPath = v; return "sshConfigPath=" + v }
+                if k.startsWith("keybind:") && v != "" {
+                    aid = k.readN(8, len(k) - 8).toStr()
+                    this.setKeybinding(aid, v)
+                    return aid + "=" + v
+                }
+            }
+        }
+        return ""
+    }
+}

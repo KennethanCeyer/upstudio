@@ -1,0 +1,288 @@
+# upstudio/tests/menu_and_settings_test.up - Comprehensive tests for Top Application Menu Bar & Multi-Category Persistent Settings
+
+import os
+import file
+import path
+import StudioSettings, settingsCategories, settingsCategoryLabel, defaultUserSettingsPath, workspaceSettingsPath, keybindingActionIds from core.settings
+import UpStudioApp from ide.studio_app
+import buildIdeMenus, menuIdsOrder, cycleOpenMenu from ide.menu_bar
+import buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
+
+func mkSettingsTmp(tag: str) -> str {
+    d = path.join(file.tempDir(), "upstudio_m2_test_" + tag + "_" + str(os.pid()))
+    file.mkdirAll(d)
+    return d
+}
+
+test "StudioSettings layered persistence, validation, keybindings and actions" {
+    cats = settingsCategories()
+    assertEq(len(cats), 7)
+    for i in range(len(cats)) {
+        assertTrue(settingsCategoryLabel(cats[i]) != "")
+    }
+    assertEq(settingsCategoryLabel("unknown"), "Editor")
+    assertTrue(defaultUserSettingsPath().contains("settings.json"))
+    assertEq(workspaceSettingsPath(""), "")
+    assertTrue(workspaceSettingsPath("/tmp/ws").contains(".upstudio"))
+    assertGe(len(keybindingActionIds()), 15)
+
+    s = StudioSettings()
+    assertEq(s.fontSize, 13)
+    assertEq(s.tabSize, 4)
+    assertEq(s.tabString(), "    ")
+    assertEq(s.themeId, "uplight-dark")
+    assertTrue(s.showMenuBar)
+    assertTrue(s.showStatusBar)
+    assertEq(s.shortcutFor("file.save"), "Cmd+S")
+    assertEq(s.shortcutFor("missing.act"), "")
+    assertEq(s.actionForCmdKey("s"), "file.save")
+    assertEq(s.actionForCmdKey("?"), "")
+    assertFalse(s.setKeybinding("", "Cmd+X"))
+    assertTrue(s.setKeybinding("file.save", "Ctrl+S"))
+    assertEq(s.shortcutFor("file.save"), "Ctrl+S")
+
+    # Validation & clamping warnings
+    badWarns = s.applyJsonText("[1,2,3]")
+    assertEq(len(badWarns), 1)
+    assertEq(len(s.applyJsonText("   ")), 0)
+
+    warns = s.applyJsonText("{\"editor\":{\"fontSize\":99,\"tabSize\":3,\"autoSave\":\"bogus\"},\"appearance\":{\"themeId\":\"neon\",\"uiDensity\":\"giant\"},\"toolchain\":{\"buildProfile\":\"ultra\"},\"debugger\":{\"engine\":\"magic\"},\"remote\":{\"connectTimeoutSec\":1},\"agent\":{\"defaultProfile\":\"boss\",\"maxContextFiles\":999}}")
+    assertGe(len(warns), 9)
+    assertEq(s.fontSize, 28)
+    assertEq(s.sshTimeoutSec, 2)
+    assertEq(s.agentMaxContextFiles, 64)
+
+    # Save user & workspace layered override and reload
+    dir = mkSettingsTmp("layered")
+    userCfg = path.join(dir, "user_settings.json")
+    wsDir = path.join(dir, "ws")
+    file.mkdirAll(wsDir)
+
+    s.resetToDefaults()
+    s.fontSize = 15
+    s.tabSize = 2
+    s.insertSpaces = false
+    assertEq(s.tabString(), "\t")
+    s.wordWrap = true
+    s.themeId = "uplight-dusk"
+    s.upBin = "/usr/local/bin/up"
+    s.lspBin = "/usr/local/bin/up lsp"
+    s.lintBin = "/usr/local/bin/up lint"
+    s.udbBin = "/usr/local/bin/udb"
+    s.debuggerEngine = "lldb"
+    s.sshConfigPath = "/tmp/custom_ssh_config"
+    s.agentModel = "gemini-2.5-pro"
+    s.agentDefaultProfile = "review"
+    s.setKeybinding("edit.quickFix", "Cmd+.")
+    assertTrue(s.saveUser(userCfg))
+    assertFalse(s.saveUser(""))
+    assertFalse(s.saveWorkspace(""))
+    assertFalse(s.saveToFile(""))
+
+    # Workspace override changes only themeId & fontSize
+    wsOverride = "{\"editor\":{\"fontSize\":16,\"tabSize\":8,\"insertSpaces\":true,\"wordWrap\":false,\"minimap\":false,\"indentGuides\":false,\"lineNumbers\":false,\"formatOnSave\":true,\"autoSave\":\"afterDelay\"},\"appearance\":{\"themeId\":\"uplight-paper\",\"showMenuBar\":true,\"showStatusBar\":true,\"uiDensity\":\"compact\"},\"toolchain\":{\"upBin\":\"up\",\"lspBin\":\"up lsp\",\"lintBin\":\"up lint\",\"udbBin\":\"udb\",\"lintOnSave\":false,\"lintOnOpen\":false,\"buildProfile\":\"size\"},\"debugger\":{\"engine\":\"gdb\",\"stopOnEntry\":true,\"inlineValues\":false,\"showHex\":true},\"remote\":{\"sshConfigPath\":\"~/.ssh/config\",\"connectTimeoutSec\":12,\"forwardAgent\":true,\"autoProbe\":false},\"agent\":{\"model\":\"gemini-4-neon\",\"defaultProfile\":\"debug\",\"autoApproveRead\":false,\"maxContextFiles\":24},\"keybindings\":{\"refactor.rename\":\"Shift+F6\"}}"
+    file.mkdirAll(path.join(wsDir, ".upstudio"))
+    file.writeAll(path.join(wsDir, ".upstudio/settings.json"), wsOverride)
+
+    s2 = StudioSettings()
+    loadWarns = s2.loadLayered(userCfg, wsDir)
+    assertEq(len(loadWarns), 0)
+    assertTrue(s2.loadedUser)
+    assertTrue(s2.loadedWorkspace)
+    assertEq(s2.fontSize, 16)
+    assertEq(s2.tabSize, 8)
+    assertEq(s2.themeId, "uplight-paper")
+    assertEq(s2.uiDensity, "compact")
+    assertEq(s2.buildProfile, "size")
+    assertEq(s2.debuggerEngine, "gdb")
+    assertEq(s2.sshTimeoutSec, 12)
+    assertTrue(s2.sshForwardAgent)
+    assertEq(s2.agentModel, "gemini-4-neon")
+    assertEq(s2.agentDefaultProfile, "debug")
+    assertEq(s2.agentMaxContextFiles, 24)
+    assertEq(s2.shortcutFor("edit.quickFix"), "Cmd+.")
+    assertEq(s2.shortcutFor("refactor.rename"), "Shift+F6")
+    assertTrue(s2.summaryLine().contains("theme=uplight-paper"))
+    assertTrue(s2.saveWorkspace(wsDir))
+
+    # Exercise every single StudioSettings.applyAction mutation
+    s2.resetToDefaults()
+    assertEq(s2.applyAction("settings.fontSize.inc"), "fontSize=14")
+    assertEq(s2.applyAction("settings.fontSize.dec"), "fontSize=13")
+    assertEq(s2.applyAction("settings.tabSize:2"), "tabSize=2")
+    assertEq(s2.applyAction("settings.tabSize:8"), "tabSize=8")
+    assertEq(s2.applyAction("settings.tabSize:4"), "tabSize=4")
+    assertEq(s2.applyAction("settings.insertSpaces.toggle"), "insertSpaces=false")
+    assertEq(s2.applyAction("settings.wordWrap.toggle"), "wordWrap=true")
+    assertEq(s2.applyAction("settings.lineNumbers.toggle"), "lineNumbers=false")
+    assertEq(s2.applyAction("settings.formatOnSave.toggle"), "formatOnSave=true")
+    assertEq(s2.applyAction("settings.autoSave.cycle"), "autoSave=afterDelay")
+    assertEq(s2.applyAction("settings.autoSave.cycle"), "autoSave=onFocusChange")
+    assertEq(s2.applyAction("settings.autoSave.cycle"), "autoSave=off")
+    assertEq(s2.applyAction("settings.showMenuBar.toggle"), "showMenuBar=false")
+    assertEq(s2.applyAction("settings.showStatusBar.toggle"), "showStatusBar=false")
+    assertEq(s2.applyAction("settings.uiDensity.cycle"), "uiDensity=compact")
+    assertEq(s2.applyAction("settings.uiDensity.cycle"), "uiDensity=comfortable")
+    assertEq(s2.applyAction("settings.lintOnSave.toggle"), "lintOnSave=false")
+    assertEq(s2.applyAction("settings.lintOnOpen.toggle"), "lintOnOpen=false")
+    assertEq(s2.applyAction("settings.buildProfile.cycle"), "buildProfile=debug")
+    assertEq(s2.applyAction("settings.buildProfile.cycle"), "buildProfile=default")
+    assertEq(s2.applyAction("settings.buildProfile.cycle"), "buildProfile=size")
+    assertEq(s2.applyAction("settings.buildProfile.cycle"), "buildProfile=release")
+    assertEq(s2.applyAction("settings.debuggerEngine.cycle"), "debuggerEngine=lldb")
+    assertEq(s2.applyAction("settings.debuggerEngine.cycle"), "debuggerEngine=gdb")
+    assertEq(s2.applyAction("settings.debuggerEngine.cycle"), "debuggerEngine=native")
+    assertEq(s2.applyAction("settings.stopOnEntry.toggle"), "stopOnEntry=true")
+    assertEq(s2.applyAction("settings.inlineValues.toggle"), "inlineValues=false")
+    assertEq(s2.applyAction("settings.showHex.toggle"), "showHex=true")
+    assertEq(s2.applyAction("settings.sshTimeout.inc"), "sshTimeout=10")
+    assertEq(s2.applyAction("settings.sshTimeout.dec"), "sshTimeout=5")
+    assertEq(s2.applyAction("settings.sshForwardAgent.toggle"), "sshForwardAgent=true")
+    assertEq(s2.applyAction("settings.sshAutoProbe.toggle"), "sshAutoProbe=false")
+    assertEq(s2.applyAction("settings.agentModel.cycle"), "agentModel=gemini-2.5-pro")
+    assertEq(s2.applyAction("settings.agentModel.cycle"), "agentModel=gemini-4-neon")
+    assertEq(s2.applyAction("settings.agentModel.cycle"), "agentModel=gemini-2.5-flash")
+    assertEq(s2.applyAction("settings.agentProfile.cycle"), "agentProfile=plan")
+    assertEq(s2.applyAction("settings.agentProfile.cycle"), "agentProfile=explore")
+    assertEq(s2.applyAction("settings.agentProfile.cycle"), "agentProfile=debug")
+    assertEq(s2.applyAction("settings.agentProfile.cycle"), "agentProfile=review")
+    assertEq(s2.applyAction("settings.agentProfile.cycle"), "agentProfile=build")
+    assertEq(s2.applyAction("settings.agentAutoApprove.toggle"), "agentAutoApproveRead=false")
+    assertEq(s2.applyAction("settings.agentMaxCtx.inc"), "maxContextFiles=20")
+    assertEq(s2.applyAction("settings.agentMaxCtx.dec"), "maxContextFiles=16")
+    assertEq(s2.applyAction("settings.keybind.cycle:file.save"), "file.save=Ctrl+S")
+    assertEq(s2.applyAction("settings.keybind.cycle:file.save"), "file.save=Cmd+S")
+    assertEq(s2.applyAction("settings.keybind.cycle:edit.quickFix"), "edit.quickFix=Cmd+.")
+    assertEq(s2.applyAction("settings.keybind.cycle:edit.quickFix"), "edit.quickFix=Alt+Enter")
+    assertEq(s2.applyAction("settings.keybind.cycle:refactor.rename"), "refactor.rename=Shift+F6")
+    assertEq(s2.applyAction("settings.keybind.cycle:refactor.rename"), "refactor.rename=F2")
+    assertEq(s2.applyAction("settings.set:upBin=/opt/up"), "upBin=/opt/up")
+    assertEq(s2.applyAction("settings.set:lspBin=/opt/up lsp"), "lspBin=/opt/up lsp")
+    assertEq(s2.applyAction("settings.set:lintBin=/opt/up lint"), "lintBin=/opt/up lint")
+    assertEq(s2.applyAction("settings.set:udbBin=/opt/udb"), "udbBin=/opt/udb")
+    assertEq(s2.applyAction("settings.set:sshConfigPath=/tmp/ssh"), "sshConfigPath=/tmp/ssh")
+    assertEq(s2.applyAction("settings.set:keybind:go.line=Ctrl+G"), "go.line=Ctrl+G")
+    assertEq(s2.applyAction("settings.unknown"), "")
+}
+
+test "Top Menu Bar 9 menus, interactive dropdowns, all wired actions and 7-category Settings modal" {
+    dir = mkSettingsTmp("app_m2")
+    file.mkdirAll(path.join(dir, "src"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"m2app\"\nversion = \"0.2.0\"\n")
+    file.writeAll(path.join(dir, "src/main.up"), "func main() {\n    x = 1\n    print(x)\n}\n")
+
+    app = UpStudioApp(dir, "uplight-dark", "gemini-2.5-flash")
+    app.settings.userConfigPath = path.join(dir, "user_cfg.json")
+    assertTrue(app.openFile("src/main.up"))
+
+    # Verify all 9 commercial top menus exist and build cleanly
+    menus = buildIdeMenus(app)
+    assertEq(len(menus), 9)
+    order = menuIdsOrder()
+    assertEq(len(order), 9)
+    for i in range(len(menus)) {
+        assertEq(menus[i].id, order[i])
+        assertGe(len(menus[i].items), 4)
+    }
+
+    # Open every menu dropdown, render scene, verify popover stroke & cycle Left/Right
+    assertFalse(cycleOpenMenu(app, 1))
+    for i in range(len(order)) {
+        mid = order[i]
+        assertEq(app.runAction("menu.toggle:" + mid), "menu=" + mid)
+        scDrop = buildIdeScene(app, 1440, 900)
+        assertGt(len(scDrop.cmds), 90)
+    }
+    assertTrue(handleIdeKey(app, "Right", "", false))
+    assertEq(app.layout.openMenuId, "file")
+    assertTrue(handleIdeKey(app, "Left", "", false))
+    assertEq(app.layout.openMenuId, "help")
+    # Toggling same menu closes it
+    assertEq(app.runAction("menu.toggle:help"), "menu=")
+    assertEq(app.runAction("menu.toggle:file"), "menu=file")
+    assertEq(app.runAction("menu.close"), "menu=")
+
+    # Wire-test all top menu actions across File/Edit/Selection/View/Go/Run/Refactor/Terminal/Help
+    assertTrue(app.runAction("file.new").startsWith("new=untitled_"))
+    assertEq(app.runAction("go.nextTab"), "tab=0")
+    assertEq(app.runAction("go.prevTab"), "tab=1")
+    assertEq(app.runAction("file.closeTab"), "closeTab=true")
+    assertEq(app.runAction("file.open"), "open=palette")
+    assertTrue(handleIdeKey(app, "Escape", "", false))
+
+    app.settings.formatOnSave = true
+    assertEq(app.runAction("file.save"), "save=true")
+    app.settings.lintOnSave = false
+    assertEq(app.runAction("file.save"), "save=true")
+    assertEq(app.runAction("file.saveAll"), "saveAll=1")
+
+    assertTrue(app.runAction("edit.duplicateLine").contains("true"))
+    assertTrue(app.runAction("edit.toggleComment").contains("true"))
+    assertTrue(app.runAction("edit.undo").contains("true"))
+    assertTrue(app.runAction("edit.redo").contains("true"))
+    assertTrue(app.runAction("edit.quickFix").contains("Quick Fix"))
+    assertTrue(app.runAction("selection.selectAll").contains("selectAll="))
+    assertTrue(app.runAction("selection.moveLineDown").contains("moveDown="))
+    assertTrue(app.runAction("selection.moveLineUp").contains("moveUp="))
+    assertTrue(app.runAction("selection.indent").contains("true"))
+    assertTrue(app.runAction("selection.outdent").contains("true"))
+    assertEq(app.runAction("go.symbol"), "go=symbol")
+    assertEq(app.runAction("go.line"), "go=line")
+    assertTrue(handleIdeKey(app, "Escape", "", false))
+    assertTrue(app.runAction("refactor.rename").startsWith("refactor=rename:"))
+    assertTrue(handleIdeKey(app, "Escape", "", false))
+    assertEq(app.runAction("refactor.extractFunc"), "refactor=extractFunc")
+    assertEq(app.runAction("refactor.extractVar"), "refactor=extractVar")
+    assertEq(app.runAction("refactor.optimizeImports"), "refactor=optimizeImports")
+    assertEq(app.runAction("terminal.new"), "terminal=new")
+    assertEq(app.runAction("terminal.focus"), "terminal=focus")
+    assertEq(app.runAction("terminal.runTests"), "terminal=runTests")
+    assertEq(app.runAction("terminal.clear"), "terminal=clear")
+    assertEq(len(app.terminalLines), 0)
+    assertEq(app.runAction("help.shortcuts"), "help=shortcuts")
+    assertTrue(app.layout.settingsOpen)
+    assertEq(app.layout.settingsCategory, "keybindings")
+    assertTrue(app.runAction("help.about").contains("UpStudio"))
+
+    # Render & exercise all 7 Settings categories + Workspace & User persistence + Live UI Apply
+    cats = settingsCategories()
+    for i in range(len(cats)) {
+        assertEq(app.runAction("settings.category:" + cats[i]), "category=" + cats[i])
+        scSet = buildIdeScene(app, 1440, 900)
+        assertGt(len(scSet.cmds), 100)
+        assertGt(len(scSet.hits), 20)
+    }
+
+    # Live settings changes + save to workspace & user + reload
+    assertEq(app.runAction("settings.fontSize.inc"), "fontSize=14")
+    assertEq(app.runAction("settings.wordWrap.toggle"), "wordWrap=true")
+    assertTrue(app.layout.wordWrapEnabled)
+    assertEq(app.runAction("settings.uiDensity.cycle"), "uiDensity=compact")
+    assertEq(app.runAction("settings.scope:workspace"), "scope=workspace")
+    assertEq(app.runAction("settings.save"), "settings.save=true")
+    assertTrue(file.exists(path.join(dir, ".upstudio/settings.json")))
+    assertEq(app.runAction("settings.scope:user"), "scope=user")
+    assertEq(app.runAction("settings.save"), "settings.save=true")
+    assertTrue(file.exists(app.settings.userConfigPath))
+    assertEq(app.runAction("settings.reset"), "settings.reset=ok")
+    assertEq(app.settings.fontSize, 13)
+    assertEq(app.runAction("settings.reload"), "settings.reload=0")
+    assertEq(app.settings.fontSize, 14)
+
+    # Toggle menu bar & status bar off/on and verify scene builds cleanly
+    assertEq(app.runAction("settings.showMenuBar.toggle"), "showMenuBar=false")
+    assertEq(app.runAction("settings.showStatusBar.toggle"), "showStatusBar=false")
+    app.layout.settingsOpen = false
+    scMinimal = buildIdeScene(app, 1440, 900)
+    assertGt(len(scMinimal.cmds), 60)
+    assertEq(app.runAction("settings.showMenuBar.toggle"), "showMenuBar=true")
+    assertEq(app.runAction("settings.showStatusBar.toggle"), "showStatusBar=true")
+
+    # Click outside open menu closes it cleanly
+    app.runAction("menu.toggle:file")
+    scOpen = buildIdeScene(app, 1440, 900)
+    assertTrue(handleIdeClick(app, scOpen, 1438, 898))
+    assertEq(app.layout.openMenuId, "")
+    assertTrue(handleIdeKey(app, "n", "n", true))
+    assertTrue(handleIdeKey(app, "w", "w", true))
+}

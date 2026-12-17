@@ -1,0 +1,265 @@
+# upstudio/src/ide/settings_ui.up - Multi-category flat monochrome Settings & Preferences modal (Editor, Appearance, Toolchain, Debugger, Keybindings, Remote SSH, AI Agent)
+
+import UpStudioApp from ide.studio_app
+import settingsCategories, settingsCategoryLabel, keybindingActionIds from core.settings
+import IdeScene, IdePalette, truncateText from ide.scene_types
+
+func settingsCatIcon(cat: str) -> str {
+    if cat == "editor" { return "file-code" }
+    if cat == "appearance" { return "sun" }
+    if cat == "toolchain" { return "check-circle" }
+    if cat == "debugger" { return "debug" }
+    if cat == "keybindings" { return "code" }
+    if cat == "remote" { return "remote" }
+    if cat == "agent" { return "sparkle" }
+    return "settings"
+}
+
+func paintSettingToggleRow(sc: IdeScene, pal: IdePalette, x: int, y: int, w: int, title: str, desc: str, enabled: bool, actionId: str) -> int {
+    sc.text(title, float(x), float(y + 4), pal.textPrimary, "uiSm")
+    sc.text(truncateText(desc, 48), float(x), float(y + 20), pal.textMuted, "monoSm")
+    pillW = 54
+    pillX = x + w - pillW
+    pillBg = pal.bgElevated
+    pillFg = pal.textMuted
+    lbl = "OFF"
+    if enabled {
+        pillBg = pal.bgActive
+        pillFg = pal.textPrimary
+        lbl = "ON"
+    }
+    sc.surface(float(pillX), float(y + 6), float(pillW), 24.0, 6.0, pillBg)
+    sc.text(lbl, float(pillX + 16), float(y + 11), pillFg, "monoSm")
+    sc.addHit("action", actionId, x, y + 2, w, 34)
+    sc.line(float(x), float(y + 39), float(x + w), float(y + 39), pal.borderHairline, 0.7)
+    return y + 44
+}
+
+func paintSettingCycleRow(sc: IdeScene, pal: IdePalette, x: int, y: int, w: int, title: str, desc: str, value: str, actionId: str) -> int {
+    sc.text(title, float(x), float(y + 4), pal.textPrimary, "uiSm")
+    sc.text(truncateText(desc, 44), float(x), float(y + 20), pal.textMuted, "monoSm")
+    valW = max(84, len(value) * 7 + 22)
+    valX = x + w - valW
+    sc.surface(float(valX), float(y + 6), float(valW), 24.0, 6.0, pal.bgElevated)
+    sc.text(value, float(valX + 11), float(y + 11), pal.textPrimary, "monoSm")
+    sc.addHit("action", actionId, x, y + 2, w, 34)
+    sc.line(float(x), float(y + 39), float(x + w), float(y + 39), pal.borderHairline, 0.7)
+    return y + 44
+}
+
+func paintSettingStepperRow(sc: IdeScene, pal: IdePalette, x: int, y: int, w: int, title: str, desc: str, value: str, decAction: str, incAction: str) -> int {
+    sc.text(title, float(x), float(y + 4), pal.textPrimary, "uiSm")
+    sc.text(truncateText(desc, 42), float(x), float(y + 20), pal.textMuted, "monoSm")
+    incX = x + w - 28
+    valX = incX - 58
+    decX = valX - 32
+    sc.surface(float(decX), float(y + 6), 28.0, 24.0, 6.0, pal.bgElevated)
+    sc.text("-", float(decX + 11), float(y + 11), pal.textPrimary, "monoBold")
+    sc.addHit("action", decAction, decX, y + 6, 28, 24)
+    sc.text(value, float(valX + 8), float(y + 11), pal.textPrimary, "monoSm")
+    sc.surface(float(incX), float(y + 6), 28.0, 24.0, 6.0, pal.bgElevated)
+    sc.text("+", float(incX + 10), float(y + 11), pal.textPrimary, "monoBold")
+    sc.addHit("action", incAction, incX, y + 6, 28, 24)
+    sc.line(float(x), float(y + 39), float(x + w), float(y + 39), pal.borderHairline, 0.7)
+    return y + 44
+}
+
+func paintEditorSettingsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, px: int, py: int, pw: int) -> nil {
+    s = app.settings
+    y = paintSettingStepperRow(sc, pal, px, py, pw, "Font Size", "Editor monospace point size (10-28px)", str(s.fontSize) + "px", "settings.fontSize.dec", "settings.fontSize.inc")
+
+    # Tab size pill group (2 / 4 / 8)
+    sc.text("Tab Size", float(px), float(y + 4), pal.textPrimary, "uiSm")
+    sc.text("Spaces per indentation level", float(px), float(y + 20), pal.textMuted, "monoSm")
+    tabs = [2, 4, 8]
+    tx = px + pw - 114
+    for i in range(len(tabs)) {
+        act = s.tabSize == tabs[i]
+        bg = pal.bgElevated
+        fg = pal.textMuted
+        if act { bg = pal.bgActive; fg = pal.textPrimary }
+        sc.surface(float(tx), float(y + 6), 34.0, 24.0, 6.0, bg)
+        sc.text(str(tabs[i]), float(tx + 13), float(y + 11), fg, "monoSm")
+        sc.addHit("action", "settings.tabSize:" + str(tabs[i]), tx, y + 6, 34, 24)
+        tx += 40
+    }
+    sc.line(float(px), float(y + 39), float(px + pw), float(y + 39), pal.borderHairline, 0.7)
+    y += 44
+
+    y = paintSettingToggleRow(sc, pal, px, y, pw, "Word Wrap", "Wrap long source lines at viewport edge", s.wordWrap, "settings.wordWrap.toggle")
+    y = paintSettingToggleRow(sc, pal, px, y, pw, "Minimap & Overview Ruler", "Render code minimap & breakpoint ruler", s.minimap, "minimap.toggle")
+    y = paintSettingToggleRow(sc, pal, px, y, pw, "Indent Guides", "Display vertical indentation guide lines", s.indentGuides, "guides.toggle")
+    y = paintSettingToggleRow(sc, pal, px, y, pw, "Format on Save", "Run builtin.up-fmt automatically on save", s.formatOnSave, "settings.formatOnSave.toggle")
+    paintSettingCycleRow(sc, pal, px, y, pw, "Auto Save", "off · afterDelay · onFocusChange", s.autoSave, "settings.autoSave.cycle")
+}
+
+func paintAppearanceSettingsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, px: int, py: int, pw: int) -> nil {
+    s = app.settings
+    sc.text("UPLIGHT STANDARD COLOR THEMES", float(px), float(py), pal.textMuted, "monoSm")
+    tids = ["uplight-dark", "uplight-light", "uplight-dusk", "uplight-paper"]
+    tnames = ["Dark", "Light", "Dusk", "Paper"]
+    tbgs = [0x111111, 0xFFFFFF, 0x181818, 0xFAF9F6]
+    tsyn = [0x6EB8FF, 0x1864CF, 0x7EC2FF, 0x1760C6]
+    tfns = [0x7FE5F2, 0x07718A, 0x8AEAF6, 0x076C84]
+    tstr = [0xA6E89F, 0x1E753E, 0xB2EDA9, 0x1C703B]
+    cardW = (pw - 24) / 4
+    cx = px
+    for i in range(len(tids)) {
+        act = app.theme.id == tids[i]
+        cardBg = pal.bgElevated
+        if act { cardBg = pal.bgActive }
+        sc.surface(float(cx), float(py + 20), float(cardW), 66.0, 8.0, cardBg)
+        sc.surface(float(cx + 8), float(py + 28), float(cardW - 16), 28.0, 5.0, tbgs[i])
+        sc.circle(float(cx + 22), float(py + 42), 4.5, tsyn[i], 1.0)
+        sc.circle(float(cx + 36), float(py + 42), 4.5, tfns[i], 1.0)
+        sc.circle(float(cx + 50), float(py + 42), 4.5, tstr[i], 1.0)
+        sc.text(tnames[i], float(cx + 10), float(py + 64), pal.textPrimary, "uiSm")
+        sc.addHit("action", "theme.set:" + tids[i], cx, py + 20, cardW, 66)
+        cx += cardW + 8
+    }
+    y = py + 104
+    y = paintSettingToggleRow(sc, pal, px, y, pw, "Top Application Menu Bar", "Show File, Edit, Selection, View, Go, Run, Refactor, Terminal, Help", s.showMenuBar, "settings.showMenuBar.toggle")
+    y = paintSettingToggleRow(sc, pal, px, y, pw, "Bottom Status Bar", "Show Remote SSH pill, branch, telemetry & cursor coordinates", s.showStatusBar, "settings.showStatusBar.toggle")
+    paintSettingCycleRow(sc, pal, px, y, pw, "UI Density", "Adjust spacing density (comfortable · compact)", s.uiDensity, "settings.uiDensity.cycle")
+}
+
+func paintToolchainSettingsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, px: int, py: int, pw: int) -> nil {
+    s = app.settings
+    y = paintSettingToggleRow(sc, pal, px, py, pw, "Lint on Save", "Run up lint automatically when saving buffers", s.lintOnSave, "settings.lintOnSave.toggle")
+    y = paintSettingToggleRow(sc, pal, px, y, pw, "Lint on Open", "Analyze diagnostics immediately on file open", s.lintOnOpen, "settings.lintOnOpen.toggle")
+    y = paintSettingCycleRow(sc, pal, px, y, pw, "Default Build Profile", "debug · default · release (-O3) · size", s.buildProfile, "settings.buildProfile.cycle")
+    y = paintSettingCycleRow(sc, pal, px, y, pw, "Compiler Binary (up)", "Path to up compiler executable", s.upBin, "settings.set:upBin=up")
+    y = paintSettingCycleRow(sc, pal, px, y, pw, "Language Server (up lsp)", "Command used for live LSP diagnostics & hover", s.lspBin, "settings.set:lspBin=up lsp")
+    y = paintSettingCycleRow(sc, pal, px, y, pw, "Linter Command (up lint)", "Static linter invoked on workspace files", s.lintBin, "settings.set:lintBin=up lint")
+    paintSettingCycleRow(sc, pal, px, y, pw, "Debugger Binary (udb)", "Native debugger executable path", s.udbBin, "settings.set:udbBin=udb")
+}
+
+func paintDebuggerSettingsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, px: int, py: int, pw: int) -> nil {
+    s = app.settings
+    y = paintSettingCycleRow(sc, pal, px, py, pw, "Debugger Backend", "native (udb) · lldb · gdb", s.debuggerEngine, "settings.debuggerEngine.cycle")
+    y = paintSettingToggleRow(sc, pal, px, y, pw, "Inline Variable Values", "Render live local values inline beside stopped line", s.inlineValues, "settings.inlineValues.toggle")
+    y = paintSettingToggleRow(sc, pal, px, y, pw, "Stop on Entry", "Break automatically at main() entry point", s.stopOnEntry, "settings.stopOnEntry.toggle")
+    paintSettingToggleRow(sc, pal, px, y, pw, "Hexadecimal Values", "Display integer variables in base-16", s.showHex, "settings.showHex.toggle")
+}
+
+func paintKeybindingsSettingsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, px: int, py: int, pw: int) -> nil {
+    sc.text("CLICK ANY ROW TO CYCLE MACOS / CROSS-PLATFORM SHORTCUT PRESET", float(px), float(py), pal.textMuted, "monoSm")
+    ids = keybindingActionIds()
+    y = py + 22
+    for i in range(min(len(ids), 10)) {
+        aid = ids[i]
+        kbd = app.settings.shortcutFor(aid)
+        sc.text(aid, float(px), float(y + 5), pal.textPrimary, "monoSm")
+        bw = max(72, len(kbd) * 7 + 18)
+        sc.surface(float(px + pw - bw), float(y + 1), float(bw), 22.0, 5.0, pal.bgElevated)
+        sc.text(kbd, float(px + pw - bw + 9), float(y + 5), pal.textPrimary, "monoSm")
+        sc.addHit("action", "settings.keybind.cycle:" + aid, px, y, pw, 26)
+        sc.line(float(px), float(y + 27), float(px + pw), float(y + 27), pal.borderHairline, 0.6)
+        y += 30
+    }
+}
+
+func paintRemoteSettingsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, px: int, py: int, pw: int) -> nil {
+    s = app.settings
+    y = paintSettingCycleRow(sc, pal, px, py, pw, "SSH Config Path", "Auto-discovered host alias config file", s.sshConfigPath, "settings.set:sshConfigPath=~/.ssh/config")
+    y = paintSettingStepperRow(sc, pal, px, y, pw, "Connect Timeout", "BatchMode SSH probe timeout (2-60s)", str(s.sshTimeoutSec) + "s", "settings.sshTimeout.dec", "settings.sshTimeout.inc")
+    y = paintSettingToggleRow(sc, pal, px, y, pw, "Forward SSH Agent (-A)", "Forward local SSH keys to remote hosts", s.sshForwardAgent, "settings.sshForwardAgent.toggle")
+    paintSettingToggleRow(sc, pal, px, y, pw, "Auto-Probe Toolchain", "Detect remote up & up lsp latency on connect", s.sshAutoProbe, "settings.sshAutoProbe.toggle")
+}
+
+func paintAgentSettingsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, px: int, py: int, pw: int) -> nil {
+    s = app.settings
+    y = paintSettingCycleRow(sc, pal, px, py, pw, "Default LLM Model", "Cycle Gemini model used by integrated agent", s.agentModel, "settings.agentModel.cycle")
+    y = paintSettingCycleRow(sc, pal, px, y, pw, "Default Agent Profile", "build · plan · explore · debug · review", s.agentDefaultProfile, "settings.agentProfile.cycle")
+    y = paintSettingToggleRow(sc, pal, px, y, pw, "Auto-Approve Read Tools", "Allow read/search/lsp inspection without prompts", s.agentAutoApproveRead, "settings.agentAutoApprove.toggle")
+    paintSettingStepperRow(sc, pal, px, y, pw, "Max Context Files", "Maximum files attached per agent turn (1-64)", str(s.agentMaxContextFiles), "settings.agentMaxCtx.dec", "settings.agentMaxCtx.inc")
+}
+
+func paintSettingsModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, h: int) -> nil {
+    if !app.layout.settingsOpen { return }
+    sc.fillRect(0.0, 0.0, float(w), float(h), 0x000000, 0.48)
+    mw = clamp(w - 160, 660, 820)
+    mh = clamp(h - 140, 440, 520)
+    mx = (w - mw) / 2
+    my = (h - mh) / 2
+    sc.popover(float(mx), float(my), float(mw), float(mh), 12.0, pal.bgSubtle, pal.borderFocus)
+
+    # Top modal header bar
+    sc.icon("settings", float(mx + 18), float(my + 15), 15.0, pal.textPrimary)
+    sc.text("Settings & Preferences", float(mx + 40), float(my + 15), pal.textPrimary, "uiBold")
+
+    # Workspace vs User scope switch pills
+    wsAct = app.layout.settingsScope == "workspace"
+    wsBg = pal.bgElevated
+    usBg = pal.bgElevated
+    wsFg = pal.textMuted
+    usFg = pal.textMuted
+    if wsAct { wsBg = pal.bgActive; wsFg = pal.textPrimary } else { usBg = pal.bgActive; usFg = pal.textPrimary }
+    sc.surface(float(mx + mw - 246), float(my + 10), 88.0, 24.0, 6.0, wsBg)
+    sc.text("Workspace", float(mx + mw - 235), float(my + 15), wsFg, "monoSm")
+    sc.addHit("action", "settings.scope:workspace", mx + mw - 246, my + 10, 88, 24)
+    sc.surface(float(mx + mw - 152), float(my + 10), 58.0, 24.0, 6.0, usBg)
+    sc.text("User", float(mx + mw - 137), float(my + 15), usFg, "monoSm")
+    sc.addHit("action", "settings.scope:user", mx + mw - 152, my + 10, 58, 24)
+
+    sc.icon("close", float(mx + mw - 28), float(my + 16), 12.0, pal.textMuted)
+    sc.addHit("action", "settings.toggle", mx + mw - 36, my + 10, 26, 26)
+    sc.line(float(mx), float(my + 44), float(mx + mw), float(my + 44), pal.borderHairline, 1.0)
+
+    # Left category navigation sidebar
+    navW = 186
+    bodyY = my + 44
+    bodyH = mh - 88
+    sc.line(float(mx + navW), float(bodyY), float(mx + navW), float(bodyY + bodyH), pal.borderHairline, 1.0)
+    cats = settingsCategories()
+    ny = bodyY + 12
+    for i in range(len(cats)) {
+        cid = cats[i]
+        act = app.layout.settingsCategory == cid
+        if act {
+            sc.surface(float(mx + 10), float(ny), float(navW - 20), 30.0, 7.0, pal.bgActive)
+        }
+        fg = pal.textSecondary
+        if act { fg = pal.textPrimary }
+        sc.icon(settingsCatIcon(cid), float(mx + 20), float(ny + 8), 14.0, fg)
+        sc.text(settingsCategoryLabel(cid), float(mx + 42), float(ny + 8), fg, "uiSm")
+        sc.addHit("action", "settings.category:" + cid, mx + 10, ny, navW - 20, 30)
+        ny += 34
+    }
+
+    # Right active category pane
+    px = mx + navW + 20
+    py = bodyY + 14
+    pw = mw - navW - 40
+    cat = app.layout.settingsCategory
+    if cat == "appearance" {
+        paintAppearanceSettingsPane(sc, app, pal, px, py, pw)
+    } else if cat == "toolchain" {
+        paintToolchainSettingsPane(sc, app, pal, px, py, pw)
+    } else if cat == "debugger" {
+        paintDebuggerSettingsPane(sc, app, pal, px, py, pw)
+    } else if cat == "keybindings" {
+        paintKeybindingsSettingsPane(sc, app, pal, px, py, pw)
+    } else if cat == "remote" {
+        paintRemoteSettingsPane(sc, app, pal, px, py, pw)
+    } else if cat == "agent" {
+        paintAgentSettingsPane(sc, app, pal, px, py, pw)
+    } else {
+        paintEditorSettingsPane(sc, app, pal, px, py, pw)
+    }
+
+    # Bottom footer bar with active JSON persistence path + Reset / Save
+    footY = my + mh - 44
+    sc.line(float(mx), float(footY), float(mx + mw), float(footY), pal.borderHairline, 1.0)
+    destLabel = ".upstudio/settings.json"
+    if app.layout.settingsScope == "user" { destLabel = "~/.config/upstudio/settings.json" }
+    sc.text("Persists to " + destLabel + " · Live apply", float(mx + 18), float(footY + 15), pal.textMuted, "monoSm")
+
+    sc.surface(float(mx + mw - 178), float(footY + 10), 80.0, 24.0, 6.0, pal.bgElevated)
+    sc.text("Reset", float(mx + mw - 156), float(footY + 15), pal.textSecondary, "uiSm")
+    sc.addHit("action", "settings.reset", mx + mw - 178, footY + 10, 80, 24)
+
+    sc.surface(float(mx + mw - 90), float(footY + 10), 72.0, 24.0, 6.0, pal.bgActive)
+    sc.text("Save", float(mx + mw - 69), float(footY + 15), pal.textPrimary, "uiSm")
+    sc.addHit("action", "settings.save", mx + mw - 90, footY + 10, 72, 24)
+}

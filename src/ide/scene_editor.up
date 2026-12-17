@@ -96,6 +96,7 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
     }
     codeW = w - gutterW - miniW - 14
     lineH = 20
+    if app.settings.uiDensity == "compact" { lineH = 18 }
 
     visLines = max(1, (h - 14) / lineH)
     startLn = 0
@@ -131,9 +132,11 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
         }
 
         # Line number
-        lnCol = pal.textMuted
-        if isPrimary && buf.cursorLine == lineNo { lnCol = pal.textPrimary }
-        sc.text(padLineNum(lineNo), float(x + 24), float(ry + 2), lnCol, "monoSm")
+        if app.settings.lineNumbers {
+            lnCol = pal.textMuted
+            if isPrimary && buf.cursorLine == lineNo { lnCol = pal.textPrimary }
+            sc.text(padLineNum(lineNo), float(x + 24), float(ry + 2), lnCol, "monoSm")
+        }
 
         # Code folding chevron on class/func declarations
         trimmed = srcLine.trim()
@@ -156,9 +159,10 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
         if app.layout.indentGuidesVisible {
             lead = 0
             while lead < len(srcLine) && srcLine.byteAt(lead) == 32 { lead += 1 }
-            levels = lead / 4
+            ts = max(2, app.settings.tabSize)
+            levels = lead / ts
             for lv in range(1, min(levels + 1, 5)) {
-                gx = float(x + gutterW + 10 + (lv - 1) * 32)
+                gx = float(x + gutterW + 10 + (lv - 1) * ts * 8)
                 sc.line(gx, float(ry - 2), gx, float(ry + lineH - 2), pal.borderHairline, 1.0)
             }
         }
@@ -191,7 +195,7 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
         }
 
         # Real-time inline debugger variable values (JetBrains inline values)
-        if isPrimary && app.debugger.state == "paused" {
+        if isPrimary && app.settings.inlineValues && app.debugger.state == "paused" {
             hint = app.debugger.inlineHintForLine(lineNo)
             if hint != "" {
                 hx = x + gutterW + 18 + min(len(srcLine), maxChars - 14) * 8

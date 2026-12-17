@@ -1,8 +1,10 @@
-# upstudio/src/ide/ide_scene.up - Unified JetBrains/VS Code native IDE scene builder (UpLight flat design + Remix Icons)
+# upstudio/src/ide/ide_scene.up - Unified JetBrains/VS Code native IDE scene builder (Top Menu Bar + Multi-Category Settings + UpLight Neutral Design)
 
 import UpStudioApp from ide.studio_app
 import DrawCmd, HitBox, IdePalette, IdeScene from ide.scene_types
 import paintToolbar, paintLeftRailAndDock, paintRightAgentDock, paintStatusBar from ide.scene_chrome
+import paintMenuBar, paintOpenMenuDropdown, cycleOpenMenu from ide.menu_bar
+import paintSettingsModal from ide.settings_ui
 import paintCenterWorkspace from ide.scene_editor
 import paintBottomDock from ide.scene_bottom
 
@@ -36,67 +38,16 @@ func paintCommandPalette(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
     }
 }
 
-func paintSettingsModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, h: int) -> nil {
-    if !app.layout.settingsOpen { return }
-    sc.fillRect(0.0, 0.0, float(w), float(h), 0x000000, 0.42)
-    mw = 520
-    mh = 276
-    mx = (w - mw) / 2
-    my = (h - mh) / 2
-    sc.popover(float(mx), float(my), float(mw), float(mh), 12.0, pal.bgSubtle, pal.borderFocus)
-
-    sc.icon("settings", float(mx + 18), float(my + 16), 15.0, pal.accent)
-    sc.text("Preferences & UpLight Color Theme", float(mx + 40), float(my + 16), pal.textPrimary, "uiBold")
-    sc.icon("close", float(mx + mw - 28), float(my + 18), 11.0, pal.textMuted)
-    sc.addHit("action", "settings.toggle", mx + mw - 36, my + 12, 24, 24)
-
-    sc.text("UPLIGHT STANDARD THEMES", float(mx + 18), float(my + 52), pal.textMuted, "monoSm")
-    tids = ["uplight-dark", "uplight-light", "uplight-dusk", "uplight-paper"]
-    tnames = ["Dark", "Light", "Dusk", "Paper"]
-    tbgs = [0x111111, 0xFFFFFF, 0x181818, 0xFAF9F6]
-    tsyn = [0x6EB8FF, 0x1864CF, 0x7EC2FF, 0x1760C6]
-    tfns = [0x7FE5F2, 0x07718A, 0x8AEAF6, 0x076C84]
-    tstr = [0xA6E89F, 0x1E753E, 0xB2EDA9, 0x1C703B]
-    cx = mx + 18
-    for i in range(len(tids)) {
-        act = app.theme.id == tids[i]
-        cardBg = pal.bgElevated
-        if act { cardBg = pal.bgActive }
-        sc.surface(float(cx), float(my + 74), 114.0, 62.0, 8.0, cardBg)
-        sc.surface(float(cx + 8), float(my + 82), 98.0, 26.0, 5.0, tbgs[i])
-        sc.circle(float(cx + 22), float(my + 95), 5.0, tsyn[i], 1.0)
-        sc.circle(float(cx + 38), float(my + 95), 5.0, tfns[i], 1.0)
-        sc.circle(float(cx + 54), float(my + 95), 5.0, tstr[i], 1.0)
-        sc.text(tnames[i], float(cx + 10), float(my + 116), pal.textPrimary, "uiSm")
-        sc.addHit("action", "theme.set:" + tids[i], cx, my + 74, 114, 62)
-        cx += 122
-    }
-
-    sc.text("EDITOR COMPONENTS", float(mx + 18), float(my + 158), pal.textMuted, "monoSm")
-    mLbl = "Minimap & Overview Ruler: OFF"
-    if app.layout.minimapVisible { mLbl = "Minimap & Overview Ruler: ON" }
-    sc.surface(float(mx + 18), float(my + 180), 236.0, 32.0, 7.0, pal.bgElevated)
-    sc.text(mLbl, float(mx + 28), float(my + 189), pal.textPrimary, "uiSm")
-    sc.addHit("action", "minimap.toggle", mx + 18, my + 180, 236, 32)
-
-    gLbl = "Indent Guides: OFF"
-    if app.layout.indentGuidesVisible { gLbl = "Indent Guides: ON" }
-    sc.surface(float(mx + 266), float(my + 180), 236.0, 32.0, 7.0, pal.bgElevated)
-    sc.text(gLbl, float(mx + 276), float(my + 189), pal.textPrimary, "uiSm")
-    sc.addHit("action", "guides.toggle", mx + 266, my + 180, 236, 32)
-
-    sc.text("Aligned with repos/uplight · WCAG AA+ verified syntax & ANSI", float(mx + 18), float(my + 234), pal.textMuted, "monoSm")
-}
-
 func buildIdeScene(app: UpStudioApp, winW: int, winH: int) -> IdeScene {
     sc = IdeScene(winW, winH)
     pal = IdePalette(app.theme.id)
 
     sc.fillRect(0.0, 0.0, float(sc.winW), float(sc.winH), pal.bgChrome, 1.0)
     paintToolbar(sc, app, pal, sc.winW)
+    topY = paintMenuBar(sc, app, pal, sc.winW)
 
-    topY = 44
     statusH = 28
+    if !app.settings.showStatusBar { statusH = 8 }
     bodyH = max(200, sc.winH - topY - statusH)
     leftEnd = paintLeftRailAndDock(sc, app, pal, topY, bodyH)
     rightReserve = paintRightAgentDock(sc, app, pal, sc.winW, topY, bodyH)
@@ -116,7 +67,10 @@ func buildIdeScene(app: UpStudioApp, winW: int, winH: int) -> IdeScene {
         paintBottomDock(sc, app, pal, centerX, topY + editorH + gap, centerW, bottomH)
     }
 
-    paintStatusBar(sc, app, pal, sc.winW, sc.winH)
+    if app.settings.showStatusBar {
+        paintStatusBar(sc, app, pal, sc.winW, sc.winH)
+    }
+    paintOpenMenuDropdown(sc, app, pal, sc.winW)
     paintCommandPalette(sc, app, pal, sc.winW, sc.winH)
     paintSettingsModal(sc, app, pal, sc.winW, sc.winH)
     return sc
@@ -125,10 +79,11 @@ func buildIdeScene(app: UpStudioApp, winW: int, winH: int) -> IdeScene {
 func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
     hitOpt = sc.hitTest(px, py)
     if isNil(hitOpt) {
-        if app.layout.paletteOpen || app.layout.settingsOpen || app.layout.completionOpen {
+        if app.layout.paletteOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.openMenuId != "" {
             app.layout.paletteOpen = false
             app.layout.settingsOpen = false
             app.layout.completionOpen = false
+            app.layout.openMenuId = ""
             return true
         }
         return false
@@ -137,6 +92,9 @@ func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
     if h.id == "action" {
         app.runAction(h.arg)
         return true
+    }
+    if app.layout.openMenuId != "" {
+        app.layout.openMenuId = ""
     }
     if h.id == "leftPanel" {
         if app.layout.leftDockOpen && app.layout.leftDockPanel == h.arg {
@@ -188,11 +146,18 @@ func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
 func handleIdeKey(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool) -> bool {
     if cmdMod {
         low = keyName.toLower()
+        customAct = app.settings.actionForCmdKey(low)
+        if customAct != "" {
+            app.runAction(customAct)
+            return true
+        }
         if low == "k" { app.runAction("palette.toggle"); return true }
         if low == "f" { app.runAction("find.toggle"); return true }
         if low == "," { app.runAction("settings.toggle"); return true }
         if low == "m" { app.runAction("minimap.toggle"); return true }
-        if low == "s" { app.saveActiveBuffer(); return true }
+        if low == "s" { app.runAction("file.save"); return true }
+        if low == "n" { app.runAction("file.new"); return true }
+        if low == "w" { app.runAction("file.closeTab"); return true }
         if low == "z" { return app.activeBuffer().undo() }
         if low == "b" { app.runAction("dock.left"); return true }
         if low == "j" { app.runAction("dock.bottom"); return true }
@@ -200,13 +165,18 @@ func handleIdeKey(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool) -> bool
         if low == "t" { app.runAction("theme.toggle"); return true }
     }
     if keyName == "Escape" {
-        if app.layout.paletteOpen || app.layout.findBarOpen || app.layout.settingsOpen || app.layout.completionOpen {
+        if app.layout.paletteOpen || app.layout.findBarOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.openMenuId != "" {
             app.layout.paletteOpen = false
             app.layout.findBarOpen = false
             app.layout.settingsOpen = false
             app.layout.completionOpen = false
+            app.layout.openMenuId = ""
             return true
         }
+    }
+    if app.layout.openMenuId != "" {
+        if keyName == "Right" { return cycleOpenMenu(app, 1) }
+        if keyName == "Left" { return cycleOpenMenu(app, -1) }
     }
     buf = app.activeBuffer()
     if keyName == "Up" { buf.moveCursor(-1, 0, false); return true }
@@ -215,7 +185,7 @@ func handleIdeKey(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool) -> bool
     if keyName == "Right" { buf.moveCursor(0, 1, false); return true }
     if keyName == "Return" { return buf.insertNewlineWithIndent() }
     if keyName == "BackSpace" { return buf.backspace() }
-    if keyName == "Tab" { return buf.insertText("    ") }
+    if keyName == "Tab" { return buf.insertText(app.settings.tabString()) }
     if ch != "" {
         ok = buf.insertText(ch)
         if ok && app.layout.activeTabIdx >= 0 && app.layout.activeTabIdx < len(app.layout.tabs) {

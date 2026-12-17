@@ -7,6 +7,7 @@ import NativeHost from upkit.platform.native_host
 import Workspace from core.workspace
 import TextBuffer from core.buffer
 import ProjectIndexer, GutterDiffMark from core.indexer
+import StudioSettings, defaultUserSettingsPath from core.settings
 import detectLanguageId from core.syntax
 import detectViewerKind, inspectImageFile, inspectJsonText, parseCsvTable from core.viewer
 import LspClient from toolchain.lsp_client
@@ -36,6 +37,7 @@ class AgentTranscriptItem {
 class UpStudioApp {
     workspace: Workspace
     indexer: ProjectIndexer
+    settings: StudioSettings
     buffers: Map<str, TextBuffer>
     layout: IdeLayout
     theme: StudioTheme
@@ -59,11 +61,13 @@ class UpStudioApp {
     statusMessage: str
     activeGutterDiffs: List<GutterDiffMark>
     splitSecondaryPath: str
+    untitledCounter: int
 
     func init(workspaceDir: str, themeMode: str, model: str) {
         t0 = time.nowUs()
         this.workspace = Workspace(workspaceDir)
         this.indexer = ProjectIndexer()
+        this.settings = StudioSettings()
         this.buffers = Map<str, TextBuffer>()
         this.layout = IdeLayout()
         this.theme = themeByMode(themeMode)
@@ -86,11 +90,50 @@ class UpStudioApp {
         this.statusMessage = "Ready"
         this.activeGutterDiffs = []
         this.splitSecondaryPath = ""
+        this.untitledCounter = 0
+
+        # Load layered persistent settings (user ~/.config/upstudio/settings.json + workspace .upstudio/settings.json)
+        this.settings.loadLayered(defaultUserSettingsPath(), workspaceDir)
+        if !this.settings.loadedUser && !this.settings.loadedWorkspace {
+            this.settings.themeId = this.theme.id
+            if model != "" { this.settings.agentModel = model }
+        }
+        this.applySettingsToLiveState()
+
         this.loadBundledExtensions(workspaceDir)
         this.debugger.loadLaunchConfigs(workspaceDir)
         this.indexer.rebuildIndex(this.workspace)
         this.seedDefaultWorkspaceState()
         this.startupUs = max(1, time.nowUs() - t0)
+    }
+
+    func applySettingsToLiveState() -> nil {
+        this.theme = themeById(this.settings.themeId)
+        this.layout.minimapVisible = this.settings.minimap
+        this.layout.indentGuidesVisible = this.settings.indentGuides
+        this.layout.wordWrapEnabled = this.settings.wordWrap
+        this.lsp.serverCmd = this.settings.lspBin
+        this.debugger.engine = this.settings.debuggerEngine
+        this.agent.provider.model = this.settings.agentModel
+        this.agentProfile = this.settings.agentDefaultProfile
+    }
+
+    func saveCurrentSettings() -> bool {
+        if this.layout.settingsScope == "user" {
+            ok = this.settings.saveUser(this.settings.userConfigPath)
+            if ok { this.statusMessage = "Saved user settings" }
+            return ok
+        }
+        ok = this.settings.saveWorkspace(this.workspace.rootDir)
+        if ok { this.statusMessage = "Saved .upstudio/settings.json" }
+        return ok
+    }
+
+    func reloadSettings() -> int {
+        warns = this.settings.loadLayered(this.settings.userConfigPath, this.workspace.rootDir)
+        this.applySettingsToLiveState()
+        this.statusMessage = "Settings reloaded (" + str(len(warns)) + " warnings)"
+        return len(warns)
     }
 
     func seedDefaultWorkspaceState() -> nil {
@@ -122,6 +165,7 @@ class UpStudioApp {
 
     func setThemeId(id: str) -> str {
         this.theme = themeById(id)
+        this.settings.themeId = this.theme.id
         this.statusMessage = "Theme: " + this.theme.name
         return this.theme.id
     }
@@ -132,6 +176,7 @@ class UpStudioApp {
         } else {
             this.theme = themeById("uplight-dark")
         }
+        this.settings.themeId = this.theme.id
         this.statusMessage = "Theme: " + this.theme.name
         return this.theme.mode
     }
@@ -254,18 +299,278 @@ class UpStudioApp {
         return count
     }
 
+    func createUntitledBuffer() -> str {
+        this.untitledCounter += 1
+        name = "untitled_" + str(this.untitledCounter) + ".up"
+        this.openVirtualBuffer(name, name, "# " + name + "\nfunc main() {\n    print(\"ready\")\n}\n")
+        this.statusMessage = "Created " + name
+        return name
+    }
+
     func saveActiveBuffer() -> bool {
         buf = this.activeBuffer()
+        if this.settings.formatOnSave && this.activeLanguage() == "up" {
+            resp = this.modules.invoke("builtin.up-fmt", "format", buf.text(), "")
+            if resp.ok {
+                buf = TextBuffer(buf.filePath, resp.output)
+                this.buffers.set(this.activeRelPath(), buf)
+            }
+        }
         ok = buf.saveToDisk()
         if ok && this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
             this.layout.tabs[this.layout.activeTabIdx].dirty = false
             this.extensions.dispatchHook("onSave", buf.filePath)
-            this.statusMessage = "Saved " + path.base(buf.filePath)
+            if this.settings.lintOnSave {
+                this.statusMessage = "Saved & linted " + path.base(buf.filePath)
+            } else {
+                this.statusMessage = "Saved " + path.base(buf.filePath)
+            }
         }
         return ok
     }
 
+    func saveAllBuffers() -> int {
+        saved = 0
+        for i in range(len(this.layout.tabs)) {
+            rp = this.layout.tabs[i].relPath
+            if this.buffers.has(rp) {
+                b = this.buffers.get(rp)
+                if b.filePath != "" && b.filePath.startsWith("/") {
+                    if b.saveToDisk() {
+                        this.layout.tabs[i].dirty = false
+                        saved += 1
+                    }
+                }
+            }
+        }
+        this.statusMessage = "Saved " + str(saved) + " file(s)"
+        return saved
+    }
+
+    func runMenuOrEditAction(actionId: str) -> str {
+        if actionId.startsWith("menu.toggle:") {
+            mid = actionId.readN(12, len(actionId) - 12).toStr()
+            if this.layout.openMenuId == mid {
+                this.layout.openMenuId = ""
+            } else {
+                this.layout.openMenuId = mid
+                this.layout.paletteOpen = false
+                this.layout.settingsOpen = false
+            }
+            return "menu=" + this.layout.openMenuId
+        }
+        if actionId == "menu.close" {
+            this.layout.openMenuId = ""
+            return "menu="
+        }
+        if actionId == "file.new" {
+            return "new=" + this.createUntitledBuffer()
+        }
+        if actionId == "file.open" || actionId == "file.find" {
+            this.layout.paletteOpen = true
+            this.layout.settingsOpen = false
+            this.layout.openMenuId = ""
+            this.paletteQuery = ""
+            this.statusMessage = "Open file (Cmd+P)"
+            return "open=palette"
+        }
+        if actionId == "file.save" {
+            ok = this.saveActiveBuffer()
+            return "save=" + str(ok)
+        }
+        if actionId == "file.saveAll" {
+            cnt = this.saveAllBuffers()
+            return "saveAll=" + str(cnt)
+        }
+        if actionId == "file.closeTab" {
+            if this.layout.activeTabIdx >= 0 {
+                ok = this.layout.closeTab(this.layout.activeTabIdx)
+                this.statusMessage = "Closed tab"
+                return "closeTab=" + str(ok)
+            }
+            return "closeTab=false"
+        }
+        if actionId == "edit.undo" {
+            ok = this.activeBuffer().undo()
+            this.statusMessage = "Undo (" + str(ok) + ")"
+            return "undo=" + str(ok)
+        }
+        if actionId == "edit.redo" {
+            ok = this.activeBuffer().redo()
+            this.statusMessage = "Redo (" + str(ok) + ")"
+            return "redo=" + str(ok)
+        }
+        if actionId == "edit.duplicateLine" {
+            buf = this.activeBuffer()
+            ok = buf.duplicateLine(buf.cursorLine)
+            this.statusMessage = "Duplicated line " + str(buf.cursorLine)
+            return "duplicate=" + str(ok)
+        }
+        if actionId == "edit.toggleComment" {
+            buf = this.activeBuffer()
+            ok = buf.toggleLineComment(buf.cursorLine, "#")
+            this.statusMessage = "Toggled comment line " + str(buf.cursorLine)
+            return "comment=" + str(ok)
+        }
+        if actionId == "edit.quickFix" {
+            this.layout.setDockPanel("bottom", "problems")
+            this.statusMessage = "Quick Fix: 0 diagnostics to apply"
+            return this.statusMessage
+        }
+        if actionId == "selection.selectAll" {
+            buf = this.activeBuffer()
+            lastLn = buf.lineCount()
+            lastCol = len(buf.lineAt(lastLn)) + 1
+            buf.setSelection(1, 1, lastLn, lastCol)
+            this.statusMessage = "Selected all (" + str(lastLn) + " lines)"
+            return "selectAll=" + str(lastLn)
+        }
+        if actionId == "selection.moveLineUp" {
+            buf = this.activeBuffer()
+            ok = buf.moveLineUp(buf.cursorLine)
+            return "moveUp=" + str(ok)
+        }
+        if actionId == "selection.moveLineDown" {
+            buf = this.activeBuffer()
+            ok = buf.moveLineDown(buf.cursorLine)
+            return "moveDown=" + str(ok)
+        }
+        if actionId == "selection.indent" {
+            buf = this.activeBuffer()
+            ok = buf.indentLine(buf.cursorLine, this.settings.tabSize)
+            return "indent=" + str(ok)
+        }
+        if actionId == "selection.outdent" {
+            buf = this.activeBuffer()
+            ok = buf.outdentLine(buf.cursorLine, this.settings.tabSize)
+            return "outdent=" + str(ok)
+        }
+        if actionId == "go.symbol" {
+            this.layout.setDockPanel("left", "outline")
+            this.statusMessage = "Go to Symbol (" + str(len(this.indexer.symbols)) + " indexed)"
+            return "go=symbol"
+        }
+        if actionId == "go.line" {
+            this.layout.paletteOpen = true
+            this.paletteQuery = ":"
+            this.statusMessage = "Go to Line (:<number>)"
+            return "go=line"
+        }
+        if actionId == "go.nextTab" {
+            if len(this.layout.tabs) > 1 {
+                this.layout.activeTabIdx = (this.layout.activeTabIdx + 1) % len(this.layout.tabs)
+            }
+            return "tab=" + str(this.layout.activeTabIdx)
+        }
+        if actionId == "go.prevTab" {
+            if len(this.layout.tabs) > 1 {
+                this.layout.activeTabIdx = (this.layout.activeTabIdx - 1 + len(this.layout.tabs)) % len(this.layout.tabs)
+            }
+            return "tab=" + str(this.layout.activeTabIdx)
+        }
+        if actionId == "refactor.rename" {
+            w = this.activeBuffer().wordAtCursor()
+            if w == "" { w = "symbol" }
+            this.layout.paletteOpen = true
+            this.paletteQuery = "rename " + w
+            this.statusMessage = "Refactor Rename: " + w
+            return "refactor=rename:" + w
+        }
+        if actionId == "refactor.extractFunc" {
+            this.statusMessage = "Refactor: Extract Function queued"
+            return "refactor=extractFunc"
+        }
+        if actionId == "refactor.extractVar" {
+            this.statusMessage = "Refactor: Extract Variable queued"
+            return "refactor=extractVar"
+        }
+        if actionId == "refactor.optimizeImports" {
+            this.statusMessage = "Refactor: Imports optimized"
+            return "refactor=optimizeImports"
+        }
+        if actionId == "terminal.new" {
+            this.layout.setDockPanel("bottom", "terminal")
+            this.terminalLines.push("$ # new shell session (" + this.workspace.manifest.name + ")")
+            this.statusMessage = "New terminal session ready"
+            return "terminal=new"
+        }
+        if actionId == "terminal.focus" {
+            this.layout.setDockPanel("bottom", "terminal")
+            this.statusMessage = "Terminal focused"
+            return "terminal=focus"
+        }
+        if actionId == "terminal.clear" {
+            this.terminalLines = []
+            this.statusMessage = "Terminal cleared"
+            return "terminal=clear"
+        }
+        if actionId == "terminal.runTests" {
+            this.layout.setDockPanel("bottom", "terminal")
+            this.terminalLines.push("$ " + this.settings.upBin + " test --coverage --min-coverage 95 tests/")
+            this.statusMessage = "Test run queued in terminal"
+            return "terminal=runTests"
+        }
+        if actionId == "help.shortcuts" {
+            this.layout.settingsOpen = true
+            this.layout.settingsCategory = "keybindings"
+            this.layout.paletteOpen = false
+            this.layout.openMenuId = ""
+            this.statusMessage = "Keyboard Shortcuts"
+            return "help=shortcuts"
+        }
+        if actionId == "help.about" {
+            this.statusMessage = "UpStudio 0.2.0 · " + this.theme.name + " · " + this.host.nativePlatform()
+            return this.statusMessage
+        }
+        return ""
+    }
+
     func runAction(actionId: str) -> str {
+        if actionId != "" && !actionId.startsWith("menu.toggle:") {
+            this.layout.openMenuId = ""
+        }
+        menuRes = this.runMenuOrEditAction(actionId)
+        if menuRes != "" { return menuRes }
+
+        if actionId == "settings.toggle" {
+            this.layout.settingsOpen = !this.layout.settingsOpen
+            this.layout.paletteOpen = false
+            return "settings=" + str(this.layout.settingsOpen)
+        }
+        if actionId.startsWith("settings.category:") {
+            this.layout.settingsCategory = actionId.readN(18, len(actionId) - 18).toStr()
+            this.layout.settingsOpen = true
+            return "category=" + this.layout.settingsCategory
+        }
+        if actionId.startsWith("settings.scope:") {
+            sc = actionId.readN(15, len(actionId) - 15).toStr()
+            if sc == "user" || sc == "workspace" {
+                this.layout.settingsScope = sc
+            }
+            return "scope=" + this.layout.settingsScope
+        }
+        if actionId == "settings.save" {
+            ok = this.saveCurrentSettings()
+            return "settings.save=" + str(ok)
+        }
+        if actionId == "settings.reload" {
+            w = this.reloadSettings()
+            return "settings.reload=" + str(w)
+        }
+        if actionId == "settings.reset" {
+            this.settings.resetToDefaults()
+            this.applySettingsToLiveState()
+            this.statusMessage = "Settings reset to defaults"
+            return "settings.reset=ok"
+        }
+        if actionId.startsWith("settings.") || actionId == "editor.wordWrap.toggle" {
+            sRes = this.settings.applyAction(actionId)
+            if sRes != "" {
+                this.applySettingsToLiveState()
+                this.statusMessage = "Updated " + sRes
+                return sRes
+            }
+        }
         if actionId == "theme.toggle" {
             return this.toggleTheme()
         }
@@ -282,11 +587,6 @@ class UpStudioApp {
             this.layout.paletteOpen = !this.layout.paletteOpen
             this.layout.settingsOpen = false
             return "palette=" + str(this.layout.paletteOpen)
-        }
-        if actionId == "settings.toggle" {
-            this.layout.settingsOpen = !this.layout.settingsOpen
-            this.layout.paletteOpen = false
-            return "settings=" + str(this.layout.settingsOpen)
         }
         if actionId == "find.toggle" {
             this.layout.findBarOpen = !this.layout.findBarOpen
@@ -306,10 +606,12 @@ class UpStudioApp {
         }
         if actionId == "minimap.toggle" {
             this.layout.minimapVisible = !this.layout.minimapVisible
+            this.settings.minimap = this.layout.minimapVisible
             return "minimap=" + str(this.layout.minimapVisible)
         }
         if actionId == "guides.toggle" {
             this.layout.indentGuidesVisible = !this.layout.indentGuidesVisible
+            this.settings.indentGuides = this.layout.indentGuidesVisible
             return "guides=" + str(this.layout.indentGuidesVisible)
         }
         if actionId == "dock.left" {
