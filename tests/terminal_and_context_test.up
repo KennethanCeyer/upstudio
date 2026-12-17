@@ -443,15 +443,15 @@ test "direct terminal keyboard focus, split pane click switch, scrollback and IM
     assertEq(app.activeImeTarget(), "terminalInput")
 
     # Render focused terminal with empty prompt and with IME preedit
-    app.setImePreedit("★◆", true)
+    app.setImePreedit("한글", true)
     scPre = buildIdeScene(app, 1440, 900)
     assertTrue(len(scPre.cmds) > 20)
-    assertTrue(app.flushImeWithText("★◆"))
-    assertEq(app.terminals.activeTab().inputBuf, "★◆")
+    assertTrue(app.flushImeWithText("한글"))
+    assertEq(app.terminals.activeTab().inputBuf, "한글")
 
-    # UTF-8 BackSpace removes 1 full multibyte character cleanly
+    # UTF-8 BackSpace removes 1 full Korean syllable cleanly
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
-    assertEq(app.terminals.activeTab().inputBuf, "★")
+    assertEq(app.terminals.activeTab().inputBuf, "한")
     assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
     assertEq(app.terminals.activeTab().inputBuf, "")
 
