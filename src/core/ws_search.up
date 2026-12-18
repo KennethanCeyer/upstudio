@@ -274,7 +274,7 @@ func searchWorkspace(ws: Workspace, query: str, replaceWith: str, caseSensitive:
     for fi in range(len(ws.files)) {
         fe = ws.files[fi]
         if fe.viewerKind == "image" || !file.exists(fe.fullPath) { continue }
-        lines = file.readAll(fe.fullPath).split("\n")
+        lines = file.tryReadAll(fe.fullPath).split("\n")
         for li in range(len(lines)) {
             ln = lines[li]
             spans = findSpansInLine(ln, query, caseSensitive, wholeWord, useRegex)
@@ -296,7 +296,7 @@ func replaceAllWorkspace(ws: Workspace, query: str, replaceWith: str, caseSensit
     for fi in range(len(ws.files)) {
         fe = ws.files[fi]
         if fe.viewerKind == "image" || !file.exists(fe.fullPath) { continue }
-        raw = file.readAll(fe.fullPath)
+        raw = file.tryReadAll(fe.fullPath)
         lines = raw.split("\n")
         fileChanged = false
         for li in range(len(lines)) {

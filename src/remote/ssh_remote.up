@@ -197,7 +197,7 @@ class SshRemoteManager {
         if home == "" { return 0 }
         cfgPath = path.join(home, ".ssh/config")
         if !file.exists(cfgPath) { return 0 }
-        parsed = parseSshConfigText(file.readAll(cfgPath))
+        parsed = parseSshConfigText(file.tryReadAll(cfgPath))
         added = 0
         for i in range(len(parsed)) {
             if !this.hasHost(parsed[i].alias) {
@@ -264,7 +264,9 @@ class SshRemoteManager {
         if workspaceDir == "" { return 0 }
         p = path.join(workspaceDir, ".upstudio/remotes.json")
         if !file.exists(p) { return 0 }
-        obj = json.parse(file.readAll(p))
+        rawJson = file.tryReadAll(p)
+        if rawJson == "" { return 0 }
+        obj = json.parse(rawJson)
         if obj.kind() != "object" || !obj.has("remotes") { return 0 }
         arr = obj.get("remotes")
         loaded = 0

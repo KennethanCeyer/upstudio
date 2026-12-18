@@ -84,7 +84,7 @@ func parseUpkgManifest(rootDir: str) -> ProjectManifest {
     if !file.exists(tomlPath) {
         return ProjectManifest(fallbackName, "0.0.0", false)
     }
-    raw = file.readAll(tomlPath)
+    raw = file.tryReadAll(tomlPath)
     lines = raw.split("\n")
     name = fallbackName
     ver = "0.1.0"

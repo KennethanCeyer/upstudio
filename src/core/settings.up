@@ -460,12 +460,12 @@ class StudioSettings {
         allWarns: List<str> = []
 
         if userPath != "" && file.exists(userPath) {
-            w1 = this.applyJsonText(file.readAll(userPath))
+            w1 = this.applyJsonText(file.tryReadAll(userPath))
             for i in range(len(w1)) { allWarns.push("user: " + w1[i]) }
             this.loadedUser = true
         }
         if this.workspaceConfigPath != "" && file.exists(this.workspaceConfigPath) {
-            w2 = this.applyJsonText(file.readAll(this.workspaceConfigPath))
+            w2 = this.applyJsonText(file.tryReadAll(this.workspaceConfigPath))
             for i in range(len(w2)) { allWarns.push("workspace: " + w2[i]) }
             this.loadedWorkspace = true
         }

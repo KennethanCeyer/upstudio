@@ -446,7 +446,7 @@ class UpStudioApp {
             this.statusMessage = "Skipped binary file: " + bName
             return true
         }
-        content = file.readAll(full)
+        content = file.tryReadAll(full)
         if viewer != "image" {
             scanN = min(len(content), 512)
             hasNul = false
@@ -1914,7 +1914,7 @@ class UpStudioApp {
             if !this.buffers.has(rp) {
                 full = path.join(this.workspace.rootDir, rp)
                 if file.exists(full) {
-                    this.buffers.set(rp, TextBuffer(full, file.readAll(full)))
+                    this.buffers.set(rp, TextBuffer(full, file.tryReadAll(full)))
                 }
             }
             this.splitSecondaryPath = rp
@@ -2120,7 +2120,7 @@ class UpStudioApp {
             rp = this.layout.tabs[i].relPath
             full = path.join(this.workspace.rootDir, rp)
             if file.exists(full) {
-                this.buffers.set(rp, TextBuffer(full, file.readAll(full)))
+                this.buffers.set(rp, TextBuffer(full, file.tryReadAll(full)))
                 this.layout.tabs[i].dirty = false
                 reloaded += 1
             }
@@ -2720,7 +2720,7 @@ class UpStudioApp {
                     rp = this.layout.tabs[ti].relPath
                     full = path.join(this.workspace.rootDir, rp)
                     if file.exists(full) {
-                        this.buffers.set(rp, TextBuffer(full, file.readAll(full)))
+                        this.buffers.set(rp, TextBuffer(full, file.tryReadAll(full)))
                         this.layout.tabs[ti].dirty = false
                     }
                 }
@@ -2853,7 +2853,7 @@ class UpStudioApp {
             if ok {
                 full = path.join(this.workspace.rootDir, rp)
                 if this.buffers.has(rp) && file.exists(full) {
-                    this.buffers.set(rp, TextBuffer(full, file.readAll(full)))
+                    this.buffers.set(rp, TextBuffer(full, file.tryReadAll(full)))
                     for ti in range(len(this.layout.tabs)) {
                         if this.layout.tabs[ti].relPath == rp {
                             this.layout.tabs[ti].dirty = false

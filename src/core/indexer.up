@@ -223,7 +223,7 @@ class ProjectIndexer {
                 continue
             }
             if !file.exists(fe.fullPath) { continue }
-            this.indexSourceFile(fe.relPath, file.readAll(fe.fullPath))
+            this.indexSourceFile(fe.relPath, file.tryReadAll(fe.fullPath))
         }
         this.indexElapsedUs = max(1, time.nowUs() - t0)
         return len(this.symbols)
@@ -305,7 +305,7 @@ class ProjectIndexer {
         for fi in range(len(ws.files)) {
             fe = ws.files[fi]
             if fe.viewerKind != "code" || !file.exists(fe.fullPath) { continue }
-            lines = file.readAll(fe.fullPath).split("\n")
+            lines = file.tryReadAll(fe.fullPath).split("\n")
             for li in range(len(lines)) {
                 ln = lines[li]
                 if !ln.contains(symbolName) { continue }
@@ -381,7 +381,7 @@ class ProjectIndexer {
             byFile.set(rp, true)
             full = path.join(ws.rootDir, rp)
             if !file.exists(full) { continue }
-            lines = file.readAll(full).split("\n")
+            lines = file.tryReadAll(full).split("\n")
             changed = false
             for j in range(len(plan.edits)) {
                 ed = plan.edits[j]
