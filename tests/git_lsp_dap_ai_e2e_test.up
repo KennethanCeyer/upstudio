@@ -4,8 +4,8 @@ import os
 import file
 import path
 import json
-import process
-import GitClient, shQuote from core.git_client
+import time
+import GitClient from core.git_client
 import detectMergeConflicts, resolveMergeConflict, resolveAllMergeConflicts, parseGutterChanges from core.git_merge_gutter
 import LspClient, LspTextEdit, applyLspTextEdits from toolchain.lsp_client
 import LspLocation, parseLocationsResult, parseSignatureHelpResult, signatureHelpLocal, applyLspRenameWithRollback, rollbackLspRename from toolchain.lsp_extensions
@@ -15,10 +15,7 @@ import UpStudioApp from ide.studio_app
 import buildIdeScene from ide.ide_scene
 
 func mkE2eTmp(tag: str) -> str {
-    d = path.join(file.tempDir(), "upstudio_e2e_" + tag + "_" + str(os.pid()))
-    if file.exists(d) {
-        _ = process.capture("rm -rf " + shQuote(d))
-    }
+    d = path.join(file.tempDir(), "upstudio_e2e_" + tag + "_" + str(os.pid()) + "_" + str(time.nowUs()))
     file.mkdirAll(d)
     return d
 }
@@ -155,13 +152,15 @@ test "Live LSP JSON-RPC roundtrip, Workspace Symbols, Peek References/Implementa
     assertGe(sum.inlayHintCount, 1)
     assertGe(sum.workspaceSymbolCount, 1)
 
-    # 2. Request builders & parsers for Implementation & Signature Help
-    implReq = client.buildImplementationReq("file://" + fpA, 2, 6)
+    # 2. Request builders & parsers for Implementation & Signature Help (RFC 8089 forward-slash file:// URIs)
+    uriA = "file://" + fpA.replace("\\", "/")
+    uriB = "file://" + fpB.replace("\\", "/")
+    implReq = client.buildImplementationReq(uriA, 2, 6)
     assertTrue(implReq.contains("textDocument/implementation"))
-    sigReq = client.buildSignatureHelpReq("file://" + fpB, 3, 25)
+    sigReq = client.buildSignatureHelpReq(uriB, 3, 25)
     assertTrue(sigReq.contains("textDocument/signatureHelp"))
 
-    locJson = json.parse("[{\"uri\":\"file://" + fpB + "\",\"range\":{\"start\":{\"line\":3,\"character\":10},\"end\":{\"line\":3,\"character\":22}}}]")
+    locJson = json.parse("[{\"uri\":\"" + uriB + "\",\"range\":{\"start\":{\"line\":3,\"character\":10},\"end\":{\"line\":3,\"character\":22}}}]")
     locs = parseLocationsResult(locJson, dir)
     assertEq(len(locs), 1)
     assertEq(locs[0].relPath, "src/main.up")
@@ -196,9 +195,9 @@ test "Live LSP JSON-RPC roundtrip, Workspace Symbols, Peek References/Implementa
 
     # 4. Multi-file Rename Preview + Conflict Guard + Apply + Atomic SHA-256 Rollback
     edits = [
-        LspTextEdit("file://" + fpA, 2, 5, 2, 17, "calcScore"),
-        LspTextEdit("file://" + fpB, 0, 7, 0, 19, "calcScore"),
-        LspTextEdit("file://" + fpB, 3, 10, 3, 22, "calcScore")
+        LspTextEdit(uriA, 2, 5, 2, 17, "calcScore"),
+        LspTextEdit(uriB, 0, 7, 0, 19, "calcScore"),
+        LspTextEdit(uriB, 3, 10, 3, 22, "calcScore")
     ]
     # Reserved keyword conflict must block apply
     badPrev = client.buildMultiFileRenamePreview(dir, "computeScore", "return", edits)

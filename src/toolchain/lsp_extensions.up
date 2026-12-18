@@ -207,8 +207,8 @@ func parseSingleLocation(it: Json, rootDir: str) -> LspLocation {
     if fullPath.startsWith("file://") { fullPath = fullPath.readN(7, len(fullPath) - 7).toStr() }
     if fullPath != "" && file.exists(fullPath) {
         raw = file.tryReadAll(fullPath)
-        if !isNil(raw) {
-            ls = expect(raw, "read").split("\n")
+        if raw != "" {
+            ls = raw.split("\n")
             if ln >= 1 && ln <= len(ls) { preview = ls[ln - 1].trim() }
         }
     }
