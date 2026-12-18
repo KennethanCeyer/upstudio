@@ -1,9 +1,11 @@
 # upstudio/tests/ux_windows_typography_search_test.up - Tests for Windows path basename, binary guard, typography scale, clipping, Double-Shift Search Everywhere & Ctrl+Shift+A Find Action
 
+import bytes
 import file
 import path
 import workspaceFolderName from core.workspace
 import UpStudioApp, AgentTranscriptItem from ide.studio_app
+import SshHostConfig from remote.ssh_remote
 import wrapTextLines, formatShortcutForPlatform, winMonoPixelHeight, winVkToKeyName from ide.scene_types
 import buildIdeScene, buildPaletteResults, handleIdeKeyFull from ide.ide_scene
 
@@ -17,6 +19,7 @@ test "workspaceFolderName extracts clean basename on Windows and POSIX paths" {
 }
 
 test "wrapTextLines wraps cleanly on word boundaries without mid-word breaks" {
+    assertEq(len(wrapTextLines("   ", 20, 3)), 0)
     lines = wrapTextLines("Check borrow safety in studio_app.up and profile cold startup.", 32, 3)
     assert(len(lines) >= 2)
     assert(!lines[0].endsWith("..."))
@@ -26,23 +29,46 @@ test "wrapTextLines wraps cleanly on word boundaries without mid-word breaks" {
     assertEq(len(capped), 2)
     assert(!capped[0].endsWith("..."))
     assert(capped[1].endsWith("..."))
+    # Slash-separated path & unbroken token wrap safely
+    pathLines = wrapTextLines("src/ide/very_long_component_name_without_spaces/file.up", 18, 3)
+    assert(len(pathLines) >= 2)
+    solidLines = wrapTextLines("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 12, 3)
+    assert(len(solidLines) >= 2)
 }
 
 test "platform shortcut formatting and Windows monospace font metrics prevent overlap" {
     assertEq(formatShortcutForPlatform("Cmd+Shift+A", "windows"), "Ctrl+Shift+A")
     assertEq(formatShortcutForPlatform("Cmd+Shift+A", "linux"), "Ctrl+Shift+A")
     assertEq(formatShortcutForPlatform("Cmd+Shift+A", "macos"), "Cmd+Shift+A")
+    assertEq(formatShortcutForPlatform("", "windows"), "")
     assertEq(winMonoPixelHeight(13, false), 14)
     assertEq(winMonoPixelHeight(13, true), 12)
+    assertEq(winVkToKeyName(0x1B, false, false), "Escape")
+    assertEq(winVkToKeyName(0x0D, false, false), "Return")
+    assertEq(winVkToKeyName(0x08, false, false), "BackSpace")
+    assertEq(winVkToKeyName(0x2E, false, false), "Delete")
+    assertEq(winVkToKeyName(0x09, false, false), "Tab")
+    assertEq(winVkToKeyName(0x24, false, false), "Home")
+    assertEq(winVkToKeyName(0x23, false, false), "End")
     assertEq(winVkToKeyName(0x21, false, false), "PageUp")
     assertEq(winVkToKeyName(0x22, false, false), "PageDown")
+    assertEq(winVkToKeyName(0x71, false, false), "F2")
+    assertEq(winVkToKeyName(0x77, false, false), "F8")
+    assertEq(winVkToKeyName(0x79, false, false), "F10")
+    assertEq(winVkToKeyName(0x7A, false, false), "F11")
     assertEq(winVkToKeyName(0x7B, false, false), "F12")
+    assertEq(winVkToKeyName(0x26, false, false), "Up")
+    assertEq(winVkToKeyName(0x28, false, false), "Down")
+    assertEq(winVkToKeyName(0x25, false, false), "Left")
+    assertEq(winVkToKeyName(0x27, false, false), "Right")
     assertEq(winVkToKeyName(0x41, true, false), "a")
     assertEq(winVkToKeyName(0x43, false, true), "c")
     assertEq(winVkToKeyName(0xBC, true, false), ",")
     assertEq(winVkToKeyName(0xBE, true, false), ".")
     assertEq(winVkToKeyName(0xBF, true, false), "/")
     assertEq(winVkToKeyName(0xDC, true, false), "\\")
+    assertEq(winVkToKeyName(0xC0, true, false), "`")
+    assertEq(winVkToKeyName(0x99, false, false), "")
 }
 
 test "Double-Tap Shift opens Search Everywhere and non-Shift cancels tap" {
@@ -109,8 +135,23 @@ test "Ctrl+Shift+A / Cmd+Shift+A opens Find Action and Tab cycles Search Everywh
 
     assert(handleIdeKeyFull(app, "Tab", "", false, false, false, false))
     assertEq(app.layout.paletteMode, "all")
-    allRes = buildPaletteResults(app)
-    assert(len(allRes) > 0)
+    h1 = SshHostConfig("prod-up", "10.0.0.8", "dev", 22)
+    app.remote.addOrUpdateHost(h1)
+    app.paletteQuery = "prod"
+    sshRes = buildPaletteResults(app)
+    assert(len(sshRes) > 0)
+
+    # Execute palette.mode, palette.openFile, palette.jumpSym & palette.toggle close
+    assertEq(app.runAction("palette.mode:files"), "palette=files")
+    assert(app.runAction("palette.openFile:src/main.up").startsWith("opened:"))
+    assert(!app.layout.paletteOpen)
+    assert(app.runAction("palette.jumpSym:src/ide/studio_app.up:12").startsWith("jump:"))
+    assertEq(app.activeBuffer().cursorLine, 12)
+    assertEq(app.runAction("palette.toggle"), "palette=true")
+    app.paletteQuery = "zzzz_no_such_match_xyz"
+    scEmpty = buildIdeScene(app, 1440, 900)
+    assert(len(scEmpty.cmds) > 20)
+    assertEq(app.runAction("palette.toggle"), "palette=false")
 }
 
 test "binary file guard prevents loading raw executables into editor buffer" {
@@ -118,13 +159,24 @@ test "binary file guard prevents loading raw executables into editor buffer" {
     if !file.exists(tmpDir) { file.mkdirAll(tmpDir) }
     fakeExe = path.join(tmpDir, "upstudio.exe")
     file.writeAll(fakeExe, "MZ\x90\x00\x03\x00FAKE_PE_BINARY")
+    fakeDat = path.join(tmpDir, "raw.dat")
+    rawB = bytes.alloc(8)
+    rawB.set(0, 65)
+    rawB.set(1, 66)
+    rawB.set(2, 0)
+    rawB.set(3, 67)
+    file.writeBytes(fakeDat, rawB)
 
     app = UpStudioApp(tmpDir, "dark", "gemini-4.0-neon")
     assert(app.isBinaryFilePath(fakeExe))
     assert(app.openFile("upstudio.exe"))
     assert(app.activeBuffer().text().contains("Binary file preview unavailable"))
     assert(app.statusMessage.contains("Skipped binary file"))
+
+    assert(app.openFile("raw.dat"))
+    assert(app.activeBuffer().text().contains("Large/binary file skipped"))
     file.remove(fakeExe)
+    file.remove(fakeDat)
 }
 
 test "Windows scene has balanced clips, no fake macOS traffic lights, and clean typography hierarchy" {
