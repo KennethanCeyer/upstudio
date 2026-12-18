@@ -941,6 +941,7 @@ func paintPaneByKind(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: TextB
 func paintCenterWorkspace(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
     # Clean flat rounded editor canvas (ZERO outer border clutter!)
     sc.surface(float(x), float(y), float(w), float(h), 10.0, pal.bgCanvas)
+    sc.pushClip(float(x), float(y), float(w), float(h))
 
     # Tonal Editor Tab Strip (36px) with authentic Remix file icons + subtle active accent bar + overflow +N badge
     sc.roundRect(float(x), float(y), float(w), 36.0, 10.0, pal.bgSubtle, 1.0)
@@ -1026,4 +1027,5 @@ func paintCenterWorkspace(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: in
     } else {
         paintPaneByKind(sc, app, pal, app.activeBuffer(), app.activeLanguage(), app.activeRelPath(), app.activeViewerKind(), true, x, edY, w, edH)
     }
+    sc.popClip()
 }

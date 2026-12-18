@@ -58,14 +58,35 @@ func fuzzyMatchScore(query: str, candidate: str) -> int {
     return max(1, score - (cn - qn))
 }
 
+func workspaceFolderName(dir: str) -> str {
+    norm = dir.trim().replace("\\", "/")
+    while len(norm) > 1 && norm.endsWith("/") {
+        norm = norm.readN(0, len(norm) - 1).toStr()
+    }
+    if norm == "" || norm == "." { return "workspace" }
+    lastSlash = -1
+    for i in range(len(norm)) {
+        if norm.byteAt(i) == 47 { lastSlash = i }
+    }
+    if lastSlash >= 0 && lastSlash + 1 < len(norm) {
+        base = norm.readN(lastSlash + 1, len(norm) - lastSlash - 1).toStr()
+        if base != "" { return base }
+    }
+    if len(norm) == 2 && norm.byteAt(1) == 58 {
+        return norm
+    }
+    return norm
+}
+
 func parseUpkgManifest(rootDir: str) -> ProjectManifest {
     tomlPath = path.join(rootDir, "upkg.toml")
+    fallbackName = workspaceFolderName(rootDir)
     if !file.exists(tomlPath) {
-        return ProjectManifest(path.base(rootDir), "0.0.0", false)
+        return ProjectManifest(fallbackName, "0.0.0", false)
     }
     raw = file.readAll(tomlPath)
     lines = raw.split("\n")
-    name = path.base(rootDir)
+    name = fallbackName
     ver = "0.1.0"
     inDeps = false
     mf = ProjectManifest(name, ver, true)
@@ -98,19 +119,20 @@ class Workspace {
 
     func init(rootDir: str) {
         this.rootDir = rootDir
-        this.manifest = ProjectManifest(path.base(rootDir), "0.0.0", false)
+        this.manifest = ProjectManifest(workspaceFolderName(rootDir), "0.0.0", false)
         this.files = []
         this.gitBranch = ""
         this.refresh()
     }
 
     func walkDir(dir: str, relPrefix: str, depth: int) -> nil {
-        if depth > 5 { return }
+        if depth > 5 || len(this.files) >= 2500 { return }
         entries = file.listDir(dir)
         for i in range(len(entries)) {
+            if len(this.files) >= 2500 { return }
             name = entries[i]
             if name == "" || name == "." || name == ".." { continue }
-            if name == ".git" || name == "node_modules" || name == ".ssr" || name == ".cache" { continue }
+            if name == ".git" || name == "node_modules" || name == ".ssr" || name == ".cache" || name == "target" || name == "__pycache__" || name == ".venv" || name == ".idea" || name == ".vscode" { continue }
             if depth == 0 && name == "dist" { continue }
             full = path.join(dir, name)
             rel = name

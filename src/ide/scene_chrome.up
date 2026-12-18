@@ -2,7 +2,7 @@
 
 import path
 import UpStudioApp from ide.studio_app
-import IdeScene, IdePalette, truncateText, iconForFile, fmtOneDecimal, estimateTextWidthPx, paintImePreedit, paintScrollbar from ide.scene_types
+import IdeScene, IdePalette, truncateText, wrapTextLines, formatShortcutForPlatform, iconForFile, fmtOneDecimal, estimateTextWidthPx, paintImePreedit, paintScrollbar from ide.scene_types
 import paintBreakpointBadge from ide.debug_ui
 import paintGitSourceControlDock from ide.git_ui
 import paintWorkspaceSearchDock, paintTestExplorerDock from ide.ws_panels_ui
@@ -10,32 +10,46 @@ import paintWorkspaceSearchDock, paintTestExplorerDock from ide.ws_panels_ui
 func paintToolbar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int) -> nil {
     sc.fillRect(0.0, 0.0, float(w), 42.0, pal.bgChrome, 1.0)
 
-    # macOS traffic-light safe zone
-    sc.circle(20.0, 21.0, 5.5, 0xFF5F56, 0.92)
-    sc.circle(38.0, 21.0, 5.5, 0xFFBD2E, 0.92)
-    sc.circle(56.0, 21.0, 5.5, 0x27C93F, 0.92)
+    brandX = 14
+    if app.platformName == "macos" {
+        # macOS traffic-light safe zone
+        sc.circle(20.0, 21.0, 5.5, 0xFF5F56, 0.92)
+        sc.circle(38.0, 21.0, 5.5, 0xFFBD2E, 0.92)
+        sc.circle(56.0, 21.0, 5.5, 0x27C93F, 0.92)
+        brandX = 78
+    }
 
     # Exact canonical `up` wing logo + brand title
-    sc.upLogo(78.0, 13.0, 24.0, 16.0, pal.textPrimary)
-    sc.text("UpStudio", 109.0, 14.0, pal.textPrimary, "uiBold")
+    sc.upLogo(float(brandX), 13.0, 22.0, 15.0, pal.textPrimary)
+    sc.text("UpStudio", float(brandX + 29), 13.0, pal.textPrimary, "uiTitle")
 
     # Quiet tonal project + Git branch pill
     projName = app.workspace.manifest.name
     if projName == "" { projName = "upstudio" }
     br = app.workspace.gitBranch
     if br == "" { br = "main" }
-    sc.surface(182.0, 9.0, 158.0, 24.0, 7.0, pal.bgSubtle)
-    sc.icon("git", 190.0, 14.0, 13.0, pal.textSecondary)
-    sc.text(truncateText(projName + " / " + br, 19), 208.0, 14.0, pal.textSecondary, "monoSm")
+    pillX = brandX + 104
+    pillW = 164
+    sc.surface(float(pillX), 9.0, float(pillW), 24.0, 7.0, pal.bgSubtle)
+    sc.pushClip(float(pillX), 9.0, float(pillW), 24.0)
+    sc.icon("git", float(pillX + 8), 15.0, 12.0, pal.textSecondary)
+    sc.text(truncateText(projName + " / " + br, 19), float(pillX + 25), 15.0, pal.textSecondary, "monoSm")
+    sc.popClip()
 
-    # Center Search Everywhere (Cmd+K)
-    searchW = clamp(w / 4, 224, 348)
+    # Center Search Everywhere (Shift+Shift / Cmd+K / Ctrl+K)
+    searchW = clamp(w / 4, 240, 368)
     searchX = (w - searchW) / 2
     sc.surface(float(searchX), 8.0, float(searchW), 26.0, 8.0, pal.bgSubtle)
-    sc.icon("search", float(searchX + 10), 14.0, 13.0, pal.textMuted)
-    sc.text("Search files, symbols, SSH, actions…", float(searchX + 30), 14.0, pal.textMuted, "uiSm")
-    sc.text("Cmd+K", float(searchX + searchW - 48), 14.0, pal.textMuted, "monoSm")
-    sc.addHit("action", "palette.toggle", searchX, 8, searchW, 26)
+    sc.pushClip(float(searchX), 8.0, float(searchW), 26.0)
+    sc.icon("search", float(searchX + 10), 15.0, 12.0, pal.textMuted)
+    hintKey = "Shift×2"
+    if app.platformName == "macos" { hintKey = "Cmd+K" }
+    hintW = len(hintKey) * 7 + 14
+    phMax = max(14, (searchW - 36 - hintW) / 7)
+    sc.text(truncateText("Search files, symbols, actions…", phMax), float(searchX + 28), 14.0, pal.textMuted, "uiSm")
+    sc.text(hintKey, float(searchX + searchW - hintW + 4), 15.0, pal.textMuted, "monoSm")
+    sc.popClip()
+    sc.addHit("action", "palette.openEverywhere", searchX, 8, searchW, 26)
 
     # Right Remix Icon action cluster — uniform crisp monochrome (no rainbow chrome!)
     themeIcon = "sun"
@@ -153,6 +167,7 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
     dockX = railX + railW + 8
     sc.surface(float(dockX), float(topY), float(dockW), float(bodyH), 10.0, pal.bgSubtle)
     sc.addScrollRegion("leftDock", app.layout.leftDockPanel, dockX, topY, dockW, bodyH)
+    sc.pushClip(float(dockX), float(topY), float(dockW), float(bodyH))
 
     hdr = "EXPLORER"
     if app.layout.leftDockPanel == "outline" { hdr = "OUTLINE" }
@@ -162,17 +177,19 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
     else if app.layout.leftDockPanel == "tests" { hdr = "TEST EXPLORER" }
     else if app.layout.leftDockPanel == "remote" { hdr = "REMOTE SSH" }
     else if app.layout.leftDockPanel == "modules" { hdr = "MODULES" }
-    sc.text(hdr, float(dockX + 14), float(topY + 12), pal.textMuted, "monoSm")
+    sc.text(hdr, float(dockX + 14), float(topY + 13), pal.textMuted, "uiCaption")
 
-    y = topY + 38
+    y = topY + 36
     maxRows = max(1, (bodyH - 46) / 24)
     activeRp = app.activeRelPath()
 
     if app.layout.leftDockPanel == "project" {
-        # Root workspace folder header
-        sc.icon("chevron-down", float(dockX + 10), float(y + 2), 13.0, pal.textMuted)
-        sc.icon("folder", float(dockX + 24), float(y + 2), 13.0, pal.textSecondary)
-        sc.text(app.workspace.manifest.name, float(dockX + 42), float(y + 2), pal.textPrimary, "uiBold")
+        # Root workspace folder header — basename only, centered icons & disciplined font hierarchy
+        rootLabel = app.workspace.manifest.name
+        if rootLabel == "" { rootLabel = "workspace" }
+        sc.icon("chevron-down", float(dockX + 12), float(y + 6), 11.0, pal.textMuted)
+        sc.icon("folder", float(dockX + 26), float(y + 5), 13.0, pal.textSecondary)
+        sc.text(truncateText(rootLabel, max(10, (dockW - 58) / 7)), float(dockX + 44), float(y + 5), pal.textPrimary, "uiBold")
         y += 26
         startIdx = clamp(app.explorerScroll, 0, max(0, len(app.workspace.files) - 1))
         visFiles = max(1, maxRows - 1)
@@ -180,19 +197,19 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
             fe = app.workspace.files[i]
             isSel = fe.relPath == activeRp
             if isSel {
-                sc.surface(float(dockX + 8), float(y - 2), float(dockW - 18), 22.0, 6.0, pal.bgActive)
+                sc.surface(float(dockX + 8), float(y), float(dockW - 18), 22.0, 6.0, pal.bgActive)
             }
             icName = iconForFile(fe.langId, fe.viewerKind)
             icCol = pal.textMuted
             if isSel { icCol = pal.textPrimary }
-            sc.icon(icName, float(dockX + 18), float(y + 3), 13.0, icCol)
+            sc.icon(icName, float(dockX + 20), float(y + 5), 12.0, icCol)
             col = pal.textSecondary
             if isSel { col = pal.textPrimary }
-            sc.text(truncateText(fe.relPath, max(12, (dockW - 52) / 7)), float(dockX + 36), float(y + 3), col, "uiSm")
-            sc.addHit("openFile", fe.relPath, dockX + 6, y - 2, dockW - 16, 22)
+            sc.text(truncateText(fe.relPath, max(12, (dockW - 54) / 7)), float(dockX + 38), float(y + 5), col, "uiSm")
+            sc.addHit("openFile", fe.relPath, dockX + 6, y, dockW - 16, 22)
             y += 24
         }
-        paintScrollbar(sc, pal, dockX + dockW - 7, topY + 64, max(32, bodyH - 74), startIdx, visFiles, len(app.workspace.files))
+        paintScrollbar(sc, pal, dockX + dockW - 7, topY + 62, max(32, bodyH - 72), startIdx, visFiles, len(app.workspace.files))
     } else if app.layout.leftDockPanel == "remote" {
         paintRemoteSshDock(sc, app, pal, dockX, y, dockW, topY + bodyH - 8)
     } else if app.layout.leftDockPanel == "outline" {
@@ -277,47 +294,56 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
     } else {
         paintWorkspaceSearchDock(sc, app, pal, dockX, y, dockW, topY + bodyH - 8)
     }
+    sc.popClip()
     return dockX + dockW + 8
 }
 
 func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, topY: int, bodyH: int) -> int {
     if !app.layout.rightDockOpen { return 8 }
-    dockW = clamp(app.layout.rightDockWidth, 220, 520)
+    dockW = clamp(app.layout.rightDockWidth, 240, 520)
     x = w - dockW - 8
+    pad = 16
+    innerW = dockW - pad * 2
     # Single clean flat rounded dock surface — zero "box inside box inside box" card clutter!
     sc.surface(float(x), float(topY), float(dockW), float(bodyH), 10.0, pal.bgSubtle)
     sc.addScrollRegion("rightDock", "agent", x, topY, dockW, bodyH)
+    sc.pushClip(float(x), float(topY), float(dockW), float(bodyH))
 
-    # Clean flat header (no nested pill boxes)
-    sc.icon("sparkle", float(x + 16), float(topY + 12), 15.0, pal.textPrimary)
-    sc.text("Agent", float(x + 37), float(topY + 12), pal.textPrimary, "uiBold")
-    mdl = truncateText(app.agent.provider.model, 18)
-    sc.text(mdl, float(x + dockW - len(mdl) * 7 - 16), float(topY + 14), pal.textMuted, "monoSm")
+    # Clean flat header with balanced 16px side padding
+    sc.icon("sparkle", float(x + pad), float(topY + 13), 14.0, pal.textPrimary)
+    sc.text("Agent", float(x + pad + 20), float(topY + 12), pal.textPrimary, "uiTitle")
+    mdlMax = max(10, (innerW - 76) / 7)
+    mdl = truncateText(app.agent.provider.model, mdlMax)
+    sc.text(mdl, float(x + dockW - pad - len(mdl) * 7), float(topY + 15), pal.textMuted, "monoSm")
 
-    # Borderless flat mode tabs with subtle active underline
+    # Borderless flat mode tabs evenly distributed with centered labels & underline
     profs = ["build", "plan", "explore", "debug", "review"]
-    tabW = (dockW - 32) / len(profs)
-    px = x + 16
+    tabW = innerW / len(profs)
+    px = x + pad
     modeY = topY + 40
     for i in range(len(profs)) {
         isAct = app.agentProfile == profs[i]
         fg = pal.textMuted
         if isAct { fg = pal.textPrimary }
-        sc.text(profs[i], float(px + 6), float(modeY), fg, "monoSm")
+        lblW = len(profs[i]) * 7
+        lblX = px + max(1, (tabW - lblW) / 2)
+        sc.text(profs[i], float(lblX), float(modeY), fg, "monoSm")
         if isAct {
-            sc.roundRect(float(px + 4), float(modeY + 17), float(tabW - 12), 2.0, 1.0, pal.textPrimary, 1.0)
+            sc.roundRect(float(px + 4), float(modeY + 17), float(max(12, tabW - 8)), 2.0, 1.0, pal.textPrimary, 1.0)
         }
         sc.addHit("agentProfile", profs[i], px, modeY - 4, tabW, 24)
         px += tabW
     }
-    sc.line(float(x), float(modeY + 21), float(x + dockW), float(modeY + 21), pal.borderHairline, 1.0)
+    sc.line(float(x + pad), float(modeY + 21), float(x + dockW - pad), float(modeY + 21), pal.borderHairline, 1.0)
 
-    # Spacious flat edge-to-edge conversation stream with interactive scrollback & auto-tail
+    # Spacious flat conversation stream with word-wrapping, strict 16px padding & interactive scrollback
     composerH = 114
     composerY = topY + bodyH - composerH
-    yStart = modeY + 34
+    yStart = modeY + 32
     maxY = composerY - 12
     availH = max(40, maxY - yStart)
+    userMaxChars = max(16, (innerW - 20) / 7)
+    asstMaxChars = max(18, (innerW - 8) / 7)
     totalMsgs = len(app.agentTranscript)
     scrollBack = clamp(app.agentScrollOffset, 0, max(0, totalMsgs - 1))
     endIdx = max(0, totalMsgs - scrollBack)
@@ -326,9 +352,15 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
     scan = endIdx - 1
     while scan >= 0 {
         it = app.agentTranscript[scan]
-        rh = 54
+        rh = 52
         if it.role == "tool" || it.role == "thinking" { rh = 26 }
-        else if it.role == "assistant" { rh = 74 }
+        else if it.role == "user" {
+            uLines = wrapTextLines(it.body, userMaxChars, 3)
+            rh = max(34, len(uLines) * 18 + 16)
+        } else if it.role == "assistant" {
+            aLines = wrapTextLines(it.body, asstMaxChars, 3)
+            rh = max(56, 26 + len(aLines) * 18 + 12)
+        }
         if usedH + rh > availH && startIdx < endIdx { break }
         usedH += rh
         startIdx = scan
@@ -338,51 +370,52 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
     y = yStart
     for i in range(startIdx, endIdx) {
         item = app.agentTranscript[i]
-        rowH = 54
-        if item.role == "tool" || item.role == "thinking" { rowH = 26 }
-        else if item.role == "assistant" { rowH = 74 }
-        if y + rowH > maxY { break }
-
         if item.role == "user" {
-            # Quiet left indicator bar only — no enclosing card box
-            sc.roundRect(float(x + 16), float(y + 2), 2.5, 38.0, 1.2, pal.textSecondary, 0.85)
-            sc.text(truncateText(item.body, 38), float(x + 28), float(y + 4), pal.textPrimary, "ui")
-            if len(item.body) > 38 {
-                cut = 38
-                while cut < len(item.body) && (item.body.byteAt(cut) & 192) == 128 { cut += 1 }
-                if cut < len(item.body) {
-                    rest = item.body.readN(cut, len(item.body) - cut).toStr()
-                    sc.text(truncateText(rest, 38), float(x + 28), float(y + 22), pal.textPrimary, "ui")
-                }
+            uLines = wrapTextLines(item.body, userMaxChars, 3)
+            barH = max(20, len(uLines) * 18 + 4)
+            rowH = barH + 12
+            if y + rowH > maxY { break }
+            sc.roundRect(float(x + pad), float(y + 2), 2.5, float(barH), 1.2, pal.textSecondary, 0.85)
+            for li in range(len(uLines)) {
+                sc.text(uLines[li], float(x + pad + 12), float(y + 3 + li * 18), pal.textPrimary, "ui")
             }
             y += rowH
         } else if item.role == "tool" {
-            # Compact single-line monochrome tool step (non-overlapping title/body budget for macOS Menlo & Linux DejaVu)
-            bodyColW = min(132, max(84, dockW / 3))
-            titleChars = max(10, (dockW - 34 - bodyColW - 18) / 7)
-            bodyChars = max(8, (bodyColW - 14) / 7)
-            sc.icon("check", float(x + 16), float(y + 3), 12.0, pal.textMuted)
-            sc.text(truncateText(item.title, titleChars), float(x + 34), float(y + 2), pal.textSecondary, "monoSm")
-            sc.text(truncateText(item.body, bodyChars), float(x + dockW - bodyColW - 8), float(y + 2), pal.textMuted, "monoSm")
+            rowH = 26
+            if y + rowH > maxY { break }
+            # Strictly non-overlapping left title + right status badge inside 16px padding
+            maxBodyChars = clamp(innerW / 18, 10, 18)
+            shownBody = truncateText(item.body, maxBodyChars)
+            bodyW = len(shownBody) * 7
+            bodyX = x + dockW - pad - bodyW
+            titleX = x + pad + 18
+            titleAvail = max(48, (bodyX - 10) - titleX)
+            titleChars = max(6, titleAvail / 7)
+            sc.icon("check", float(x + pad), float(y + 4), 12.0, pal.textMuted)
+            sc.text(truncateText(item.title, titleChars), float(titleX), float(y + 3), pal.textSecondary, "monoSm")
+            sc.text(shownBody, float(bodyX), float(y + 3), pal.textMuted, "monoSm")
             y += rowH
         } else if item.role == "thinking" {
-            # Quiet monochrome live thinking indicator
-            sc.iconAlpha("sparkle", float(x + 16), float(y + 3), 12.0, pal.textPrimary, 0.78)
-            sc.text(truncateText(item.title, 22), float(x + 34), float(y + 2), pal.textSecondary, "monoSm")
-            sc.text("Thinking...", float(x + dockW - 84), float(y + 2), pal.textMuted, "monoSm")
+            rowH = 26
+            if y + rowH > maxY { break }
+            thinkLbl = "Thinking..."
+            thinkX = x + dockW - pad - len(thinkLbl) * 7
+            titleX = x + pad + 18
+            titleChars = max(8, (thinkX - 10 - titleX) / 7)
+            sc.iconAlpha("sparkle", float(x + pad), float(y + 4), 12.0, pal.textPrimary, 0.78)
+            sc.text(truncateText(item.title, titleChars), float(titleX), float(y + 3), pal.textSecondary, "monoSm")
+            sc.text(thinkLbl, float(thinkX), float(y + 3), pal.textMuted, "monoSm")
             y += rowH
         } else {
-            # Full-width editorial assistant reply with subtle top divider
-            sc.line(float(x + 16), float(y - 4), float(x + dockW - 16), float(y - 4), pal.borderHairline, 0.8)
-            sc.text(truncateText(item.title, 36), float(x + 16), float(y + 6), pal.textMuted, "monoSm")
-            sc.text(truncateText(item.body, 40), float(x + 16), float(y + 24), pal.textPrimary, "ui")
-            if len(item.body) > 40 {
-                cut = 40
-                while cut < len(item.body) && (item.body.byteAt(cut) & 192) == 128 { cut += 1 }
-                if cut < len(item.body) {
-                    rest = item.body.readN(cut, len(item.body) - cut).toStr()
-                    sc.text(truncateText(rest, 40), float(x + 16), float(y + 42), pal.textSecondary, "ui")
-                }
+            aLines = wrapTextLines(item.body, asstMaxChars, 3)
+            rowH = max(56, 26 + len(aLines) * 18 + 12)
+            if y + rowH > maxY { break }
+            sc.line(float(x + pad), float(y - 2), float(x + dockW - pad), float(y - 2), pal.borderHairline, 0.8)
+            sc.text(truncateText(item.title, max(16, innerW / 7)), float(x + pad), float(y + 6), pal.textMuted, "uiCaption")
+            for li in range(len(aLines)) {
+                lCol = pal.textPrimary
+                if li > 0 { lCol = pal.textSecondary }
+                sc.text(aLines[li], float(x + pad), float(y + 24 + li * 18), lCol, "ui")
             }
             y += rowH
         }
@@ -390,7 +423,7 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
     paintScrollbar(sc, pal, x + dockW - 7, yStart, availH, startIdx, visCount, totalMsgs)
     if scrollBack > 0 {
         pillW = 78
-        pillX = x + dockW - pillW - 14
+        pillX = x + dockW - pillW - pad
         pillY = composerY - 28
         sc.surface(float(pillX), float(pillY), float(pillW), 20.0, 10.0, pal.bgActive)
         sc.text("Latest", float(pillX + 14), float(pillY + 4), pal.textPrimary, "monoSm")
@@ -398,7 +431,7 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
         sc.addHit("action", "agent.scrollLatest", pillX, pillY, pillW, 20)
     }
 
-    # Spacious full-width edge-to-edge bottom Composer Dock (NO floating box inside box!)
+    # Spacious full-width edge-to-edge bottom Composer Dock
     sc.fillRect(float(x), float(composerY), float(dockW), float(composerH - 10), pal.bgCanvas, 1.0)
     sc.roundRect(float(x), float(composerY + 10), float(dockW), float(composerH - 10), 10.0, pal.bgCanvas, 1.0)
     topDivCol = pal.borderHairline
@@ -410,17 +443,17 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
     if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "agentComposer" {
         preedit = app.imePreedit
     }
-    maxLineChars = max(24, (dockW - 36) / 7)
+    maxLineChars = max(18, innerW / 7)
     if promptTxt == "" && preedit == "" {
-        sc.text("Ask agent anything, @file, /refactor, /debug…", float(x + 16), float(composerY + 14), pal.textMuted, "ui")
+        sc.text(truncateText("Ask agent anything, @file, /refactor…", maxLineChars), float(x + pad), float(composerY + 14), pal.textMuted, "ui")
         if app.agentComposer.focused {
-            sc.line(float(x + 16), float(composerY + 12), float(x + 16), float(composerY + 29), pal.textPrimary, 1.5)
-            app.setImeCaret(float(x + 16), float(composerY + 12), 18.0)
+            sc.line(float(x + pad), float(composerY + 12), float(x + pad), float(composerY + 29), pal.textPrimary, 1.5)
+            app.setImeCaret(float(x + pad), float(composerY + 12), 18.0)
         }
-        sc.text("Enter to send · Shift+Enter for newline", float(x + 16), float(composerY + 40), pal.textMuted, "uiSm")
+        sc.text(truncateText("Enter to send · Shift+Enter for newline", maxLineChars + 4), float(x + pad), float(composerY + 38), pal.textMuted, "uiSm")
     } else if promptTxt == "" && preedit != "" {
-        pw = paintImePreedit(sc, preedit, float(x + 16), float(composerY + 12), 17.0, 7.0, pal.textPrimary, "ui")
-        app.setImeCaret(float(x + 16) + pw, float(composerY + 10), 18.0)
+        pw = paintImePreedit(sc, preedit, float(x + pad), float(composerY + 12), 17.0, 7.0, pal.textPrimary, "ui")
+        app.setImeCaret(float(x + pad) + pw, float(composerY + 10), 18.0)
     } else {
         pLines = promptTxt.split("\n")
         visStart = max(0, len(pLines) - 3)
@@ -438,23 +471,23 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
                 leftPart = lineTxt.readN(0, preLen).toStr()
                 rightPart = lineTxt.readN(preLen, len(lineTxt) - preLen).toStr()
                 if leftPart != "" {
-                    sc.text(truncateText(leftPart, maxLineChars), float(x + 16), rowY, pal.textPrimary, "ui")
+                    sc.text(truncateText(leftPart, maxLineChars), float(x + pad), rowY, pal.textPrimary, "ui")
                 }
-                cxPre = float(x + 16) + estimateTextWidthPx(truncateText(leftPart, maxLineChars), 7.0)
+                cxPre = float(x + pad) + estimateTextWidthPx(truncateText(leftPart, maxLineChars), 7.0)
                 pw = paintImePreedit(sc, preedit, cxPre, rowY, 17.0, 7.0, pal.textPrimary, "ui")
                 if rightPart != "" {
                     sc.text(truncateText(rightPart, max(4, maxLineChars - 8)), cxPre + pw, rowY, pal.textPrimary, "ui")
                 }
                 app.setImeCaret(cxPre + pw, rowY - 2.0, 18.0)
             } else {
-                sc.text(truncateText(pLines[li], maxLineChars), float(x + 16), rowY, pal.textPrimary, "ui")
+                sc.text(truncateText(pLines[li], maxLineChars), float(x + pad), rowY, pal.textPrimary, "ui")
             }
         }
         if app.agentComposer.focused && preedit == "" {
             if curLineIdx >= visStart && curLineIdx < visStart + 3 {
                 caretRow = curLineIdx - visStart
-                maxPx = float(dockW - 36)
-                cxCaret = float(x + 16) + min(estimateTextWidthPx(curLinePre, 7.0), maxPx)
+                maxPx = float(innerW)
+                cxCaret = float(x + pad) + min(estimateTextWidthPx(curLinePre, 7.0), maxPx)
                 cyCaret = float(composerY + 10 + caretRow * 19)
                 sc.line(cxCaret, cyCaret, cxCaret, cyCaret + 17.0, pal.textPrimary, 1.5)
                 app.setImeCaret(cxCaret, cyCaret, 18.0)
@@ -464,12 +497,12 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
 
     # Clean bottom action bar inside full-width composer
     barY = composerY + composerH - 36
-    sc.icon("links", float(x + 16), float(barY + 6), 13.0, pal.textMuted)
+    sc.icon("links", float(x + pad), float(barY + 6), 13.0, pal.textMuted)
     barMeta = app.agentProfile + " · SHA-256"
     if app.agentComposer.jobActive { barMeta = app.agentProfile + " · running..." }
-    sc.text(barMeta, float(x + 34), float(barY + 6), pal.textMuted, "monoSm")
+    sc.text(truncateText(barMeta, max(12, (innerW - 44) / 7)), float(x + pad + 18), float(barY + 6), pal.textMuted, "monoSm")
 
-    # Modern frameless icon-only Send action (ZERO box frame, ZERO border, ZERO "Send" text)
+    # Modern frameless icon-only Send action
     hasPrompt = promptTxt.trim() != "" || preedit != ""
     sendCol = pal.textMuted
     sendAlpha = 0.42
@@ -486,11 +519,12 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
         sendCol = pal.textSecondary
         sendAlpha = 0.82
     }
-    sc.iconAlpha("send-plane-2", float(x + dockW - 34), float(barY + 4), 16.0, sendCol, sendAlpha)
+    sc.iconAlpha("send-plane-2", float(x + dockW - pad - 18), float(barY + 4), 16.0, sendCol, sendAlpha)
 
     # Composer focus hit region first, then dedicated frameless Send icon hit region on top
     sc.addHit("action", "agent.composer.focus", x, composerY, dockW, composerH)
     sc.addHit("action", "agent.send", x + dockW - 44, barY - 2, 34, 30)
+    sc.popClip()
     return dockW + 16
 }
 
@@ -544,5 +578,5 @@ func paintStatusBar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, h: 
         curInfo = curInfo + " (" + str(buf.cursorCount()) + " cursors)"
     }
     right = curInfo + "   UTF-8   " + app.activeLanguage().toUpper() + "   " + app.theme.name
-    sc.text(right, float(w - len(right) * 7 - 16), float(sy + 7), pal.textSecondary, "monoSm")
+    sc.text(right, float(w - len(right) * 7 - 20), float(sy + 7), pal.textSecondary, "monoSm")
 }

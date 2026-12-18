@@ -161,6 +161,8 @@ class UpStudioApp {
     imeCaretX: float
     imeCaretY: float
     imeCaretH: float
+    lastShiftTapMs: int
+    shiftTapArmed: bool
 
     func init(workspaceDir: str, themeMode: str, model: str) {
         t0 = time.nowUs()
@@ -234,6 +236,8 @@ class UpStudioApp {
         this.imeCaretX = 120.0
         this.imeCaretY = 140.0
         this.imeCaretH = 18.0
+        this.lastShiftTapMs = 0
+        this.shiftTapArmed = false
 
         # Load layered persistent settings (user ~/.config/upstudio/settings.json + workspace .upstudio/settings.json)
         this.settings.loadLayered(defaultUserSettingsPath(), workspaceDir)
@@ -392,6 +396,32 @@ class UpStudioApp {
         this.recentFiles = next
     }
 
+    func isBinaryFilePath(fp: str) -> bool {
+        low = fp.toLower()
+        return low.endsWith(".exe") || low.endsWith(".dll") || low.endsWith(".pdb") || low.endsWith(".obj") || low.endsWith(".o") || low.endsWith(".a") || low.endsWith(".so") || low.endsWith(".dylib") || low.endsWith(".zip") || low.endsWith(".tar") || low.endsWith(".gz") || low.endsWith(".msi") || low.endsWith(".dmg") || low.endsWith(".wasm") || low.endsWith(".bin") || low.endsWith(".pdf")
+    }
+
+    func onShiftKeyDown() -> nil {
+        this.shiftTapArmed = true
+    }
+
+    func cancelShiftTap() -> nil {
+        this.shiftTapArmed = false
+        this.lastShiftTapMs = 0
+    }
+
+    func onShiftKeyUp(nowMs: int) -> bool {
+        if !this.shiftTapArmed { return false }
+        this.shiftTapArmed = false
+        if this.lastShiftTapMs > 0 && nowMs >= this.lastShiftTapMs && (nowMs - this.lastShiftTapMs) <= 420 {
+            this.lastShiftTapMs = 0
+            _ = this.runAction("palette.openEverywhere")
+            return true
+        }
+        this.lastShiftTapMs = nowMs
+        return false
+    }
+
     func openFile(relPath: str) -> bool {
         return this.openFileWithLint(relPath, true)
     }
@@ -403,9 +433,38 @@ class UpStudioApp {
             full = path.join(this.workspace.rootDir, relPath)
         }
         if !file.exists(full) { return false }
-        content = file.readAll(full)
         lang = detectLanguageId(full)
         viewer = detectViewerKind(full)
+        if viewer != "image" && this.isBinaryFilePath(full) {
+            bName = path.base(full)
+            placeholder = "# Binary file preview unavailable: " + bName + "\n# Path: " + full + "\n# UpStudio skipped loading raw binary bytes to keep the editor responsive.\n"
+            this.buffers.set(relPath, TextBuffer(full, placeholder))
+            this.layout.openTab("tab_" + relPath, bName, relPath, "text", "code")
+            this.editorScrollLine = 0
+            this.viewerScroll = 0
+            this.colorPicker.close()
+            this.statusMessage = "Skipped binary file: " + bName
+            return true
+        }
+        content = file.readAll(full)
+        if viewer != "image" {
+            scanN = min(len(content), 512)
+            hasNul = false
+            for bi in range(scanN) {
+                if content.byteAt(bi) == 0 {
+                    hasNul = true
+                    break
+                }
+            }
+            if hasNul || len(content) > 2097152 {
+                bName = path.base(full)
+                reason = "binary content"
+                if !hasNul { reason = "file size > 2 MB (" + str(len(content) / 1024) + " KB)" }
+                content = "# Large/binary file skipped (" + reason + "): " + bName + "\n# Path: " + full + "\n"
+                lang = "text"
+                viewer = "code"
+            }
+        }
         this.buffers.set(relPath, TextBuffer(full, content))
         this.layout.openTab("tab_" + relPath, path.base(full), relPath, lang, viewer)
         this.recordRecentFile(relPath)
@@ -3068,11 +3127,56 @@ class UpStudioApp {
             return m
         }
         if actionId == "palette.toggle" {
-            this.layout.paletteOpen = !this.layout.paletteOpen
-            this.layout.paletteSelectedIdx = 0
-            this.layout.paletteScroll = 0
-            this.layout.settingsOpen = false
+            if this.layout.paletteOpen {
+                this.layout.paletteOpen = false
+            } else {
+                this.paletteQuery = ""
+                this.layout.openPaletteMode("all")
+            }
             return "palette=" + str(this.layout.paletteOpen)
+        }
+        if actionId == "palette.openEverywhere" {
+            this.paletteQuery = ""
+            this.layout.openPaletteMode("all")
+            this.statusMessage = "Search Everywhere (Shift+Shift)"
+            return "palette=all"
+        }
+        if actionId == "palette.openActions" {
+            this.paletteQuery = ""
+            this.layout.openPaletteMode("actions")
+            this.statusMessage = "Find Action"
+            return "palette=actions"
+        }
+        if actionId.startsWith("palette.mode:") {
+            m = actionId.readN(13, len(actionId) - 13).toStr()
+            this.layout.openPaletteMode(m)
+            return "palette=" + this.layout.paletteMode
+        }
+        if actionId.startsWith("palette.openFile:") {
+            rp = actionId.readN(17, len(actionId) - 17).toStr()
+            this.layout.paletteOpen = false
+            _ = this.openFile(rp)
+            this.focusTarget = "editor"
+            return "opened:" + rp
+        }
+        if actionId.startsWith("palette.jumpSym:") {
+            spec = actionId.readN(16, len(actionId) - 16).toStr()
+            this.layout.paletteOpen = false
+            sep = spec.lastIndexOf(":")
+            if sep > 0 {
+                rp = spec.readN(0, sep).toStr()
+                ln = spec.readN(sep + 1, len(spec) - sep - 1).toStr().toInt()
+                if rp != "" && rp != this.activeRelPath() {
+                    _ = this.openFile(rp)
+                }
+                if ln > 0 {
+                    this.activeBuffer().setCursor(ln, 1)
+                    this.editorScrollLine = max(0, ln - 5)
+                }
+                this.focusTarget = "editor"
+                this.statusMessage = "Jumped to " + rp + ":" + str(ln)
+            }
+            return "jump:" + spec
         }
         if actionId == "agent.scrollLatest" {
             this.agentScrollOffset = 0

@@ -14,8 +14,8 @@ import buildIdeMenus, parseMacMenuKeyEquiv from ide.menu_bar
 import buildIdeScene, handleIdeKeyFull, dispatchIdeMouseWithMods, dispatchMacMouseWithMods, dispatchIdeScroll, updateSplitterDrag, endSplitterDrag, updateIdeHover from ide.ide_scene
 import drawVectorIconMacAlpha, drawVectorIconCairoAlpha from ide.ide_icons
 import runWin32DesktopIde from ide.win32_ide
-import macLoadFrameworks, macCls, macSel, macNsStr, macStrFromNs, macCfStr, macResolveCtAttrKey, macResolveCfCallbacks, macInvokeWindowInit, macInvokeGetRect, macInvokeGetPoint, macInvokeGetF64, macMsgPtr0, macMsgPtr1, macMsgPtr2, macMsgPtrNextEvent, macMsgVoid0, macMsgVoid1, macMsgVoidBool, macMsgVoidI64, macMsgBool0, macMsgU64, macMsgU16, macCfRelease, macCfDictCreateMutable, macCfDictSetValue, macCfAttrStrCreate, macCgColorSpaceRgb, macCgColorSpaceRelease, macCgColorCreate, macCgColorRelease, macCgBitmapCreate, macCgBitmapCreateImage, macCgImageRelease, macCgContextRelease, macCgSave, macCgRestore, macCgScale, macCgSetLineWidth, macCgBeginPath, macCgMoveTo, macCgLineTo, macCgAddArc, macCgClosePath, macCgFillPath, macCgStrokePath, macCgSetTextPos, macCgSetAntialias, macCgSetAllowsFontSmooth, macCgSetShouldSmoothFonts, macCtFontCreate, macCtLineCreate, macCtLineDraw, macSetHexFill, macSetHexStroke, macFillRectTd, macStrokeRectTd, macFillRoundRectTd, macStrokeRoundRectTd, macClipboardGet, macClipboardSet, MacImeHost, MacImeResult from upkit.native.macos_api
-import GdkEventButton, GdkEventMotion, GdkEventKey, GdkEventScroll, lxGtkInitCheck, lxGtkEventsPending, lxGtkMainIterDo, lxGtkWindowNew, lxGtkWindowSetTitle, lxGtkWindowSetDefSize, lxGtkDrawingAreaNew, lxGtkContainerAdd, lxGtkSetCanFocus, lxGtkGrabFocus, lxGtkAddEvents, lxGtkQueueDraw, lxGtkShowAll, lxGtkGetWindow, lxGtkAllocW, lxGtkAllocH, lxGtkImNew, lxGtkImSetWin, lxGtkImFilterKey, lxGtkImFocusIn, lxGtkImFocusOut, lxGtkImSetCursor, lxGtkImGetPreedit, lxGtkImUsePreedit, lxGtkImReset, lxGSignalConnect, lxGObjectUnref, lxGFree, lxGdkKeyvalToUnicode, lxGdkAtomIntern, lxGtkClipboardGet, lxGtkClipboardWaitText, lxGtkClipboardSetText, lxCairoImgSurfCreate, lxCairoCreate, lxCairoDestroy, lxCairoSurfDestroy, lxCairoSurfWritePng, lxCairoSetHex, lxCairoRect, lxCairoFill, lxCairoStroke, lxCairoLineWidth, lxCairoMoveTo, lxCairoLineTo, lxCairoNewPath, lxCairoClosePath, lxCairoArc, lxCairoSave, lxCairoRestore, lxCairoScale, lxPangoCreateLayout, lxPangoShowLayout, lxPangoSetText, lxPangoSetFontDesc, lxPangoFontFromStr, lxPangoFontFree from upkit.native.linux_api
+import macLoadFrameworks, macCls, macSel, macNsStr, macStrFromNs, macCfStr, macResolveCtAttrKey, macResolveCfCallbacks, macInvokeWindowInit, macInvokeGetRect, macInvokeGetPoint, macInvokeGetF64, macMsgPtr0, macMsgPtr1, macMsgPtr2, macMsgPtrNextEvent, macMsgVoid0, macMsgVoid1, macMsgVoidBool, macMsgVoidI64, macMsgBool0, macMsgU64, macMsgU16, macCfRelease, macCfDictCreateMutable, macCfDictSetValue, macCfAttrStrCreate, macCgColorSpaceRgb, macCgColorSpaceRelease, macCgColorCreate, macCgColorRelease, macCgBitmapCreate, macCgBitmapCreateImage, macCgImageRelease, macCgContextRelease, macCgSave, macCgRestore, macCgScale, macCgSetLineWidth, macCgBeginPath, macCgMoveTo, macCgLineTo, macCgAddArc, macCgClosePath, macCgFillPath, macCgStrokePath, macCgClip, macCgSetTextPos, macCgSetAntialias, macCgSetAllowsFontSmooth, macCgSetShouldSmoothFonts, macCtFontCreate, macCtLineCreate, macCtLineDraw, macSetHexFill, macSetHexStroke, macFillRectTd, macStrokeRectTd, macFillRoundRectTd, macStrokeRoundRectTd, macClipboardGet, macClipboardSet, MacImeHost, MacImeResult from upkit.native.macos_api
+import GdkEventButton, GdkEventMotion, GdkEventKey, GdkEventScroll, lxGtkInitCheck, lxGtkEventsPending, lxGtkMainIterDo, lxGtkWindowNew, lxGtkWindowSetTitle, lxGtkWindowSetDefSize, lxGtkDrawingAreaNew, lxGtkContainerAdd, lxGtkSetCanFocus, lxGtkGrabFocus, lxGtkAddEvents, lxGtkQueueDraw, lxGtkShowAll, lxGtkGetWindow, lxGtkAllocW, lxGtkAllocH, lxGtkImNew, lxGtkImSetWin, lxGtkImFilterKey, lxGtkImFocusIn, lxGtkImFocusOut, lxGtkImSetCursor, lxGtkImGetPreedit, lxGtkImUsePreedit, lxGtkImReset, lxGSignalConnect, lxGObjectUnref, lxGFree, lxGdkKeyvalToUnicode, lxGdkAtomIntern, lxGtkClipboardGet, lxGtkClipboardWaitText, lxGtkClipboardSetText, lxCairoImgSurfCreate, lxCairoCreate, lxCairoDestroy, lxCairoSurfDestroy, lxCairoSurfWritePng, lxCairoSetHex, lxCairoRect, lxCairoFill, lxCairoStroke, lxCairoClip, lxCairoLineWidth, lxCairoMoveTo, lxCairoLineTo, lxCairoNewPath, lxCairoClosePath, lxCairoArc, lxCairoSave, lxCairoRestore, lxCairoScale, lxPangoCreateLayout, lxPangoShowLayout, lxPangoSetText, lxPangoSetFontDesc, lxPangoFontFromStr, lxPangoFontFree from upkit.native.linux_api
 
 # Exact normalized `up` wing logo silhouette coordinates (from repos/up/docs/logo.svg viewBox 0 0 160 112)
 func upLogoPointsX() -> List<float> {
@@ -43,9 +43,11 @@ class MacIdeCtx {
     fontMono: Ptr
     fontMonoBold: Ptr
     fontMonoSm: Ptr
+    fontUiTitle: Ptr
     fontUi: Ptr
     fontUiBold: Ptr
     fontUiSm: Ptr
+    fontUiCaption: Ptr
     monoPtSize: int
     bufW: int
     bufH: int
@@ -64,9 +66,11 @@ class MacIdeCtx {
         this.fontMonoSm = c.null()
         this.monoPtSize = 0
         _ = this.syncMonoFontSize(13)
-        this.fontUi = this.loadFont("HelveticaNeue", 12.5)
-        this.fontUiBold = this.loadFont("HelveticaNeue-Medium", 12.5)
-        this.fontUiSm = this.loadFont("HelveticaNeue", 11.5)
+        this.fontUiTitle = this.loadFont("HelveticaNeue-Medium", 13.5)
+        this.fontUi = this.loadFont("HelveticaNeue", 12.0)
+        this.fontUiBold = this.loadFont("HelveticaNeue-Medium", 12.0)
+        this.fontUiSm = this.loadFont("HelveticaNeue", 11.2)
+        this.fontUiCaption = this.loadFont("HelveticaNeue-Medium", 10.0)
         this.bufW = 0
         this.bufH = 0
         this.scale = 1.0
@@ -102,8 +106,10 @@ class MacIdeCtx {
         if kind == "monoBold" { return this.fontMonoBold }
         if kind == "monoSm" { return this.fontMonoSm }
         if kind == "mono" { return this.fontMono }
+        if kind == "uiTitle" { return this.fontUiTitle }
         if kind == "uiBold" { return this.fontUiBold }
         if kind == "uiSm" { return this.fontUiSm }
+        if kind == "uiCaption" { return this.fontUiCaption }
         return this.fontUi
     }
 
@@ -111,8 +117,10 @@ class MacIdeCtx {
         if kind == "mono" || kind == "monoBold" {
             return float(max(10, this.monoPtSize)) - 1.0
         }
+        if kind == "uiTitle" { return 12.5 }
+        if kind == "uiCaption" { return 9.5 }
         if kind == "monoSm" || kind == "uiSm" { return 10.5 }
-        return 12.0
+        return 11.5
     }
 
     func ensureSurface(logW: int, logH: int, sc: float) -> bool {
@@ -185,7 +193,18 @@ class MacIdeCtx {
 
         for i in range(len(sc.cmds)) {
             cmd = sc.cmds[i]
-            if cmd.kind == "rect" {
+            if cmd.kind == "clipPush" {
+                macCgSave(cg)
+                macCgBeginPath(cg)
+                macCgMoveTo(cg, cmd.x, winH - cmd.y)
+                macCgLineTo(cg, cmd.x + cmd.w, winH - cmd.y)
+                macCgLineTo(cg, cmd.x + cmd.w, winH - (cmd.y + cmd.h))
+                macCgLineTo(cg, cmd.x, winH - (cmd.y + cmd.h))
+                macCgClosePath(cg)
+                macCgClip(cg)
+            } else if cmd.kind == "clipPop" {
+                macCgRestore(cg)
+            } else if cmd.kind == "rect" {
                 macSetHexFill(cg, cmd.color, cmd.alpha)
                 macFillRectTd(cg, winH, cmd.x, cmd.y, cmd.w, cmd.h)
             } else if cmd.kind == "roundRect" {
@@ -267,9 +286,11 @@ class MacIdeCtx {
         if !this.fontMono.isNull() { macCfRelease(this.fontMono) }
         if !this.fontMonoBold.isNull() { macCfRelease(this.fontMonoBold) }
         if !this.fontMonoSm.isNull() { macCfRelease(this.fontMonoSm) }
+        if !this.fontUiTitle.isNull() { macCfRelease(this.fontUiTitle) }
         if !this.fontUi.isNull() { macCfRelease(this.fontUi) }
         if !this.fontUiBold.isNull() { macCfRelease(this.fontUiBold) }
         if !this.fontUiSm.isNull() { macCfRelease(this.fontUiSm) }
+        if !this.fontUiCaption.isNull() { macCfRelease(this.fontUiCaption) }
         if !this.colorSpace.isNull() { macCgColorSpaceRelease(this.colorSpace) }
     }
 }
@@ -455,6 +476,7 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
     ptBuf = c.alloc(16)
     modeStr = macNsStr("kCFRunLoopDefaultMode")
     scrollAccumY = 0.0
+    macShiftDown = false
 
     while running {
         if autoCloseMs > 0 && (time.nowUs() - startUs) >= autoCloseMs * 1000 {
@@ -520,8 +542,27 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
                         dirty = true
                     }
                 }
+            } else if evType == 12 {
+                # NSEventTypeFlagsChanged — Double-Tap Shift -> Search Everywhere
+                fMods = macMsgU64(ev, macSel("modifierFlags"))
+                fShift = (fMods & 131072) != 0
+                fOther = (fMods & (1048576 | 524288 | 262144)) != 0
+                if fOther {
+                    app.cancelShiftTap()
+                    macShiftDown = fShift
+                } else if fShift && !macShiftDown {
+                    macShiftDown = true
+                    app.onShiftKeyDown()
+                } else if !fShift && macShiftDown {
+                    macShiftDown = false
+                    if app.onShiftKeyUp(time.nowMs()) {
+                        macSyncStudioImeCaret(ime, app, winH)
+                        dirty = true
+                    }
+                }
             } else if evType == 10 {
                 # NSEventTypeKeyDown — route non-Cmd/non-Ctrl typing through native AppKit NSTextInputContext
+                app.cancelShiftTap()
                 evMods = macMsgU64(ev, macSel("modifierFlags"))
                 evCmd = (evMods & 1048576) != 0
                 evAlt = (evMods & 524288) != 0
@@ -647,9 +688,11 @@ class LinuxIdeFonts {
     mono: Ptr
     monoBold: Ptr
     monoSm: Ptr
+    uiTitle: Ptr
     ui: Ptr
     uiBold: Ptr
     uiSm: Ptr
+    uiCaption: Ptr
     monoPtSize: int
 
     func init() {
@@ -658,9 +701,11 @@ class LinuxIdeFonts {
         this.monoSm = c.null()
         this.monoPtSize = 0
         _ = this.syncMonoFontSize(13)
-        this.ui = lxPangoFontFromStr("Gilroy, Pretendard, Sans 9.5")
-        this.uiBold = lxPangoFontFromStr("Gilroy, Pretendard, Sans Bold 9.5")
-        this.uiSm = lxPangoFontFromStr("Gilroy, Pretendard, Sans 8.8")
+        this.uiTitle = lxPangoFontFromStr("Gilroy, Pretendard, Sans Bold 10.2")
+        this.ui = lxPangoFontFromStr("Gilroy, Pretendard, Sans 9.2")
+        this.uiBold = lxPangoFontFromStr("Gilroy, Pretendard, Sans Bold 9.2")
+        this.uiSm = lxPangoFontFromStr("Gilroy, Pretendard, Sans 8.6")
+        this.uiCaption = lxPangoFontFromStr("Gilroy, Pretendard, Sans Bold 7.8")
     }
 
     func syncMonoFontSize(ptSize: int) -> bool {
@@ -682,8 +727,10 @@ class LinuxIdeFonts {
         if kind == "monoBold" { return this.monoBold }
         if kind == "monoSm" { return this.monoSm }
         if kind == "mono" { return this.mono }
+        if kind == "uiTitle" { return this.uiTitle }
         if kind == "uiBold" { return this.uiBold }
         if kind == "uiSm" { return this.uiSm }
+        if kind == "uiCaption" { return this.uiCaption }
         return this.ui
     }
 
@@ -691,9 +738,11 @@ class LinuxIdeFonts {
         if !this.mono.isNull() { lxPangoFontFree(this.mono) }
         if !this.monoBold.isNull() { lxPangoFontFree(this.monoBold) }
         if !this.monoSm.isNull() { lxPangoFontFree(this.monoSm) }
+        if !this.uiTitle.isNull() { lxPangoFontFree(this.uiTitle) }
         if !this.ui.isNull() { lxPangoFontFree(this.ui) }
         if !this.uiBold.isNull() { lxPangoFontFree(this.uiBold) }
         if !this.uiSm.isNull() { lxPangoFontFree(this.uiSm) }
+        if !this.uiCaption.isNull() { lxPangoFontFree(this.uiCaption) }
     }
 }
 
@@ -721,7 +770,13 @@ func paintSceneCairo(cr: Ptr, fonts: LinuxIdeFonts, sc: IdeScene, scale: float) 
 
     for i in range(len(sc.cmds)) {
         cmd = sc.cmds[i]
-        if cmd.kind == "rect" {
+        if cmd.kind == "clipPush" {
+            lxCairoSave(cr)
+            lxCairoRect(cr, cmd.x, cmd.y, cmd.w, cmd.h)
+            lxCairoClip(cr)
+        } else if cmd.kind == "clipPop" {
+            lxCairoRestore(cr)
+        } else if cmd.kind == "rect" {
             lxCairoSetHex(cr, cmd.color, cmd.alpha)
             lxCairoRect(cr, cmd.x, cmd.y, cmd.w, cmd.h)
             lxCairoFill(cr)
@@ -1060,12 +1115,37 @@ func lxStudioOnScroll(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
 }
 
 @c.callback
+func lxStudioOnKeyRelease(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    ev = c.load<GdkEventKey>(evPtr)
+    kv = int(ev.keyval)
+    if kv == 65505 || kv == 65506 {
+        if ctx.app.onShiftKeyUp(time.nowMs()) {
+            lxStudioSyncImCursor(ctx)
+            if !ctx.da.isNull() { lxGtkQueueDraw(ctx.da) }
+            return 1
+        }
+    }
+    return 0
+}
+
+@c.callback
 func lxStudioOnKey(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
     ctx = c.fromHandle<LxStudioGuiCtx>(ud)
     ev = c.load<GdkEventKey>(evPtr)
     ctrlMod = (ev.state & 4) != 0
     altMod = (ev.state & 8) != 0
     shiftMod = (ev.state & 1) != 0
+    kv0 = int(ev.keyval)
+    if kv0 == 65505 || kv0 == 65506 {
+        if !ctrlMod && !altMod {
+            ctx.app.onShiftKeyDown()
+        } else {
+            ctx.app.cancelShiftTap()
+        }
+        return 0
+    }
+    ctx.app.cancelShiftTap()
     if ctrlMod {
         _ = lxStudioFlushIm(ctx)
     } else if !altMod && !ctx.imCtx.isNull() && ctx.app.activeImeTarget() != "none" {
@@ -1153,6 +1233,7 @@ func launchNativeIdeWindow(app: UpStudioApp) -> int {
         lxGSignalConnect(da, "motion-notify-event", c.fnPtr(lxStudioOnMotion), ud, c.null(), 0)
         lxGSignalConnect(da, "scroll-event", c.fnPtr(lxStudioOnScroll), ud, c.null(), 0)
         lxGSignalConnect(win, "key-press-event", c.fnPtr(lxStudioOnKey), ud, c.null(), 0)
+        lxGSignalConnect(win, "key-release-event", c.fnPtr(lxStudioOnKeyRelease), ud, c.null(), 0)
         lxGSignalConnect(win, "focus-in-event", c.fnPtr(lxStudioOnFocusIn), ud, c.null(), 0)
         lxGSignalConnect(win, "focus-out-event", c.fnPtr(lxStudioOnFocusOut), ud, c.null(), 0)
         lxGSignalConnect(ctx.imCtx, "commit", c.fnPtr(lxStudioOnImCommit), ud, c.null(), 0)

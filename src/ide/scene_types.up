@@ -333,6 +333,15 @@ class IdeScene {
         this.cmds.push(DrawCmd("upLogo", x, y, w, h, 0.0, col, 1.0, "", ""))
     }
 
+    func pushClip(x: float, y: float, w: float, h: float) -> nil {
+        if w <= 0.0 || h <= 0.0 { return }
+        this.cmds.push(DrawCmd("clipPush", x, y, w, h, 0.0, 0, 1.0, "", ""))
+    }
+
+    func popClip() -> nil {
+        this.cmds.push(DrawCmd("clipPop", 0.0, 0.0, 0.0, 0.0, 0.0, 0, 1.0, "", ""))
+    }
+
     func addHit(id: str, arg: str, x: int, y: int, w: int, h: int) -> nil {
         this.hits.push(HitBox(id, arg, x, y, w, h))
     }
@@ -384,6 +393,104 @@ func truncateText(s: str, maxChars: int) -> str {
     }
     if cut <= 0 { return "" }
     return s.readN(0, cut).toStr() + "..."
+}
+
+func wrapTextLines(s: str, maxChars: int, maxLines: int) -> List<str> {
+    out: List<str> = []
+    cap = max(8, maxChars)
+    lim = max(1, maxLines)
+    clean = s.replace("\r\n", " ").replace("\n", " ").trim()
+    if clean == "" { return out }
+    n = len(clean)
+    pos = 0
+    while pos < n && len(out) < lim {
+        while pos < n && clean.byteAt(pos) == 32 { pos += 1 }
+        if pos >= n { break }
+        rem = n - pos
+        isLast = len(out) == lim - 1
+        if rem <= cap {
+            out.push(clean.readN(pos, rem).toStr())
+            pos = n
+            break
+        }
+        if isLast {
+            out.push(truncateText(clean.readN(pos, rem).toStr(), cap))
+            break
+        }
+        hardEnd = pos + cap
+        while hardEnd > pos + 1 && (clean.byteAt(hardEnd) & 192) == 128 {
+            hardEnd -= 1
+        }
+        brk = -1
+        scan = hardEnd
+        minBrk = pos + max(4, cap / 3)
+        while scan >= minBrk {
+            b = clean.byteAt(scan)
+            if b == 32 || b == 47 || b == 44 || b == 59 {
+                brk = scan
+                break
+            }
+            scan -= 1
+        }
+        if brk > pos {
+            if clean.byteAt(brk) == 32 {
+                out.push(clean.readN(pos, brk - pos).toStr().trimEnd())
+                pos = brk + 1
+            } else {
+                out.push(clean.readN(pos, brk - pos + 1).toStr())
+                pos = brk + 1
+            }
+        } else {
+            out.push(clean.readN(pos, hardEnd - pos).toStr())
+            pos = hardEnd
+        }
+    }
+    return out
+}
+
+func formatShortcutForPlatform(sc: str, plat: str) -> str {
+    if sc == "" || plat == "macos" { return sc }
+    return sc.replace("Cmd+", "Ctrl+")
+}
+
+func winMonoPixelHeight(ptSize: int, small: bool) -> int {
+    fs = clamp(ptSize, 10, 28)
+    if small {
+        return clamp(fs - 1, 11, 20)
+    }
+    return clamp(fs + 1, 11, 28)
+}
+
+func winVkToKeyName(vk: int, ctrlMod: bool, altMod: bool) -> str {
+    if vk == 0x1B { return "Escape" }
+    if vk == 0x0D { return "Return" }
+    if vk == 0x08 { return "BackSpace" }
+    if vk == 0x2E { return "Delete" }
+    if vk == 0x09 { return "Tab" }
+    if vk == 0x24 { return "Home" }
+    if vk == 0x23 { return "End" }
+    if vk == 0x21 { return "PageUp" }
+    if vk == 0x22 { return "PageDown" }
+    if vk == 0x71 { return "F2" }
+    if vk == 0x77 { return "F8" }
+    if vk == 0x79 { return "F10" }
+    if vk == 0x7A { return "F11" }
+    if vk == 0x7B { return "F12" }
+    if vk == 0x26 { return "Up" }
+    if vk == 0x28 { return "Down" }
+    if vk == 0x25 { return "Left" }
+    if vk == 0x27 { return "Right" }
+    if (ctrlMod || altMod) && vk >= 0x41 && vk <= 0x5A {
+        return chr(vk + 32)
+    }
+    if ctrlMod {
+        if vk == 0xBC { return "," }
+        if vk == 0xBE { return "." }
+        if vk == 0xBF { return "/" }
+        if vk == 0xDC { return "\\" }
+        if vk == 0xC0 { return "`" }
+    }
+    return ""
 }
 
 func padLineNum(n: int) -> str {

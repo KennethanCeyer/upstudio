@@ -1,7 +1,7 @@
 # upstudio/src/ide/menu_bar.up - Commercial-grade flat monochrome top application menu bar & interactive dropdowns
 
 import UpStudioApp from ide.studio_app
-import IdeScene, IdePalette from ide.scene_types
+import IdeScene, IdePalette, formatShortcutForPlatform from ide.scene_types
 
 class MenuItem {
     label: str
@@ -93,6 +93,8 @@ func buildIdeMenus(app: UpStudioApp) -> List<MenuGroup> {
     menus.push(mSel)
 
     mView = MenuGroup("view", "View")
+    mView.add("Search Everywhere…", "palette.openEverywhere", "Shift+Shift", app.layout.paletteOpen && app.layout.paletteMode == "all")
+    mView.add("Find Action…", "palette.openActions", "Cmd+Shift+A", app.layout.paletteOpen && app.layout.paletteMode == "actions")
     mView.add("Command Palette…", "palette.toggle", scOr(app, "palette.toggle", "Cmd+K"), app.layout.paletteOpen)
     mView.sep()
     mView.add("Explorer Dock", "dock.left", "Cmd+B", app.layout.leftDockOpen)
@@ -395,9 +397,10 @@ func paintOpenMenuDropdown(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: i
             }
             sc.text(it.label, float(mx + 30), float(ry + 6), pal.textPrimary, "uiSm")
             if it.shortcut != "" {
+                scTxt = formatShortcutForPlatform(it.shortcut, app.platformName)
                 scCol = pal.textMuted
                 if isSel { scCol = pal.textSecondary }
-                sc.text(it.shortcut, float(mx + dropW - len(it.shortcut) * 7 - 12), float(ry + 6), scCol, "monoSm")
+                sc.text(scTxt, float(mx + dropW - len(scTxt) * 7 - 12), float(ry + 6), scCol, "monoSm")
             }
             sc.addHit("action", it.actionId, mx + 6, ry, dropW - 12, 24)
             ry += 26

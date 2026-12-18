@@ -272,7 +272,7 @@ func paintLiveDebuggerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: i
     col3W = max(150, w - 36 - col1W - col2W)
 
     # Column 1: Interactive Call Stack (udb) — click to switch frame!
-    sc.text("CALL STACK (udb)", float(x + 14), float(bodyY), pal.textMuted, "monoSm")
+    sc.text("CALL STACK (udb)", float(x + 14), float(bodyY), pal.textMuted, "uiCaption")
     fy = bodyY + 18
     frames = app.debugger.frames
     if len(frames) == 0 {
@@ -297,7 +297,7 @@ func paintLiveDebuggerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: i
 
     # Column 2: Expandable VariableNode Tree (with live Set-Value inline edit) + Live Watches (+ Watch & Edit Watch)
     c2x = x + 14 + col1W
-    sc.text("VARIABLES & WATCHES", float(c2x), float(bodyY), pal.textMuted, "monoSm")
+    sc.text("VARIABLES & WATCHES", float(c2x), float(bodyY), pal.textMuted, "uiCaption")
     vy = bodyY + 18
     rows = app.debugger.activeFlatVariables()
     watchRowsNeed = len(app.debugger.watchItems)
@@ -443,7 +443,7 @@ func paintLiveDebuggerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: i
 
     # Column 3: Breakpoints (clickable to edit condition/hit/logpoint) & Live Trace
     c3x = c2x + col2W + 4
-    sc.text("BREAKPOINTS & TRACE", float(c3x), float(bodyY), pal.textMuted, "monoSm")
+    sc.text("BREAKPOINTS & TRACE", float(c3x), float(bodyY), pal.textMuted, "uiCaption")
     by = bodyY + 18
     for i in range(min(len(app.debugger.breakpoints), 3)) {
         bp = app.debugger.breakpoints[i]

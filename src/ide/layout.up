@@ -49,6 +49,7 @@ class IdeLayout {
     bottomDockHeight: int
     draggingSplitter: str
     paletteOpen: bool
+    paletteMode: str
     paletteSelectedIdx: int
     paletteScroll: int
     navPopupOpen: bool
@@ -112,6 +113,7 @@ class IdeLayout {
         this.bottomDockHeight = 224
         this.draggingSplitter = ""
         this.paletteOpen = false
+        this.paletteMode = "all"
         this.paletteSelectedIdx = 0
         this.paletteScroll = 0
         this.navPopupOpen = false
@@ -163,6 +165,8 @@ class IdeLayout {
     }
 
     func registerDefaultCommands() -> nil {
+        this.commands.push(PaletteCommand("palette.openEverywhere", "Search Everywhere (Files, Symbols, Actions)", "Shift+Shift", "Navigate"))
+        this.commands.push(PaletteCommand("palette.openActions", "Find Action…", "Cmd+Shift+A", "Navigate"))
         this.commands.push(PaletteCommand("file.find", "Go to File", "Cmd+P", "Navigate"))
         this.commands.push(PaletteCommand("symbol.find", "Go to Symbol", "Cmd+O", "Navigate"))
         this.commands.push(PaletteCommand("find.toggle", "Find in File", "Cmd+F", "Edit"))
@@ -251,6 +255,22 @@ class IdeLayout {
         this.commands.push(PaletteCommand("tests.rerunFailed", "Tests: Re-run Failed Tests", "", "Tests"))
         this.commands.push(PaletteCommand("tests.toggleCoverage", "Tests: Toggle Coverage Gutter", "", "Tests"))
         this.commands.push(PaletteCommand("session.save", "Session: Save Workspace Layout", "", "Session"))
+    }
+
+    func openPaletteMode(mode: str) -> nil {
+        m = mode
+        if m != "all" && m != "actions" && m != "files" && m != "symbols" { m = "all" }
+        this.paletteOpen = true
+        this.paletteMode = m
+        this.paletteSelectedIdx = 0
+        this.paletteScroll = 0
+        this.settingsOpen = false
+        this.navPopupOpen = false
+        this.openMenuId = ""
+        this.contextMenuOpen = false
+        this.refactorPopupOpen = false
+        this.refactorPreviewOpen = false
+        this.quickFixOpen = false
     }
 
     func openNavPopup(mode: str) -> nil {
@@ -510,7 +530,7 @@ class IdeLayout {
         low = query.toLower().trim()
         for i in range(len(this.commands)) {
             c = this.commands[i]
-            if low == "" || c.label.toLower().contains(low) || c.category.toLower().contains(low) {
+            if low == "" || c.label.toLower().contains(low) || c.category.toLower().contains(low) || c.shortcut.toLower().contains(low) || c.id.toLower().contains(low) {
                 out.push(c)
             }
         }

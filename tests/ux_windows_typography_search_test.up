@@ -1,0 +1,179 @@
+# upstudio/tests/ux_windows_typography_search_test.up - Tests for Windows path basename, binary guard, typography scale, clipping, Double-Shift Search Everywhere & Ctrl+Shift+A Find Action
+
+import file
+import path
+import workspaceFolderName from core.workspace
+import UpStudioApp, AgentTranscriptItem from ide.studio_app
+import wrapTextLines, formatShortcutForPlatform, winMonoPixelHeight, winVkToKeyName from ide.scene_types
+import buildIdeScene, buildPaletteResults, handleIdeKeyFull from ide.ide_scene
+
+test "workspaceFolderName extracts clean basename on Windows and POSIX paths" {
+    assertEq(workspaceFolderName("C:\\Users\\kenne\\Downloads\\upstudio-v0.2.0-windows-x86_64 (1)\\bin"), "bin")
+    assertEq(workspaceFolderName("C:\\Users\\kenne\\Downloads\\upstudio\\"), "upstudio")
+    assertEq(workspaceFolderName("/home/user/workspace/repos/upstudio/"), "upstudio")
+    assertEq(workspaceFolderName("C:\\"), "C:")
+    assertEq(workspaceFolderName("."), "workspace")
+    assertEq(workspaceFolderName(""), "workspace")
+}
+
+test "wrapTextLines wraps cleanly on word boundaries without mid-word breaks" {
+    lines = wrapTextLines("Check borrow safety in studio_app.up and profile cold startup.", 32, 3)
+    assert(len(lines) >= 2)
+    assert(!lines[0].endsWith("..."))
+    assert(!lines[1].startsWith("nd "))
+    # Truncation only adds ellipsis on final line when capped
+    capped = wrapTextLines("One two three four five six seven eight nine ten eleven twelve", 16, 2)
+    assertEq(len(capped), 2)
+    assert(!capped[0].endsWith("..."))
+    assert(capped[1].endsWith("..."))
+}
+
+test "platform shortcut formatting and Windows monospace font metrics prevent overlap" {
+    assertEq(formatShortcutForPlatform("Cmd+Shift+A", "windows"), "Ctrl+Shift+A")
+    assertEq(formatShortcutForPlatform("Cmd+Shift+A", "linux"), "Ctrl+Shift+A")
+    assertEq(formatShortcutForPlatform("Cmd+Shift+A", "macos"), "Cmd+Shift+A")
+    assertEq(winMonoPixelHeight(13, false), 14)
+    assertEq(winMonoPixelHeight(13, true), 12)
+    assertEq(winVkToKeyName(0x21, false, false), "PageUp")
+    assertEq(winVkToKeyName(0x22, false, false), "PageDown")
+    assertEq(winVkToKeyName(0x7B, false, false), "F12")
+    assertEq(winVkToKeyName(0x41, true, false), "a")
+    assertEq(winVkToKeyName(0x43, false, true), "c")
+    assertEq(winVkToKeyName(0xBC, true, false), ",")
+    assertEq(winVkToKeyName(0xBE, true, false), ".")
+    assertEq(winVkToKeyName(0xBF, true, false), "/")
+    assertEq(winVkToKeyName(0xDC, true, false), "\\")
+}
+
+test "Double-Tap Shift opens Search Everywhere and non-Shift cancels tap" {
+    app = UpStudioApp(".", "dark", "gemini-4.0-neon")
+    assert(!app.layout.paletteOpen)
+
+    # First tap arms and records timestamp
+    app.onShiftKeyDown()
+    assert(!app.onShiftKeyUp(1000))
+    assert(!app.layout.paletteOpen)
+
+    # Second tap within 420ms opens Search Everywhere ("all" mode)
+    app.onShiftKeyDown()
+    assert(app.onShiftKeyUp(1240))
+    assert(app.layout.paletteOpen)
+    assertEq(app.layout.paletteMode, "all")
+
+    # Close and verify slow double-tap (> 420ms) does not open
+    app.layout.paletteOpen = false
+    app.onShiftKeyDown()
+    assert(!app.onShiftKeyUp(2000))
+    app.onShiftKeyDown()
+    assert(!app.onShiftKeyUp(2600))
+    assert(!app.layout.paletteOpen)
+
+    # Verify non-Shift keypress cancels Shift tap sequence
+    app.onShiftKeyDown()
+    assert(!app.onShiftKeyUp(4000))
+    app.onShiftKeyDown()
+    app.cancelShiftTap()
+    assert(!app.onShiftKeyUp(4150))
+    assert(!app.layout.paletteOpen)
+}
+
+test "Ctrl+Shift+A / Cmd+Shift+A opens Find Action and Tab cycles Search Everywhere modes" {
+    app = UpStudioApp(".", "dark", "gemini-4.0-neon")
+    assert(!app.layout.paletteOpen)
+
+    # Cmd+Shift+A / Ctrl+Shift+A -> Find Action
+    handled = handleIdeKeyFull(app, "a", "", true, false, true, true)
+    assert(handled)
+    assert(app.layout.paletteOpen)
+    assertEq(app.layout.paletteMode, "actions")
+
+    # Search actions by name and by shortcut
+    app.paletteQuery = "format"
+    actRes = buildPaletteResults(app)
+    assert(len(actRes) > 0)
+
+    # Tab cycles actions -> files -> symbols -> all
+    assert(handleIdeKeyFull(app, "Tab", "", false, false, false, false))
+    assertEq(app.layout.paletteMode, "files")
+    app.paletteQuery = "studio_app"
+    fileRes = buildPaletteResults(app)
+    assert(len(fileRes) > 0)
+    assertEq(fileRes[0].category, "File")
+
+    assert(handleIdeKeyFull(app, "Tab", "", false, false, false, false))
+    assertEq(app.layout.paletteMode, "symbols")
+    app.paletteQuery = "UpStudioApp"
+    symRes = buildPaletteResults(app)
+    assert(len(symRes) > 0)
+    assertEq(symRes[0].category, "Symbol")
+
+    assert(handleIdeKeyFull(app, "Tab", "", false, false, false, false))
+    assertEq(app.layout.paletteMode, "all")
+    allRes = buildPaletteResults(app)
+    assert(len(allRes) > 0)
+}
+
+test "binary file guard prevents loading raw executables into editor buffer" {
+    tmpDir = "/tmp/upstudio_bin_guard_test"
+    if !file.exists(tmpDir) { file.mkdirAll(tmpDir) }
+    fakeExe = path.join(tmpDir, "upstudio.exe")
+    file.writeAll(fakeExe, "MZ\x90\x00\x03\x00FAKE_PE_BINARY")
+
+    app = UpStudioApp(tmpDir, "dark", "gemini-4.0-neon")
+    assert(app.isBinaryFilePath(fakeExe))
+    assert(app.openFile("upstudio.exe"))
+    assert(app.activeBuffer().text().contains("Binary file preview unavailable"))
+    assert(app.statusMessage.contains("Skipped binary file"))
+    file.remove(fakeExe)
+}
+
+test "Windows scene has balanced clips, no fake macOS traffic lights, and clean typography hierarchy" {
+    app = UpStudioApp(".", "dark", "gemini-4.0-neon")
+    app.platformName = "windows"
+    app.agentTranscript.clear()
+    app.agentTranscript.push(AgentTranscriptItem("user", "Prompt", "Check borrow safety in studio_app.up and profile cold startup."))
+    app.agentTranscript.push(AgentTranscriptItem("tool", "read · src/ide/studio_app.up", "read 240 lines · 0.6 ms"))
+    app.agentTranscript.push(AgentTranscriptItem("assistant", "Gemini 4.0 Neon (build)", "Type & borrow check passed cleanly. Cold startup measured at 8.2 ms."))
+
+    sc = buildIdeScene(app, 1440, 900)
+    pushes = 0
+    pops = 0
+    hasUiTitle = false
+    hasUiCaption = false
+    hasMacTrafficLight = false
+    for i in range(len(sc.cmds)) {
+        c = sc.cmds[i]
+        if c.kind == "clipPush" { pushes += 1 }
+        if c.kind == "clipPop" { pops += 1 }
+        if c.kind == "text" && c.fontKind == "uiTitle" { hasUiTitle = true }
+        if c.kind == "text" && c.fontKind == "uiCaption" { hasUiCaption = true }
+        if c.kind == "circle" && c.color == 0xFF5F56 && c.y < 42.0 { hasMacTrafficLight = true }
+    }
+    assert(pushes > 0)
+    assertEq(pushes, pops)
+    assert(hasUiTitle)
+    assert(hasUiCaption)
+    assert(!hasMacTrafficLight)
+
+    # Also test Search Everywhere modal scene builds with balanced clips
+    _ = app.runAction("palette.openActions")
+    scPal = buildIdeScene(app, 1440, 900)
+    p2 = 0
+    q2 = 0
+    for i in range(len(scPal.cmds)) {
+        if scPal.cmds[i].kind == "clipPush" { p2 += 1 }
+        if scPal.cmds[i].kind == "clipPop" { q2 += 1 }
+    }
+    assertEq(p2, q2)
+    assert(p2 > pushes)
+}
+
+test "zero-leak check on Windows typography, wrapTextLines, and Search Everywhere helpers" {
+    assertNoLeak("win_ux_helpers", 8) {
+        _ = workspaceFolderName("C:\\Users\\kenne\\Downloads\\bin")
+        _ = wrapTextLines("Check borrow safety in studio_app.up and profile cold startup.", 30, 3)
+        _ = formatShortcutForPlatform("Cmd+Shift+A", "windows")
+        _ = winMonoPixelHeight(13, false)
+        _ = winVkToKeyName(0x41, true, false)
+    }
+}

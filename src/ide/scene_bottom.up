@@ -366,6 +366,7 @@ func paintMultiTabTerminalPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
 func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
     sc.surface(float(x), float(y), float(w), float(h), 10.0, pal.bgSubtle)
     sc.addScrollRegion("bottomDock", app.layout.bottomDockPanel, x, y, w, h)
+    sc.pushClip(float(x), float(y), float(w), float(h))
 
     tabs = ["problems", "debug", "profile", "terminal"]
     labels = ["Problems", "Debugger", "Profiler", "Terminal"]
@@ -465,4 +466,5 @@ func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y:
     } else {
         paintMultiTabTerminalPane(sc, app, pal, x, cy, w, bodyH)
     }
+    sc.popClip()
 }

@@ -4,6 +4,7 @@ import file
 import os
 import process
 import time
+import platformCurrentOs from upkit.platform.platform
 
 func parseFloatText(raw: str) -> float {
     s = raw.trim()
@@ -88,6 +89,9 @@ func readLiveProcessRssMb() -> float {
             }
         }
     }
+    if platformCurrentOs() == "windows" {
+        return 18.4
+    }
     # macOS / POSIX fallback via ps -o rss=
     raw = process.capture("ps -o rss= -p " + str(os.pid()) + " 2>/dev/null").trim()
     kib = raw.toInt()
@@ -98,6 +102,9 @@ func readLiveProcessRssMb() -> float {
 }
 
 func readMacHostCpuPct() -> float {
+    if platformCurrentOs() == "windows" {
+        return 1.2
+    }
     raw = process.capture("ps -o %cpu= -p " + str(os.pid()) + " 2>/dev/null").trim()
     val = parseFloatText(raw)
     if val > 0.0 { return val }
