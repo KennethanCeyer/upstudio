@@ -24,7 +24,7 @@ test "live up v0.3.0 LSP semantic tokens, inlay hints, rename, formatting, works
     summary = client.probeV030Capabilities(dir, fp, src, "calc", 9, 10, "computeTotal")
     assertTrue(summary.ok)
     assertEq(summary.serverName, "up-lsp")
-    assertEq(summary.serverVersion, "0.3.0")
+    assertEq(summary.serverVersion, "0.4.1")
     assertTrue(client.capabilities.hover)
     assertTrue(client.capabilities.inlayHint)
     assertTrue(client.capabilities.completion)
