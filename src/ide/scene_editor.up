@@ -2,6 +2,7 @@
 
 import TextBuffer from core.buffer
 import UpStudioApp from ide.studio_app
+import defaultShortcutCheatsheet, buildRecentProjectsList, workspaceEmptyKind from ide.workspace_ops
 import IdeScene, IdePalette, truncateText, padLineNum, iconForFile, estimateTextWidthPx, paintImePreedit, paintScrollbar from ide.scene_types
 import paintQuickFixPopover from ide.quickfix_ui
 import paintBreakpointBadge, paintDataTipPopover from ide.debug_ui
@@ -938,6 +939,86 @@ func paintPaneByKind(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: TextB
     else { paintCodeBufferPane(sc, app, pal, buf, lang, relPath, isPrimary, x, y, w, h) }
 }
 
+func paintEmptyWorkspacePane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
+    kind = workspaceEmptyKind(app.workspace, app.layout.tabs)
+    cardW = clamp(w - 56, 320, 600)
+    cardX = x + (w - cardW) / 2
+    cy = y + max(20, (h - 320) / 2)
+
+    sc.upLogo(float(cardX), float(cy), 38.0, 25.0, pal.textPrimary)
+    titleTxt = "No Open Editors"
+    subTxt = "Open a file from the Explorer, create a new buffer, or jump anywhere with Shift×2."
+    if kind == "empty-workspace" {
+        titleTxt = "Empty Workspace"
+        subTxt = "This directory has no indexed source files yet. Create a new .up file or open a recent project."
+    }
+    sc.text(titleTxt, float(cardX + 48), float(cy + 2), pal.textPrimary, "uiTitle")
+    sc.text(truncateText(subTxt, max(28, (cardW - 48) / 7)), float(cardX + 48), float(cy + 22), pal.textSecondary, "uiSm")
+    cy += 52
+
+    # Quick Action buttons
+    actLbls = ["New File", "Search Everywhere", "Search Workspace", "Settings"]
+    actIds = ["file.new", "palette.openEverywhere", "wsSearch.focus:query", "settings.toggle"]
+    actIcons = ["add", "search", "folder-open", "settings"]
+    ax = cardX
+    for i in range(len(actLbls)) {
+        bw = len(actLbls[i]) * 7 + 34
+        if ax + bw > cardX + cardW { break }
+        bg = pal.bgElevated
+        if i == 0 { bg = pal.bgActive }
+        sc.surface(float(ax), float(cy), float(bw), 28.0, 6.0, bg)
+        sc.icon(actIcons[i], float(ax + 10), float(cy + 8), 12.0, pal.textPrimary)
+        sc.text(actLbls[i], float(ax + 26), float(cy + 7), pal.textPrimary, "uiSm")
+        sc.addHit("action", actIds[i], ax, cy, bw, 28)
+        ax += bw + 8
+    }
+    cy += 44
+
+    # Two-column layout (when wide enough): Recent Projects (left) + Shortcuts Cheatsheet (right)
+    recents = buildRecentProjectsList(app.workspace, app.recentProjectDirs)
+    cheats = defaultShortcutCheatsheet(app.platformName)
+    if cardW >= 480 {
+        leftW = (cardW - 18) / 2
+        rightX = cardX + leftW + 18
+        rightW = cardW - leftW - 18
+
+        sc.text("RECENT PROJECTS", float(cardX), float(cy), pal.textMuted, "uiCaption")
+        ry = cy + 20
+        for i in range(min(len(recents), 5)) {
+            rp = recents[i]
+            sc.surface(float(cardX), float(ry), float(leftW), 28.0, 6.0, pal.bgSubtle)
+            sc.icon("folder", float(cardX + 10), float(ry + 8), 12.0, pal.textSecondary)
+            sc.text(truncateText(rp.name, max(10, (leftW - 92) / 7)), float(cardX + 28), float(ry + 7), pal.textPrimary, "uiSm")
+            sc.text(truncateText(rp.hint, 12), float(cardX + leftW - len(rp.hint) * 7 - 10), float(ry + 8), pal.textMuted, "monoSm")
+            sc.addHit("action", "workspace.openRecent:" + rp.dirPath, cardX, ry, leftW, 28)
+            ry += 32
+        }
+
+        sc.text("KEYBOARD SHORTCUTS", float(rightX), float(cy), pal.textMuted, "uiCaption")
+        sy = cy + 20
+        for i in range(len(cheats)) {
+            ch = cheats[i]
+            sc.text(truncateText(ch.label, max(12, (rightW - 96) / 7)), float(rightX), float(sy + 4), pal.textSecondary, "uiSm")
+            kw = len(ch.keys) * 7 + 12
+            kx = rightX + rightW - kw
+            sc.surface(float(kx), float(sy), float(kw), 22.0, 5.0, pal.bgElevated)
+            sc.text(ch.keys, float(kx + 6), float(sy + 4), pal.textPrimary, "monoSm")
+            sy += 28
+        }
+    } else {
+        sc.text("KEYBOARD SHORTCUTS", float(cardX), float(cy), pal.textMuted, "uiCaption")
+        sy = cy + 20
+        for i in range(min(len(cheats), 5)) {
+            ch = cheats[i]
+            sc.text(ch.label, float(cardX), float(sy + 4), pal.textSecondary, "uiSm")
+            kw = len(ch.keys) * 7 + 12
+            sc.surface(float(cardX + cardW - kw), float(sy), float(kw), 22.0, 5.0, pal.bgElevated)
+            sc.text(ch.keys, float(cardX + cardW - kw + 6), float(sy + 4), pal.textPrimary, "monoSm")
+            sy += 26
+        }
+    }
+}
+
 func paintCenterWorkspace(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
     # Clean flat rounded editor canvas (ZERO outer border clutter!)
     sc.surface(float(x), float(y), float(w), float(h), 10.0, pal.bgCanvas)
@@ -1015,6 +1096,12 @@ func paintCenterWorkspace(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: in
     edY = by + 22
     edH = max(80, h - 62)
     sc.addScrollRegion("editor", app.activeViewerKind(), x, edY, w, edH)
+
+    if len(app.layout.tabs) == 0 {
+        paintEmptyWorkspacePane(sc, app, pal, x, edY, w, edH)
+        sc.popClip()
+        return
+    }
 
     if app.layout.splitMode == "vertical" && w >= 520 {
         halfW = (w - 6) / 2

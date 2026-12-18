@@ -1,0 +1,102 @@
+# upstudio/src/ide/workspace_ops.up - Workspace empty-state helpers, recent projects, shortcut cheatsheet, zero-result search guidance & scroll clamping
+
+import path
+import Workspace, workspaceFolderName from core.workspace
+import WorkspaceSearchState from core.ws_search
+import EditorTab from ide.layout
+
+class RecentProjectItem {
+    name: str
+    dirPath: str
+    hint: str
+
+    func init(name: str, dirPath: str, hint: str) {
+        this.name = name
+        this.dirPath = dirPath
+        this.hint = hint
+    }
+}
+
+class ShortcutCheatItem {
+    keys: str
+    label: str
+
+    func init(keys: str, label: str) {
+        this.keys = keys
+        this.label = label
+    }
+}
+
+func formatKeyLabelForOs(shortcut: str, platformName: str) -> str {
+    if platformName == "macos" { return shortcut }
+    return shortcut.replace("Cmd+", "Ctrl+").replace("Option+", "Alt+")
+}
+
+func defaultShortcutCheatsheet(platformName: str) -> List<ShortcutCheatItem> {
+    return [
+        ShortcutCheatItem("Shift×2", "Search Everywhere"),
+        ShortcutCheatItem(formatKeyLabelForOs("Cmd+Shift+A", platformName), "Find Action"),
+        ShortcutCheatItem(formatKeyLabelForOs("Cmd+P", platformName), "Go to File"),
+        ShortcutCheatItem(formatKeyLabelForOs("Cmd+Shift+F", platformName), "Search Workspace"),
+        ShortcutCheatItem(formatKeyLabelForOs("Cmd+N", platformName), "New File"),
+        ShortcutCheatItem(formatKeyLabelForOs("Cmd+,", platformName), "Settings & Themes")
+    ]
+}
+
+func buildRecentProjectsList(ws: Workspace, recentDirs: List<str>) -> List<RecentProjectItem> {
+    out: List<RecentProjectItem> = []
+    seen = Map<str, bool>()
+    curName = workspaceFolderName(ws.rootDir)
+    if curName == "" { curName = ws.manifest.name }
+    if ws.rootDir != "" {
+        seen.set(ws.rootDir, true)
+        cntHint = str(len(ws.files)) + " file(s)"
+        out.push(RecentProjectItem(curName, ws.rootDir, cntHint))
+    }
+    for i in range(len(recentDirs)) {
+        d = recentDirs[i].trim()
+        if d == "" || seen.has(d) { continue }
+        seen.set(d, true)
+        nm = path.base(d)
+        if nm == "" { nm = d }
+        out.push(RecentProjectItem(nm, d, "recent"))
+        if len(out) >= 5 { break }
+    }
+    return out
+}
+
+func recordRecentItem(items: List<str>, value: str, maxItems: int) -> List<str> {
+    if value == "" { return items }
+    next: List<str> = [value]
+    for i in range(len(items)) {
+        if items[i] != value && len(next) < maxItems {
+            next.push(items[i])
+        }
+    }
+    return next
+}
+
+func workspaceEmptyKind(ws: Workspace, tabs: List<EditorTab>) -> str {
+    if len(tabs) > 0 { return "active" }
+    if len(ws.files) == 0 { return "empty-workspace" }
+    return "no-open-tabs"
+}
+
+func buildZeroSearchGuidance(wsSearch: WorkspaceSearchState) -> List<str> {
+    hints: List<str> = []
+    activeFilters: List<str> = []
+    if wsSearch.caseSensitive { activeFilters.push("Case Sensitive (Aa)") }
+    if wsSearch.wholeWord { activeFilters.push("Whole Word (ab)") }
+    if wsSearch.useRegex { activeFilters.push("Regex (.*)") }
+    if len(activeFilters) > 0 {
+        hints.push("Active filters: " + activeFilters.join(", "))
+        hints.push("Try relaxing filters or click Reset Search below.")
+    } else {
+        hints.push("Check spelling, try a shorter prefix, or search symbols with Shift×2.")
+    }
+    return hints
+}
+
+func clampScrollOffset(cur: int, step: int, maxVal: int) -> int {
+    return clamp(cur + step, 0, max(0, maxVal))
+}

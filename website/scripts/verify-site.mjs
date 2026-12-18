@@ -87,6 +87,18 @@ if (css.includes("box-shadow") || css.includes("drop-shadow") || css.includes("t
   console.error("[verify] forbidden shadow detected in app.css");
   errors += 1;
 }
+if (!css.includes(":focus-visible")) {
+  console.error("[verify] missing :focus-visible styles in app.css");
+  errors += 1;
+}
+if (!homeHtml.includes('class="skip-link"') || !homeHtml.includes('id="main-content"')) {
+  console.error("[verify] missing skip-to-content link or #main-content landmark in rendered HTML");
+  errors += 1;
+}
+if (!homeHtml.includes('aria-live="polite"')) {
+  console.error("[verify] missing aria-live=\"polite\" status region in rendered HTML");
+  errors += 1;
+}
 
 const entityAudit = checkHtmlEntities(rootDir);
 for (const iss of entityAudit.issues) {

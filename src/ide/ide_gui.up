@@ -15,7 +15,7 @@ import buildIdeScene, handleIdeKeyFull, dispatchIdeMouseWithMods, dispatchMacMou
 import drawVectorIconMacAlpha, drawVectorIconCairoAlpha from ide.ide_icons
 import runWin32DesktopIde from ide.win32_ide
 import macLoadFrameworks, macCls, macSel, macNsStr, macStrFromNs, macCfStr, macResolveCtAttrKey, macResolveCfCallbacks, macInvokeWindowInit, macInvokeGetRect, macInvokeGetPoint, macInvokeGetF64, macMsgPtr0, macMsgPtr1, macMsgPtr2, macMsgPtrNextEvent, macMsgVoid0, macMsgVoid1, macMsgVoidBool, macMsgVoidI64, macMsgBool0, macMsgU64, macMsgU16, macCfRelease, macCfDictCreateMutable, macCfDictSetValue, macCfAttrStrCreate, macCgColorSpaceRgb, macCgColorSpaceRelease, macCgColorCreate, macCgColorRelease, macCgBitmapCreate, macCgBitmapCreateImage, macCgImageRelease, macCgContextRelease, macCgSave, macCgRestore, macCgScale, macCgSetLineWidth, macCgBeginPath, macCgMoveTo, macCgLineTo, macCgAddArc, macCgClosePath, macCgFillPath, macCgStrokePath, macCgClip, macCgSetTextPos, macCgSetAntialias, macCgSetAllowsFontSmooth, macCgSetShouldSmoothFonts, macCtFontCreate, macCtLineCreate, macCtLineDraw, macSetHexFill, macSetHexStroke, macFillRectTd, macStrokeRectTd, macFillRoundRectTd, macStrokeRoundRectTd, macClipboardGet, macClipboardSet, MacImeHost, MacImeResult from upkit.native.macos_api
-import GdkEventButton, GdkEventMotion, GdkEventKey, GdkEventScroll, lxGtkInitCheck, lxGtkEventsPending, lxGtkMainIterDo, lxGtkWindowNew, lxGtkWindowSetTitle, lxGtkWindowSetDefSize, lxGtkDrawingAreaNew, lxGtkContainerAdd, lxGtkSetCanFocus, lxGtkGrabFocus, lxGtkAddEvents, lxGtkQueueDraw, lxGtkShowAll, lxGtkGetWindow, lxGtkAllocW, lxGtkAllocH, lxGtkImNew, lxGtkImSetWin, lxGtkImFilterKey, lxGtkImFocusIn, lxGtkImFocusOut, lxGtkImSetCursor, lxGtkImGetPreedit, lxGtkImUsePreedit, lxGtkImReset, lxGSignalConnect, lxGObjectUnref, lxGFree, lxGdkKeyvalToUnicode, lxGdkAtomIntern, lxGtkClipboardGet, lxGtkClipboardWaitText, lxGtkClipboardSetText, lxCairoImgSurfCreate, lxCairoCreate, lxCairoDestroy, lxCairoSurfDestroy, lxCairoSurfWritePng, lxCairoSetHex, lxCairoRect, lxCairoFill, lxCairoStroke, lxCairoClip, lxCairoLineWidth, lxCairoMoveTo, lxCairoLineTo, lxCairoNewPath, lxCairoClosePath, lxCairoArc, lxCairoSave, lxCairoRestore, lxCairoScale, lxPangoCreateLayout, lxPangoShowLayout, lxPangoSetText, lxPangoSetFontDesc, lxPangoFontFromStr, lxPangoFontFree from upkit.native.linux_api
+import GdkEventButton, GdkEventMotion, GdkEventKey, GdkEventScroll, lxGtkInitCheck, lxGtkEventsPending, lxGtkMainIterDo, lxGtkMainQuit, lxGtkWindowNew, lxGtkWindowSetTitle, lxGtkWindowSetDefSize, lxGtkDrawingAreaNew, lxGtkContainerAdd, lxGtkSetCanFocus, lxGtkGrabFocus, lxGtkAddEvents, lxGtkQueueDraw, lxGtkShowAll, lxGtkGetWindow, lxGtkAllocW, lxGtkAllocH, lxGtkImNew, lxGtkImSetWin, lxGtkImFilterKey, lxGtkImFocusIn, lxGtkImFocusOut, lxGtkImSetCursor, lxGtkImGetPreedit, lxGtkImUsePreedit, lxGtkImReset, lxGSignalConnect, lxGObjectUnref, lxGFree, lxGdkKeyvalToUnicode, lxGdkAtomIntern, lxGtkClipboardGet, lxGtkClipboardWaitText, lxGtkClipboardSetText, lxCairoImgSurfCreate, lxCairoCreate, lxCairoDestroy, lxCairoSurfDestroy, lxCairoSurfWritePng, lxCairoSetHex, lxCairoRect, lxCairoFill, lxCairoStroke, lxCairoClip, lxCairoLineWidth, lxCairoMoveTo, lxCairoLineTo, lxCairoNewPath, lxCairoClosePath, lxCairoArc, lxCairoSave, lxCairoRestore, lxCairoScale, lxPangoCreateLayout, lxPangoShowLayout, lxPangoSetText, lxPangoSetFontDesc, lxPangoFontFromStr, lxPangoFontFree from upkit.native.linux_api
 
 # Exact normalized `up` wing logo silhouette coordinates (from repos/up/docs/logo.svg viewBox 0 0 160 112)
 func upLogoPointsX() -> List<float> {
@@ -479,6 +479,10 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
     macShiftDown = false
 
     while running {
+        if app.unsavedPrompt.shouldQuitApp {
+            running = false
+            break
+        }
         if autoCloseMs > 0 && (time.nowUs() - startUs) >= autoCloseMs * 1000 {
             running = false
             break
@@ -1186,6 +1190,10 @@ func lxStudioOnKey(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
         lxPullClipboardIfPresent(ctx.app)
     }
     if kn != "" && handleIdeKeyFull(ctx.app, kn, ch, ctrlMod, altMod, ctrlMod, shiftMod) {
+        if ctx.app.unsavedPrompt.shouldQuitApp {
+            lxGtkMainQuit()
+            return 1
+        }
         lxSyncStudioClipboard(ctx.app)
         lxStudioSyncImCursor(ctx)
         if !ctx.da.isNull() { lxGtkQueueDraw(ctx.da) }

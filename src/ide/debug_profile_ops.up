@@ -1,0 +1,502 @@
+# upstudio/src/ide/debug_profile_ops.up - Cohesive Profiler & Debugger action dispatch decoupled from UpStudioApp
+
+import file
+import path
+import Workspace from core.workspace
+import TextBuffer from core.buffer
+import DebugController from toolchain.debugger
+import ProfilerController from toolchain.profiler
+import IdeLayout from ide.layout
+
+class ToolActionOutcome {
+    handled: bool
+    result: str
+    statusMessage: str
+    jumpFile: str
+    jumpLine: int
+    syncProfiler: bool
+    needDataTip: bool
+
+    func init(handled: bool, result: str, statusMessage: str) {
+        this.handled = handled
+        this.result = result
+        this.statusMessage = statusMessage
+        this.jumpFile = ""
+        this.jumpLine = 0
+        this.syncProfiler = false
+        this.needDataTip = false
+    }
+}
+
+func toolOk(res: str, msg: str) -> ToolActionOutcome {
+    return ToolActionOutcome(true, res, msg)
+}
+
+func toolMsg(msg: str) -> ToolActionOutcome {
+    return ToolActionOutcome(true, msg, msg)
+}
+
+func dispatchProfilerAction(actionId: str, prof: ProfilerController, lay: IdeLayout, ws: Workspace, activeRelPath: str) -> ToolActionOutcome {
+    if actionId == "profile.run" {
+        lay.setDockPanel("bottom", "profile")
+        prof.sampleLiveTelemetry()
+        return toolMsg("Live profiler active")
+    }
+    if actionId == "profile.liveTick" {
+        prof.sampleLiveTelemetry()
+        return toolMsg("Sampled live telemetry")
+    }
+    if actionId == "profile.traceActive" {
+        lay.setDockPanel("bottom", "profile")
+        full = path.join(ws.rootDir, activeRelPath)
+        if file.exists(full) {
+            rep = prof.traceCallTree(full)
+            out = toolMsg("Traced " + activeRelPath + " (" + str(len(rep.flameTree)) + " nodes)")
+            out.syncProfiler = true
+            return out
+        }
+        prof.sampleLiveTelemetry()
+        return toolMsg("No target file to trace")
+    }
+    if actionId.startsWith("profile.view:") {
+        v = actionId.readN(13, len(actionId) - 13).toStr()
+        lay.setDockPanel("bottom", "profile")
+        prof.setSubView(v)
+        return toolMsg("Profiler view: " + v)
+    }
+    if actionId.startsWith("profile.zoom:") {
+        nid = actionId.readN(13, len(actionId) - 13).toStr().toInt()
+        if prof.focusFlameNode(nid) {
+            return toolMsg("Focused frame #" + str(nid))
+        }
+        return toolOk("invalid frame", "")
+    }
+    if actionId == "profile.resetZoom" {
+        prof.resetFlameZoom()
+        return toolMsg("Flamegraph zoom reset")
+    }
+    if actionId.startsWith("profile.jumpFlame:") {
+        nid = actionId.readN(18, len(actionId) - 18).toStr().toInt()
+        if nid >= 0 && nid < len(prof.flameTree) {
+            nd = prof.flameTree[nid]
+            prof.flameSelectedId = nid
+            out = toolOk("no source for frame", "")
+            out.jumpFile = nd.filePath
+            out.jumpLine = nd.line
+            return out
+        }
+        return toolOk("no source for frame", "")
+    }
+    if actionId.startsWith("profile.jumpHotspot:") {
+        idx = actionId.readN(20, len(actionId) - 20).toStr().toInt()
+        rows = prof.sortedHotspots()
+        if idx >= 0 && idx < len(rows) {
+            out = toolOk("no source for hotspot", "")
+            out.jumpFile = rows[idx].filePath
+            out.jumpLine = rows[idx].line
+            return out
+        }
+        return toolOk("no source for hotspot", "")
+    }
+    if actionId.startsWith("profile.jumpHeap:") {
+        idx = actionId.readN(17, len(actionId) - 17).toStr().toInt()
+        dOpt = prof.currentHeapDiff()
+        if !isNil(dOpt) {
+            rep = expect(dOpt, "diff")
+            if idx >= 0 && idx < len(rep.rows) {
+                prof.selectedHeapRowIdx = idx
+                out = toolOk("no source for heap site", "")
+                out.jumpFile = rep.rows[idx].filePath
+                out.jumpLine = rep.rows[idx].line
+                return out
+            }
+        }
+        return toolOk("no source for heap site", "")
+    }
+    if actionId.startsWith("profile.selectHeapRow:") {
+        idx = actionId.readN(22, len(actionId) - 22).toStr().toInt()
+        if prof.selectHeapRow(idx) {
+            return toolMsg("Selected heap site #" + str(idx))
+        }
+        return toolOk("invalid heap row", "")
+    }
+    if actionId == "profile.cycleBaseSnap" {
+        if prof.cycleBaseSnapshot() {
+            return toolMsg("Base snapshot: #" + str(prof.diffBaseSnapId))
+        }
+        return toolOk("no snapshots", "")
+    }
+    if actionId == "profile.cycleCurrSnap" {
+        if prof.cycleCurrSnapshot() {
+            return toolMsg("Target snapshot: #" + str(prof.diffCurrSnapId))
+        }
+        return toolOk("no snapshots", "")
+    }
+    if actionId == "profile.filterToggle" {
+        prof.filterFocused = !prof.filterFocused
+        return toolMsg("Profiler filter focus=" + str(prof.filterFocused))
+    }
+    if actionId == "profile.filterClear" {
+        prof.flameFilter = ""
+        prof.filterFocused = false
+        return toolMsg("Cleared profiler filter")
+    }
+    if actionId.startsWith("profile.filterSet:") {
+        prof.flameFilter = actionId.readN(18, len(actionId) - 18).toStr()
+        return toolMsg("Filter: " + prof.flameFilter)
+    }
+    if actionId.startsWith("profile.callTreeMode:") {
+        m = actionId.readN(21, len(actionId) - 21).toStr()
+        if m == "topDown" || m == "bottomUp" {
+            prof.callTreeMode = m
+            return toolMsg("Call Tree: " + m)
+        }
+        return toolOk("invalid mode", "")
+    }
+    if actionId.startsWith("profile.callTreeToggle:") {
+        nid = actionId.readN(23, len(actionId) - 23).toStr().toInt()
+        if prof.toggleCallTreeExpand(nid) {
+            return toolOk("toggled:" + str(nid), "")
+        }
+        return toolOk("invalid node", "")
+    }
+    if actionId.startsWith("profile.hotspotSort:") {
+        col = actionId.readN(20, len(actionId) - 20).toStr()
+        prof.setHotspotSort(col)
+        dirTxt = "desc"
+        if prof.hotspotSortAsc { dirTxt = "asc" }
+        return toolMsg("Hotspots sorted by " + col + " (" + dirTxt + ")")
+    }
+    if actionId == "profile.saveBaseline" {
+        ok = prof.saveBaselineToFile(ws.rootDir)
+        if ok {
+            return toolMsg("Saved profiler baseline (.upstudio/profile_baseline.json)")
+        }
+        return toolMsg("Saved profiler baseline")
+    }
+    if actionId == "profile.loadBaseline" {
+        if prof.loadBaselineFromFile(ws.rootDir) {
+            return toolMsg("Loaded profiler baseline (.upstudio/profile_baseline.json)")
+        }
+        return toolOk("baseline not found", "")
+    }
+    if actionId == "profile.takeSnapshot" {
+        lay.setDockPanel("bottom", "profile")
+        prof.setSubView("memory")
+        sn = prof.takeHeapSnapshot("", "")
+        return toolMsg("Captured " + sn.label)
+    }
+    if actionId.startsWith("profile.selectEvent:") {
+        eid = actionId.readN(20, len(actionId) - 20).toStr().toInt()
+        evOpt = prof.selectEvent(eid)
+        if !isNil(evOpt) {
+            ev = expect(evOpt, "event")
+            return toolMsg("[" + ev.kind + "] " + ev.label + " (" + ev.detail + ") @t" + str(ev.tick))
+        }
+        return toolOk("invalid event", "")
+    }
+    if actionId == "profile.clearEvent" {
+        prof.clearTimeRange()
+        return toolMsg("Cleared selected timeline event")
+    }
+    if actionId.startsWith("profile.range:") {
+        mode = actionId.readN(14, len(actionId) - 14).toStr()
+        n = len(prof.samples)
+        prof.selectedEventId = -1
+        if mode == "recent" && n >= 4 {
+            prof.setTimeRange(max(0, n - 10), n - 1)
+            prof.rangeMode = "recent"
+        } else if mode == "peak" && n >= 3 {
+            bestIdx = 0
+            bestCpu = -1.0
+            for i in range(n) {
+                if prof.samples[i].cpuPct > bestCpu {
+                    bestCpu = prof.samples[i].cpuPct
+                    bestIdx = i
+                }
+            }
+            prof.setTimeRange(max(0, bestIdx - 2), min(n - 1, bestIdx + 2))
+            prof.rangeMode = "peak"
+        } else {
+            prof.clearTimeRange()
+        }
+        return toolMsg("Timeline range: " + mode)
+    }
+    if actionId == "profile.exportJson" {
+        dir = path.join(ws.rootDir, ".upstudio")
+        file.mkdirAll(dir)
+        outP = path.join(dir, "profile_snapshot.json")
+        if prof.exportSnapshotJson(outP) {
+            return toolMsg("Exported " + outP)
+        }
+        return toolOk("export failed", "")
+    }
+    if actionId == "profile.exportPerfetto" {
+        dir = path.join(ws.rootDir, ".upstudio")
+        file.mkdirAll(dir)
+        outP = path.join(dir, "profile_perfetto.json")
+        if prof.exportChromeTraceJson(outP) {
+            return toolMsg("Exported Perfetto trace: " + outP)
+        }
+        return toolOk("perfetto export failed", "")
+    }
+    if actionId == "profile.loadJson" {
+        inP = path.join(path.join(ws.rootDir, ".upstudio"), "profile_snapshot.json")
+        if prof.loadSnapshotJson(inP) {
+            return toolMsg("Loaded profile snapshot")
+        }
+        return toolOk("load failed", "")
+    }
+    return toolOk("noop:" + actionId, "")
+}
+
+func dispatchDebuggerAction(actionId: str, dbg: DebugController, lay: IdeLayout, ws: Workspace, activeRelPath: str, buf: TextBuffer) -> ToolActionOutcome {
+    if actionId == "debug.start" {
+        lay.setDockPanel("bottom", "debug")
+        ln = dbg.currentLine
+        if ln <= 0 { ln = buf.cursorLine }
+        dbg.seedLivePause(activeRelPath, ln)
+        return toolMsg("Debugger paused (udb)")
+    }
+    if actionId == "debug.toggleBp" {
+        added = dbg.toggleLineBreakpoint(activeRelPath, buf.cursorLine)
+        return toolMsg("Breakpoint line " + str(buf.cursorLine) + " active=" + str(added))
+    }
+    if actionId.startsWith("debug.toggleBpAtLine:") {
+        ln = actionId.readN(21, len(actionId) - 21).toStr().toInt()
+        added = dbg.toggleLineBreakpoint(activeRelPath, ln)
+        return toolMsg("Breakpoint line " + str(ln) + " active=" + str(added))
+    }
+    if actionId == "debug.editBpCursor" {
+        ln = buf.cursorLine
+        bpOpt = dbg.breakpointAt(activeRelPath, ln)
+        bpId = -1
+        if isNil(bpOpt) {
+            bpId = dbg.addLineBreakpoint(activeRelPath, ln, "").id
+        } else {
+            bpId = expect(bpOpt, "bp").id
+        }
+        _ = dbg.openBreakpointEditor(bpId, 340, 140)
+        return toolMsg("Editing breakpoint #" + str(bpId))
+    }
+    if actionId.startsWith("debug.editBpAtLine:") {
+        ln = actionId.readN(19, len(actionId) - 19).toStr().toInt()
+        bpOpt = dbg.breakpointAt(activeRelPath, ln)
+        bpId = -1
+        if isNil(bpOpt) {
+            bpId = dbg.addLineBreakpoint(activeRelPath, ln, "").id
+        } else {
+            bpId = expect(bpOpt, "bp").id
+        }
+        _ = dbg.openBreakpointEditor(bpId, 340, 140)
+        return toolMsg("Editing breakpoint #" + str(bpId))
+    }
+    if actionId.startsWith("debug.addLogpointAtLine:") {
+        ln = actionId.readN(24, len(actionId) - 24).toStr().toInt()
+        bp = dbg.addLogpoint(activeRelPath, ln, "Hit line " + str(ln) + ": startupUs={startupUs}")
+        _ = dbg.openBreakpointEditor(bp.id, 340, 140)
+        dbg.editBpField = "log"
+        return toolMsg("Logpoint #" + str(bp.id) + " added")
+    }
+    if actionId.startsWith("debug.editBp:") {
+        bpId = actionId.readN(13, len(actionId) - 13).toStr().toInt()
+        if dbg.openBreakpointEditor(bpId, 340, 140) {
+            return toolMsg("Editing breakpoint #" + str(bpId))
+        }
+        return toolOk("unknown bp", "")
+    }
+    if actionId.startsWith("debug.toggleBpId:") {
+        bpId = actionId.readN(17, len(actionId) - 17).toStr().toInt()
+        if dbg.toggleBreakpoint(bpId) {
+            return toolMsg("Toggled breakpoint #" + str(bpId))
+        }
+        return toolOk("unknown bp", "")
+    }
+    if actionId.startsWith("debug.removeBpId:") {
+        bpId = actionId.readN(17, len(actionId) - 17).toStr().toInt()
+        if dbg.removeBreakpoint(bpId) {
+            return toolMsg("Removed breakpoint #" + str(bpId))
+        }
+        return toolOk("unknown bp", "")
+    }
+    if actionId.startsWith("debug.bpField:") {
+        fld = actionId.readN(14, len(actionId) - 14).toStr()
+        dbg.editBpField = fld
+        return toolOk("bpField=" + fld, "")
+    }
+    if actionId.startsWith("debug.bpPreset:") {
+        pre = actionId.readN(15, len(actionId) - 15).toStr()
+        if pre == "cond" { dbg.editCondDraft = "startupUs > 8000"; dbg.editBpField = "condition" }
+        else if pre == "hitGe" { dbg.editHitDraft = ">= 2"; dbg.editBpField = "hit" }
+        else if pre == "hitMod" { dbg.editHitDraft = "% 3 == 0"; dbg.editBpField = "hit" }
+        else if pre == "log" { dbg.editLogDraft = "Hit {workspaceDir} ({startupUs}us)"; dbg.editBpField = "log" }
+        return toolOk("preset=" + pre, "")
+    }
+    if actionId == "debug.bpCommit" {
+        ok = dbg.commitBreakpointEditor()
+        return toolMsg("Breakpoint updated=" + str(ok))
+    }
+    if actionId == "debug.bpCancel" {
+        dbg.cancelBreakpointEditor()
+        return toolOk("bpCancel", "")
+    }
+    if actionId == "debug.addFuncBp" {
+        bp = dbg.addFuncBreakpoint("main", "")
+        return toolMsg("Function breakpoint #" + str(bp.id) + " (main)")
+    }
+    if actionId == "debug.addExcBp" {
+        bp = dbg.addExceptionBreakpoint("uncaught", "")
+        return toolMsg("Exception breakpoint #" + str(bp.id) + " (uncaught)")
+    }
+    if actionId == "debug.stepOver" {
+        dbg.stepOver()
+        return toolMsg("Step over -> line " + str(dbg.currentLine))
+    }
+    if actionId == "debug.stepInto" {
+        dbg.stepInto()
+        return toolMsg("Step into -> line " + str(dbg.currentLine))
+    }
+    if actionId == "debug.stepOut" {
+        dbg.stepOut()
+        return toolMsg("Step out -> line " + str(dbg.currentLine))
+    }
+    if actionId == "debug.restart" {
+        dbg.restartSession()
+        return toolMsg("Debugger restarted (udb)")
+    }
+    if actionId == "debug.stop" {
+        dbg.state = "idle"
+        dbg.activeDataTip = nil
+        return toolMsg("Debugger stopped")
+    }
+    if actionId == "debug.runToCursor" {
+        lay.setDockPanel("bottom", "debug")
+        res = dbg.runToCursor(activeRelPath, buf.cursorLine)
+        return toolMsg("Run to cursor -> " + res)
+    }
+    if actionId.startsWith("debug.runToLine:") {
+        ln = actionId.readN(16, len(actionId) - 16).toStr().toInt()
+        lay.setDockPanel("bottom", "debug")
+        res = dbg.runToCursor(activeRelPath, ln)
+        return toolMsg("Run to line " + str(ln) + " -> " + res)
+    }
+    if actionId.startsWith("debug.setNextLine:") {
+        ln = actionId.readN(18, len(actionId) - 18).toStr().toInt()
+        lay.setDockPanel("bottom", "debug")
+        res = dbg.setNextStatement(activeRelPath, ln)
+        buf.setCursor(max(1, ln), 1)
+        return toolMsg("Set next statement -> " + res)
+    }
+    if actionId.startsWith("debug.selectFrame:") {
+        idx = actionId.readN(18, len(actionId) - 18).toStr().toInt()
+        if dbg.selectFrame(idx) {
+            f = dbg.frames[idx]
+            msg = "Frame #" + str(idx) + ": " + f.funcName + " (" + f.location + ")"
+            out = toolMsg(msg)
+            if f.filePath != "" && file.exists(path.join(ws.rootDir, f.filePath)) {
+                out.jumpFile = f.filePath
+                out.jumpLine = f.line
+            }
+            return out
+        }
+        return toolOk("invalid frame", "")
+    }
+    if actionId.startsWith("debug.toggleVar:") {
+        vid = actionId.readN(16, len(actionId) - 16).toStr()
+        exp = dbg.toggleVariableExpand(vid)
+        return toolOk("var:" + vid + "=" + str(exp), "")
+    }
+    if actionId.startsWith("debug.setVar:") {
+        rest = actionId.readN(13, len(actionId) - 13).toStr()
+        eq = rest.indexOf("=")
+        if eq <= 0 { return toolOk("setVar=false", "") }
+        vid = rest.readN(0, eq).toStr().trim()
+        val = rest.readN(eq + 1, len(rest) - eq - 1).toStr()
+        ok = dbg.setVariableValue(vid, val)
+        msg = ""
+        if ok { msg = "Updated variable " + vid + " = " + val.trim() }
+        return toolOk("setVar:" + vid + "=" + str(ok), msg)
+    }
+    if actionId.startsWith("debug.editVar:") {
+        vid = actionId.readN(14, len(actionId) - 14).toStr()
+        ok = dbg.beginEditVariable(vid)
+        msg = ""
+        if ok { msg = "Editing variable " + vid }
+        return toolOk("editVar:" + vid + "=" + str(ok), msg)
+    }
+    if actionId == "debug.varEditCommit" {
+        ok = dbg.commitEditVariable()
+        return toolOk("varEditCommit=" + str(ok), "Variable updated=" + str(ok))
+    }
+    if actionId == "debug.varEditCancel" {
+        dbg.cancelEditVariable()
+        return toolOk("varEditCancel", "")
+    }
+    if actionId == "debug.watchAddStart" {
+        lay.setDockPanel("bottom", "debug")
+        dbg.activeSubTab = "inspect"
+        dbg.beginAddWatch()
+        return toolOk("watchAddStart", "Add watch expression")
+    }
+    if actionId.startsWith("debug.watchEditStart:") {
+        idx = actionId.readN(21, len(actionId) - 21).toStr().toInt()
+        ok = dbg.beginEditWatch(idx)
+        msg = ""
+        if ok { msg = "Editing watch #" + str(idx) }
+        return toolOk("watchEditStart=" + str(ok), msg)
+    }
+    if actionId == "debug.watchCommit" {
+        ok = dbg.commitWatchEdit()
+        return toolOk("watchCommit=" + str(ok), "Watch updated=" + str(ok))
+    }
+    if actionId == "debug.watchCancel" {
+        dbg.cancelWatchEdit()
+        return toolOk("watchCancel", "")
+    }
+    if actionId == "debug.saveBreakpoints" {
+        ok = dbg.saveBreakpointsState(ws.rootDir)
+        msg = ""
+        if ok { msg = "Saved .upstudio/breakpoints.json" }
+        return toolOk("breakpoints.save=" + str(ok), msg)
+    }
+    if actionId == "debug.loadBreakpoints" {
+        cnt = dbg.loadBreakpointsState(ws.rootDir)
+        return toolOk("breakpoints.load=" + str(cnt), "Loaded " + str(cnt) + " breakpoint/watch item(s)")
+    }
+    if actionId.startsWith("debug.subTab:") {
+        tab = actionId.readN(13, len(actionId) - 13).toStr()
+        lay.setDockPanel("bottom", "debug")
+        dbg.activeSubTab = tab
+        return toolOk("debugSubTab=" + tab, "")
+    }
+    if actionId.startsWith("debug.eval:") {
+        expr = actionId.readN(11, len(actionId) - 11).toStr()
+        lay.setDockPanel("bottom", "debug")
+        dbg.activeSubTab = "console"
+        e = dbg.evalConsole(expr)
+        return toolOk(e.output, "Eval: " + e.expr + " => " + e.output)
+    }
+    if actionId == "debug.evalInput" {
+        expr = dbg.consoleInput.trim()
+        if expr == "" { expr = "startupUs" }
+        dbg.consoleInput = ""
+        e = dbg.evalConsole(expr)
+        return toolOk(e.output, "Eval: " + e.expr + " => " + e.output)
+    }
+    if actionId.startsWith("debug.addWatch:") {
+        expr = actionId.readN(15, len(actionId) - 15).toStr()
+        dbg.addWatch(expr)
+        return toolMsg("Watch added: " + expr)
+    }
+    if actionId.startsWith("debug.removeWatch:") {
+        idx = actionId.readN(18, len(actionId) - 18).toStr().toInt()
+        ok = dbg.removeWatch(idx)
+        return toolOk("removeWatch=" + str(ok), "")
+    }
+    if actionId == "debug.datatip" {
+        out = toolOk("", "")
+        out.needDataTip = true
+        return out
+    }
+    return toolOk("noop:" + actionId, "")
+}

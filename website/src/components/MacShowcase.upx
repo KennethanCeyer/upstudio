@@ -1362,7 +1362,7 @@ export func MacShowcase({ theme }) {
                                 </div>
 
                                 <div className="ide-remote-sub tnum">
-                                    dev@10.24.0.18:/srv/upstudio  |  up 0.2.0
+                                    dev@10.24.0.18:/srv/upstudio  |  up 0.4.2
                                 </div>
 
                                 <div className="ide-remote-ports">
@@ -1425,6 +1425,9 @@ export func MacShowcase({ theme }) {
                         </div>
                         <span className="ide-stage-badge tnum">2x HiDPI ({mode})</span>
                     </div>
+                    <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+                        {"Chapter " + activeChapter.num + " of 06: " + activeChapter.title + ". " + activeChapter.caption}
+                    </div>
                 </div>
             </div>
 
@@ -1455,6 +1458,7 @@ export func MacShowcase({ theme }) {
                             key={ch.id}
                             type="button"
                             aria-label={"Go to " + ch.title}
+                            aria-current={idx === activeIdx ? "step" : undefined}
                             className={idx === activeIdx ? "ide-mobile-dot is-active" : "ide-mobile-dot"}
                             onClick={() => { selectChapter(idx) }}
                         />

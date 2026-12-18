@@ -146,8 +146,11 @@ test "editor tab management, pinned protection, split right, copy path and revea
     assertEq(app.runAction("tab.closeRight:2"), "tab.closeRight=2")
     assertEq(len(app.layout.tabs), 3)
 
-    # Close Tabs to Left of index 2 (f.up) -> keeps pinned d.up, closes c.up
-    assertEq(app.runAction("tab.closeLeft:2"), "tab.closeLeft=1")
+    # Close Tabs to Left of index 2 (f.up) -> dirty c.up triggers 3-choice unsaved confirmation; Discard closes c.up and keeps pinned d.up
+    assertEq(app.runAction("tab.closeLeft:2"), "unsavedPrompt=open")
+    assertTrue(app.unsavedPrompt.open)
+    assertEq(app.runAction("unsaved.discard"), "tab.closeLeft=1")
+    assertFalse(app.unsavedPrompt.open)
     assertEq(len(app.layout.tabs), 2)
     assertEq(app.layout.tabs[0].title, "d.up")
     assertEq(app.layout.tabs[1].title, "f.up")

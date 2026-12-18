@@ -1,0 +1,292 @@
+# upstudio/src/ide/editor_tabs_mgr.up - Editor buffer/tab lifecycle helpers, 3-choice unsaved changes dialog, external disk change detection & in-buffer find/replace
+
+import file
+import path
+import crypto
+import TextBuffer from core.buffer
+import findSpansInLine, applyLineSpansReplace from core.ws_search
+import EditorTab from ide.layout
+
+class UnsavedPromptState {
+    open: bool
+    pendingAction: str
+    targetTabIdx: int
+    dirtyRelPaths: List<str>
+    dirtyTitles: List<str>
+    selectedButton: int
+    shouldQuitApp: bool
+
+    func init() {
+        this.open = false
+        this.pendingAction = ""
+        this.targetTabIdx = -1
+        this.dirtyRelPaths = []
+        this.dirtyTitles = []
+        this.selectedButton = 0
+        this.shouldQuitApp = false
+    }
+
+    func openForDirtyTabs(action: str, targetIdx: int, dirtyTabs: List<EditorTab>) -> nil {
+        this.open = true
+        this.pendingAction = action
+        this.targetTabIdx = targetIdx
+        this.dirtyRelPaths = []
+        this.dirtyTitles = []
+        for i in range(len(dirtyTabs)) {
+            this.dirtyRelPaths.push(dirtyTabs[i].relPath)
+            this.dirtyTitles.push(dirtyTabs[i].title)
+        }
+        this.selectedButton = 0
+        this.shouldQuitApp = false
+    }
+
+    func close() -> nil {
+        this.open = false
+        this.pendingAction = ""
+        this.targetTabIdx = -1
+        this.dirtyRelPaths = []
+        this.dirtyTitles = []
+        this.selectedButton = 0
+    }
+
+    func cycleButton(delta: int) -> int {
+        nxt = (this.selectedButton + delta) % 3
+        if nxt < 0 { nxt += 3 }
+        this.selectedButton = nxt
+        return nxt
+    }
+
+    func headline() -> str {
+        if this.pendingAction == "quitApp" {
+            if len(this.dirtyTitles) == 1 {
+                return "Save changes to \"" + this.dirtyTitles[0] + "\" before quitting?"
+            }
+            return "Save changes to " + str(len(this.dirtyTitles)) + " unsaved files before quitting?"
+        }
+        if len(this.dirtyTitles) == 1 {
+            return "Do you want to save the changes you made to \"" + this.dirtyTitles[0] + "\"?"
+        }
+        return "Save changes to " + str(len(this.dirtyTitles)) + " modified tab(s) before closing?"
+    }
+
+    func detailLine() -> str {
+        if len(this.dirtyTitles) == 0 {
+            return "Your changes will be lost if you don't save them."
+        }
+        if len(this.dirtyTitles) == 1 {
+            return this.dirtyRelPaths[0] + " — Your changes will be lost if you don't save them."
+        }
+        shown = ""
+        lim = min(3, len(this.dirtyTitles))
+        for i in range(lim) {
+            if i > 0 { shown = shown + ", " }
+            shown = shown + this.dirtyTitles[i]
+        }
+        if len(this.dirtyTitles) > lim {
+            shown = shown + " +" + str(len(this.dirtyTitles) - lim) + " more"
+        }
+        return "Modified: " + shown
+    }
+}
+
+class ExternalDiskChangeReport {
+    changedPaths: List<str>
+    deletedPaths: List<str>
+    conflictingDirtyPaths: List<str>
+
+    func init() {
+        this.changedPaths = []
+        this.deletedPaths = []
+        this.conflictingDirtyPaths = []
+    }
+
+    func totalEvents() -> int {
+        return len(this.changedPaths) + len(this.deletedPaths) + len(this.conflictingDirtyPaths)
+    }
+}
+
+func computeContentDigest(content: str) -> str {
+    return crypto.sha256(content)
+}
+
+func isBinaryFilePathCheck(fp: str) -> bool {
+    low = fp.toLower()
+    return low.endsWith(".exe") || low.endsWith(".dll") || low.endsWith(".so") || low.endsWith(".dylib") || low.endsWith(".o") || low.endsWith(".a") || low.endsWith(".zip") || low.endsWith(".tar") || low.endsWith(".gz") || low.endsWith(".msi") || low.endsWith(".dmg") || low.endsWith(".deb") || low.endsWith(".ico") || low.endsWith(".pdf") || low.endsWith(".wasm")
+}
+
+func collectDirtyTabsForClose(tabs: List<EditorTab>, action: str, targetIdx: int) -> List<EditorTab> {
+    out: List<EditorTab> = []
+    n = len(tabs)
+    if action == "quitApp" {
+        for i in range(n) {
+            if tabs[i].dirty { out.push(tabs[i]) }
+        }
+        return out
+    }
+    if action == "closeTab" {
+        if targetIdx >= 0 && targetIdx < n && tabs[targetIdx].dirty {
+            out.push(tabs[targetIdx])
+        }
+        return out
+    }
+    if action == "closeOthers" {
+        for i in range(n) {
+            if i != targetIdx && !tabs[i].pinned && tabs[i].dirty {
+                out.push(tabs[i])
+            }
+        }
+        return out
+    }
+    if action == "closeRight" {
+        for i in range(n) {
+            if i > targetIdx && !tabs[i].pinned && tabs[i].dirty {
+                out.push(tabs[i])
+            }
+        }
+        return out
+    }
+    if action == "closeLeft" {
+        for i in range(n) {
+            if i < targetIdx && !tabs[i].pinned && tabs[i].dirty {
+                out.push(tabs[i])
+            }
+        }
+        return out
+    }
+    if action == "closeAll" {
+        for i in range(n) {
+            if !tabs[i].pinned && tabs[i].dirty {
+                out.push(tabs[i])
+            }
+        }
+        return out
+    }
+    return out
+}
+
+func detectExternalDiskChanges(rootDir: str, buffers: Map<str, TextBuffer>, tabs: List<EditorTab>, knownDiskHashes: Map<str, str>) -> ExternalDiskChangeReport {
+    rep = ExternalDiskChangeReport()
+    dirtyByRel = Map<str, bool>()
+    for i in range(len(tabs)) {
+        dirtyByRel.set(tabs[i].relPath, tabs[i].dirty)
+    }
+    for i in range(len(tabs)) {
+        rp = tabs[i].relPath
+        if rp == "" || !buffers.has(rp) { continue }
+        buf = buffers.get(rp)
+        full = buf.filePath
+        if full == "" {
+            full = path.join(rootDir, rp)
+        }
+        hadKnown = knownDiskHashes.has(rp)
+        if !file.exists(full) {
+            if hadKnown {
+                rep.deletedPaths.push(rp)
+            }
+            continue
+        }
+        diskText = file.tryReadAll(full)
+        diskHash = computeContentDigest(diskText)
+        prevHash = ""
+        if hadKnown {
+            prevHash = knownDiskHashes.get(rp)
+        } else {
+            prevHash = computeContentDigest(buf.text())
+            knownDiskHashes.set(rp, prevHash)
+        }
+        if diskHash != prevHash {
+            isDirty = dirtyByRel.has(rp) && dirtyByRel.get(rp)
+            if isDirty {
+                rep.conflictingDirtyPaths.push(rp)
+            } else {
+                rep.changedPaths.push(rp)
+            }
+        }
+    }
+    return rep
+}
+
+func countBufferFindMatches(buf: TextBuffer, query: str, caseSensitive: bool) -> int {
+    if query == "" { return 0 }
+    count = 0
+    qLow = query.toLower()
+    for ln in range(1, buf.lineCount() + 1) {
+        txt = buf.lineAt(ln)
+        if caseSensitive {
+            if txt.contains(query) { count += 1 }
+        } else {
+            if txt.toLower().contains(qLow) { count += 1 }
+        }
+    }
+    return count
+}
+
+func locateNextFindMatch(buf: TextBuffer, query: str, caseSensitive: bool, delta: int) -> List<int> {
+    # Returns [line, col, chosenIdx0, totalMatches] or [] if none
+    if query == "" { return [] }
+    needle = query
+    if !caseSensitive { needle = query.toLower() }
+    mLines: List<int> = []
+    mCols: List<int> = []
+    qLen = len(query)
+    for ln in range(1, buf.lineCount() + 1) {
+        raw = buf.lineAt(ln)
+        hay = raw
+        if !caseSensitive { hay = raw.toLower() }
+        pos = 0
+        nHay = len(hay)
+        while pos + qLen <= nHay {
+            sub = hay.readN(pos, nHay - pos).toStr()
+            rel = sub.indexOf(needle)
+            if rel < 0 { break }
+            hitPos = pos + rel
+            mLines.push(ln)
+            mCols.push(hitPos + 1)
+            pos = hitPos + max(1, qLen)
+        }
+    }
+    total = len(mLines)
+    if total == 0 { return [] }
+    curL = buf.cursorLine
+    curC = buf.cursorCol
+    chosen = 0
+    if delta >= 0 {
+        found = -1
+        for i in range(total) {
+            if mLines[i] > curL || (mLines[i] == curL && mCols[i] > curC) {
+                found = i
+                break
+            }
+        }
+        if found >= 0 { chosen = found } else { chosen = 0 }
+    } else {
+        found = -1
+        idx = total - 1
+        while idx >= 0 {
+            if mLines[idx] < curL || (mLines[idx] == curL && mCols[idx] + qLen < curC) {
+                found = idx
+                break
+            }
+            idx -= 1
+        }
+        if found >= 0 { chosen = found } else { chosen = total - 1 }
+    }
+    return [mLines[chosen], mCols[chosen], chosen, total]
+}
+
+func replaceAllBufferMatches(buf: TextBuffer, query: str, rep: str, caseSensitive: bool, useRegex: bool) -> int {
+    if query == "" { return 0 }
+    lines = buf.text().split("\n")
+    total = 0
+    for i in range(len(lines)) {
+        spans = findSpansInLine(lines[i], query, caseSensitive, false, useRegex)
+        if len(spans) > 0 {
+            lines[i] = applyLineSpansReplace(lines[i], spans, rep)
+            total += len(spans)
+        }
+    }
+    if total > 0 {
+        _ = buf.replaceAllText(lines.join("\n"))
+    }
+    return total
+}

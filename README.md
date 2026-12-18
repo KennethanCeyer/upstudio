@@ -12,9 +12,10 @@
 <p align="center">
   <a href="https://github.com/KennethanCeyer/upstudio/actions/workflows/ci.yml"><img src="./docs/assets/badge_tests.svg" alt="Tests" /></a>
   <a href="./scripts/test_all.sh"><img src="./docs/assets/badge_coverage.svg" alt="Coverage" /></a>
-  <a href="https://github.com/KennethanCeyer/upstudio/releases/tag/v0.2.0"><img src="https://img.shields.io/badge/release-v0.2.0-555555?style=flat&labelColor=222222" alt="Release" /></a>
+  <a href="https://github.com/KennethanCeyer/upstudio/releases/latest"><img src="https://img.shields.io/github/v/release/KennethanCeyer/upstudio?style=flat&labelColor=222222&color=555555" alt="Latest Release" /></a>
+  <a href="https://github.com/KennethanCeyer/up/releases/tag/v0.4.2"><img src="https://img.shields.io/badge/toolchain-up%200.4.2-555555?style=flat&labelColor=222222" alt="up 0.4.2 Toolchain" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-555555?style=flat&labelColor=222222" alt="License" /></a>
-  <a href="https://studio.uplang.dev"><img src="https://img.shields.io/badge/docs-studio.uplang.dev-555555?style=flat&labelColor=222222" alt="Docs" /></a>
+  <a href="https://upstudio.uplang.dev"><img src="https://img.shields.io/badge/docs-upstudio.uplang.dev-555555?style=flat&labelColor=222222" alt="Docs" /></a>
 </p>
 
 <p align="center">
@@ -40,26 +41,26 @@ Windows (PowerShell):
 irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex
 ```
 
-### Direct Release Downloads (`v0.2.0`)
+### Direct Release Downloads (Latest Release)
 
 | Platform | Package | Size | Download |
 | --- | --- | ---: | --- |
-| macOS Apple Silicon (`arm64`) | Disk Image (`.dmg`, `UpStudio.app`) | 3.0 MB | [UpStudio-v0.2.0-darwin-arm64.dmg](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.dmg) |
-| macOS Apple Silicon (`arm64`) | Portable Bundle (`.tar.gz`) | 2.5 MB | [UpStudio-v0.2.0-darwin-arm64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-arm64.tar.gz) |
-| macOS Intel (`x86_64`) | Disk Image (`.dmg`, `UpStudio.app`) | 2.9 MB | [UpStudio-v0.2.0-darwin-x86_64.dmg](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-x86_64.dmg) |
-| macOS Intel (`x86_64`) | Portable Bundle (`.tar.gz`) | 1.1 MB | [UpStudio-v0.2.0-darwin-x86_64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-darwin-x86_64.tar.gz) |
-| Linux `x86_64` | Debian / Ubuntu (`.deb`) | 1.2 MB | [upstudio-v0.2.0-linux-x86_64.deb](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.deb) |
-| Linux `x86_64` | Portable Archive (`.tar.gz`) | 1.6 MB | [upstudio-v0.2.0-linux-x86_64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-x86_64.tar.gz) |
-| Linux `aarch64` | Debian / Ubuntu (`.deb`) | 1.3 MB | [upstudio-v0.2.0-linux-aarch64.deb](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-linux-aarch64.deb) |
-| Windows `x86_64` | Setup Installer (`.msi`) | 2.1 MB | [UpStudio-v0.2.0-windows-x86_64.msi](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/UpStudio-v0.2.0-windows-x86_64.msi) |
-| Windows `x86_64` | Portable Bundle (`.zip`) | 1.8 MB | [upstudio-v0.2.0-windows-x86_64.zip](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/upstudio-v0.2.0-windows-x86_64.zip) |
-| Checksums | SHA-256 Manifest | 2.1 KB | [SHA256SUMS.txt](https://github.com/KennethanCeyer/upstudio/releases/download/v0.2.0/SHA256SUMS.txt) |
+| macOS Apple Silicon (`arm64`) | Disk Image (`.dmg`, `UpStudio.app`) | 3.0 MB | [UpStudio-darwin-arm64.dmg](https://github.com/KennethanCeyer/upstudio/releases/latest/download/UpStudio-darwin-arm64.dmg) |
+| macOS Apple Silicon (`arm64`) | Portable Bundle (`.tar.gz`) | 2.5 MB | [upstudio-darwin-arm64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/latest/download/upstudio-darwin-arm64.tar.gz) |
+| macOS Intel (`x86_64`) | Disk Image (`.dmg`, `UpStudio.app`) | 2.9 MB | [UpStudio-darwin-x86_64.dmg](https://github.com/KennethanCeyer/upstudio/releases/latest/download/UpStudio-darwin-x86_64.dmg) |
+| macOS Intel (`x86_64`) | Portable Bundle (`.tar.gz`) | 1.1 MB | [upstudio-darwin-x86_64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/latest/download/upstudio-darwin-x86_64.tar.gz) |
+| Linux `x86_64` | Debian / Ubuntu (`.deb`) | 1.2 MB | [upstudio-linux-x86_64.deb](https://github.com/KennethanCeyer/upstudio/releases/latest/download/upstudio-linux-x86_64.deb) |
+| Linux `x86_64` | Portable Archive (`.tar.gz`) | 1.6 MB | [upstudio-linux-x86_64.tar.gz](https://github.com/KennethanCeyer/upstudio/releases/latest/download/upstudio-linux-x86_64.tar.gz) |
+| Linux `aarch64` | Debian / Ubuntu (`.deb`) | 1.3 MB | [upstudio-linux-aarch64.deb](https://github.com/KennethanCeyer/upstudio/releases/latest/download/upstudio-linux-aarch64.deb) |
+| Windows `x86_64` | Setup Installer (`.msi`) | 2.1 MB | [UpStudio-windows-x86_64.msi](https://github.com/KennethanCeyer/upstudio/releases/latest/download/UpStudio-windows-x86_64.msi) |
+| Windows `x86_64` | Portable Bundle (`.zip`) | 1.8 MB | [upstudio-windows-x86_64.zip](https://github.com/KennethanCeyer/upstudio/releases/latest/download/upstudio-windows-x86_64.zip) |
+| Checksums | SHA-256 Manifest | 2.1 KB | [SHA256SUMS.txt](https://github.com/KennethanCeyer/upstudio/releases/latest/download/SHA256SUMS.txt) |
 
 ### Step-by-Step Platform Setup
 
-- **macOS (`.dmg`):** Download `UpStudio-v0.2.0-darwin-arm64.dmg` → mount in Finder → drag `UpStudio.app` into `/Applications` → run `Install UpStudio CLI.command` inside the DMG (or clear quarantine with `/usr/bin/xattr -dr com.apple.quarantine ~/Downloads/UpStudio-v0.2.0-darwin-arm64.dmg`).
-- **Linux (`.deb` / `.tar.gz`):** Download `upstudio-v0.2.0-linux-x86_64.deb` → verify `sha256sum` → install with `sudo apt install ./upstudio-v0.2.0-linux-x86_64.deb` → launch `upstudio .`.
-- **Windows (`.msi` / `.zip` / PowerShell):** Download `UpStudio-v0.2.0-windows-x86_64.msi` and run the Setup Wizard (registers `upstudio` on `PATH` and adds a Start Menu shortcut), run `irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex`, or extract the portable `.zip`.
+- **macOS (`.dmg`):** Download `UpStudio-darwin-arm64.dmg` → mount in Finder → drag `UpStudio.app` into `/Applications` → run `Install UpStudio CLI.command` inside the DMG (or clear quarantine with `/usr/bin/xattr -dr com.apple.quarantine ~/Downloads/UpStudio-darwin-arm64.dmg`).
+- **Linux (`.deb` / `.tar.gz`):** Download `upstudio-linux-x86_64.deb` → verify `sha256sum` → install with `sudo apt install ./upstudio-linux-x86_64.deb` → launch `upstudio .`.
+- **Windows (`.msi` / `.zip` / PowerShell):** Download `UpStudio-windows-x86_64.msi` and run the Setup Wizard (registers `upstudio` on `PATH` and adds a Start Menu shortcut), run `irm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex`, or extract the portable `.zip`.
 - **Remote SSH:** Run `upstudio ssh dev@your-server:/srv/project` or open the **Remote SSH** panel (`ri-server-line`) to auto-discover `~/.ssh/config`, probe remote `up` toolchains, and forward ports.
 
 ## Quick Start
@@ -135,7 +136,7 @@ Measured head-to-head by [benchmarks/run_benchmarks.up](./benchmarks/run_benchma
 ```bash
 ./scripts/test_all.sh                   # runs check, lint, >=95% coverage tests, -O3 build, E2E smoke & website verify
 make badges                             # re-run all gates and refresh verified badge SVGs
-./scripts/package_macos_and_capture.sh v0.2.0
+./scripts/package_macos_and_capture.sh v0.3.0
 ```
 
 </details>

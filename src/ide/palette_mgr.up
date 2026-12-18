@@ -1,0 +1,314 @@
+# upstudio/src/ide/palette_mgr.up - Command Palette & Search Everywhere engine with fuzzy matching, character match positions & MRU recent priority sorting
+
+import Workspace from core.workspace
+import ProjectIndexer from core.indexer
+import SshRemoteManager from remote.ssh_remote
+import PaletteCommand from ide.layout
+
+class FuzzyMatchResult {
+    matched: bool
+    score: int
+    positions: List<int>
+
+    func init(matched: bool, score: int, positions: List<int>) {
+        this.matched = matched
+        this.score = score
+        this.positions = positions
+    }
+}
+
+class PaletteMatchEntry {
+    cmd: PaletteCommand
+    score: int
+    isRecent: bool
+    matchPositions: List<int>
+
+    func init(cmd: PaletteCommand, score: int, isRecent: bool, matchPositions: List<int>) {
+        this.cmd = cmd
+        this.score = score
+        this.isRecent = isRecent
+        this.matchPositions = matchPositions
+    }
+}
+
+func isWordBoundaryByte(b: int) -> bool {
+    return b == 32 || b == 47 || b == 92 || b == 95 || b == 45 || b == 58 || b == 46 || b == 40
+}
+
+func isAsciiUpper(b: int) -> bool {
+    return b >= 65 && b <= 90
+}
+
+func isAsciiLower(b: int) -> bool {
+    return b >= 97 && b <= 122
+}
+
+func fuzzyMatchText(text: str, query: str) -> FuzzyMatchResult {
+    qTrim = query.trim()
+    if qTrim == "" {
+        return FuzzyMatchResult(true, 0, [])
+    }
+    tLow = text.toLower()
+    qLow = qTrim.toLower()
+    nT = len(tLow)
+    nQ = len(qLow)
+    if nQ > nT {
+        return FuzzyMatchResult(false, 0, [])
+    }
+
+    # Fast exact substring match first for crisp contiguous highlights & high score
+    subIdx = tLow.indexOf(qLow)
+    if subIdx >= 0 {
+        pos: List<int> = []
+        for i in range(nQ) {
+            pos.push(subIdx + i)
+        }
+        sc = 180 + nQ * 8 - min(60, nT - nQ)
+        if subIdx == 0 { sc += 75 }
+        else if isWordBoundaryByte(text.byteAt(subIdx - 1)) { sc += 45 }
+        return FuzzyMatchResult(true, sc, pos)
+    }
+
+    # Subsequence fuzzy match preferring word boundaries, camelCase capitals, and consecutive runs
+    pos: List<int> = []
+    qi = 0
+    prevIdx = -2
+    consec = 0
+    score = 60
+    for ti in range(nT) {
+        if qi >= nQ { break }
+        if tLow.byteAt(ti) == qLow.byteAt(qi) {
+            pos.push(ti)
+            if ti == 0 {
+                score += 36
+            } else if ti == prevIdx + 1 {
+                consec += 1
+                score += 18 + min(24, consec * 6)
+            } else {
+                consec = 0
+                prevB = text.byteAt(ti - 1)
+                curB = text.byteAt(ti)
+                if isWordBoundaryByte(prevB) {
+                    score += 28
+                } else if isAsciiUpper(curB) && isAsciiLower(prevB) {
+                    score += 22
+                } else {
+                    score += 4
+                }
+                if prevIdx >= 0 {
+                    gap = ti - prevIdx - 1
+                    score -= min(18, gap)
+                }
+            }
+            prevIdx = ti
+            qi += 1
+        }
+    }
+    if qi < nQ {
+        return FuzzyMatchResult(false, 0, [])
+    }
+    score -= min(40, nT - nQ)
+    if score < 1 { score = 1 }
+    return FuzzyMatchResult(true, score, pos)
+}
+
+func cloneMatchEntry(e: PaletteMatchEntry) -> PaletteMatchEntry {
+    posCopy: List<int> = []
+    for i in range(len(e.matchPositions)) {
+        posCopy.push(e.matchPositions[i])
+    }
+    cmdCopy = PaletteCommand(e.cmd.id, e.cmd.label, e.cmd.shortcut, e.cmd.category)
+    return PaletteMatchEntry(cmdCopy, e.score, e.isRecent, posCopy)
+}
+
+func sortPaletteEntriesDesc(entries: List<PaletteMatchEntry>) -> List<PaletteMatchEntry> {
+    # Stable selection sort building a fresh owned list (zero in-place aliasing / zero UAF)
+    n = len(entries)
+    used: List<bool> = []
+    for i in range(n) { used.push(false) }
+    out: List<PaletteMatchEntry> = []
+    for stepIdx in range(n) {
+        bestIdx = -1
+        bestScore = -2147483647
+        for i in range(n) {
+            if !used[i] && entries[i].score > bestScore {
+                bestScore = entries[i].score
+                bestIdx = i
+            }
+        }
+        if bestIdx < 0 || stepIdx < 0 { break }
+        used[bestIdx] = true
+        out.push(cloneMatchEntry(entries[bestIdx]))
+    }
+    return out
+}
+
+class CommandPaletteManager {
+    recentIds: List<str>
+    maxRecent: int
+
+    func init() {
+        this.recentIds = []
+        this.maxRecent = 24
+    }
+
+    func recordRecent(cmdId: str) -> nil {
+        clean = cmdId.trim()
+        if clean == "" { return }
+        if clean.startsWith("palette.mode:") { return }
+        next: List<str> = [clean]
+        for i in range(len(this.recentIds)) {
+            if this.recentIds[i] != clean && len(next) < this.maxRecent {
+                next.push(this.recentIds[i])
+            }
+        }
+        this.recentIds = next
+    }
+
+    func recentRank(cmdId: str) -> int {
+        for i in range(len(this.recentIds)) {
+            if this.recentIds[i] == cmdId { return i }
+        }
+        return -1
+    }
+
+    func recencyBoost(cmdId: str) -> int {
+        rk = this.recentRank(cmdId)
+        if rk < 0 { return 0 }
+        return max(12, 96 - rk * 4)
+    }
+
+    func matchCommand(c: PaletteCommand, query: str) -> PaletteMatchEntry? {
+        rk = this.recentRank(c.id)
+        isRec = rk >= 0
+        qTrim = query.trim()
+        cmdCopy = PaletteCommand(c.id, c.label, c.shortcut, c.category)
+        if qTrim == "" {
+            baseSc = 0
+            if isRec { baseSc = 1000 - rk * 10 }
+            return PaletteMatchEntry(cmdCopy, baseSc, isRec, [])
+        }
+        lblHit = fuzzyMatchText(c.label, qTrim)
+        if lblHit.matched {
+            return PaletteMatchEntry(cmdCopy, lblHit.score + this.recencyBoost(c.id), isRec, lblHit.positions)
+        }
+        catHit = fuzzyMatchText(c.category, qTrim)
+        if catHit.matched {
+            return PaletteMatchEntry(cmdCopy, catHit.score / 2 + 20 + this.recencyBoost(c.id), isRec, [])
+        }
+        scHit = fuzzyMatchText(c.shortcut, qTrim)
+        if scHit.matched {
+            return PaletteMatchEntry(cmdCopy, scHit.score / 2 + 15 + this.recencyBoost(c.id), isRec, [])
+        }
+        idHit = fuzzyMatchText(c.id, qTrim)
+        if idHit.matched {
+            return PaletteMatchEntry(cmdCopy, idHit.score / 2 + 10 + this.recencyBoost(c.id), isRec, [])
+        }
+        return nil
+    }
+
+    func searchCommandsRanked(commands: List<PaletteCommand>, query: str) -> List<PaletteMatchEntry> {
+        out: List<PaletteMatchEntry> = []
+        for i in range(len(commands)) {
+            mOpt = this.matchCommand(commands[i], query)
+            if !isNil(mOpt) {
+                out.push(expect(mOpt, "palette match"))
+            }
+        }
+        return sortPaletteEntriesDesc(out)
+    }
+
+    func buildEverywhereMatches(mode: str, query: str, commands: List<PaletteCommand>, ws: Workspace, indexer: ProjectIndexer, remote: SshRemoteManager) -> List<PaletteMatchEntry> {
+        q = query.trim()
+        out: List<PaletteMatchEntry> = []
+
+        if mode == "actions" {
+            return this.searchCommandsRanked(commands, q)
+        }
+        if mode == "files" {
+            for i in range(len(ws.files)) {
+                fe = ws.files[i]
+                fm = fuzzyMatchText(fe.relPath, q)
+                if fm.matched {
+                    cmdId = "palette.openFile:" + fe.relPath
+                    isRec = this.recentRank(cmdId) >= 0
+                    cmd = PaletteCommand(cmdId, fe.relPath, fe.langId.toUpper(), "File")
+                    out.push(PaletteMatchEntry(cmd, fm.score + this.recencyBoost(cmdId), isRec, fm.positions))
+                }
+            }
+            ranked = sortPaletteEntriesDesc(out)
+            if len(ranked) > 40 {
+                trimmed: List<PaletteMatchEntry> = []
+                for i in range(40) { trimmed.push(cloneMatchEntry(ranked[i])) }
+                return trimmed
+            }
+            return ranked
+        }
+        if mode == "symbols" {
+            for i in range(len(indexer.symbols)) {
+                s = indexer.symbols[i]
+                fm = fuzzyMatchText(s.name, q)
+                if fm.matched {
+                    cmdId = "palette.jumpSym:" + s.relPath + ":" + str(s.line)
+                    isRec = this.recentRank(cmdId) >= 0
+                    lbl = s.name + "  (" + s.relPath + ":" + str(s.line) + ")"
+                    cmd = PaletteCommand(cmdId, lbl, s.kind, "Symbol")
+                    out.push(PaletteMatchEntry(cmd, fm.score + this.recencyBoost(cmdId), isRec, fm.positions))
+                }
+            }
+            ranked = sortPaletteEntriesDesc(out)
+            if len(ranked) > 40 {
+                trimmed: List<PaletteMatchEntry> = []
+                for i in range(40) { trimmed.push(cloneMatchEntry(ranked[i])) }
+                return trimmed
+            }
+            return ranked
+        }
+
+        # Mode == "all" (Search Everywhere): Ranked actions + fuzzy files + symbols + SSH hosts
+        actionHits = this.searchCommandsRanked(commands, q)
+        for i in range(len(actionHits)) {
+            out.push(cloneMatchEntry(actionHits[i]))
+        }
+        if q != "" {
+            fileHits: List<PaletteMatchEntry> = []
+            for i in range(len(ws.files)) {
+                fe = ws.files[i]
+                fm = fuzzyMatchText(fe.relPath, q)
+                if fm.matched {
+                    cmdId = "palette.openFile:" + fe.relPath
+                    cmd = PaletteCommand(cmdId, fe.relPath, fe.langId.toUpper(), "File")
+                    fileHits.push(PaletteMatchEntry(cmd, fm.score + this.recencyBoost(cmdId), this.recentRank(cmdId) >= 0, fm.positions))
+                }
+            }
+            fileHits = sortPaletteEntriesDesc(fileHits)
+            for i in range(min(len(fileHits), 6)) { out.push(cloneMatchEntry(fileHits[i])) }
+
+            symHits: List<PaletteMatchEntry> = []
+            for i in range(len(indexer.symbols)) {
+                s = indexer.symbols[i]
+                fm = fuzzyMatchText(s.name, q)
+                if fm.matched {
+                    cmdId = "palette.jumpSym:" + s.relPath + ":" + str(s.line)
+                    lbl = s.name + "  (" + s.relPath + ":" + str(s.line) + ")"
+                    cmd = PaletteCommand(cmdId, lbl, s.kind, "Symbol")
+                    symHits.push(PaletteMatchEntry(cmd, fm.score + this.recencyBoost(cmdId), this.recentRank(cmdId) >= 0, fm.positions))
+                }
+            }
+            symHits = sortPaletteEntriesDesc(symHits)
+            for i in range(min(len(symHits), 6)) { out.push(cloneMatchEntry(symHits[i])) }
+
+            for i in range(len(remote.hosts)) {
+                h = remote.hosts[i]
+                lbl = h.alias + "  (" + h.displayAddress() + ")"
+                fm = fuzzyMatchText(lbl, q)
+                if fm.matched {
+                    cmdId = "remote.connect:" + h.alias
+                    cmd = PaletteCommand(cmdId, lbl, "SSH", "Remote")
+                    out.push(PaletteMatchEntry(cmd, fm.score + this.recencyBoost(cmdId), this.recentRank(cmdId) >= 0, fm.positions))
+                }
+            }
+        }
+        return out
+    }
+}

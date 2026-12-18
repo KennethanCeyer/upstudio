@@ -1,0 +1,251 @@
+# upstudio/src/ide/git_test_ops.up - Cohesive Git Source Control & Test Explorer panel controllers decoupled from UpStudioApp
+
+import file
+import path
+import Workspace from core.workspace
+import TextBuffer from core.buffer
+import ProjectIndexer from core.indexer
+import GitClient from core.git_client
+import BuildController from toolchain.builder
+import TestExplorerController from toolchain.test_explorer
+import IdeLayout from ide.layout
+
+class PanelActionOutcome {
+    handled: bool
+    result: str
+    statusMessage: str
+    openDiffPath: str
+    openDiffStaged: bool
+    openCommitHash: str
+    toggleBlame: bool
+    openFilePath: str
+    openFileLine: int
+    clearOtherFocus: bool
+
+    func init(handled: bool, result: str, statusMessage: str) {
+        this.handled = handled
+        this.result = result
+        this.statusMessage = statusMessage
+        this.openDiffPath = ""
+        this.openDiffStaged = false
+        this.openCommitHash = ""
+        this.toggleBlame = false
+        this.openFilePath = ""
+        this.openFileLine = 0
+        this.clearOtherFocus = false
+    }
+}
+
+func panelHit(res: str, msg: str) -> PanelActionOutcome {
+    return PanelActionOutcome(true, res, msg)
+}
+
+func dispatchGitPanelAction(actionId: str, git: GitClient, ws: Workspace, indexer: ProjectIndexer, lay: IdeLayout, buffers: Map<str, TextBuffer>, activeRelPath: str, blameVisible: bool) -> PanelActionOutcome {
+    if actionId == "git.refresh" {
+        n = git.refreshAll()
+        ws.gitBranch = git.activeBranch
+        indexer.refreshGitStatus(ws.rootDir)
+        return panelHit("git.refresh=" + str(n), "Git refreshed (" + str(n) + " changes)")
+    }
+    if actionId.startsWith("git.subTab:") {
+        st = actionId.readN(11, len(actionId) - 11).toStr()
+        lay.setDockPanel("left", "git")
+        git.activeSubTab = st
+        if st == "branches" { _ = git.refreshBranches() }
+        else if st == "history" { _ = git.refreshLog(20) }
+        else { _ = git.refreshStatus(); _ = git.refreshStashes() }
+        return panelHit("gitSubTab=" + st, "")
+    }
+    if actionId.startsWith("git.focus:") {
+        git.focusedInput = actionId.readN(10, len(actionId) - 10).toStr()
+        lay.setDockPanel("left", "git")
+        return panelHit("gitFocus=" + git.focusedInput, "")
+    }
+    if actionId.startsWith("git.stage:") {
+        rp = actionId.readN(10, len(actionId) - 10).toStr()
+        ok = git.stageFile(rp)
+        return panelHit("git.stage=" + str(ok), "Staged " + rp)
+    }
+    if actionId.startsWith("git.unstage:") {
+        rp = actionId.readN(12, len(actionId) - 12).toStr()
+        ok = git.unstageFile(rp)
+        return panelHit("git.unstage=" + str(ok), "Unstaged " + rp)
+    }
+    if actionId == "git.stageAll" {
+        ok = git.stageAll()
+        return panelHit("git.stageAll=" + str(ok), "Staged all changes")
+    }
+    if actionId == "git.unstageAll" {
+        ok = git.unstageAll()
+        return panelHit("git.unstageAll=" + str(ok), "Unstaged all changes")
+    }
+    if actionId.startsWith("git.stageHunk:") {
+        idx = actionId.readN(14, len(actionId) - 14).toStr().toInt()
+        ok = git.stageHunk(git.diffRelPath, idx)
+        if ok { _ = git.loadSideBySideDiff(git.diffRelPath, false) }
+        return panelHit("git.stageHunk=" + str(ok), "Staged hunk #" + str(idx))
+    }
+    if actionId.startsWith("git.unstageHunk:") {
+        idx = actionId.readN(16, len(actionId) - 16).toStr().toInt()
+        ok = git.unstageHunk(git.diffRelPath, idx)
+        if ok { _ = git.loadSideBySideDiff(git.diffRelPath, true) }
+        return panelHit("git.unstageHunk=" + str(ok), "Unstaged hunk #" + str(idx))
+    }
+    if actionId == "git.commit" {
+        ok = git.commit(git.commitMessageDraft)
+        msg = "Commit failed: " + git.lastError
+        if ok { msg = "Committed changes on " + git.activeBranch }
+        return panelHit("git.commit=" + str(ok), msg)
+    }
+    if actionId.startsWith("git.branchSwitch:") {
+        bn = actionId.readN(17, len(actionId) - 17).toStr()
+        ok = git.switchBranch(bn)
+        msg = ""
+        if ok {
+            ws.gitBranch = git.activeBranch
+            msg = "Switched to branch " + bn
+        }
+        return panelHit("git.branchSwitch=" + str(ok), msg)
+    }
+    if actionId == "git.branchCreate" {
+        bn = git.newBranchDraft.trim()
+        ok = git.createBranch(bn)
+        msg = ""
+        if ok {
+            ws.gitBranch = git.activeBranch
+            msg = "Created branch " + git.activeBranch
+        }
+        return panelHit("git.branchCreate=" + str(ok), msg)
+    }
+    if actionId == "git.stashPush" {
+        ok = git.stashPush("upstudio-wip")
+        return panelHit("git.stashPush=" + str(ok), "Git stash push=" + str(ok))
+    }
+    if actionId == "git.stashPop" {
+        ok = git.stashPop()
+        return panelHit("git.stashPop=" + str(ok), "Git stash pop=" + str(ok))
+    }
+    if actionId == "git.toggleBlame" {
+        nextBlame = !blameVisible
+        msg = "Git Blame OFF"
+        if nextBlame {
+            n = git.loadBlame(activeRelPath)
+            msg = "Git Blame ON (" + str(n) + " lines)"
+        }
+        out = panelHit("git.blame=" + str(nextBlame), msg)
+        out.toggleBlame = true
+        return out
+    }
+    if actionId.startsWith("git.openDiff:") {
+        rp = actionId.readN(13, len(actionId) - 13).toStr()
+        out = panelHit("", "")
+        out.openDiffPath = rp
+        out.openDiffStaged = false
+        return out
+    }
+    if actionId.startsWith("git.openStagedDiff:") {
+        rp = actionId.readN(19, len(actionId) - 19).toStr()
+        out = panelHit("", "")
+        out.openDiffPath = rp
+        out.openDiffStaged = true
+        return out
+    }
+    if actionId.startsWith("git.openCommitDiff:") {
+        ch = actionId.readN(19, len(actionId) - 19).toStr()
+        out = panelHit("", "")
+        out.openCommitHash = ch
+        return out
+    }
+    if actionId.startsWith("git.discard:") {
+        rp = actionId.readN(12, len(actionId) - 12).toStr()
+        ok = git.discardFile(rp)
+        msg = "Discard failed: " + git.lastError
+        if ok {
+            full = path.join(ws.rootDir, rp)
+            if buffers.has(rp) && file.exists(full) {
+                buffers.set(rp, TextBuffer(full, file.tryReadAll(full)))
+                for ti in range(len(lay.tabs)) {
+                    if lay.tabs[ti].relPath == rp {
+                        lay.tabs[ti].dirty = false
+                    }
+                }
+            }
+            if git.diffRelPath == rp && git.diffCommitHash == "" {
+                _ = git.loadSideBySideDiff(rp, git.diffStaged)
+            }
+            msg = "Discarded changes in " + rp
+        }
+        return panelHit("git.discard=" + str(ok), msg)
+    }
+    if actionId.startsWith("git.diffScroll:") {
+        delta = actionId.readN(15, len(actionId) - 15).toStr().toInt()
+        off = git.scrollDiff(delta)
+        return panelHit("git.diffScroll=" + str(off), "")
+    }
+    return PanelActionOutcome(false, "", "")
+}
+
+func dispatchTestExplorerAction(actionId: str, te: TestExplorerController, ws: Workspace, builder: BuildController, lay: IdeLayout, activeRelPath: str, activeBufText: str) -> PanelActionOutcome {
+    if actionId == "tests.panel" {
+        lay.setDockPanel("left", "tests")
+        n = te.discoverAll(ws, builder)
+        return panelHit("tests=" + str(n), "Test Explorer: " + str(n) + " tests discovered")
+    }
+    if actionId == "tests.discover" {
+        n = te.discoverAll(ws, builder)
+        return panelHit("tests.discover=" + str(n), "Discovered " + str(n) + " tests")
+    }
+    if actionId.startsWith("tests.toggleGroup:") {
+        fp = actionId.readN(18, len(actionId) - 18).toStr()
+        col = te.toggleFileGroup(fp)
+        return panelHit("tests.group=" + str(col), "")
+    }
+    if actionId == "tests.filter.focus" {
+        lay.setDockPanel("left", "tests")
+        te.filterFocused = true
+        out = panelHit("tests.filter.focus=true", "")
+        out.clearOtherFocus = true
+        return out
+    }
+    if actionId == "tests.filter.clear" {
+        te.filterQuery = ""
+        return panelHit("tests.filter.clear=true", "")
+    }
+    if actionId == "tests.runAll" {
+        lay.setDockPanel("left", "tests")
+        ok = te.runAll(ws, builder, true)
+        if len(te.coverageByFile.keys()) == 0 {
+            te.seedSyntheticCoverageForFile(activeRelPath, activeBufText)
+        }
+        return panelHit("tests.runAll=" + str(ok), "Tests: " + str(te.passedCount()) + " passed, " + str(te.failedCount()) + " failed")
+    }
+    if actionId.startsWith("tests.runSingle:") {
+        idx = actionId.readN(16, len(actionId) - 16).toStr().toInt()
+        ok = te.runSingle(ws, builder, idx)
+        return panelHit("tests.runSingle=" + str(ok), "Single test #" + str(idx) + " ok=" + str(ok))
+    }
+    if actionId == "tests.rerunFailed" {
+        n = te.rerunFailed(ws, builder)
+        return panelHit("tests.rerunFailed=" + str(n), "Re-ran " + str(n) + " failed tests")
+    }
+    if actionId.startsWith("tests.select:") {
+        idx = actionId.readN(13, len(actionId) - 13).toStr().toInt()
+        if idx >= 0 && idx < len(te.tests) {
+            te.selectedIdx = idx
+            t = te.tests[idx]
+            out = panelHit("tests.select=" + t.name, "")
+            out.openFilePath = t.filePath
+            out.openFileLine = t.line
+            return out
+        }
+        return panelHit("tests.select=invalid", "")
+    }
+    if actionId == "tests.toggleCoverage" {
+        te.overlayVisible = !te.overlayVisible
+        if te.overlayVisible && !te.coverageByFile.has(activeRelPath) {
+            te.seedSyntheticCoverageForFile(activeRelPath, activeBufText)
+        }
+        return panelHit("tests.coverage=" + str(te.overlayVisible), "Coverage gutter=" + str(te.overlayVisible))
+    }
+    return PanelActionOutcome(false, "", "")
+}

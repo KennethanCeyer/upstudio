@@ -1,0 +1,452 @@
+# upstudio/tests/quality_ux_edge_cases_test.up - Strict quality & UX tests: debugger condition parse errors, large-file refactor conflicts/rollback, concurrent file changes, 3-choice unsaved dialog, empty states, palette fuzzy+MRU & large diagnostics severity filter
+
+import file
+import path
+import time
+import TextBuffer from core.buffer
+import Workspace from core.workspace
+import ProjectIndexer from core.indexer
+import planExtractVariable, planOptimizeImports, applyBufferRefactorPlan from core.refactor
+import planSafeRename from core.refactor_ws
+import MigrationManager from core.migration
+import VariableNode, evalDebugExpr, evalHitCondition, validateHitCondition from toolchain.debug_eval
+import DebugController from toolchain.debugger
+import LspDiagnostic from toolchain.lsp_client
+import PaletteCommand from ide.layout
+import fuzzyMatchText, CommandPaletteManager from ide.palette_mgr
+import summarizeDiagnostics, filterDiagnosticsList, groupProblemsByFile, computeSteppedDiagnosticIdx from ide.diagnostics_mgr
+import UnsavedPromptState, computeContentDigest, collectDirtyTabsForClose from ide.editor_tabs_mgr
+import defaultShortcutCheatsheet, buildRecentProjectsList, workspaceEmptyKind, buildZeroSearchGuidance, clampScrollOffset from ide.workspace_ops
+import UpStudioApp from ide.studio_app
+import buildPaletteMatches, buildIdeScene, handleIdeKeyFull, handleIdeClick from ide.ide_scene
+
+func makeQualityTmpDir(tag: str) -> str {
+    d = path.join(file.tempDir(), "upstudio_q_" + tag + "_" + str(time.nowUs()))
+    file.mkdirAll(d)
+    return d
+}
+
+test "debugger conditional breakpoint parse errors, malformed hit conditions & diagnostic logging" {
+    vars: List<VariableNode> = [
+        VariableNode("v.x", "x", "int", "10", "stack"),
+        VariableNode("v.name", "name", "str", "\"UpStudio\"", "heap")
+    ]
+
+    # Malformed syntax / parse errors must fail cleanly instead of silently succeeding
+    assertFalse(evalDebugExpr("(x + 1", vars).ok())
+    assertTrue(evalDebugExpr("(x + 1", vars).strVal.contains("unclosed"))
+    assertFalse(evalDebugExpr("name == \"unterminated", vars).ok())
+    assertTrue(evalDebugExpr("name == \"unterminated", vars).strVal.contains("unterminated"))
+    assertFalse(evalDebugExpr("x == 10 trailing", vars).ok())
+    assertTrue(evalDebugExpr("x == 10 trailing", vars).strVal.contains("trailing"))
+    assertFalse(evalDebugExpr("x == 10 )", vars).ok())
+    assertFalse(evalDebugExpr("len(name", vars).ok())
+    assertFalse(evalDebugExpr("x / 0", vars).ok())
+    assertFalse(evalDebugExpr("missingVar > 0", vars).ok())
+
+    # Malformed hit-count conditions must be rejected
+    assertTrue(validateHitCondition("") == "")
+    assertTrue(validateHitCondition(">= 3") == "")
+    assertTrue(validateHitCondition("% 4 == 1") == "")
+    assertTrue(validateHitCondition("abc") != "")
+    assertTrue(validateHitCondition(">= abc") != "")
+    assertTrue(validateHitCondition("% 0") != "")
+    assertTrue(validateHitCondition("% 3 == xyz") != "")
+    assertTrue(validateHitCondition("0") != "")
+    assertFalse(evalHitCondition("abc", 1))
+    assertFalse(evalHitCondition("% 0", 1))
+    assertFalse(evalHitCondition(">= nope", 5))
+
+    # Breakpoint evaluation logs condition & hitCondition parse errors cleanly
+    dbg = DebugController("native")
+    dbg.seedLivePause("src/main.up", 10)
+    assertTrue(dbg.validateBreakpointCondition("(startupUs > 0", "") != "")
+    assertTrue(dbg.validateBreakpointCondition("", "% 0") != "")
+    assertEq(dbg.validateBreakpointCondition("startupUs > 0", ">= 1"), "")
+
+    bpBadCond = dbg.addConditionalBreakpoint("src/main.up", 12, "(startupUs > 0", "")
+    assertEq(dbg.evaluateBreakpointHit(bpBadCond.id), "skipped")
+    assertTrue(bpBadCond.lastConditionError.contains("unclosed"))
+    assertTrue(dbg.consoleEntries[len(dbg.consoleEntries) - 1].kind == "error")
+
+    bpBadHit = dbg.addConditionalBreakpoint("src/main.up", 14, "", "% 0")
+    assertEq(dbg.evaluateBreakpointHit(bpBadHit.id), "skipped")
+    assertTrue(bpBadHit.lastConditionError.contains("invalid modulo"))
+}
+
+test "large-file refactoring conflict detection, concurrent disk change abort & SHA-256 atomic rollback" {
+    root = makeQualityTmpDir("refactor_large")
+    srcDir = path.join(root, "src")
+    file.mkdirAll(srcDir)
+    file.writeAll(path.join(root, "upkg.toml"), "[package]\nname = \"bigproj\"\nversion = \"0.1.0\"\n")
+
+    # Build a large 260-line source file with repeated calls to legacyCalc
+    sb = StrBuf()
+    sb.append("func legacyCalc(a: int) -> int {\n    return a * 2 + 1\n}\n\n")
+    for i in range(1, 240) {
+        sb.append("func helper_" + str(i) + "() -> int { return legacyCalc(" + str(i) + ") }\n")
+    }
+    bigPath = path.join(srcDir, "big.up")
+    origBig = sb.str()
+    file.writeAll(bigPath, origBig)
+
+    # 1. Buffer-level concurrent edit conflict detection (must reject without clobbering concurrent edits)
+    buf = TextBuffer(bigPath, origBig)
+    buf.setCursor(2, 12)
+    planExt = planExtractVariable(buf, "a * 2 + 1", "computed", false, false)
+    assertTrue(planExt.valid)
+    # Simulate concurrent user edit before apply
+    buf.setCursor(1, 1)
+    buf.insertText("# concurrent user edit\n")
+    assertFalse(applyBufferRefactorPlan(buf, planExt))
+    assertGt(planExt.errorCount(), 0)
+    assertTrue(buf.text().startsWith("# concurrent user edit\n"))
+
+    # 2. Workspace-level concurrent disk change detection before atomic apply
+    ws = Workspace(root)
+    idx = ProjectIndexer()
+    idx.rebuildSymbols(ws)
+    mm = MigrationManager(root)
+
+    renPlan = planSafeRename(ws, idx, "legacyCalc", "modernCalc")
+    assertTrue(renPlan.valid)
+    assertGt(len(renPlan.edits), 200)
+
+    # Simulate external process mutating line 1 on disk BEFORE applyWorkspacePlan
+    tampered = origBig.replace("func legacyCalc(a: int) -> int {", "func legacyCalc(a: int) -> int { # ext")
+    file.writeAll(bigPath, tampered)
+    abortRes = mm.applyWorkspacePlan(ws, renPlan, "rename-concurrent", false)
+    assertFalse(abortRes.ok)
+    assertTrue(abortRes.message.contains("Concurrent file change"))
+    # File must remain untouched (zero partial writes)
+    assertEq(file.readAll(bigPath), tampered)
+
+    # Restore clean file, re-plan, apply cleanly across 240+ lines, and verify SHA-256 rollback
+    file.writeAll(bigPath, origBig)
+    ws.refresh()
+    idx.rebuildSymbols(ws)
+    renPlan2 = planSafeRename(ws, idx, "legacyCalc", "modernCalc")
+    okRes = mm.applyWorkspacePlan(ws, renPlan2, "rename-big", false)
+    assertTrue(okRes.ok)
+    assertGt(okRes.editsApplied, 200)
+    afterBig = file.readAll(bigPath)
+    assertTrue(afterBig.contains("func modernCalc("))
+    assertFalse(afterBig.contains("legacyCalc"))
+
+    rbRes = mm.rollbackCheckpointSafe(ws, okRes.checkpointId, false)
+    assertTrue(rbRes.ok)
+    assertEq(file.readAll(bigPath), origBig)
+}
+
+test "3-choice unsaved changes dialog (Save / Don't Save / Cancel) and external disk change detection" {
+    root = makeQualityTmpDir("unsaved_ext")
+    srcDir = path.join(root, "src")
+    file.mkdirAll(srcDir)
+    file.writeAll(path.join(root, "upkg.toml"), "[package]\nname = \"uproj\"\nversion = \"0.1.0\"\n")
+    aPath = path.join(srcDir, "a.up")
+    bPath = path.join(srcDir, "b.up")
+    file.writeAll(aPath, "func a() -> int { return 1 }\n")
+    file.writeAll(bPath, "func b() -> int { return 2 }\n")
+
+    app = UpStudioApp(root, "dark", "gemini-4.0-neon")
+    assertTrue(app.openFileWithLint("src/a.up", false))
+    assertTrue(app.openFileWithLint("src/b.up", false))
+
+    # Make src/b.up dirty
+    _ = app.activeBuffer().replaceAllText("func b() -> int { return 99 }\n")
+    app.markActiveTabDirty()
+
+    # 1. Closing dirty tab opens 3-choice confirmation modal
+    assertEq(app.runAction("file.closeTab"), "unsavedPrompt=open")
+    assertTrue(app.unsavedPrompt.open)
+    assertEq(len(app.unsavedPrompt.dirtyRelPaths), 1)
+    assertTrue(app.unsavedPrompt.headline().contains("b.up"))
+
+    # Render modal and verify Save / Don't Save / Cancel buttons exist
+    scModal = buildIdeScene(app, 1280, 800)
+    hasSaveBtn = false
+    hasDiscardBtn = false
+    hasCancelBtn = false
+    for i in range(len(scModal.hits)) {
+        if scModal.hits[i].id == "action" {
+            if scModal.hits[i].arg == "unsaved.save" { hasSaveBtn = true }
+            if scModal.hits[i].arg == "unsaved.discard" { hasDiscardBtn = true }
+            if scModal.hits[i].arg == "unsaved.cancel" { hasCancelBtn = true }
+        }
+    }
+    assertTrue(hasSaveBtn)
+    assertTrue(hasDiscardBtn)
+    assertTrue(hasCancelBtn)
+
+    # Cancel via Escape keeps dirty tab open
+    assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
+    assertFalse(app.unsavedPrompt.open)
+    assertEq(app.activeRelPath(), "src/b.up")
+
+    # Exercise multi-tab dirty collection & detail formatting across closeOthers / closeRight / closeAll
+    app.openVirtualBuffer("src/c.up", "c.up", "func c() -> int { return 3 }\n")
+    app.openVirtualBuffer("src/d.up", "d.up", "func d() -> int { return 4 }\n")
+    app.openVirtualBuffer("src/e.up", "e.up", "func e() -> int { return 5 }\n")
+    for ti in range(len(app.layout.tabs)) { app.layout.tabs[ti].dirty = true }
+    assertGe(len(collectDirtyTabsForClose(app.layout.tabs, "closeOthers", 0)), 3)
+    assertGe(len(collectDirtyTabsForClose(app.layout.tabs, "closeRight", 0)), 3)
+    assertGe(len(collectDirtyTabsForClose(app.layout.tabs, "closeAll", 0)), 4)
+    assertEq(app.runAction("tab.closeAll"), "unsavedPrompt=open")
+    assertTrue(app.unsavedPrompt.detailLine().contains("more"))
+    assertEq(app.runAction("unsaved.cancel"), "unsavedPrompt=cancelled")
+    # Clean up extra virtual tabs
+    for ti in range(len(app.layout.tabs)) {
+        if app.layout.tabs[ti].relPath != "src/b.up" { app.layout.tabs[ti].dirty = false }
+    }
+    _ = app.layout.closeTab(4)
+    _ = app.layout.closeTab(3)
+    _ = app.layout.closeTab(2)
+    app.layout.activeTabIdx = 1
+
+    # Save via keyboard ('s') saves changes to disk and closes tab
+    assertEq(app.runAction("file.closeTab"), "unsavedPrompt=open")
+    assertTrue(handleIdeKeyFull(app, "Tab", "", false, false, false, false))
+    assertEq(app.unsavedPrompt.selectedButton, 1)
+    assertTrue(handleIdeKeyFull(app, "Left", "", false, false, false, false))
+    assertEq(app.unsavedPrompt.selectedButton, 0)
+    assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
+    assertFalse(app.unsavedPrompt.open)
+    assertTrue(file.readAll(bPath).contains("return 99"))
+
+    # Quit with dirty tab -> Don't Save ('d') closes app cleanly without writing dirty edits
+    _ = app.openFileWithLint("src/a.up", false)
+    _ = app.activeBuffer().replaceAllText("func a() -> int { return 777 }\n")
+    app.markActiveTabDirty()
+    assertEq(app.runAction("file.quit"), "unsavedPrompt=open")
+    assertTrue(app.unsavedPrompt.headline().contains("before quitting"))
+    assertTrue(handleIdeKeyFull(app, "d", "d", false, false, false, false))
+    assertTrue(app.unsavedPrompt.shouldQuitApp)
+    assertTrue(file.readAll(aPath).contains("return 1"))
+
+    # External disk change detection: clean changed file auto-reloads, dirty changed file flags conflict, deleted file flags deletion
+    app2 = UpStudioApp(root, "dark", "gemini-4.0-neon")
+    assertTrue(app2.openFileWithLint("src/a.up", false))
+    assertTrue(app2.openFileWithLint("src/b.up", false))
+    # Mark b.up dirty in editor
+    _ = app2.activeBuffer().replaceAllText("func b() -> int { return 555 }\n")
+    app2.markActiveTabDirty()
+    # Mutate both a.up (clean) and b.up (dirty) externally on disk
+    file.writeAll(aPath, "func a() -> int { return 42 }\n")
+    file.writeAll(bPath, "func b() -> int { return 888 }\n")
+    rep = app2.checkExternalFileChanges()
+    assertEq(len(rep.changedPaths), 1)
+    assertEq(rep.changedPaths[0], "src/a.up")
+    assertEq(len(rep.conflictingDirtyPaths), 1)
+    assertEq(rep.conflictingDirtyPaths[0], "src/b.up")
+    # Clean buffer auto-reloaded, dirty buffer preserved!
+    assertTrue(app2.buffers.get("src/a.up").text().contains("return 42"))
+    assertTrue(app2.buffers.get("src/b.up").text().contains("return 555"))
+
+    # External file deletion detection
+    file.remove(aPath)
+    repDel = app2.checkExternalFileChanges()
+    assertEq(len(repDel.deletedPaths), 1)
+    assertEq(repDel.deletedPaths[0], "src/a.up")
+}
+
+test "friendly empty states (empty workspace, no open tabs, zero search results) and shortcuts cheatsheet" {
+    emptyDir = makeQualityTmpDir("empty_ws")
+    app = UpStudioApp(emptyDir, "light", "gemini-4.0-neon")
+    app.layout.tabs.clear()
+    app.layout.activeTabIdx = -1
+
+    assertEq(workspaceEmptyKind(app.workspace, app.layout.tabs), "empty-workspace")
+    cheatsMac = defaultShortcutCheatsheet("macos")
+    cheatsWin = defaultShortcutCheatsheet("windows")
+    assertGe(len(cheatsMac), 6)
+    assertTrue(cheatsWin[1].keys.contains("Ctrl+"))
+
+    # Render empty workspace scene -> should include Quick Actions, Recent Projects, and Cheatsheet hits
+    app.recentProjectDirs.push("/tmp")
+    recents = buildRecentProjectsList(app.workspace, app.recentProjectDirs)
+    assertGe(len(recents), 2)
+    scEmpty = buildIdeScene(app, 1280, 800)
+    scEmptyNarrow = buildIdeScene(app, 640, 600)
+    assertGt(len(scEmptyNarrow.cmds), 30)
+    hasNewFileHit = false
+    hasRecentProjHit = false
+    for i in range(len(scEmpty.hits)) {
+        if scEmpty.hits[i].id == "action" && scEmpty.hits[i].arg == "file.new" { hasNewFileHit = true }
+        if scEmpty.hits[i].id == "action" && scEmpty.hits[i].arg.startsWith("workspace.openRecent:") { hasRecentProjHit = true }
+    }
+    assertTrue(hasNewFileHit)
+    assertTrue(hasRecentProjHit)
+    assertEq(app.runAction("workspace.openRecent:" + emptyDir), "workspace.open=true")
+    assertEq(app.runAction("workspace.openRecent:/nonexistent_upstudio_dir_xyz"), "workspace.open=false")
+
+    # Zero search results empty state with active filters & reset action
+    app.layout.setDockPanel("left", "search")
+    app.wsSearch.query = "definitely_not_present_xyz_999"
+    app.wsSearch.caseSensitive = true
+    app.wsSearch.wholeWord = true
+    app.wsSearch.useRegex = true
+    _ = app.runWorkspaceSearch()
+    assertEq(len(app.wsSearch.matches), 0)
+    hints = buildZeroSearchGuidance(app.wsSearch)
+    assertGe(len(hints), 2)
+    assertTrue(hints[0].contains("Case Sensitive"))
+    assertTrue(hints[0].contains("Whole Word"))
+    assertTrue(hints[0].contains("Regex"))
+    app.wsSearch.caseSensitive = false
+    app.wsSearch.wholeWord = false
+    app.wsSearch.useRegex = false
+    hintsPlain = buildZeroSearchGuidance(app.wsSearch)
+    assertEq(len(hintsPlain), 1)
+    app.wsSearch.caseSensitive = true
+    app.wsSearch.useRegex = true
+
+    scSearch = buildIdeScene(app, 1280, 800)
+    hasResetHit = false
+    for i in range(len(scSearch.hits)) {
+        if scSearch.hits[i].id == "action" && scSearch.hits[i].arg == "wsSearch.resetFilters" { hasResetHit = true }
+    }
+    assertTrue(hasResetHit)
+    assertEq(app.runAction("wsSearch.resetFilters"), "wsSearch.resetFilters=true")
+    assertFalse(app.wsSearch.caseSensitive)
+    assertFalse(app.wsSearch.useRegex)
+    assertEq(app.runAction("wsSearch.clear"), "wsSearch.clear=true")
+    assertEq(app.wsSearch.query, "")
+}
+
+test "command palette fuzzy match highlight positions and MRU recent execution priority sorting" {
+    # Fuzzy match scoring & character positions
+    fmExact = fuzzyMatchText("Edit: Auto-Format Document", "format")
+    assertTrue(fmExact.matched)
+    assertEq(len(fmExact.positions), 6)
+
+    fmSub = fuzzyMatchText("Refactor: Move File / Symbol", "rmfs")
+    assertTrue(fmSub.matched)
+    assertEq(len(fmSub.positions), 4)
+    assertEq(fmSub.positions[0], 0)
+
+    fmMiss = fuzzyMatchText("Go to File", "zzz")
+    assertFalse(fmMiss.matched)
+
+    # Recent execution priority sorting
+    app = UpStudioApp(".", "dark", "gemini-4.0-neon")
+    app.layout.openPaletteMode("actions")
+    app.paletteQuery = ""
+    app.paletteMgr.recordRecent("theme.toggle")
+    app.paletteMgr.recordRecent("profile.run")
+
+    rankedEmpty = buildPaletteMatches(app)
+    assertGt(len(rankedEmpty), 5)
+    assertEq(rankedEmpty[0].cmd.id, "profile.run")
+    assertTrue(rankedEmpty[0].isRecent)
+    assertEq(rankedEmpty[1].cmd.id, "theme.toggle")
+    assertTrue(rankedEmpty[1].isRecent)
+
+    # Render command palette with fuzzy query and verify highlights & zero-results empty state
+    app.paletteQuery = "fmt"
+    scPal = buildIdeScene(app, 1280, 800)
+    assertGt(len(scPal.cmds), 80)
+
+    app.paletteQuery = "zz_no_command_matches_999"
+    scPalEmpty = buildIdeScene(app, 1280, 800)
+    assertGt(len(scPalEmpty.cmds), 50)
+}
+
+test "large diagnostics list severity filter (All/Error/Warning/Info/Lint) and smooth scrolling" {
+    app = UpStudioApp(".", "dark", "gemini-4.0-neon")
+    app.lsp.diagnostics.clear()
+
+    # Seed 120 diagnostics across 4 files with mixed error, warning, info, and lint sources
+    for i in range(120) {
+        sev = "info"
+        src = "lsp"
+        if i % 4 == 0 { sev = "error"; src = "check" }
+        else if i % 4 == 1 { sev = "warning"; src = "lint" }
+        else if i % 4 == 2 { sev = "info"; src = "lint" }
+        fIdx = i % 4
+        d = LspDiagnostic("src/mod_" + str(fIdx) + ".up", i + 1, 3, sev, "D" + str(i), "Diagnostic message #" + str(i))
+        d.source = src
+        app.lsp.diagnostics.push(d)
+    }
+
+    s = summarizeDiagnostics(app.lsp.diagnostics)
+    assertEq(s.total, 120)
+    assertEq(s.errors, 30)
+    assertEq(s.warnings, 30)
+    assertEq(s.infos, 60)
+    assertEq(s.lints, 60)
+
+    assertEq(app.errorCount(), 30)
+    assertEq(app.warningCount(), 30)
+    assertEq(app.infoCount(), 60)
+    assertEq(app.lintCount(), 60)
+
+    # Severity filtering via actions
+    assertEq(app.runAction("problems.filter:error"), "problems.filter=error")
+    assertEq(len(app.filteredProblems()), 30)
+    assertEq(app.runAction("problems.filter:warning"), "problems.filter=warning")
+    assertEq(len(app.filteredProblems()), 30)
+    assertEq(app.runAction("problems.filter:info"), "problems.filter=info")
+    assertEq(len(app.filteredProblems()), 60)
+    assertEq(app.runAction("problems.filter:lint"), "problems.filter=lint")
+    assertEq(len(app.filteredProblems()), 60)
+    assertEq(app.runAction("problems.filter:all"), "problems.filter=all")
+    assertEq(len(app.filteredProblems()), 120)
+
+    # Stepping wraps cleanly across large diagnostic set
+    assertEq(computeSteppedDiagnosticIdx(120, -1, 1), 0)
+    assertEq(computeSteppedDiagnosticIdx(120, 0, -1), 119)
+    assertEq(computeSteppedDiagnosticIdx(120, 119, 1), 0)
+
+    # Render flat and grouped Problems dock with scrolling
+    app.layout.setDockPanel("bottom", "problems")
+    app.problemsScroll = 25
+    scFlat = buildIdeScene(app, 1440, 900)
+    hasInfoPill = false
+    for i in range(len(scFlat.hits)) {
+        if scFlat.hits[i].id == "action" && scFlat.hits[i].arg == "problems.filter:info" {
+            hasInfoPill = true
+        }
+    }
+    assertTrue(hasInfoPill)
+
+    app.layout.problemsGroupByFile = true
+    app.problemsScroll = 10
+    scGrouped = buildIdeScene(app, 1440, 900)
+    assertGt(len(scGrouped.cmds), 100)
+}
+
+test "zero-leak invariant for palette fuzzy matcher, diagnostics filter, unsaved prompt & debug eval errors" {
+    assertNoLeak {
+        fm = fuzzyMatchText("Refactor: Optimize Imports", "roi")
+        assertTrue(fm.matched)
+
+        pm = CommandPaletteManager()
+        pm.recordRecent("format.active")
+        pm.recordRecent("theme.toggle")
+        cmds: List<PaletteCommand> = [
+            PaletteCommand("format.active", "Auto-Format Document", "Shift+Alt+F", "Edit"),
+            PaletteCommand("theme.toggle", "Switch Theme", "Cmd+Shift+T", "Theme")
+        ]
+        ranked = pm.searchCommandsRanked(cmds, "fmt")
+        assertEq(len(ranked), 1)
+
+        diags: List<LspDiagnostic> = [
+            LspDiagnostic("a.up", 1, 1, "error", "E1", "err"),
+            LspDiagnostic("a.up", 2, 1, "info", "I1", "info")
+        ]
+        infos = filterDiagnosticsList(diags, "info", "")
+        assertEq(len(infos), 1)
+        grps = groupProblemsByFile(infos)
+        assertEq(len(grps), 1)
+
+        promptState = UnsavedPromptState()
+        _ = promptState.cycleButton(1)
+        _ = promptState.headline()
+        _ = promptState.detailLine()
+
+        _ = computeContentDigest("hello world")
+        _ = clampScrollOffset(5, 3, 10)
+        _ = validateHitCondition("% 0")
+        _ = evalDebugExpr("(1 + 2", [])
+    }
+}

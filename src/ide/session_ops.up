@@ -1,0 +1,71 @@
+# upstudio/src/ide/session_ops.up - Workspace session snapshot builder & layout/breakpoint restorer decoupled from UpStudioApp
+
+import WorkspaceSessionState, SavedBreakpoint from core.session
+import DebugController from toolchain.debugger
+import IdeLayout from ide.layout
+
+func buildWorkspaceSessionSnapshot(lay: IdeLayout, dbg: DebugController, recentFiles: List<str>, activeRelPath: str) -> WorkspaceSessionState {
+    st = WorkspaceSessionState()
+    for i in range(len(lay.tabs)) {
+        t = lay.tabs[i]
+        if t.relPath != "" && !t.relPath.startsWith("diff:") {
+            st.openTabPaths.push(t.relPath)
+            if t.pinned { st.pinnedTabPaths.push(t.relPath) }
+        }
+    }
+    st.activeTabPath = activeRelPath
+    st.splitMode = lay.splitMode
+    st.leftDockOpen = lay.leftDockOpen
+    st.leftDockPanel = lay.leftDockPanel
+    st.leftDockWidth = lay.leftDockWidth
+    st.rightDockOpen = lay.rightDockOpen
+    st.rightDockPanel = lay.rightDockPanel
+    st.rightDockWidth = lay.rightDockWidth
+    st.bottomDockOpen = lay.bottomDockOpen
+    st.bottomDockPanel = lay.bottomDockPanel
+    st.bottomDockHeight = lay.bottomDockHeight
+    for i in range(len(recentFiles)) {
+        st.recentFiles.push(recentFiles[i])
+    }
+    for i in range(len(dbg.breakpoints)) {
+        bp = dbg.breakpoints[i]
+        st.breakpoints.push(SavedBreakpoint(bp.kind, bp.filePath, bp.line, bp.funcName, bp.condition, bp.hitCondition, bp.logMessage, bp.enabled))
+    }
+    return st
+}
+
+func applySessionDockLayout(lay: IdeLayout, st: WorkspaceSessionState) -> nil {
+    if st.splitMode == "single" || st.splitMode == "vertical" {
+        lay.splitMode = st.splitMode
+    }
+    lay.leftDockOpen = st.leftDockOpen
+    if st.leftDockPanel != "" { lay.leftDockPanel = st.leftDockPanel }
+    lay.leftDockWidth = clamp(st.leftDockWidth, 160, 420)
+    lay.rightDockOpen = st.rightDockOpen
+    if st.rightDockPanel != "" { lay.rightDockPanel = st.rightDockPanel }
+    lay.rightDockWidth = clamp(st.rightDockWidth, 220, 520)
+    lay.bottomDockOpen = st.bottomDockOpen
+    if st.bottomDockPanel != "" { lay.bottomDockPanel = st.bottomDockPanel }
+    lay.bottomDockHeight = clamp(st.bottomDockHeight, 120, 420)
+}
+
+func applySessionBreakpoints(dbg: DebugController, st: WorkspaceSessionState) -> nil {
+    if len(st.breakpoints) == 0 { return }
+    dbg.breakpoints.clear()
+    for i in range(len(st.breakpoints)) {
+        sbp = st.breakpoints[i]
+        if sbp.kind == "function" {
+            bp = dbg.addFuncBreakpoint(sbp.funcName, sbp.condition)
+            bp.enabled = sbp.enabled
+        } else if sbp.kind == "exception" {
+            bp = dbg.addExceptionBreakpoint(sbp.funcName, sbp.condition)
+            bp.enabled = sbp.enabled
+        } else {
+            bp = dbg.addLineBreakpoint(sbp.filePath, sbp.line, sbp.condition)
+            bp.hitCondition = sbp.hitCondition
+            bp.logMessage = sbp.logMessage
+            if sbp.logMessage != "" { bp.kind = "logpoint" }
+            bp.enabled = sbp.enabled
+        }
+    }
+}

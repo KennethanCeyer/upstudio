@@ -17,7 +17,7 @@ permissions:
   attestations: write
 
 env:
-  UP_VERSION: "0.4.1"
+  UP_VERSION: "0.4.2"
 
 jobs:
   build-binaries:
@@ -27,12 +27,12 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
     steps:
       - name: Checkout upstudio
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           path: upstudio
 
       - name: Checkout upkit
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           repository: KennethanCeyer/upkit
           path: upkit
@@ -57,7 +57,7 @@ jobs:
           ln -sf "$HOME/.local/opt/zig-linux-x86_64-0.13.0/zig" "$HOME/.local/bin/zig"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Install standalone up v0.4.1
+      - name: Install standalone up v0.4.2
         run: |
           set -euo pipefail
           curl -fsSL "https://raw.githubusercontent.com/KennethanCeyer/up/v${UP_VERSION}/install.sh" | UP_VERSION="${UP_VERSION}" sh
@@ -193,19 +193,19 @@ jobs:
 
           ls -lh dist/release/
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: release-base
           path: upstudio/dist/release/*
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: staging-macos
           path: |
             upstudio/dist/staging/darwin-arm64
             upstudio/dist/staging/darwin-x86_64
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: staging-windows
           path: upstudio/dist/staging/windows-x86_64
@@ -214,9 +214,9 @@ jobs:
     needs: build-binaries
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: staging-macos
           path: staging
@@ -322,12 +322,12 @@ jobs:
           "$INSTALLED_BIN" --capture-e2e macos-shots
           ls -lh out/ macos-shots/
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: release-macos-dmg
           path: out/*.dmg
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: macos-retina-captures
           path: macos-shots/*.png
@@ -336,9 +336,9 @@ jobs:
     needs: build-binaries
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: staging-windows
           path: staging
@@ -486,7 +486,7 @@ jobs:
           & "C:\Program Files\UpStudio\bin\upstudio.exe" --no-gui
           Get-ChildItem out\
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: release-windows
           path: |
@@ -499,7 +499,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Download Windows MSIX artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: release-windows
           path: store-artifacts
@@ -537,15 +537,15 @@ jobs:
     needs: [build-binaries, package-macos-dmg, package-windows-msi]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: release-base
           path: release-assets
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: release-macos-dmg
           path: release-assets
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: release-windows
           path: release-assets

@@ -70,6 +70,7 @@ export func HomePage({ theme, onNavigate }) {
                         <button type="button" className="copy-btn" onClick={() => { copyCmd(SHELL_INSTALL_UNIX) }} aria-label="Copy install command">
                             <i className={copied ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
                         </button>
+                        <span className="sr-only" role="status" aria-live="polite">{copied ? "Install command copied to clipboard." : ""}</span>
                     </div>
                 </div>
 
@@ -82,8 +83,17 @@ export func HomePage({ theme, onNavigate }) {
                         {HERO_PACKAGES.map((pkg) => (
                             <div
                                 key={pkg.id}
+                                role="button"
+                                tabIndex={0}
+                                aria-pressed={pkg.id === activePkg.id}
                                 className={pkg.id === activePkg.id ? "pkg-row active" : "pkg-row"}
                                 onClick={() => { setSelectedPkgId(pkg.id) }}
+                                onKeyDown={(e) => {
+                                    if e.key === "Enter" || e.key === " " {
+                                        e.preventDefault()
+                                        setSelectedPkgId(pkg.id)
+                                    }
+                                }}
                             >
                                 <div className="pkg-info">
                                     <i className={pkg.icon} aria-hidden="true" />

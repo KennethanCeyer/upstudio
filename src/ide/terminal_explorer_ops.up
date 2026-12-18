@@ -1,0 +1,145 @@
+# upstudio/src/ide/terminal_explorer_ops.up - Cohesive multi-tab terminal action dispatcher decoupled from UpStudioApp
+
+import Workspace from core.workspace
+import StudioSettings from core.settings
+import TerminalManager from toolchain.terminal_mgr
+import IdeLayout from ide.layout
+
+class TerminalActionOutcome {
+    handled: bool
+    result: str
+    statusMessage: str
+    focusTerminal: bool
+    clearOtherInputs: bool
+
+    func init(handled: bool, result: str, statusMessage: str) {
+        this.handled = handled
+        this.result = result
+        this.statusMessage = statusMessage
+        this.focusTerminal = false
+        this.clearOtherInputs = false
+    }
+}
+
+func termOk(res: str, msg: str) -> TerminalActionOutcome {
+    return TerminalActionOutcome(true, res, msg)
+}
+
+func dispatchTerminalAction(actionId: str, terminals: TerminalManager, lay: IdeLayout, ws: Workspace, settings: StudioSettings) -> TerminalActionOutcome {
+    if actionId == "terminal.new" {
+        lay.setDockPanel("bottom", "terminal")
+        idx = terminals.newTab(terminals.defaultProfile, "", ws.rootDir)
+        terminals.profileMenuOpen = false
+        terminals.tabs[idx].appendLine("$ # " + terminals.tabs[idx].profile + " session (" + ws.manifest.name + ")")
+        out = termOk("terminal=new:" + str(idx), "New terminal tab: " + terminals.tabs[idx].title)
+        out.focusTerminal = true
+        return out
+    }
+    if actionId.startsWith("terminal.new:") {
+        prof = actionId.readN(13, len(actionId) - 13).toStr()
+        lay.setDockPanel("bottom", "terminal")
+        terminals.defaultProfile = prof
+        idx = terminals.newTab(prof, "", ws.rootDir)
+        terminals.profileMenuOpen = false
+        terminals.tabs[idx].appendLine("$ # " + terminals.tabs[idx].profile + " session (" + ws.manifest.name + ")")
+        out = termOk("terminal=new:" + prof, "New " + terminals.tabs[idx].profile + " terminal")
+        out.focusTerminal = true
+        return out
+    }
+    if actionId == "terminal.profileMenu" {
+        lay.setDockPanel("bottom", "terminal")
+        terminals.profileMenuOpen = !terminals.profileMenuOpen
+        return termOk("terminal.profileMenu=" + str(terminals.profileMenuOpen), "")
+    }
+    if actionId == "terminal.split" {
+        lay.setDockPanel("bottom", "terminal")
+        sp = terminals.toggleSplit()
+        out = termOk("terminal.split=" + str(sp), "Terminal split=" + str(sp))
+        out.focusTerminal = true
+        return out
+    }
+    if actionId == "terminal.focus" {
+        lay.setDockPanel("bottom", "terminal")
+        out = termOk("terminal=focus", "Terminal focused")
+        out.focusTerminal = true
+        out.clearOtherInputs = true
+        return out
+    }
+    if actionId == "terminal.clear" {
+        terminals.activeTab().clear()
+        return termOk("terminal=clear", "Terminal cleared")
+    }
+    if actionId == "terminal.runTests" {
+        lay.setDockPanel("bottom", "terminal")
+        terminals.runCommandInActive(settings.upBin + " test --coverage --min-coverage 95 tests/", false)
+        return termOk("terminal=runTests", "Test run queued in terminal")
+    }
+    if actionId.startsWith("terminal.exec:") {
+        cmd = actionId.readN(14, len(actionId) - 14).toStr()
+        lay.setDockPanel("bottom", "terminal")
+        rc = terminals.runCommandInActive(cmd, true)
+        return termOk("terminal.exec=" + str(rc), "Terminal ran: " + cmd)
+    }
+    if actionId.startsWith("termTab.select:") {
+        idx = actionId.readN(15, len(actionId) - 15).toStr().toInt()
+        ok = terminals.selectTab(idx)
+        return termOk("termTab.select=" + str(ok), "")
+    }
+    if actionId.startsWith("termTab.close:") {
+        idx = actionId.readN(14, len(actionId) - 14).toStr().toInt()
+        ok = terminals.closeTab(idx)
+        return termOk("termTab.close=" + str(ok), "Closed terminal tab")
+    }
+    if actionId.startsWith("termTab.closeOthers:") {
+        idx = actionId.readN(20, len(actionId) - 20).toStr().toInt()
+        cnt = terminals.closeOtherTabs(idx)
+        return termOk("termTab.closeOthers=" + str(cnt), "Closed " + str(cnt) + " other terminal(s)")
+    }
+    if actionId.startsWith("termTab.closeRight:") {
+        idx = actionId.readN(19, len(actionId) - 19).toStr().toInt()
+        cnt = terminals.closeTabsToRight(idx)
+        return termOk("termTab.closeRight=" + str(cnt), "Closed " + str(cnt) + " terminal(s) to right")
+    }
+    if actionId.startsWith("termTab.closeLeft:") {
+        idx = actionId.readN(18, len(actionId) - 18).toStr().toInt()
+        cnt = terminals.closeTabsToLeft(idx)
+        return termOk("termTab.closeLeft=" + str(cnt), "Closed " + str(cnt) + " terminal(s) to left")
+    }
+    if actionId.startsWith("termTab.closeAll:") {
+        cnt = terminals.closeAllTabs()
+        return termOk("termTab.closeAll=" + str(cnt), "Closed " + str(cnt) + " terminal(s)")
+    }
+    if actionId.startsWith("termTab.togglePin:") {
+        idx = actionId.readN(18, len(actionId) - 18).toStr().toInt()
+        ok = terminals.togglePin(idx)
+        return termOk("termTab.togglePin=" + str(ok), "Toggled terminal tab pin")
+    }
+    if actionId.startsWith("termTab.moveLeft:") {
+        idx = actionId.readN(17, len(actionId) - 17).toStr().toInt()
+        ok = terminals.moveTabLeft(idx)
+        return termOk("termTab.moveLeft=" + str(ok), "Moved terminal tab left (" + str(ok) + ")")
+    }
+    if actionId.startsWith("termTab.moveRight:") {
+        idx = actionId.readN(18, len(actionId) - 18).toStr().toInt()
+        ok = terminals.moveTabRight(idx)
+        return termOk("termTab.moveRight=" + str(ok), "Moved terminal tab right (" + str(ok) + ")")
+    }
+    if actionId.startsWith("termTab.clear:") {
+        idx = actionId.readN(14, len(actionId) - 14).toStr().toInt()
+        ok = terminals.clearTab(idx)
+        return termOk("termTab.clear=" + str(ok), "Cleared terminal tab")
+    }
+    if actionId.startsWith("termTab.rename:") {
+        idx = actionId.readN(15, len(actionId) - 15).toStr().toInt()
+        ok = terminals.startRename(idx)
+        return termOk("termTab.rename=" + str(ok), "Rename terminal tab…")
+    }
+    if actionId.startsWith("termTab.renameApply:") {
+        name = actionId.readN(20, len(actionId) - 20).toStr()
+        tIdx = terminals.renamingTabIdx
+        if tIdx < 0 { tIdx = terminals.activeIdx }
+        ok = terminals.renameTab(tIdx, name)
+        return termOk("termTab.renameApply=" + str(ok), "Renamed terminal tab: " + name)
+    }
+    return TerminalActionOutcome(false, "", "")
+}

@@ -59,6 +59,7 @@ func buildIdeMenus(app: UpStudioApp) -> List<MenuGroup> {
     mFile.add("Pin / Unpin Tab", "tab.togglePinActive", "", false)
     mFile.sep()
     mFile.add("Preferences…", "settings.toggle", scOr(app, "settings.toggle", "Cmd+,"), false)
+    mFile.add("Quit UpStudio", "file.quit", scOr(app, "file.quit", "Cmd+Q"), false)
     menus.push(mFile)
 
     mEdit = MenuGroup("edit", "Edit")

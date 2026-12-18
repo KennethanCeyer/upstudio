@@ -567,10 +567,28 @@ class MigrationManager {
                 for j in range(len(plan.edits)) {
                     ed = plan.edits[j]
                     if !ed.included || ed.relPath != rp { continue }
-                    if ed.kind == "replace" && ed.line >= 1 && ed.line <= len(lines) {
+                    if ed.kind == "replace" {
+                        if ed.line < 1 || ed.line > len(lines) {
+                            if !forceOnConflict {
+                                return MigrationApplyResult(false, "", "", 0, 0, "Concurrent file change detected in " + rp + " (line " + str(ed.line) + " out of range); aborted safely.")
+                            }
+                            continue
+                        }
+                        if !forceOnConflict && ed.oldLine != "" && lines[ed.line - 1] != ed.oldLine {
+                            return MigrationApplyResult(false, "", "", 0, 0, "Concurrent file change detected in " + rp + " at line " + str(ed.line) + "; aborted safely.")
+                        }
                         lines[ed.line - 1] = ed.newLine
                         editsApplied += 1
-                    } else if ed.kind == "delete" && ed.line >= 1 && ed.line <= len(lines) {
+                    } else if ed.kind == "delete" {
+                        if ed.line < 1 || ed.line > len(lines) {
+                            if !forceOnConflict {
+                                return MigrationApplyResult(false, "", "", 0, 0, "Concurrent file change detected in " + rp + " (delete line " + str(ed.line) + " out of range); aborted safely.")
+                            }
+                            continue
+                        }
+                        if !forceOnConflict && ed.oldLine != "" && lines[ed.line - 1] != ed.oldLine {
+                            return MigrationApplyResult(false, "", "", 0, 0, "Concurrent file change detected in " + rp + " at line " + str(ed.line) + "; aborted safely.")
+                        }
                         deletedLines.set(ed.line - 1, true)
                         editsApplied += 1
                     } else if ed.kind == "append" {

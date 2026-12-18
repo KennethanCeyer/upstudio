@@ -550,8 +550,9 @@ test "M2-Followup: Runtime font scaling, visual soft word-wrap & keyboard menu n
     scMenu = buildIdeScene(app, 1440, 900)
     assertGt(len(scMenu.cmds), 80)
 
-    # Press Up from index 0 wraps to last non-separator item ("Preferences…") and Enter opens Settings!
+    # Press Up from index 0 wraps to last non-separator item ("Quit UpStudio"), Up once more reaches "Preferences…" and Enter opens Settings!
     app.layout.openMenuSelectedIdx = -1
+    assertTrue(stepMenuSelection(app, -1))
     assertTrue(stepMenuSelection(app, -1))
     assertTrue(handleIdeKeyFull(app, "Return", "", false, false, false, false))
     assertEq(app.layout.openMenuId, "")

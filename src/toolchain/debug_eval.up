@@ -375,14 +375,23 @@ func tokenizeDebugExpr(src: str) -> List<EvalTok> {
             q = b
             i += 1
             sb = StrBuf()
-            while i < n && src.byteAt(i) != q {
+            closed = false
+            while i < n {
+                if src.byteAt(i) == q {
+                    closed = true
+                    i += 1
+                    break
+                }
                 if src.byteAt(i) == 92 && i + 1 < n {
                     i += 1
                 }
                 sb.append(src.readN(i, 1).toStr())
                 i += 1
             }
-            if i < n { i += 1 }
+            if !closed {
+                toks.push(EvalTok("err", "unterminated string literal"))
+                break
+            }
             toks.push(EvalTok("str", sb.str()))
             continue
         }
@@ -617,7 +626,9 @@ class DebugExprParser {
             args.push(v)
             if !this.matchOp(",") { break }
         }
-        _ = this.matchOp(")")
+        if !this.matchOp(")") {
+            args.push(evalErrVal("unclosed argument list '('"))
+        }
         return args
     }
 
@@ -749,6 +760,10 @@ class DebugExprParser {
 
     func parsePrimary() -> EvalValue {
         t = this.cur()
+        if t.kind == "err" {
+            _ = this.advance()
+            return evalErrVal(t.text)
+        }
         if t.kind == "int" {
             _ = this.advance()
             return evalIntVal(t.text.toInt())
@@ -779,7 +794,10 @@ class DebugExprParser {
         }
         if this.matchOp("(") {
             v = this.parseOr()
-            _ = this.matchOp(")")
+            if !v.ok() { return v }
+            if !this.matchOp(")") {
+                return evalErrVal("unclosed '(' in expression")
+            }
             return v
         }
         return evalErrVal("unexpected token '" + t.text + "'")
@@ -791,12 +809,65 @@ func evalDebugExpr(expr: str, vars: List<VariableNode>) -> EvalValue {
     if trimmed == "" { return evalErrVal("empty expression") }
     toks = tokenizeDebugExpr(trimmed)
     p = DebugExprParser(toks, vars)
-    return p.parseOr()
+    res = p.parseOr()
+    if !res.ok() { return res }
+    if p.cur().kind != "eof" {
+        return evalErrVal("unexpected trailing token '" + p.cur().text + "'")
+    }
+    return res
+}
+
+func isStrictNonNegInt(s: str) -> bool {
+    t = s.trim()
+    if t == "" { return false }
+    for i in range(len(t)) {
+        b = t.byteAt(i)
+        if b < 48 || b > 57 { return false }
+    }
+    return true
+}
+
+func validateHitCondition(hitCondition: str) -> str {
+    c = hitCondition.trim()
+    if c == "" { return "" }
+    if c.startsWith("%") {
+        rest = c.readN(1, len(c) - 1).toStr().trim()
+        eqIdx = rest.indexOf("==")
+        if eqIdx > 0 {
+            modStr = rest.readN(0, eqIdx).toStr().trim()
+            remStr = rest.readN(eqIdx + 2, len(rest) - eqIdx - 2).toStr().trim()
+            if !isStrictNonNegInt(modStr) || !isStrictNonNegInt(remStr) {
+                return "invalid modulo hit condition '" + c + "'"
+            }
+            if modStr.toInt() <= 0 {
+                return "modulo divisor must be > 0 in '" + c + "'"
+            }
+            return ""
+        }
+        if !isStrictNonNegInt(rest) || rest.toInt() <= 0 {
+            return "invalid modulo hit condition '" + c + "'"
+        }
+        return ""
+    }
+    rhs = c
+    if c.startsWith(">=") || c.startsWith("<=") || c.startsWith("==") || c.startsWith("!=") {
+        rhs = c.readN(2, len(c) - 2).toStr().trim()
+    } else if c.startsWith(">") || c.startsWith("<") {
+        rhs = c.readN(1, len(c) - 1).toStr().trim()
+    }
+    if !isStrictNonNegInt(rhs) {
+        return "invalid hit count operand in '" + c + "'"
+    }
+    if c == rhs && rhs.toInt() <= 0 {
+        return "hit count target must be > 0 in '" + c + "'"
+    }
+    return ""
 }
 
 func evalHitCondition(hitCondition: str, hitCount: int) -> bool {
     c = hitCondition.trim()
     if c == "" { return true }
+    if validateHitCondition(c) != "" { return false }
     if c.startsWith("%") {
         rest = c.readN(1, len(c) - 1).toStr().trim()
         eqIdx = rest.indexOf("==")

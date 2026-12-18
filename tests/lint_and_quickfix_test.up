@@ -7,7 +7,8 @@ import TextBuffer from core.buffer
 import parseDiagnostics, parseFileLineColPrefix, BuildController from toolchain.builder
 import LspDiagnostic, buildDiagsToLsp, mergeDiagnostics, normalizeDiagPath, isSameDiagFile from toolchain.lsp_client
 import toCamelCase, toPascalCase, extractQuotedIdent, containsWholeWord, qfReplaceWholeWord, extractImportedNames, isUnusedImportLine, simplifyRedundantCondition, convertVarStyle, organizeImportsText, rewriteSliceToReadN, emptyBlockKind, quickFixesForBuffer, planFixAllInBuffer, fixAllInBuffer, applyQuickFix from toolchain.quickfix
-import UpStudioApp, groupProblemsByFile from ide.studio_app
+import UpStudioApp from ide.studio_app
+import groupProblemsByFile from ide.diagnostics_mgr
 import buildIdeScene, handleIdeClick, handleIdeKeyWithMods, handleIdeKeyFull from ide.ide_scene
 
 func mkQfTmp(tag: str) -> str {

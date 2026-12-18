@@ -54,13 +54,16 @@ export func App({ initialPath }) {
         return "/"
     })
     const [theme, setTheme] = useState("dark")
+    const [liveStatus, setLiveStatus] = useState("")
 
     useEffect(() => {
         if typeof window === "undefined" { return }
         const cur = document.documentElement.getAttribute("data-theme")
         if cur === "light" || cur === "dark" { setTheme(cur) }
         const onPop = () => {
-            setRoute(normalizePath(window.location.pathname))
+            const next = normalizePath(window.location.pathname)
+            setRoute(next)
+            setLiveStatus("Navigated to " + getRouteMeta(next).title)
         }
         window.addEventListener("popstate", onPop)
         return () => {
@@ -75,11 +78,13 @@ export func App({ initialPath }) {
             window.scrollTo(0, 0)
         }
         setRoute(clean)
+        setLiveStatus("Navigated to " + getRouteMeta(clean).title)
     }
 
     const onToggleTheme = () => {
         const next = theme === "dark" ? "light" : "dark"
         setTheme(next)
+        setLiveStatus("Switched color theme to " + next + " mode")
         if typeof document !== "undefined" {
             document.documentElement.setAttribute("data-theme", next)
         }
@@ -105,8 +110,10 @@ export func App({ initialPath }) {
     }
 
     return <div>
+        <a className="skip-link" href="#main-content">Skip to main content</a>
         <Header route={route} theme={theme} onNavigate={onNavigate} onToggleTheme={onToggleTheme} />
-        <main>{page}</main>
+        <main id="main-content" tabIndex={-1}>{page}</main>
         <Footer navigate={onNavigate} />
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">{liveStatus}</div>
     </div>
 }

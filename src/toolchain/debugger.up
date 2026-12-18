@@ -6,7 +6,7 @@ import json
 import path
 import process
 import time
-import VariableNode, FlatVarRow, EvalValue, flattenVariableTree, diffVariableTrees, parseStructuredChildren, inferValueType, evalDebugExpr, evalHitCondition, formatLogpoint from toolchain.debug_eval
+import VariableNode, FlatVarRow, EvalValue, flattenVariableTree, diffVariableTrees, parseStructuredChildren, inferValueType, evalDebugExpr, evalHitCondition, validateHitCondition, formatLogpoint from toolchain.debug_eval
 
 class DapCapabilities {
     supportsConfigDone: bool
@@ -121,6 +121,7 @@ class Breakpoint {
     logMessage: str
     enabled: bool
     hitCount: int
+    lastConditionError: str
 
     func init(id: int, filePath: str, line: int, funcName: str, condition: str) {
         this.id = id
@@ -138,6 +139,7 @@ class Breakpoint {
         this.logMessage = ""
         this.enabled = true
         this.hitCount = 0
+        this.lastConditionError = ""
     }
 
     func isConditional() -> bool {
@@ -881,20 +883,46 @@ class DebugController {
         return false
     }
 
+    func validateBreakpointCondition(cond: str, hitCond: str) -> str {
+        if hitCond.trim() != "" {
+            hErr = validateHitCondition(hitCond)
+            if hErr != "" { return hErr }
+        }
+        if cond.trim() != "" {
+            cv = evalDebugExpr(cond, this.activeFrameLocals())
+            if !cv.ok() { return cv.strVal }
+        }
+        return ""
+    }
+
     func evaluateBreakpointHit(bpId: int) -> str {
         bpOpt = this.breakpointById(bpId)
         if isNil(bpOpt) { return "missing" }
         bp = expect(bpOpt, "bp")
         if !bp.enabled { return "disabled" }
         bp.hitCount += 1
+        bp.lastConditionError = ""
         vars = this.activeFrameLocals()
         if bp.condition.trim() != "" {
             cv = evalDebugExpr(bp.condition, vars)
-            if !cv.ok() || !cv.truthy() {
+            if !cv.ok() {
+                bp.lastConditionError = cv.strVal
+                this.consoleEntries.push(ConsoleEntry("error", "BP #" + str(bp.id) + " condition", cv.strVal))
+                this.recordTrace("bp-cond-error", "BP #" + str(bp.id) + ": " + cv.strVal)
+                return "skipped"
+            }
+            if !cv.truthy() {
                 return "skipped"
             }
         }
         if bp.hitCondition.trim() != "" {
+            hErr = validateHitCondition(bp.hitCondition)
+            if hErr != "" {
+                bp.lastConditionError = hErr
+                this.consoleEntries.push(ConsoleEntry("error", "BP #" + str(bp.id) + " hitCondition", hErr))
+                this.recordTrace("bp-hit-error", "BP #" + str(bp.id) + ": " + hErr)
+                return "skipped"
+            }
             if !evalHitCondition(bp.hitCondition, bp.hitCount) {
                 return "skipped"
             }

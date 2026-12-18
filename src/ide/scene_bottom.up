@@ -51,18 +51,19 @@ func paintProblemRow(sc: IdeScene, pal: IdePalette, d: LspDiagnostic, probIdx: i
 }
 
 func paintProblemsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, cy: int, w: int, h: int) -> nil {
-    # Filter bar: All / Errors / Warnings / Lint
-    fIds = ["all", "error", "warning", "lint"]
+    # Filter bar: All / Errors / Warnings / Info / Lint
+    fIds = ["all", "error", "warning", "info", "lint"]
     fLbls = [
         "All (" + str(len(app.lsp.diagnostics)) + ")",
         "Errors (" + str(app.errorCount()) + ")",
         "Warnings (" + str(app.warningCount()) + ")",
+        "Info (" + str(app.infoCount()) + ")",
         "Lint (" + str(app.lintCount()) + ")"
     ]
     fx = x + 12
     for i in range(len(fIds)) {
         act = app.layout.problemsFilter == fIds[i]
-        fw = len(fLbls[i]) * 7 + 16
+        fw = len(fLbls[i]) * 7 + 14
         bg = pal.bgElevated
         fg = pal.textSecondary
         if act {
@@ -70,9 +71,9 @@ func paintProblemsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, 
             fg = pal.textPrimary
         }
         sc.surface(float(fx), float(cy - 2), float(fw), 22.0, 6.0, bg)
-        sc.text(fLbls[i], float(fx + 8), float(cy + 3), fg, "monoSm")
+        sc.text(fLbls[i], float(fx + 7), float(cy + 3), fg, "monoSm")
         sc.addHit("action", "problems.filter:" + fIds[i], fx, cy - 2, fw, 22)
-        fx += fw + 5
+        fx += fw + 4
     }
 
     probs = app.filteredProblems()
@@ -163,30 +164,45 @@ func paintProblemsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, 
     dy = listY
     rowsUsed = 0
     if app.layout.problemsGroupByFile {
+        # Flatten group headers + items to support smooth scrolling across large grouped diagnostic sets
+        totalGroupedRows = 0
+        for gi in range(len(groups)) {
+            totalGroupedRows += 1 + len(groups[gi].indices)
+        }
+        gStart = clamp(app.problemsScroll, 0, max(0, totalGroupedRows - maxRows))
+        rowCursor = 0
         for gi in range(len(groups)) {
             if rowsUsed >= maxRows { break }
             g = groups[gi]
-            # Per-file group header row with error/warning count summary
-            sc.surface(float(x + 10), float(dy - 2), float(w - 20), 22.0, 5.0, pal.bgElevated)
-            sc.icon("file-code", float(x + 16), float(dy + 3), 11.0, pal.textSecondary)
-            sc.text(truncateText(g.filePath, max(16, (w - 140) / 7)), float(x + 32), float(dy + 2), pal.textPrimary, "monoBold")
-            cntSummary = str(g.totalCount())
-            if g.errorCount > 0 || g.warningCount > 0 {
-                cntSummary = str(g.errorCount) + "E · " + str(g.warningCount) + "W (" + str(g.totalCount()) + ")"
-            }
-            sc.text(cntSummary, float(x + w - len(cntSummary) * 7 - 20), float(dy + 2), pal.textSecondary, "monoSm")
-            dy += 24
-            rowsUsed += 1
-            for k in range(len(g.indices)) {
-                if rowsUsed >= maxRows { break }
-                pIdx = g.indices[k]
-                paintProblemRow(sc, pal, probs[pIdx], pIdx, pIdx == app.layout.problemsActiveIdx, k % 2 == 1, x, dy, w, 14)
+            if rowCursor >= gStart {
+                sc.surface(float(x + 10), float(dy - 2), float(w - 28), 22.0, 5.0, pal.bgElevated)
+                sc.icon("file-code", float(x + 16), float(dy + 3), 11.0, pal.textSecondary)
+                sc.text(truncateText(g.filePath, max(16, (w - 148) / 7)), float(x + 32), float(dy + 2), pal.textPrimary, "monoBold")
+                cntSummary = str(g.totalCount())
+                if g.infoCount > 0 {
+                    cntSummary = str(g.errorCount) + "E · " + str(g.warningCount) + "W · " + str(g.infoCount) + "I (" + str(g.totalCount()) + ")"
+                } else if g.errorCount > 0 || g.warningCount > 0 {
+                    cntSummary = str(g.errorCount) + "E · " + str(g.warningCount) + "W (" + str(g.totalCount()) + ")"
+                }
+                sc.text(cntSummary, float(x + w - len(cntSummary) * 7 - 24), float(dy + 2), pal.textSecondary, "monoSm")
                 dy += 24
                 rowsUsed += 1
             }
+            rowCursor += 1
+            for k in range(len(g.indices)) {
+                if rowsUsed >= maxRows { break }
+                if rowCursor >= gStart {
+                    pIdx = g.indices[k]
+                    paintProblemRow(sc, pal, probs[pIdx], pIdx, pIdx == app.layout.problemsActiveIdx, k % 2 == 1, x, dy, w - 8, 14)
+                    dy += 24
+                    rowsUsed += 1
+                }
+                rowCursor += 1
+            }
         }
+        paintScrollbar(sc, pal, x + w - 7, listY, max(24, h - 36), gStart, maxRows, totalGroupedRows)
     } else {
-        pStart = clamp(app.problemsScroll, 0, max(0, len(probs) - 1))
+        pStart = clamp(app.problemsScroll, 0, max(0, len(probs) - maxRows))
         for i in range(pStart, min(len(probs), pStart + maxRows)) {
             paintProblemRow(sc, pal, probs[i], i, i == app.layout.problemsActiveIdx, i % 2 == 1, x, dy, w - 8, 0)
             dy += 24

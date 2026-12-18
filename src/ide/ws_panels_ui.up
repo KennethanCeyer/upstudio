@@ -2,6 +2,7 @@
 
 import path
 import UpStudioApp from ide.studio_app
+import buildZeroSearchGuidance from ide.workspace_ops
 import IdeScene, IdePalette, truncateText, fmtOneDecimal, estimateTextWidthPx, paintImePreedit, paintScrollbar from ide.scene_types
 
 func paintWorkspaceSearchDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, dockX: int, yStart: int, dockW: int, maxBottom: int) -> nil {
@@ -88,8 +89,34 @@ func paintWorkspaceSearchDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, d
     sc.text(sumTxt, float(dockX + 12), float(y), pal.textMuted, "monoSm")
     y += 18
 
-    # Scrollable preview match list
+    # Scrollable preview match list (or friendly zero-results empty state)
     listTopY = y
+    if len(app.wsSearch.matches) == 0 {
+        qTrim = app.wsSearch.query.trim()
+        if qTrim != "" {
+            sc.surface(float(dockX + 10), float(y + 4), float(dockW - 20), 108.0, 8.0, pal.bgCanvas)
+            sc.icon("search", float(dockX + 18), float(y + 14), 13.0, pal.textMuted)
+            sc.text("0 results for \"" + truncateText(qTrim, max(8, (dockW - 96) / 7)) + "\"", float(dockX + 36), float(y + 13), pal.textPrimary, "uiSm")
+            hints = buildZeroSearchGuidance(app.wsSearch)
+            hy = y + 36
+            for hi in range(min(len(hints), 2)) {
+                sc.text(truncateText(hints[hi], max(16, (dockW - 36) / 7)), float(dockX + 18), float(hy), pal.textMuted, "monoSm")
+                hy += 16
+            }
+            btnY = y + 76
+            sc.surface(float(dockX + 18), float(btnY), 92.0, 24.0, 5.0, pal.bgActive)
+            sc.text("Reset Filters", float(dockX + 24), float(btnY + 6), pal.textPrimary, "monoSm")
+            sc.addHit("action", "wsSearch.resetFilters", dockX + 18, btnY, 92, 24)
+            if dockW >= 220 {
+                sc.surface(float(dockX + 116), float(btnY), 84.0, 24.0, 5.0, pal.bgElevated)
+                sc.text("Clear Query", float(dockX + 122), float(btnY + 6), pal.textSecondary, "monoSm")
+                sc.addHit("action", "wsSearch.clear", dockX + 116, btnY, 84, 24)
+            }
+        } else {
+            sc.text("Type to search across all workspace files.", float(dockX + 12), float(y + 8), pal.textMuted, "uiSm")
+        }
+        return
+    }
     sStart = clamp(app.leftSearchScroll, 0, max(0, len(app.wsSearch.matches) - 1))
     visRows = max(1, (maxBottom - listTopY) / 32)
     for i in range(sStart, len(app.wsSearch.matches)) {

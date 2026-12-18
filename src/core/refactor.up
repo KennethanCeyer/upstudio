@@ -1346,8 +1346,12 @@ func planOptimizeImports(buf: TextBuffer) -> RefactorPlan {
 }
 
 func applyBufferRefactorPlan(buf: TextBuffer, plan: RefactorPlan) -> bool {
-    if !plan.valid || plan.previewNew == "" { return false }
+    if !plan.valid || plan.errorCount() > 0 || plan.previewNew == "" { return false }
     if len(plan.edits) > 0 && plan.includedEditCount() == 0 { return false }
+    if plan.previewOld != "" && buf.text() != plan.previewOld {
+        plan.addConflict("error", buf.filePath, 1, "Concurrent buffer modification detected; re-preview refactor before applying.")
+        return false
+    }
     if plan.allEditsIncluded() {
         if plan.previewNew == buf.text() { return true }
         return buf.replaceAllText(plan.previewNew)
