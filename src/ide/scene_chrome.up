@@ -357,10 +357,13 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
             }
             y += rowH
         } else if item.role == "tool" {
-            # Compact single-line monochrome tool step
+            # Compact single-line monochrome tool step (non-overlapping title/body budget for macOS Menlo & Linux DejaVu)
+            bodyColW = min(132, max(84, dockW / 3))
+            titleChars = max(10, (dockW - 34 - bodyColW - 18) / 7)
+            bodyChars = max(8, (bodyColW - 14) / 7)
             sc.icon("check", float(x + 16), float(y + 3), 12.0, pal.textMuted)
-            sc.text(truncateText(item.title, 26), float(x + 34), float(y + 2), pal.textSecondary, "monoSm")
-            sc.text(truncateText(item.body, 20), float(x + dockW - 146), float(y + 2), pal.textMuted, "monoSm")
+            sc.text(truncateText(item.title, titleChars), float(x + 34), float(y + 2), pal.textSecondary, "monoSm")
+            sc.text(truncateText(item.body, bodyChars), float(x + dockW - bodyColW - 8), float(y + 2), pal.textMuted, "monoSm")
             y += rowH
         } else if item.role == "thinking" {
             # Quiet monochrome live thinking indicator

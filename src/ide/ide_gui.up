@@ -342,6 +342,7 @@ func macKeyCodeToShortcutChar(kc: int) -> str {
     if kc == 1 { return "s" }
     if kc == 2 { return "d" }
     if kc == 3 { return "f" }
+    if kc == 4 { return "h" }
     if kc == 5 { return "g" }
     if kc == 6 { return "z" }
     if kc == 7 { return "x" }
@@ -355,6 +356,7 @@ func macKeyCodeToShortcutChar(kc: int) -> str {
     if kc == 17 { return "t" }
     if kc == 31 { return "o" }
     if kc == 34 { return "i" }
+    if kc == 35 { return "p" }
     if kc == 37 { return "l" }
     if kc == 38 { return "j" }
     if kc == 40 { return "k" }
@@ -376,7 +378,7 @@ func handleMacStudioKey(app: UpStudioApp, ev: Ptr, allowRawChars: bool) -> bool 
     chRaw = macStrFromNs(macMsgPtr0(ev, macSel("characters")))
     kn = knRaw
     ch = chRaw
-    if cmdMod || ctrlMod {
+    if cmdMod || ctrlMod || altMod {
         phys = macKeyCodeToShortcutChar(kc)
         if phys != "" { kn = phys }
         ch = kn
@@ -452,6 +454,7 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
     rectBuf = c.alloc(32)
     ptBuf = c.alloc(16)
     modeStr = macNsStr("kCFRunLoopDefaultMode")
+    scrollAccumY = 0.0
 
     while running {
         if autoCloseMs > 0 && (time.nowUs() - startUs) >= autoCloseMs * 1000 {
@@ -521,6 +524,7 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
                 # NSEventTypeKeyDown — route non-Cmd/non-Ctrl typing through native AppKit NSTextInputContext
                 evMods = macMsgU64(ev, macSel("modifierFlags"))
                 evCmd = (evMods & 1048576) != 0
+                evAlt = (evMods & 524288) != 0
                 evCtrl = (evMods & 262144) != 0
                 evTarget = app.activeImeTarget()
                 if evCmd {
@@ -532,8 +536,8 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
                         macMsgVoid1(nsApp, macSel("sendEvent:"), ev)
                     }
                     macSyncStudioImeCaret(ime, app, winH)
-                } else if evCtrl || evTarget == "none" || !ime.isAttached() {
-                    if evCtrl && ime.hasMarkedText() {
+                } else if evCtrl || evAlt || evTarget == "none" || !ime.isAttached() {
+                    if (evCtrl || evAlt) && ime.hasMarkedText() {
                         if macFlushStudioIme(ime, app) { dirty = true }
                     }
                     if handleMacStudioKey(app, ev, true) { dirty = true }
@@ -559,20 +563,36 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
                 }
             } else if evType == 22 {
                 # ScrollWheel — hit-tested across sidebar, agent view, bottom dock, editor & modals
+                # Accumulates fine trackpad deltas while keeping discrete mouse wheel responsive
                 dy = macInvokeGetF64(ev, "scrollingDeltaY", 0.0)
                 if dy != 0.0 {
-                    step = -2
-                    if dy < 0.0 { step = 2 }
-                    spx = app.hoverX
-                    spy = app.hoverY
-                    if macInvokeGetPoint(ev, "locationInWindow", ptBuf.ptr()) {
-                        spx = int(ptBuf.readF64(0))
-                        spy = winH - int(ptBuf.readF64(8))
-                        app.hoverX = spx
-                        app.hoverY = spy
+                    isPrecise = macMsgBool0(ev, macSel("hasPreciseScrollingDeltas")) != 0
+                    step = 0
+                    if isPrecise {
+                        scrollAccumY += dy
+                        if scrollAccumY >= 12.0 {
+                            step = -clamp(int(scrollAccumY / 12.0), 1, 4)
+                            scrollAccumY = 0.0
+                        } else if scrollAccumY <= -12.0 {
+                            step = clamp(int((0.0 - scrollAccumY) / 12.0), 1, 4)
+                            scrollAccumY = 0.0
+                        }
+                    } else {
+                        step = -2
+                        if dy < 0.0 { step = 2 }
                     }
-                    if dispatchIdeScroll(app, lastScene, spx, spy, step) {
-                        dirty = true
+                    if step != 0 {
+                        spx = app.hoverX
+                        spy = app.hoverY
+                        if macInvokeGetPoint(ev, "locationInWindow", ptBuf.ptr()) {
+                            spx = int(ptBuf.readF64(0))
+                            spy = winH - int(ptBuf.readF64(8))
+                            app.hoverX = spx
+                            app.hoverY = spy
+                        }
+                        if dispatchIdeScroll(app, lastScene, spx, spy, step) {
+                            dirty = true
+                        }
                     }
                 }
             } else {
