@@ -94,6 +94,16 @@ for (const iss of entityAudit.issues) {
   errors += 1;
 }
 
+for (const page of ["index.html", "benchmarks/index.html", "agent/index.html", "modules/index.html", "install/index.html"]) {
+  const html = fs.readFileSync(path.join(distDir, page), "utf8");
+  const tables = html.match(/<table class="data-table">/g) || [];
+  const wraps = html.match(/<div class="table-wrap"><table class="data-table">/g) || [];
+  if (tables.length !== wraps.length) {
+    console.error(`[verify] unwrapped data-table in ${page}: ${tables.length} tables vs ${wraps.length} wrapped`);
+    errors += 1;
+  }
+}
+
 if (errors > 0) {
   process.exit(1);
 }

@@ -698,10 +698,11 @@ func drawDualViewersScene(ctx, w, h, t, pal, state, reduced) {
 
 func drawRemoteOverviewScene(ctx, w, h, t, pal, state, reduced) {
     const enter = state.enter
-    // Draw live bidirectional SSH tunnel telemetry bridge between zoomed-out Local IDE (left 0.48x card) and Remote SSH Host card (right)
-    const busY = h * 0.905
-    const leftX = w * 0.04
-    const rightX = w * 0.96
+    const isNarrow = w < 520
+    // Draw live bidirectional SSH tunnel telemetry bridge between zoomed-out Local IDE and Remote SSH Host card
+    const busY = isNarrow ? (h - 22) : (h * 0.905)
+    const leftX = isNarrow ? 10 : (w * 0.04)
+    const rightX = isNarrow ? (w - 10) : (w * 0.96)
     const midX = w * 0.50
 
     ctx.save()
@@ -715,50 +716,57 @@ func drawRemoteOverviewScene(ctx, w, h, t, pal, state, reduced) {
     ctx.lineWidth = 1
     ctx.stroke()
 
-    ctx.font = "500 9.5px \"Roboto Mono\", ui-monospace, Menlo, monospace"
+    ctx.font = isNarrow
+        ? "500 10px \"Roboto Mono\", ui-monospace, Menlo, monospace"
+        : "500 9.5px \"Roboto Mono\", ui-monospace, Menlo, monospace"
     ctx.textBaseline = "middle"
     ctx.fillStyle = pal.ink
-    ctx.fillText("LOCAL  ~/repos/upstudio", leftX + 12, busY)
+    const lText = isNarrow ? "LOCAL" : "LOCAL  ~/repos/upstudio"
+    ctx.fillText(lText, leftX + 10, busY)
 
-    const rText = "SSH  dev@prod-up.internal  (RTT 4.2ms)"
+    const rText = isNarrow ? "SSH 4.2ms" : "SSH  dev@prod-up.internal  (RTT 4.2ms)"
     const rw = ctx.measureText(rText).width
     ctx.fillStyle = pal.good
-    ctx.fillText(rText, rightX - rw - 12, busY)
+    ctx.fillText(rText, rightX - rw - 10, busY)
 
     // Animated packet stream ticks in center bridge between Local & Remote
-    const trackStart = midX - w * 0.10
-    const trackEnd = midX + w * 0.10
-    ctx.strokeStyle = pal.borderStrong
-    ctx.lineWidth = 1
-    ctx.beginPath()
-    ctx.moveTo(trackStart, busY)
-    ctx.lineTo(trackEnd, busY)
-    ctx.stroke()
+    const trackStart = isNarrow ? (leftX + ctx.measureText(lText).width + 22) : (midX - w * 0.10)
+    const trackEnd = isNarrow ? (rightX - rw - 22) : (midX + w * 0.10)
+    if trackEnd - trackStart > 28 {
+        ctx.strokeStyle = pal.borderStrong
+        ctx.lineWidth = 1
+        ctx.beginPath()
+        ctx.moveTo(trackStart, busY)
+        ctx.lineTo(trackEnd, busY)
+        ctx.stroke()
 
-    const packetCount = 3
-    for (let i = 0; i < packetCount; i = i + 1) {
-        const u = reduced ? (0.25 + i * 0.25) : ((t * 0.65 + i / packetCount) % 1)
-        const px = trackStart + u * (trackEnd - trackStart)
-        ctx.fillStyle = i === 0 ? pal.accent : pal.ink
-        drawRoundRect(ctx, px - 5, busY - 2.5, 10, 5, 2)
-        ctx.fill()
+        const packetCount = 3
+        for (let i = 0; i < packetCount; i = i + 1) {
+            const u = reduced ? (0.25 + i * 0.25) : ((t * 0.65 + i / packetCount) % 1)
+            const px = trackStart + u * (trackEnd - trackStart)
+            ctx.fillStyle = i === 0 ? pal.accent : pal.ink
+            drawRoundRect(ctx, px - 5, busY - 2.5, 10, 5, 2)
+            ctx.fill()
+        }
     }
 
-    // Subtle horizontal connector bridge between 0.48x Local Workspace card (50.5%) and Remote SSH Host card (53%)
-    const cardMidY = h * 0.47
-    const bridgeX1 = w * 0.505
-    const bridgeX2 = w * 0.530
-    ctx.strokeStyle = pal.borderStrong
-    ctx.lineWidth = 1.4
-    ctx.beginPath()
-    ctx.moveTo(bridgeX1, cardMidY)
-    ctx.lineTo(bridgeX2, cardMidY)
-    ctx.stroke()
-    const pulseX = reduced ? ((bridgeX1 + bridgeX2) * 0.5) : (bridgeX1 + ((t * 1.1) % 1) * (bridgeX2 - bridgeX1))
-    ctx.beginPath()
-    ctx.arc(pulseX, cardMidY, 3, 0, Math.PI * 2)
-    ctx.fillStyle = pal.good
-    ctx.fill()
+    if !isNarrow {
+        // Subtle horizontal connector bridge between 0.48x Local Workspace card (50.5%) and Remote SSH Host card (53%)
+        const cardMidY = h * 0.47
+        const bridgeX1 = w * 0.505
+        const bridgeX2 = w * 0.530
+        ctx.strokeStyle = pal.borderStrong
+        ctx.lineWidth = 1.4
+        ctx.beginPath()
+        ctx.moveTo(bridgeX1, cardMidY)
+        ctx.lineTo(bridgeX2, cardMidY)
+        ctx.stroke()
+        const pulseX = reduced ? ((bridgeX1 + bridgeX2) * 0.5) : (bridgeX1 + ((t * 1.1) % 1) * (bridgeX2 - bridgeX1))
+        ctx.beginPath()
+        ctx.arc(pulseX, cardMidY, 3, 0, Math.PI * 2)
+        ctx.fillStyle = pal.good
+        ctx.fill()
+    }
     ctx.restore()
 }
 

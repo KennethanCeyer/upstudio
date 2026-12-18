@@ -11,16 +11,18 @@ export func BenchmarksPage({ theme }) {
         <figure className="mac-frame" style={{ marginBottom: "36px" }}>
             <img src={"/images/bench_ide_" + mode + ".svg"} alt="UpStudio vs Installed IDE Peers Benchmark Chart" />
         </figure>
-        <table className="data-table">
-            <thead>
-                <tr><th>IDE</th><th>Version & Runtime</th><th className="num">Installed Footprint</th><th className="num">Cold Start</th><th className="num">Live up lsp Hover</th><th className="num">Peak Tree RSS</th></tr>
-            </thead>
-            <tbody>
-                {BENCHMARKS.map((b) => (
-                    <tr key={b.ide}><td>{b.ide}</td><td>{b.runtime}</td><td className="num">{b.size}</td><td className="num">{b.start}</td><td className="num">{b.lsp}</td><td className="num">{b.rss}</td></tr>
-                ))}
-            </tbody>
-        </table>
+        <div className="table-wrap">
+            <table className="data-table">
+                <thead>
+                    <tr><th>IDE</th><th>Version & Runtime</th><th className="num">Installed Footprint</th><th className="num">Cold Start</th><th className="num">Live up lsp Hover</th><th className="num">Peak Tree RSS</th></tr>
+                </thead>
+                <tbody>
+                    {BENCHMARKS.map((b) => (
+                        <tr key={b.ide}><td>{b.ide}</td><td>{b.runtime}</td><td className="num">{b.size}</td><td className="num">{b.start}</td><td className="num">{b.lsp}</td><td className="num">{b.rss}</td></tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
         <h2 className="section-title">Reproduce Locally or on GCP n2-standard-8</h2>
         <pre className="code-block"><code>{highlightCode("up run benchmarks/run_benchmarks.up\ngh workflow run bench-n2-gcp.yml -R KennethanCeyer/up --ref main \\\n  -f suite=repo -f target_repo=upstudio -f bench_profile=gui-xvfb", "bash")}</code></pre>
     </div>

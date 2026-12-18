@@ -301,32 +301,34 @@ export func InstallPage({ theme }) {
         <pre className="code-block"><code>{highlightCode(guide.verifyCode, guide.verifyLang)}</code></pre>
 
         <h2 className="section-title">All Release Packages & SHA-256 Checksums ({RELEASE_TAG})</h2>
-        <table className="data-table">
-            <thead>
-                <tr><th>Platform</th><th>Package Format</th><th className="num">Size</th><th>SHA-256</th><th>Download</th></tr>
-            </thead>
-            <tbody>
-                {INSTALLER_PACKAGES.map((pkg) => (
-                    <tr key={pkg.id}>
-                        <td><i className={pkg.icon} aria-hidden="true" /> {pkg.label}</td>
-                        <td className="tnum">{pkg.format}</td>
-                        <td className="num">{pkg.size}</td>
-                        <td>
-                            <button
-                                type="button"
-                                className="sha-pill"
-                                onClick={() => { copyText(pkg.sha256, pkg.id) }}
-                                title={pkg.sha256}
-                            >
-                                <span>{shortSha(pkg.sha256)}</span>
-                                <i className={copiedHashId === pkg.id ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
-                            </button>
-                        </td>
-                        <td><a href={pkg.url} className="inline-link tnum">{pkg.file}</a></td>
-                    </tr>
-                ))}
-            </tbody>
-        </table>
+        <div className="table-wrap">
+            <table className="data-table">
+                <thead>
+                    <tr><th>Platform</th><th>Package Format</th><th className="num">Size</th><th>SHA-256</th><th>Download</th></tr>
+                </thead>
+                <tbody>
+                    {INSTALLER_PACKAGES.map((pkg) => (
+                        <tr key={pkg.id}>
+                            <td><i className={pkg.icon} aria-hidden="true" /> {pkg.label}</td>
+                            <td className="tnum">{pkg.format}</td>
+                            <td className="num">{pkg.size}</td>
+                            <td>
+                                <button
+                                    type="button"
+                                    className="sha-pill"
+                                    onClick={() => { copyText(pkg.sha256, pkg.id) }}
+                                    title={pkg.sha256}
+                                >
+                                    <span>{shortSha(pkg.sha256)}</span>
+                                    <i className={copiedHashId === pkg.id ? "ri-check-line" : "ri-file-copy-line"} aria-hidden="true" />
+                                </button>
+                            </td>
+                            <td><a href={pkg.url} className="inline-link tnum">{pkg.file}</a></td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
 
         <figure className="mac-frame">
             <img src={"/images/ide_debug_" + mode + ".webp"} alt="UpStudio Native Debugger Capture" />

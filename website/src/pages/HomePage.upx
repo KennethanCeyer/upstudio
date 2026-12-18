@@ -135,40 +135,46 @@ export func HomePage({ theme, onNavigate }) {
             </section>
 
             <h2 className="section-title">What Is Included</h2>
-            <table className="data-table">
-                <thead>
-                    <tr><th>Area</th><th>Capabilities ({RELEASE_TAG})</th></tr>
-                </thead>
-                <tbody>
-                    {IDE_CAPABILITIES.map((c) => (
-                        <tr key={c.area}><td className="tnum">{c.area}</td><td>{c.feature}</td></tr>
-                    ))}
-                </tbody>
-            </table>
+            <div className="table-wrap">
+                <table className="data-table">
+                    <thead>
+                        <tr><th>Area</th><th>Capabilities ({RELEASE_TAG})</th></tr>
+                    </thead>
+                    <tbody>
+                        {IDE_CAPABILITIES.map((c) => (
+                            <tr key={c.area}><td className="tnum">{c.area}</td><td>{c.feature}</td></tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
 
             <h2 className="section-title">6 Built-In Tools</h2>
-            <table className="data-table">
-                <thead>
-                    <tr><th>Tool</th><th>Category</th><th className="num">Latency</th><th>What it does</th></tr>
-                </thead>
-                <tbody>
-                    {BUILTIN_MODULES.map((m) => (
-                        <tr key={m.id}><td className="tnum">{m.id}</td><td>{m.kind}</td><td className="num">{m.latency}</td><td>{m.desc}</td></tr>
-                    ))}
-                </tbody>
-            </table>
+            <div className="table-wrap">
+                <table className="data-table">
+                    <thead>
+                        <tr><th>Tool</th><th>Category</th><th className="num">Latency</th><th>What it does</th></tr>
+                    </thead>
+                    <tbody>
+                        {BUILTIN_MODULES.map((m) => (
+                            <tr key={m.id}><td className="tnum">{m.id}</td><td>{m.kind}</td><td className="num">{m.latency}</td><td>{m.desc}</td></tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
 
             <h2 className="section-title">Footprint and Speed vs Other IDEs</h2>
-            <table className="data-table">
-                <thead>
-                    <tr><th>IDE</th><th>Runtime</th><th className="num">Install Size</th><th className="num">Cold Start</th><th className="num">LSP</th><th className="num">RSS</th></tr>
-                </thead>
-                <tbody>
-                    {BENCHMARKS.map((b) => (
-                        <tr key={b.ide}><td>{b.ide}</td><td>{b.runtime}</td><td className="num">{b.size}</td><td className="num">{b.start}</td><td className="num">{b.lsp}</td><td className="num">{b.rss}</td></tr>
-                    ))}
-                </tbody>
-            </table>
+            <div className="table-wrap">
+                <table className="data-table">
+                    <thead>
+                        <tr><th>IDE</th><th>Runtime</th><th className="num">Install Size</th><th className="num">Cold Start</th><th className="num">LSP</th><th className="num">RSS</th></tr>
+                    </thead>
+                    <tbody>
+                        {BENCHMARKS.map((b) => (
+                            <tr key={b.ide}><td>{b.ide}</td><td>{b.runtime}</td><td className="num">{b.size}</td><td className="num">{b.start}</td><td className="num">{b.lsp}</td><td className="num">{b.rss}</td></tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
         </div>
     </div>
 }

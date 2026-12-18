@@ -12,16 +12,18 @@ export func AgentPage({ theme }) {
             <img src={"/images/ide_agent_" + mode + ".webp"} alt="UpStudio AI Coding Assistant Capture" />
         </figure>
         <h2 className="section-title">5 Assistant Modes</h2>
-        <table className="data-table">
-            <thead>
-                <tr><th>Mode</th><th>Scope</th><th>File Edits</th><th>Purpose</th></tr>
-            </thead>
-            <tbody>
-                {AGENT_PROFILES.map((p) => (
-                    <tr key={p.id}><td className="tnum">{p.id}</td><td>{p.mode}</td><td>{p.write}</td><td>{p.desc}</td></tr>
-                ))}
-            </tbody>
-        </table>
+        <div className="table-wrap">
+            <table className="data-table">
+                <thead>
+                    <tr><th>Mode</th><th>Scope</th><th>File Edits</th><th>Purpose</th></tr>
+                </thead>
+                <tbody>
+                    {AGENT_PROFILES.map((p) => (
+                        <tr key={p.id}><td className="tnum">{p.id}</td><td>{p.mode}</td><td>{p.write}</td><td>{p.desc}</td></tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
         <h2 className="section-title">Run from the CLI</h2>
         <pre className="code-block"><code>{highlightCode("export GEMINI_API_KEY=\"your-gemini-api-key\"\nupstudio --agent \"Add a JSON formatter command to src/ide/layout.up\" build\nupstudio --agent \"Review diff for memory safety\" review", "bash")}</code></pre>
     </div>
