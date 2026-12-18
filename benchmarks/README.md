@@ -24,7 +24,7 @@ up run benchmarks/run_benchmarks.up
 
 ## Reproduce on Isolated Ephemeral GCP `n2-standard-8`
 
-Requires `BENCH_PRIVATE_REPO_TOKEN` configured on `KennethanCeyer/up` (see host action `hst_81bfb38e5517`):
+Dispatch the isolated `gui-xvfb` benchmark workflow directly on `KennethanCeyer/up`:
 
 ```bash
 gh workflow run bench-n2-gcp.yml -R KennethanCeyer/up --ref main \

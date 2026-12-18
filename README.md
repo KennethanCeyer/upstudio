@@ -100,7 +100,7 @@ upstudio --profile examples/fib.up            # measure runtime latency and gene
 
 ## Benchmarks
 
-Measured head-to-head by [benchmarks/run_benchmarks.up](./benchmarks/run_benchmarks.up) (1 warmup + median of 5 runs on Linux `x86_64` `Intel(R) Xeon(R) CPU @ 2.20GHz`, headless mode; [benchmarks/results.json](./benchmarks/results.json) and [methodology](./benchmarks/README.md)) against real installed upstream releases of Neovim, Helix, and VS Code on the same `.up` workspace and `up lsp` server.
+Measured head-to-head by [benchmarks/run_benchmarks.up](./benchmarks/run_benchmarks.up) on an isolated ephemeral GCP `n2-standard-8` (`Intel Ice Lake`, 8 vCPU, Ubuntu 24.04.5 LTS, `gui-xvfb` display mode, OS page caches dropped, 1 warmup + median of 5 runs; [`up 0.4.1`, run `#50236061767`](https://github.com/KennethanCeyer/up/actions/runs/50236061767), [benchmarks/results.json](./benchmarks/results.json), [methodology](./benchmarks/README.md)) against real installed upstream releases of Neovim, Helix, and VS Code on the same `.up` workspace and `up lsp` server.
 
 ![UpStudio vs Installed IDE Peers](./docs/assets/bench_ide_dark.svg#gh-dark-mode-only)
 ![UpStudio vs Installed IDE Peers](./docs/assets/bench_ide_light.svg#gh-light-mode-only)
@@ -110,10 +110,10 @@ Measured head-to-head by [benchmarks/run_benchmarks.up](./benchmarks/run_benchma
 
 | IDE | Version & Runtime | Installed Footprint | Cold Start | Live `up lsp` Hover | Peak Process-Tree RSS |
 | --- | --- | ---: | ---: | ---: | ---: |
-| **UpStudio (`-O3`)** | **`upstudio 0.2.0` (`up` LLVM `-O3` + GTK3/Cairo)** | **3.32 MB** | **73.7 ms** | **19.6 ms** | **22.6 MB** |
-| Neovim | `NVIM v0.13.0` (C + LuaJIT, headless) | 35.8 MB | 79.1 ms | 171.5 ms | 22.3 MB |
-| Helix | `helix 25.07.1` (Rust TUI, PTY) | 202.3 MB | 66.9 ms | 116.2 ms | 24.0 MB |
-| VS Code | `VS Code 1.151.0` (Electron CLI / ExtHost) | 953.4 MB | 372.4 ms | 176.5 ms | 106.4 MB |
+| **UpStudio (`-O3`)** | **`upstudio 0.2.0` (`up` LLVM `-O3` + GTK3/Cairo)** | **4.16 MB** | **82.6 ms** | **5.3 ms** | **86.4 MB** |
+| Neovim | `NVIM v0.13.0` (C + LuaJIT, headless) | 35.8 MB | 15.8 ms | 33.3 ms | 19.0 MB |
+| Helix | `helix 25.07.1` (Rust TUI, PTY) | 202.3 MB | 22.0 ms | 64.9 ms | 24.1 MB |
+| VS Code | `VS Code 1.151.0` (Electron GUI, Xvfb) | 953.4 MB | 160.9 ms | 53.1 ms | 630.5 MB |
 
 </details>
 

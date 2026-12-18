@@ -6,7 +6,7 @@ export func BenchmarksPage({ theme }) {
     return <div className="page-wrap">
         <section className="hero">
             <h1>Reproducible head-to-head IDE benchmarks.</h1>
-            <p>Measured directly by {BENCHMARK_ENV.harness} against real installed releases of Neovim, Helix, and VS Code on {BENCHMARK_ENV.machine}. {BENCHMARK_ENV.methodology}</p>
+            <p>Measured directly by {BENCHMARK_ENV.harness} against real installed releases of Neovim, Helix, and VS Code on {BENCHMARK_ENV.machine} (<a href={BENCHMARK_ENV.runUrl} target="_blank" rel="noreferrer">GCP run #{BENCHMARK_ENV.runId}</a>). {BENCHMARK_ENV.methodology}</p>
         </section>
         <figure className="mac-frame" style={{ marginBottom: "36px" }}>
             <img src={"/images/bench_ide_" + mode + ".svg"} alt="UpStudio vs Installed IDE Peers Benchmark Chart" />

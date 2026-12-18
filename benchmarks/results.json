@@ -1,15 +1,25 @@
 {
   "environment": {
-    "os": "Linux 7.0.0-1021-gcp (x86_64)",
-    "cpu": "Intel(R) Xeon(R) CPU @ 2.20GHz",
-    "vcpus": 4,
-    "machineType": "local-linux-x86_64"
+    "machineType": "n2-standard-8",
+    "cpuPlatform": "Intel Ice Lake",
+    "zone": "us-central1-a",
+    "cpu": "Intel(R) Xeon(R) CPU @ 2.60GHz",
+    "vcpus": 8,
+    "memoryGb": 31.3,
+    "kernel": "7.0.0-1021-gcp",
+    "os": "Ubuntu 24.04.5 LTS (x86_64)",
+    "upVersion": "up 0.4.1",
+    "upCommit": "0e9bd34",
+    "runId": "50236061767",
+    "runUrl": "https://github.com/KennethanCeyer/up/actions/runs/50236061767",
+    "timestampUtc": "2026-12-18T06:02:10Z",
+    "methodology": "Isolated ephemeral GCP n2-standard-8 (Intel Ice Lake) VM, OS page caches dropped before timing, auto-deleted upon completion."
   },
   "meta": {
     "runs": 5,
     "warmup": 1,
     "statistic": "median-of-5-after-warmup",
-    "display_mode": "headless",
+    "display_mode": "xvfb",
     "fixture": "benchmarks/fixtures/sample_lsp.up"
   },
   "peers": {
@@ -17,36 +27,36 @@
       "label": "UpStudio (-O3)",
       "version": "upstudio 0.2.0",
       "runtime": "up LLVM -O3 + GTK3/Cairo",
-      "cold_start_ms": 73.71,
-      "lsp_roundtrip_ms": 19.63,
-      "peak_rss_mb": 22.55,
-      "install_mb": 3.32
+      "cold_start_ms": 82.59,
+      "lsp_roundtrip_ms": 5.26,
+      "peak_rss_mb": 86.37,
+      "install_mb": 4.16
     },
     "neovim": {
       "label": "Neovim",
       "version": "NVIM v0.13.0",
       "runtime": "C + LuaJIT (headless)",
-      "cold_start_ms": 79.1,
-      "lsp_roundtrip_ms": 171.52,
-      "peak_rss_mb": 22.29,
+      "cold_start_ms": 15.82,
+      "lsp_roundtrip_ms": 33.3,
+      "peak_rss_mb": 19.04,
       "install_mb": 35.83
     },
     "helix": {
       "label": "Helix",
       "version": "helix 25.07.1 (a05c151b)",
       "runtime": "Rust TUI (PTY)",
-      "cold_start_ms": 66.92,
-      "lsp_roundtrip_ms": 116.18,
-      "peak_rss_mb": 23.96,
+      "cold_start_ms": 21.96,
+      "lsp_roundtrip_ms": 64.86,
+      "peak_rss_mb": 24.07,
       "install_mb": 202.26
     },
     "vscode": {
       "label": "VS Code",
       "version": "VS Code 1.151.0",
-      "runtime": "Electron CLI (headless)",
-      "cold_start_ms": 372.43,
-      "lsp_roundtrip_ms": 176.51,
-      "peak_rss_mb": 106.41,
+      "runtime": "Electron GUI (Xvfb)",
+      "cold_start_ms": 160.88,
+      "lsp_roundtrip_ms": 53.11,
+      "peak_rss_mb": 630.51,
       "install_mb": 953.42
     }
   }
