@@ -50,12 +50,16 @@ class IdeLayout {
     draggingSplitter: str
     paletteOpen: bool
     paletteSelectedIdx: int
+    paletteScroll: int
     navPopupOpen: bool
     navPopupMode: str
     navPopupQuery: str
     navSelectedIdx: int
     findBarOpen: bool
+    findReplaceOpen: bool
     findQuery: str
+    findReplaceQuery: str
+    findFocusedField: str
     findCaseSensitive: bool
     findRegex: bool
     completionOpen: bool
@@ -109,12 +113,16 @@ class IdeLayout {
         this.draggingSplitter = ""
         this.paletteOpen = false
         this.paletteSelectedIdx = 0
+        this.paletteScroll = 0
         this.navPopupOpen = false
         this.navPopupMode = ""
         this.navPopupQuery = ""
         this.navSelectedIdx = 0
         this.findBarOpen = false
+        this.findReplaceOpen = false
         this.findQuery = ""
+        this.findReplaceQuery = ""
+        this.findFocusedField = "find"
         this.findCaseSensitive = false
         this.findRegex = false
         this.completionOpen = false
@@ -157,7 +165,12 @@ class IdeLayout {
     func registerDefaultCommands() -> nil {
         this.commands.push(PaletteCommand("file.find", "Go to File", "Cmd+P", "Navigate"))
         this.commands.push(PaletteCommand("symbol.find", "Go to Symbol", "Cmd+O", "Navigate"))
-        this.commands.push(PaletteCommand("find.toggle", "Find & Replace in File", "Cmd+F", "Edit"))
+        this.commands.push(PaletteCommand("find.toggle", "Find in File", "Cmd+F", "Edit"))
+        this.commands.push(PaletteCommand("find.replaceToggle", "Find & Replace All in File", "Cmd+H", "Edit"))
+        this.commands.push(PaletteCommand("format.active", "Edit: Auto-Format Document", "Shift+Alt+F", "Edit"))
+        this.commands.push(PaletteCommand("refactor.sortImports", "Refactor: Sort & Organize Imports Now", "Ctrl+Alt+O", "Refactor"))
+        this.commands.push(PaletteCommand("color.picker.toggle", "Color: Open Color Palette at Cursor", "Alt+C", "Edit"))
+        this.commands.push(PaletteCommand("viewer.markdownMode", "Markdown: Cycle Split / Preview / Source", "Cmd+Shift+V", "View"))
         this.commands.push(PaletteCommand("completion.toggle", "Trigger Autocomplete", "Ctrl+Space", "Edit"))
         this.commands.push(PaletteCommand("edit.quickFix", "Quick Fix & Code Actions", "Alt+Enter", "Edit"))
         this.commands.push(PaletteCommand("edit.fixAll", "Quick Fix: Fix All Auto-Fixable in File", "Cmd+Shift+.", "Edit"))

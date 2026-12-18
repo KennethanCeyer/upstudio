@@ -2,7 +2,7 @@
 
 import path
 import UpStudioApp from ide.studio_app
-import IdeScene, IdePalette, truncateText, fmtOneDecimal, estimateTextWidthPx, paintImePreedit from ide.scene_types
+import IdeScene, IdePalette, truncateText, fmtOneDecimal, estimateTextWidthPx, paintImePreedit, paintScrollbar from ide.scene_types
 
 func paintWorkspaceSearchDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, dockX: int, yStart: int, dockW: int, maxBottom: int) -> nil {
     y = yStart
@@ -88,16 +88,20 @@ func paintWorkspaceSearchDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, d
     sc.text(sumTxt, float(dockX + 12), float(y), pal.textMuted, "monoSm")
     y += 18
 
-    # Preview match list
-    for i in range(min(len(app.wsSearch.matches), 12)) {
+    # Scrollable preview match list
+    listTopY = y
+    sStart = clamp(app.leftSearchScroll, 0, max(0, len(app.wsSearch.matches) - 1))
+    visRows = max(1, (maxBottom - listTopY) / 32)
+    for i in range(sStart, len(app.wsSearch.matches)) {
         if y + 32 > maxBottom { break }
         m = app.wsSearch.matches[i]
         sc.icon("file-code", float(dockX + 12), float(y + 2), 11.0, pal.textMuted)
         sc.text(truncateText(path.base(m.relPath) + ":" + str(m.line), 23), float(dockX + 27), float(y + 1), pal.textPrimary, "monoSm")
-        sc.text(truncateText(m.lineText, max(16, (dockW - 28) / 7)), float(dockX + 14), float(y + 15), pal.textSecondary, "monoSm")
-        sc.addHit("action", "nav.jumpFileLine:" + m.relPath + ":" + str(m.line), dockX + 8, y, dockW - 16, 30)
+        sc.text(truncateText(m.lineText, max(16, (dockW - 32) / 7)), float(dockX + 14), float(y + 15), pal.textSecondary, "monoSm")
+        sc.addHit("action", "nav.jumpFileLine:" + m.relPath + ":" + str(m.line), dockX + 8, y, dockW - 20, 30)
         y += 32
     }
+    paintScrollbar(sc, pal, dockX + dockW - 7, listTopY, max(24, maxBottom - listTopY), sStart, visRows, len(app.wsSearch.matches))
 }
 
 func paintTestExplorerDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, dockX: int, yStart: int, dockW: int, maxBottom: int) -> nil {
@@ -170,49 +174,64 @@ func paintTestExplorerDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, dock
         }
     }
 
-    # Grouped test tree by file with collapsible headers & per-file pass/fail counts
+    # Grouped test tree by file with collapsible headers, scrolling & per-file pass/fail counts
     groups = app.testExplorer.groupedTests()
     if len(groups) == 0 {
         sc.text("No matching tests.", float(dockX + 14), float(y + 4), pal.textMuted, "uiSm")
         return
     }
+    rowKinds: List<str> = []
+    rowIndices: List<int> = []
     for gi in range(len(groups)) {
-        if y + 22 > maxBottom { break }
-        g = groups[gi]
-        chevIc = "chevron-down"
-        if g.collapsed { chevIc = "chevron-right" }
-        sc.surface(float(dockX + 8), float(y), float(dockW - 16), 21.0, 5.0, pal.bgElevated)
-        sc.icon(chevIc, float(dockX + 12), float(y + 5), 11.0, pal.textMuted)
-        sc.text(truncateText(path.base(g.filePath), max(10, (dockW - 92) / 7)), float(dockX + 26), float(y + 4), pal.textPrimary, "monoBold")
-        cntLbl = str(g.passed) + "P/" + str(g.failed) + "F"
-        if g.passed == 0 && g.failed == 0 {
-            cntLbl = str(g.totalCount()) + "R"
+        rowKinds.push("group")
+        rowIndices.push(gi)
+        if !groups[gi].collapsed {
+            for ti in range(len(groups[gi].testIndices)) {
+                rowKinds.push("test")
+                rowIndices.push(groups[gi].testIndices[ti])
+            }
         }
-        cntCol = pal.textMuted
-        if g.failed > 0 { cntCol = pal.bpRed }
-        else if g.passed > 0 && g.passed == g.totalCount() { cntCol = pal.diffAdd }
-        sc.text(cntLbl, float(dockX + dockW - 56), float(y + 4), cntCol, "monoSm")
-        sc.addHit("action", "tests.toggleGroup:" + g.filePath, dockX + 8, y, dockW - 16, 21)
-        y += 23
-        if g.collapsed { continue }
-        for ti in range(len(g.testIndices)) {
-            if y + 22 > maxBottom { break }
-            tIdx = g.testIndices[ti]
+    }
+    tListTopY = y
+    tStart = clamp(app.leftTestsScroll, 0, max(0, len(rowKinds) - 1))
+    tVis = max(1, (maxBottom - tListTopY) / 23)
+    for ri in range(tStart, len(rowKinds)) {
+        if y + 22 > maxBottom { break }
+        if rowKinds[ri] == "group" {
+            g = groups[rowIndices[ri]]
+            chevIc = "chevron-down"
+            if g.collapsed { chevIc = "chevron-right" }
+            sc.surface(float(dockX + 8), float(y), float(dockW - 20), 21.0, 5.0, pal.bgElevated)
+            sc.icon(chevIc, float(dockX + 12), float(y + 5), 11.0, pal.textMuted)
+            sc.text(truncateText(path.base(g.filePath), max(10, (dockW - 96) / 7)), float(dockX + 26), float(y + 4), pal.textPrimary, "monoBold")
+            cntLbl = str(g.passed) + "P/" + str(g.failed) + "F"
+            if g.passed == 0 && g.failed == 0 {
+                cntLbl = str(g.totalCount()) + "R"
+            }
+            cntCol = pal.textMuted
+            if g.failed > 0 { cntCol = pal.bpRed }
+            else if g.passed > 0 && g.passed == g.totalCount() { cntCol = pal.diffAdd }
+            sc.text(cntLbl, float(dockX + dockW - 60), float(y + 4), cntCol, "monoSm")
+            sc.addHit("action", "tests.toggleGroup:" + g.filePath, dockX + 8, y, dockW - 20, 21)
+            y += 23
+        } else {
+            tIdx = rowIndices[ri]
             t = app.testExplorer.tests[tIdx]
             isSel = tIdx == app.testExplorer.selectedIdx
             if isSel {
-                sc.surface(float(dockX + 14), float(y), float(dockW - 22), 21.0, 6.0, pal.bgActive)
+                sc.surface(float(dockX + 14), float(y), float(dockW - 26), 21.0, 6.0, pal.bgActive)
             }
             stIc = "clock"
             stCol = pal.textMuted
             if t.status == "passed" { stIc = "check-circle"; stCol = pal.diffAdd }
             else if t.status == "failed" { stIc = "error-circle"; stCol = pal.bpRed }
             sc.icon(stIc, float(dockX + 20), float(y + 5), 11.0, stCol)
-            sc.text(truncateText(t.name, max(10, (dockW - 72) / 7)), float(dockX + 35), float(y + 4), pal.textPrimary, "uiSm")
-            sc.addHit("action", "tests.select:" + str(tIdx), dockX + 14, y, dockW - 44, 21)
-            sc.icon("play", float(dockX + dockW - 24), float(y + 5), 10.0, pal.textSecondary)
-            sc.addHit("action", "tests.runSingle:" + str(tIdx), dockX + dockW - 28, y, 20, 21)
+            sc.text(truncateText(t.name, max(10, (dockW - 76) / 7)), float(dockX + 35), float(y + 4), pal.textPrimary, "uiSm")
+            sc.addHit("action", "tests.select:" + str(tIdx), dockX + 14, y, dockW - 48, 21)
+            sc.icon("play", float(dockX + dockW - 28), float(y + 5), 10.0, pal.textSecondary)
+            sc.addHit("action", "tests.runSingle:" + str(tIdx), dockX + dockW - 32, y, 20, 21)
             y += 23
         }
     }
+    paintScrollbar(sc, pal, dockX + dockW - 7, tListTopY, max(24, maxBottom - tListTopY), tStart, tVis, len(rowKinds))
 }

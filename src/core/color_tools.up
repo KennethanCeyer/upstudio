@@ -1,0 +1,298 @@
+# upstudio/src/core/color_tools.up - Inline color literal detector (#hex, 0xRRGGBB, rgb()) & interactive color palette picker
+
+class ColorMatch {
+    lineNo: int
+    startCol: int
+    endCol: int
+    rawText: str
+    rgb: int
+    formatKind: str
+
+    func init(lineNo: int, startCol: int, endCol: int, rawText: str, rgb: int, formatKind: str) {
+        this.lineNo = lineNo
+        this.startCol = startCol
+        this.endCol = endCol
+        this.rawText = rawText
+        this.rgb = rgb
+        this.formatKind = formatKind
+    }
+}
+
+class ColorPreset {
+    name: str
+    rgb: int
+
+    func init(name: str, rgb: int) {
+        this.name = name
+        this.rgb = rgb
+    }
+}
+
+class ColorPickerState {
+    open: bool
+    autoEnabled: bool
+    lineNo: int
+    startCol: int
+    endCol: int
+    rawText: str
+    rgb: int
+    formatKind: str
+    anchorX: int
+    anchorY: int
+
+    func init() {
+        this.open = false
+        this.autoEnabled = true
+        this.lineNo = 0
+        this.startCol = 0
+        this.endCol = 0
+        this.rawText = ""
+        this.rgb = 0x111111
+        this.formatKind = "hex6"
+        this.anchorX = 0
+        this.anchorY = 0
+    }
+
+    func openForMatch(m: ColorMatch, ax: int, ay: int) -> nil {
+        this.open = true
+        this.lineNo = m.lineNo
+        this.startCol = m.startCol
+        this.endCol = m.endCol
+        this.rawText = m.rawText
+        this.rgb = m.rgb
+        this.formatKind = m.formatKind
+        this.anchorX = ax
+        this.anchorY = ay
+    }
+
+    func close() -> nil {
+        this.open = false
+    }
+}
+
+func hexNibble(b: int) -> int {
+    if b >= 48 && b <= 57 { return b - 48 }
+    if b >= 65 && b <= 70 { return b - 55 }
+    if b >= 97 && b <= 102 { return b - 87 }
+    return -1
+}
+
+func isHexIdentCont(b: int) -> bool {
+    if (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 {
+        return true
+    }
+    return false
+}
+
+func parseHexRange(s: str, start: int, count: int) -> int {
+    val = 0
+    for i in range(count) {
+        nib = hexNibble(s.byteAt(start + i))
+        if nib < 0 { return -1 }
+        val = val * 16 + nib
+    }
+    return val
+}
+
+func hexDigitUpper(n: int) -> str {
+    v = clamp(n, 0, 15)
+    digits = "0123456789ABCDEF"
+    return digits.readN(v, 1).toStr()
+}
+
+func formatByteHex(v: int) -> str {
+    c = clamp(v, 0, 255)
+    return hexDigitUpper(c / 16) + hexDigitUpper(c % 16)
+}
+
+func colorRed(rgb: int) -> int { return (rgb / 65536) & 255 }
+func colorGreen(rgb: int) -> int { return (rgb / 256) & 255 }
+func colorBlue(rgb: int) -> int { return rgb & 255 }
+
+func makeRgb(r: int, g: int, b: int) -> int {
+    cr = clamp(r, 0, 255)
+    cg = clamp(g, 0, 255)
+    cb = clamp(b, 0, 255)
+    return cr * 65536 + cg * 256 + cb
+}
+
+func formatColorValue(rgb: int, formatKind: str) -> str {
+    r = colorRed(rgb)
+    g = colorGreen(rgb)
+    b = colorBlue(rgb)
+    hex6 = formatByteHex(r) + formatByteHex(g) + formatByteHex(b)
+    if formatKind == "0x6" {
+        return "0x" + hex6
+    }
+    if formatKind == "rgb" {
+        return "rgb(" + str(r) + ", " + str(g) + ", " + str(b) + ")"
+    }
+    if formatKind == "hex3" {
+        return "#" + hexDigitUpper(r / 17) + hexDigitUpper(g / 17) + hexDigitUpper(b / 17)
+    }
+    if formatKind == "hex8" {
+        return "#" + hex6 + "FF"
+    }
+    return "#" + hex6
+}
+
+func adjustColorChannel(rgb: int, dr: int, dg: int, db: int) -> int {
+    return makeRgb(colorRed(rgb) + dr, colorGreen(rgb) + dg, colorBlue(rgb) + db)
+}
+
+func parseRgbCallAt(line: str, pos: int) -> List<int> {
+    # Expects line starting at pos with "rgb(" -> returns [endPos, rgbVal] or []
+    out: List<int> = []
+    n = len(line)
+    if pos + 4 >= n { return out }
+    if line.readN(pos, 4).toStr().toLower() != "rgb(" { return out }
+    closeIdx = -1
+    i = pos + 4
+    while i < n && i < pos + 32 {
+        if line.byteAt(i) == 41 {
+            closeIdx = i
+            break
+        }
+        i += 1
+    }
+    if closeIdx < 0 { return out }
+    inner = line.readN(pos + 4, closeIdx - (pos + 4)).toStr()
+    parts = inner.split(",")
+    if len(parts) != 3 { return out }
+    vals: List<int> = []
+    for p in range(3) {
+        tok = parts[p].trim()
+        if tok == "" { return out }
+        for k in range(len(tok)) {
+            b = tok.byteAt(k)
+            if b < 48 || b > 57 { return out }
+        }
+        v = tok.toInt()
+        if v < 0 || v > 255 { return out }
+        vals.push(v)
+    }
+    out.push(closeIdx + 1)
+    out.push(makeRgb(vals[0], vals[1], vals[2]))
+    return out
+}
+
+func findColorsInLine(line: str, lineNo: int) -> List<ColorMatch> {
+    out: List<ColorMatch> = []
+    n = len(line)
+    i = 0
+    while i < n {
+        b = line.byteAt(i)
+        # 1. #RGB / #RRGGBB / #RRGGBBAA
+        if b == 35 {
+            prevOk = i == 0 || !isHexIdentCont(line.byteAt(i - 1))
+            if prevOk {
+                hxLen = 0
+                while i + 1 + hxLen < n && hexNibble(line.byteAt(i + 1 + hxLen)) >= 0 {
+                    hxLen += 1
+                }
+                endPos = i + 1 + hxLen
+                nextOk = endPos >= n || !isHexIdentCont(line.byteAt(endPos))
+                if nextOk && (hxLen == 6 || hxLen == 8) {
+                    rgbVal = parseHexRange(line, i + 1, 6)
+                    if rgbVal >= 0 {
+                        fk = "hex6"
+                        if hxLen == 8 { fk = "hex8" }
+                        out.push(ColorMatch(lineNo, i, endPos, line.readN(i, endPos - i).toStr(), rgbVal, fk))
+                        i = endPos
+                        continue
+                    }
+                } else if nextOk && hxLen == 3 {
+                    r1 = hexNibble(line.byteAt(i + 1))
+                    g1 = hexNibble(line.byteAt(i + 2))
+                    b1 = hexNibble(line.byteAt(i + 3))
+                    if r1 >= 0 && g1 >= 0 && b1 >= 0 {
+                        rgbVal = makeRgb(r1 * 17, g1 * 17, b1 * 17)
+                        out.push(ColorMatch(lineNo, i, endPos, line.readN(i, endPos - i).toStr(), rgbVal, "hex3"))
+                        i = endPos
+                        continue
+                    }
+                }
+            }
+        }
+        # 2. 0xRRGGBB (exact 6 hex digits)
+        if b == 48 && i + 7 < n && (line.byteAt(i + 1) == 120 || line.byteAt(i + 1) == 88) {
+            prevOk = i == 0 || !isHexIdentCont(line.byteAt(i - 1))
+            if prevOk {
+                hxLen = 0
+                while i + 2 + hxLen < n && hexNibble(line.byteAt(i + 2 + hxLen)) >= 0 {
+                    hxLen += 1
+                }
+                endPos = i + 2 + hxLen
+                nextOk = endPos >= n || !isHexIdentCont(line.byteAt(endPos))
+                if nextOk && hxLen == 6 {
+                    rgbVal = parseHexRange(line, i + 2, 6)
+                    if rgbVal >= 0 {
+                        out.push(ColorMatch(lineNo, i, endPos, line.readN(i, endPos - i).toStr(), rgbVal, "0x6"))
+                        i = endPos
+                        continue
+                    }
+                }
+            }
+        }
+        # 3. rgb(r, g, b)
+        if (b == 114 || b == 82) && i + 8 < n {
+            prevOk = i == 0 || !isHexIdentCont(line.byteAt(i - 1))
+            if prevOk {
+                parsed = parseRgbCallAt(line, i)
+                if len(parsed) == 2 {
+                    endPos = parsed[0]
+                    out.push(ColorMatch(lineNo, i, endPos, line.readN(i, endPos - i).toStr(), parsed[1], "rgb"))
+                    i = endPos
+                    continue
+                }
+            }
+        }
+        i += 1
+    }
+    return out
+}
+
+func findColorAtCursor(line: str, lineNo: int, col1: int) -> ColorMatch? {
+    c0 = max(0, col1 - 1)
+    ms = findColorsInLine(line, lineNo)
+    for i in range(len(ms)) {
+        m = ms[i]
+        if c0 >= m.startCol && c0 <= m.endCol {
+            return m
+        }
+    }
+    return nil
+}
+
+func defaultColorPresets() -> List<ColorPreset> {
+    ps: List<ColorPreset> = []
+    # Row 1: Monochrome Neutral Ramp
+    ps.push(ColorPreset("Pure Black", 0x000000))
+    ps.push(ColorPreset("Canvas Dark", 0x111111))
+    ps.push(ColorPreset("Elevated", 0x262626))
+    ps.push(ColorPreset("Neutral Mid", 0x6E6E6E))
+    ps.push(ColorPreset("Border Light", 0xD4D4D4))
+    ps.push(ColorPreset("Pure White", 0xFFFFFF))
+    # Row 2: Blues & Cyans
+    ps.push(ColorPreset("Sky", 0x6EB8FF))
+    ps.push(ColorPreset("Cobalt", 0x1864CF))
+    ps.push(ColorPreset("Cyan", 0x7FE5F2))
+    ps.push(ColorPreset("Teal", 0x0A7568))
+    ps.push(ColorPreset("Mint", 0x7BE5C2))
+    ps.push(ColorPreset("Indigo", 0x4F46E5))
+    # Row 3: Greens & Ambers
+    ps.push(ColorPreset("Leaf", 0xA6E89F))
+    ps.push(ColorPreset("Forest", 0x1E753E))
+    ps.push(ColorPreset("Emerald", 0x27C93F))
+    ps.push(ColorPreset("Amber", 0xF0CF7E))
+    ps.push(ColorPreset("Ochre", 0xFFBD2E))
+    ps.push(ColorPreset("Rust", 0xB04E18))
+    # Row 4: Reds, Pinks & Violets
+    ps.push(ColorPreset("Coral", 0xFF5F56))
+    ps.push(ColorPreset("Crimson", 0xC62828))
+    ps.push(ColorPreset("Rose", 0xE57373))
+    ps.push(ColorPreset("Blush", 0xF7A6BE))
+    ps.push(ColorPreset("Magenta", 0xAE3762))
+    ps.push(ColorPreset("Violet", 0x8B5CF6))
+    return ps
+}

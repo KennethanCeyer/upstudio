@@ -3,7 +3,8 @@
 import time
 import utf8PopLastChar from upkit.native.term_state
 import UpStudioApp from ide.studio_app
-import DrawCmd, HitBox, IdePalette, IdeScene, truncateText, estimateTextWidthPx, paintImePreedit from ide.scene_types
+import DrawCmd, HitBox, IdePalette, IdeScene, truncateText, estimateTextWidthPx, paintImePreedit, paintScrollbar from ide.scene_types
+import findColorsInLine from core.color_tools
 import paintToolbar, paintLeftRailAndDock, paintRightAgentDock, paintStatusBar from ide.scene_chrome
 import paintMenuBar, paintOpenMenuDropdown, cycleOpenMenu, stepMenuSelection, executeSelectedMenuItem from ide.menu_bar
 import paintSettingsModal, formatCapturedKeyChord from ide.settings_ui
@@ -22,6 +23,7 @@ func paintCommandPalette(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
     mx = (w - mw) / 2
     my = 74
     sc.popover(float(mx), float(my), float(mw), float(mh), 12.0, pal.bgSubtle, pal.borderFocus)
+    sc.addScrollRegion("palette", "palette", mx, my, mw, mh)
 
     sc.surface(float(mx + 12), float(my + 12), float(mw - 24), 34.0, 8.0, pal.bgCanvas)
     sc.icon("search", float(mx + 22), float(my + 22), 14.0, pal.textMuted)
@@ -49,23 +51,26 @@ func paintCommandPalette(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
     }
 
     cmds = app.layout.searchCommands(app.paletteQuery)
-    visCount = min(len(cmds), 10)
+    maxRows = 10
+    pStart = clamp(app.layout.paletteScroll, 0, max(0, len(cmds) - maxRows))
+    visCount = min(max(0, len(cmds) - pStart), maxRows)
     selIdx = 0
     if visCount > 0 {
         selIdx = clamp(app.layout.paletteSelectedIdx, 0, visCount - 1)
     }
     ry = my + 56
     for i in range(visCount) {
-        c = cmds[i]
+        c = cmds[pStart + i]
         if i == selIdx {
-            sc.surface(float(mx + 12), float(ry), float(mw - 24), 28.0, 7.0, pal.bgActive)
+            sc.surface(float(mx + 12), float(ry), float(mw - 28), 28.0, 7.0, pal.bgActive)
         }
         sc.text(c.category, float(mx + 22), float(ry + 7), pal.tokKeyword, "monoSm")
         sc.text(c.label, float(mx + 104), float(ry + 7), pal.textPrimary, "uiSm")
-        sc.text(c.shortcut, float(mx + mw - 106), float(ry + 7), pal.textMuted, "monoSm")
-        sc.addHit("paletteRun", c.id, mx + 12, ry, mw - 24, 28)
+        sc.text(c.shortcut, float(mx + mw - 110), float(ry + 7), pal.textMuted, "monoSm")
+        sc.addHit("paletteRun", c.id, mx + 12, ry, mw - 28, 28)
         ry += 30
     }
+    paintScrollbar(sc, pal, mx + mw - 10, my + 56, mh - 66, pStart, maxRows, len(cmds))
 }
 
 func buildIdeScene(app: UpStudioApp, winW: int, winH: int) -> IdeScene {
@@ -164,6 +169,8 @@ func endSplitterDrag(app: UpStudioApp) -> bool {
 }
 
 func updateIdeHover(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
+    app.hoverX = px
+    app.hoverY = py
     nextHover = false
     hitOpt = sc.hitTest(px, py)
     if !isNil(hitOpt) {
@@ -177,6 +184,53 @@ func updateIdeHover(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
         return true
     }
     return false
+}
+
+func dispatchIdeScroll(app: UpStudioApp, sc: IdeScene, px: int, py: int, step: int) -> bool {
+    if step == 0 { return false }
+    if app.layout.refactorPreviewOpen {
+        _ = app.scrollRefactorDiff(step)
+        return true
+    }
+    if app.layout.settingsOpen {
+        if app.layout.settingsCategory == "keybindings" {
+            app.layout.settingsKeybindScroll = max(0, app.layout.settingsKeybindScroll + step)
+            return true
+        }
+        return false
+    }
+    if app.layout.paletteOpen {
+        cmds = app.layout.searchCommands(app.paletteQuery)
+        maxP = max(0, len(cmds) - 10)
+        nextP = clamp(app.layout.paletteScroll + step, 0, maxP)
+        if nextP == app.layout.paletteScroll { return false }
+        app.layout.paletteScroll = nextP
+        return true
+    }
+
+    sx = px
+    sy = py
+    if sx <= 0 && sy <= 0 && (app.hoverX > 0 || app.hoverY > 0) {
+        sx = app.hoverX
+        sy = app.hoverY
+    }
+    regOpt = sc.scrollRegionAt(sx, sy)
+    if !isNil(regOpt) {
+        reg = expect(regOpt, "scrollRegion")
+        if reg.id == "colorPicker" { return false }
+        if reg.id == "leftDock" { return app.scrollActiveLeftDock(step) }
+        if reg.id == "rightDock" { return app.scrollAgentTranscript(step) }
+        if reg.id == "bottomDock" { return app.scrollBottomDock(step) }
+        if reg.id == "markdownPreview" {
+            maxV = max(0, app.activeBuffer().lineCount() + 20)
+            nextV = clamp(app.viewerScroll + step, 0, maxV)
+            if nextV == app.viewerScroll { return false }
+            app.viewerScroll = nextV
+            return true
+        }
+        if reg.id == "editor" { return app.scrollEditorOrViewer(step) }
+    }
+    return app.scrollEditorOrViewer(step)
 }
 
 func handleIdeRightClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
@@ -317,7 +371,8 @@ func handleIdeClick(app: UpStudioApp, sc: IdeScene, px: int, py: int) -> bool {
 func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, altMod: bool) -> bool {
     hitOpt = sc.hitTest(px, py)
     if isNil(hitOpt) {
-        if app.agentComposer.focused || app.layout.problemsSearchFocused || app.testExplorer.filterFocused || app.layout.paletteOpen || app.layout.navPopupOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.refactorPopupOpen || app.layout.refactorPreviewOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen || app.debugger.editingBpId >= 0 || app.debugger.editingVarId != "" || app.debugger.editingWatchIdx != -2 {
+        if app.colorPicker.open || app.agentComposer.focused || app.layout.problemsSearchFocused || app.testExplorer.filterFocused || app.layout.paletteOpen || app.layout.navPopupOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.refactorPopupOpen || app.layout.refactorPreviewOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen || app.debugger.editingBpId >= 0 || app.debugger.editingVarId != "" || app.debugger.editingWatchIdx != -2 {
+            app.colorPicker.close()
             app.agentComposer.focused = false
             app.layout.problemsSearchFocused = false
             app.testExplorer.filterFocused = false
@@ -438,6 +493,31 @@ func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, al
         app.debugger.toggleLineBreakpoint(app.activeRelPath(), ln)
         return true
     }
+    if h.id == "runTestLine" {
+        ln = h.arg.toInt()
+        app.focusTarget = "editor"
+        _ = app.runTestAtLine(ln)
+        return true
+    }
+    if h.id == "colorSwatch" {
+        parts = h.arg.split(":")
+        if len(parts) == 2 {
+            ln = parts[0].toInt()
+            sCol = parts[1].toInt()
+            buf = app.activeBuffer()
+            ms = findColorsInLine(buf.lineAt(ln), ln)
+            for i in range(len(ms)) {
+                if ms[i].startCol == sCol {
+                    buf.setCursor(ln, sCol + 1)
+                    app.colorPicker.openForMatch(ms[i], px + 10, py + 12)
+                    app.focusTarget = "editor"
+                    app.statusMessage = "Color picker: " + ms[i].rawText
+                    return true
+                }
+            }
+        }
+        return false
+    }
     if h.id == "toggleFold" {
         ln = h.arg.toInt()
         app.focusTarget = "editor"
@@ -460,6 +540,9 @@ func handleIdeClickWithMods(app: UpStudioApp, sc: IdeScene, px: int, py: int, al
         buf.clearExtraCursors()
         buf.setCursor(ln, col)
         app.layout.activeLineDiagIdx = 0
+        app.colorPicker.anchorX = px + 14
+        app.colorPicker.anchorY = py + 16
+        _ = app.syncAutoColorPicker()
         if app.debugger.state == "paused" {
             _ = app.inspectDataTipAtCursor()
         }
@@ -781,6 +864,14 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         app.runAction("edit.quickFix")
         return true
     }
+    if altMod && shiftMod && keyName.toLower() == "f" {
+        app.runAction("format.active")
+        return true
+    }
+    if altMod && !cmdMod && !ctrlMod && !shiftMod && keyName.toLower() == "c" {
+        app.runAction("color.picker.toggle")
+        return true
+    }
     if cmdMod && shiftMod && (keyName == "." || ch == "." || ch == ">") {
         app.runAction("edit.fixAll")
         return true
@@ -843,6 +934,8 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         if shiftMod && low == "l" { app.runAction("edit.selectAllOccurrences"); return true }
         if shiftMod && low == "o" { app.runAction("nav.fileSymbols"); return true }
         if shiftMod && low == "t" { app.runAction("theme.toggle"); return true }
+        if shiftMod && low == "v" { app.runAction("viewer.markdownMode"); return true }
+        if low == "h" && !shiftMod && !altMod { app.runAction("find.replaceToggle"); return true }
         if low == "c" && !shiftMod && !altMod { app.runAction("edit.copy"); return true }
         if low == "x" && !shiftMod && !altMod { app.runAction("edit.cut"); return true }
         if low == "v" && !shiftMod && !altMod { app.runAction("edit.paste"); return true }
@@ -918,6 +1011,10 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
             app.git.focusedInput = ""
             return true
         }
+        if app.colorPicker.open {
+            app.colorPicker.close()
+            return true
+        }
         if app.layout.paletteOpen || app.layout.navPopupOpen || app.layout.findBarOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen || !isNil(app.debugger.activeDataTip) {
             app.layout.paletteOpen = false
             app.layout.closeNavPopup()
@@ -946,7 +1043,8 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
     # Command Palette input & keyboard navigation (Search Everywhere)
     if app.layout.paletteOpen && !cmdMod && !ctrlMod {
         cmds = app.layout.searchCommands(app.paletteQuery)
-        visCount = min(len(cmds), 10)
+        pStart = clamp(app.layout.paletteScroll, 0, max(0, len(cmds) - 10))
+        visCount = min(max(0, len(cmds) - pStart), 10)
         if keyName == "Down" {
             if visCount > 0 {
                 app.layout.paletteSelectedIdx = (app.layout.paletteSelectedIdx + 1) % visCount
@@ -964,7 +1062,7 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
             if visCount > 0 {
                 selIdx = clamp(app.layout.paletteSelectedIdx, 0, visCount - 1)
                 app.layout.paletteSelectedIdx = 0
-                app.runAction(cmds[selIdx].id)
+                app.runAction(cmds[pStart + selIdx].id)
             }
             return true
         }
@@ -972,30 +1070,49 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
             if len(app.paletteQuery) > 0 {
                 app.paletteQuery = utf8PopLastChar(app.paletteQuery)
                 app.layout.paletteSelectedIdx = 0
+                app.layout.paletteScroll = 0
             }
             return true
         }
         if ch != "" {
             app.paletteQuery = app.paletteQuery + ch
             app.layout.paletteSelectedIdx = 0
+            app.layout.paletteScroll = 0
             return true
         }
     }
-    # Inline Find Bar input & Next/Prev match navigation (Enter / Shift+Enter)
+    # Inline Find & Replace Bar input & navigation (Tab switches field, Enter finds/replaces)
     if app.layout.findBarOpen && !cmdMod && !ctrlMod && !app.layout.settingsOpen && !app.layout.quickFixOpen {
+        if keyName == "Tab" && app.layout.findReplaceOpen {
+            if app.layout.findFocusedField == "replace" { app.layout.findFocusedField = "find" }
+            else { app.layout.findFocusedField = "replace" }
+            return true
+        }
         if keyName == "Return" {
+            if app.layout.findReplaceOpen && app.layout.findFocusedField == "replace" {
+                _ = app.replaceCurrentFindMatch()
+                return true
+            }
             if shiftMod { _ = app.jumpToFindMatch(-1) }
             else { _ = app.jumpToFindMatch(1) }
             return true
         }
         if keyName == "BackSpace" {
-            if len(app.layout.findQuery) > 0 {
+            if app.layout.findReplaceOpen && app.layout.findFocusedField == "replace" {
+                if len(app.layout.findReplaceQuery) > 0 {
+                    app.layout.findReplaceQuery = utf8PopLastChar(app.layout.findReplaceQuery)
+                }
+            } else if len(app.layout.findQuery) > 0 {
                 app.layout.findQuery = utf8PopLastChar(app.layout.findQuery)
             }
             return true
         }
         if ch != "" {
-            app.layout.findQuery = app.layout.findQuery + ch
+            if app.layout.findReplaceOpen && app.layout.findFocusedField == "replace" {
+                app.layout.findReplaceQuery = app.layout.findReplaceQuery + ch
+            } else {
+                app.layout.findQuery = app.layout.findQuery + ch
+            }
             return true
         }
     }
@@ -1184,10 +1301,10 @@ func handleIdeKeyFull(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, alt
         if keyName == "PageDown" || keyName == "Page_Down" { _ = app.git.scrollDiff(8); return true }
     }
     buf = app.activeBuffer()
-    if keyName == "Up" { buf.moveCursor(-1, 0, shiftMod); app.layout.activeLineDiagIdx = 0; return true }
-    if keyName == "Down" { buf.moveCursor(1, 0, shiftMod); app.layout.activeLineDiagIdx = 0; return true }
-    if keyName == "Left" { buf.moveCursor(0, -1, shiftMod); return true }
-    if keyName == "Right" { buf.moveCursor(0, 1, shiftMod); return true }
+    if keyName == "Up" { buf.moveCursor(-1, 0, shiftMod); app.layout.activeLineDiagIdx = 0; app.colorPicker.anchorX = 0; app.colorPicker.anchorY = 0; _ = app.syncAutoColorPicker(); return true }
+    if keyName == "Down" { buf.moveCursor(1, 0, shiftMod); app.layout.activeLineDiagIdx = 0; app.colorPicker.anchorX = 0; app.colorPicker.anchorY = 0; _ = app.syncAutoColorPicker(); return true }
+    if keyName == "Left" { buf.moveCursor(0, -1, shiftMod); app.colorPicker.anchorX = 0; app.colorPicker.anchorY = 0; _ = app.syncAutoColorPicker(); return true }
+    if keyName == "Right" { buf.moveCursor(0, 1, shiftMod); app.colorPicker.anchorX = 0; app.colorPicker.anchorY = 0; _ = app.syncAutoColorPicker(); return true }
     if keyName == "Home" { app.moveEditorHome(shiftMod); return true }
     if keyName == "End" { app.moveEditorEnd(shiftMod); return true }
     if keyName == "PageUp" || keyName == "Page_Up" { app.moveEditorPage(-16, shiftMod); return true }

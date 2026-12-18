@@ -11,7 +11,7 @@ import UpStudioApp, AgentTranscriptItem from ide.studio_app
 import SshHostConfig from remote.ssh_remote
 import IdeScene, DrawCmd, macMonoPointSize, linuxMonoPangoDesc from ide.scene_types
 import buildIdeMenus, parseMacMenuKeyEquiv from ide.menu_bar
-import buildIdeScene, handleIdeKeyFull, dispatchIdeMouseWithMods, dispatchMacMouseWithMods, updateSplitterDrag, endSplitterDrag, updateIdeHover from ide.ide_scene
+import buildIdeScene, handleIdeKeyFull, dispatchIdeMouseWithMods, dispatchMacMouseWithMods, dispatchIdeScroll, updateSplitterDrag, endSplitterDrag, updateIdeHover from ide.ide_scene
 import drawVectorIconMacAlpha, drawVectorIconCairoAlpha from ide.ide_icons
 import runWin32DesktopIde from ide.win32_ide
 import macLoadFrameworks, macCls, macSel, macNsStr, macStrFromNs, macCfStr, macResolveCtAttrKey, macResolveCfCallbacks, macInvokeWindowInit, macInvokeGetRect, macInvokeGetPoint, macInvokeGetF64, macMsgPtr0, macMsgPtr1, macMsgPtr2, macMsgPtrNextEvent, macMsgVoid0, macMsgVoid1, macMsgVoidBool, macMsgVoidI64, macMsgBool0, macMsgU64, macMsgU16, macCfRelease, macCfDictCreateMutable, macCfDictSetValue, macCfAttrStrCreate, macCgColorSpaceRgb, macCgColorSpaceRelease, macCgColorCreate, macCgColorRelease, macCgBitmapCreate, macCgBitmapCreateImage, macCgImageRelease, macCgContextRelease, macCgSave, macCgRestore, macCgScale, macCgSetLineWidth, macCgBeginPath, macCgMoveTo, macCgLineTo, macCgAddArc, macCgClosePath, macCgFillPath, macCgStrokePath, macCgSetTextPos, macCgSetAntialias, macCgSetAllowsFontSmooth, macCgSetShouldSmoothFonts, macCtFontCreate, macCtLineCreate, macCtLineDraw, macSetHexFill, macSetHexStroke, macFillRectTd, macStrokeRectTd, macFillRoundRectTd, macStrokeRoundRectTd, macClipboardGet, macClipboardSet, MacImeHost, MacImeResult from upkit.native.macos_api
@@ -494,6 +494,8 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
                 if macInvokeGetPoint(ev, "locationInWindow", ptBuf.ptr()) {
                     px = int(ptBuf.readF64(0))
                     py = winH - int(ptBuf.readF64(8))
+                    app.hoverX = px
+                    app.hoverY = py
                     if dispatchMacMouseWithMods(app, lastScene, int(evType), px, py, mAlt) {
                         macSyncStudioClipboard(app)
                         dirty = true
@@ -556,24 +558,22 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
                     macSyncStudioImeCaret(ime, app, winH)
                 }
             } else if evType == 22 {
-                # ScrollWheel
+                # ScrollWheel — hit-tested across sidebar, agent view, bottom dock, editor & modals
                 dy = macInvokeGetF64(ev, "scrollingDeltaY", 0.0)
                 if dy != 0.0 {
                     step = -2
                     if dy < 0.0 { step = 2 }
-                    if app.layout.refactorPreviewOpen {
-                        _ = app.scrollRefactorDiff(step)
-                    } else if app.layout.settingsOpen && app.layout.settingsCategory == "keybindings" {
-                        app.layout.settingsKeybindScroll = max(0, app.layout.settingsKeybindScroll + step)
-                    } else if app.focusTarget == "terminal" && app.layout.bottomDockOpen && app.layout.bottomDockPanel == "terminal" {
-                        if step < 0 { _ = app.terminals.activeTab().scrollUp(2) }
-                        else { _ = app.terminals.activeTab().scrollDown(2) }
-                    } else if app.activeViewerKind() == "diff" {
-                        _ = app.git.scrollDiff(step)
-                    } else {
-                        app.editorScrollLine = clamp(app.editorScrollLine + step, 0, max(0, app.activeBuffer().lineCount() - 1))
+                    spx = app.hoverX
+                    spy = app.hoverY
+                    if macInvokeGetPoint(ev, "locationInWindow", ptBuf.ptr()) {
+                        spx = int(ptBuf.readF64(0))
+                        spy = winH - int(ptBuf.readF64(8))
+                        app.hoverX = spx
+                        app.hoverY = spy
                     }
-                    dirty = true
+                    if dispatchIdeScroll(app, lastScene, spx, spy, step) {
+                        dirty = true
+                    }
                 }
             } else {
                 macMsgVoid1(nsApp, macSel("sendEvent:"), ev)
@@ -1023,21 +1023,19 @@ func lxStudioOnMotion(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
 func lxStudioOnScroll(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
     ctx = c.fromHandle<LxStudioGuiCtx>(ud)
     ev = c.load<GdkEventScroll>(evPtr)
-    step = 2
-    if ev.direction == 0 || ev.deltaY < 0.0 { step = -2 }
-    if ctx.app.layout.refactorPreviewOpen {
-        _ = ctx.app.scrollRefactorDiff(step)
-    } else if ctx.app.layout.settingsOpen && ctx.app.layout.settingsCategory == "keybindings" {
-        ctx.app.layout.settingsKeybindScroll = max(0, ctx.app.layout.settingsKeybindScroll + step)
-    } else if ctx.app.focusTarget == "terminal" && ctx.app.layout.bottomDockOpen && ctx.app.layout.bottomDockPanel == "terminal" {
-        if step < 0 { _ = ctx.app.terminals.activeTab().scrollUp(2) }
-        else { _ = ctx.app.terminals.activeTab().scrollDown(2) }
-    } else if ctx.app.activeViewerKind() == "diff" {
-        _ = ctx.app.git.scrollDiff(step)
-    } else {
-        ctx.app.editorScrollLine = clamp(ctx.app.editorScrollLine + step, 0, max(0, ctx.app.activeBuffer().lineCount() - 1))
+    step = 0
+    if ev.direction == 0 { step = -2 }
+    else if ev.direction == 1 { step = 2 }
+    else if ev.deltaY < 0.0 { step = -2 }
+    else if ev.deltaY > 0.0 { step = 2 }
+    if step == 0 { return 1 }
+    spx = int(ev.x)
+    spy = int(ev.y)
+    ctx.app.hoverX = spx
+    ctx.app.hoverY = spy
+    if dispatchIdeScroll(ctx.app, ctx.lastScene, spx, spy, step) {
+        lxGtkQueueDraw(widget)
     }
-    lxGtkQueueDraw(widget)
     return 1
 }
 

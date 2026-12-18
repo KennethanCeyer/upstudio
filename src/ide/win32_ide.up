@@ -4,7 +4,7 @@ import c
 import UpStudioApp from ide.studio_app
 import IdeScene, DrawCmd from ide.scene_types
 import remixIconPolys from ide.remix_paths
-import buildIdeScene, handleIdeKeyFull, dispatchIdeMouseWithMods, updateSplitterDrag, endSplitterDrag, updateIdeHover from ide.ide_scene
+import buildIdeScene, handleIdeKeyFull, dispatchIdeMouseWithMods, dispatchIdeScroll, updateSplitterDrag, endSplitterDrag, updateIdeHover from ide.ide_scene
 import encodeUtf8Cp from upkit.native.term_state
 import winDetachConsoleIfGui from upkit.native.pty_native
 import WinPoint, WinRect, WinWndClassExW, WinMsg, WinPaintStruct, WinGdiplusStartupInput, WinCompositionForm, rgbToCref, rgbToArgb, wGetModuleHandleW, wGlobalAlloc, wGlobalLock, wGlobalUnlock, wGlobalFree, wRegisterClassExW, wCreateWindowExW, wDestroyWindow, wShowWindow, wUpdateWindow, wGetClientRect, wInvalidateRect, wBeginPaint, wEndPaint, wDefWindowProcW, wGetMessageW, wTranslateMessage, wDispatchMessageW, wPostQuitMessage, wSetTimer, wKillTimer, wLoadCursorW, wGetKeyState, wFillRect, wOpenClipboard, wCloseClipboard, wEmptyClipboard, wGetClipboardData, wSetClipboardData, wIsClipboardFormatAvailable, wSetProcessDpiAware, wCreateCompatibleDC, wDeleteDC, wCreateCompatibleBitmap, wSelectObject, wDeleteObject, wGetStockObject, wCreatePen, wMoveToEx, wLineTo, wRectangle, wRoundRect, wBitBlt, wSetBkMode, wSetTextColor, wTextOutW, wCreateFontW, wDwmSetWinAttr, wImmGetContext, wImmReleaseContext, wImmGetCompStrW, wImmSetCompWin, wGdipStartup, wGdipCreateFromHDC, wGdipDeleteGraphics, wGdipSetSmoothingMode, wGdipCreateSolidFill, wGdipDeleteBrush, wGdipFillRect, wGdipFillEllipse, wSetDCBrushColor, wSetDCPenColor from upkit.native.win32_api
@@ -502,11 +502,14 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
         wEndPaint(hwnd, ps.cPtr())
         return 0
     }
-    if m == 0x0201 || m == 0x0204 {
+    if m == 0x0201 || m == 0x0204 || m == 0x0207 {
         btn = 1
         if m == 0x0204 { btn = 3 }
+        else if m == 0x0207 { btn = 2 }
         px = winIdeExtractLoWordSigned(lp)
         py = winIdeExtractHiWordSigned(lp)
+        ctx.app.hoverX = px
+        ctx.app.hoverY = py
         altMod = (int(wGetKeyState(0x12)) & 0x8000) != 0
         if dispatchIdeMouseWithMods(ctx.app, ctx.lastScene, btn, px, py, altMod) {
             winIdeSyncImePos(ctx)
@@ -538,16 +541,9 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
         delta = winIdeExtractHiWordSigned(wp)
         step = 2
         if delta > 0 { step = -2 }
-        if ctx.app.layout.refactorPreviewOpen {
-            _ = ctx.app.scrollRefactorDiff(step)
-        } else if ctx.app.layout.settingsOpen && ctx.app.layout.settingsCategory == "keybindings" {
-            ctx.app.layout.settingsKeybindScroll = max(0, ctx.app.layout.settingsKeybindScroll + step)
-        } else if ctx.app.activeViewerKind() == "diff" {
-            _ = ctx.app.git.scrollDiff(step)
-        } else {
-            ctx.app.editorScrollLine = clamp(ctx.app.editorScrollLine + step, 0, max(0, ctx.app.activeBuffer().lineCount() - 1))
+        if dispatchIdeScroll(ctx.app, ctx.lastScene, ctx.app.hoverX, ctx.app.hoverY, step) {
+            wInvalidateRect(hwnd, c.null(), 0)
         }
-        wInvalidateRect(hwnd, c.null(), 0)
         return 0
     }
     if m == 0x010D {

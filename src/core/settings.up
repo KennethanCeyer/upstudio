@@ -98,6 +98,8 @@ class StudioSettings {
     indentGuides: bool
     lineNumbers: bool
     formatOnSave: bool
+    organizeImportsOnSave: bool
+    colorPickerAuto: bool
     autoSave: str
 
     # Appearance
@@ -162,6 +164,8 @@ class StudioSettings {
         this.indentGuides = true
         this.lineNumbers = true
         this.formatOnSave = false
+        this.organizeImportsOnSave = false
+        this.colorPickerAuto = true
         this.autoSave = "off"
 
         this.themeId = "uplight-dark"
@@ -288,6 +292,8 @@ class StudioSettings {
             if ed.has("indentGuides") { this.indentGuides = ed.get("indentGuides").asBool() }
             if ed.has("lineNumbers") { this.lineNumbers = ed.get("lineNumbers").asBool() }
             if ed.has("formatOnSave") { this.formatOnSave = ed.get("formatOnSave").asBool() }
+            if ed.has("organizeImportsOnSave") { this.organizeImportsOnSave = ed.get("organizeImportsOnSave").asBool() }
+            if ed.has("colorPickerAuto") { this.colorPickerAuto = ed.get("colorPickerAuto").asBool() }
             if ed.has("autoSave") {
                 asv = ed.get("autoSave").asStr()
                 if isValidAutoSave(asv) { this.autoSave = asv } else { warns.push("invalid editor.autoSave") }
@@ -388,6 +394,8 @@ class StudioSettings {
             .setBool("indentGuides", this.indentGuides)
             .setBool("lineNumbers", this.lineNumbers)
             .setBool("formatOnSave", this.formatOnSave)
+            .setBool("organizeImportsOnSave", this.organizeImportsOnSave)
+            .setBool("colorPickerAuto", this.colorPickerAuto)
             .setStr("autoSave", this.autoSave)
 
         ap = json.object()
@@ -527,6 +535,14 @@ class StudioSettings {
         if actionId == "settings.formatOnSave.toggle" {
             this.formatOnSave = !this.formatOnSave
             return "formatOnSave=" + str(this.formatOnSave)
+        }
+        if actionId == "settings.organizeImportsOnSave.toggle" {
+            this.organizeImportsOnSave = !this.organizeImportsOnSave
+            return "organizeImportsOnSave=" + str(this.organizeImportsOnSave)
+        }
+        if actionId == "settings.colorPickerAuto.toggle" {
+            this.colorPickerAuto = !this.colorPickerAuto
+            return "colorPickerAuto=" + str(this.colorPickerAuto)
         }
         if actionId == "settings.autoSave.cycle" {
             if this.autoSave == "off" { this.autoSave = "afterDelay" }

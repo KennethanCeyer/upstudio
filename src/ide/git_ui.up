@@ -2,7 +2,7 @@
 
 import path
 import UpStudioApp from ide.studio_app
-import IdeScene, IdePalette, truncateText, padLineNum, estimateTextWidthPx, paintImePreedit from ide.scene_types
+import IdeScene, IdePalette, truncateText, padLineNum, estimateTextWidthPx, paintImePreedit, paintScrollbar from ide.scene_types
 
 func paintGitSourceControlDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, dockX: int, yStart: int, dockW: int, maxBottom: int) -> nil {
     y = yStart
@@ -120,20 +120,24 @@ func paintGitSourceControlDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
             sc.text("Working tree clean", float(dockX + 30), float(y + 2), pal.textSecondary, "uiSm")
             y += 24
         } else {
-            for i in range(min(len(unstaged), 7)) {
+            uStart = clamp(app.leftGitScroll, 0, max(0, len(unstaged) - 1))
+            uTopY = y
+            uVis = max(1, (maxBottom - 26 - uTopY) / 22)
+            for i in range(uStart, len(unstaged)) {
                 if y + 22 > maxBottom - 26 { break }
                 e = unstaged[i]
                 sc.text(e.badgeCode(), float(dockX + 12), float(y + 2), pal.warnYellow, "monoBold")
                 sc.text(truncateText(path.base(e.relPath), 12), float(dockX + 28), float(y + 2), pal.textSecondary, "uiSm")
-                sc.addHit("action", "git.openDiff:" + e.relPath, dockX + 10, y, dockW - 76, 20)
-                sc.icon("diff", float(dockX + dockW - 64), float(y + 4), 11.0, pal.textMuted)
-                sc.addHit("action", "git.openDiff:" + e.relPath, dockX + dockW - 68, y, 18, 20)
-                sc.icon("trash", float(dockX + dockW - 44), float(y + 4), 11.0, pal.textMuted)
-                sc.addHit("action", "git.discard:" + e.relPath, dockX + dockW - 48, y, 18, 20)
-                sc.icon("add", float(dockX + dockW - 24), float(y + 4), 11.0, pal.textPrimary)
-                sc.addHit("action", "git.stage:" + e.relPath, dockX + dockW - 28, y, 20, 20)
+                sc.addHit("action", "git.openDiff:" + e.relPath, dockX + 10, y, dockW - 80, 20)
+                sc.icon("diff", float(dockX + dockW - 68), float(y + 4), 11.0, pal.textMuted)
+                sc.addHit("action", "git.openDiff:" + e.relPath, dockX + dockW - 72, y, 18, 20)
+                sc.icon("trash", float(dockX + dockW - 48), float(y + 4), 11.0, pal.textMuted)
+                sc.addHit("action", "git.discard:" + e.relPath, dockX + dockW - 52, y, 18, 20)
+                sc.icon("add", float(dockX + dockW - 28), float(y + 4), 11.0, pal.textPrimary)
+                sc.addHit("action", "git.stage:" + e.relPath, dockX + dockW - 32, y, 20, 20)
                 y += 22
             }
+            paintScrollbar(sc, pal, dockX + dockW - 7, uTopY, max(24, maxBottom - 26 - uTopY), uStart, uVis, len(unstaged))
         }
         if len(app.git.stashes) > 0 && y + 24 < maxBottom {
             y += 6
@@ -172,38 +176,46 @@ func paintGitSourceControlDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
         sc.addHit("action", "git.branchCreate", dockX + dockW - 58, y, 48, 24)
         y += 32
 
-        for i in range(min(len(app.git.branches), 12)) {
+        bTopY = y
+        bStart = clamp(app.leftGitScroll, 0, max(0, len(app.git.branches) - 1))
+        bVis = max(1, (maxBottom - bTopY) / 25)
+        for i in range(bStart, len(app.git.branches)) {
             if y + 24 > maxBottom { break }
             b = app.git.branches[i]
             if b.current {
-                sc.surface(float(dockX + 8), float(y), float(dockW - 16), 22.0, 6.0, pal.bgActive)
+                sc.surface(float(dockX + 8), float(y), float(dockW - 20), 22.0, 6.0, pal.bgActive)
             }
             icCol = pal.textMuted
             if b.current { icCol = pal.textPrimary }
             sc.icon("git", float(dockX + 14), float(y + 5), 12.0, icCol)
             sc.text(truncateText(b.name, 20), float(dockX + 32), float(y + 5), pal.textPrimary, "monoSm")
-            sc.addHit("action", "git.branchSwitch:" + b.name, dockX + 8, y, dockW - 16, 22)
+            sc.addHit("action", "git.branchSwitch:" + b.name, dockX + 8, y, dockW - 20, 22)
             y += 25
         }
+        paintScrollbar(sc, pal, dockX + dockW - 7, bTopY, max(24, maxBottom - bTopY), bStart, bVis, len(app.git.branches))
     } else {
         # Commit History log (clickable to inspect Commit Side-by-Side Diff)
         sc.text("COMMIT HISTORY (" + str(len(app.git.commits)) + ")", float(dockX + 12), float(y), pal.textMuted, "monoSm")
         y += 20
-        for i in range(min(len(app.git.commits), 10)) {
+        cTopY = y
+        cStart = clamp(app.leftGitScroll, 0, max(0, len(app.git.commits) - 1))
+        cVis = max(1, (maxBottom - cTopY) / 36)
+        for i in range(cStart, len(app.git.commits)) {
             if y + 34 > maxBottom { break }
             c = app.git.commits[i]
             isInspected = app.git.diffCommitHash != "" && (app.git.diffCommitHash == c.hash || c.hash.startsWith(app.git.diffCommitHash))
             if isInspected {
-                sc.surface(float(dockX + 8), float(y - 1), float(dockW - 16), 33.0, 6.0, pal.bgActive)
+                sc.surface(float(dockX + 8), float(y - 1), float(dockW - 20), 33.0, 6.0, pal.bgActive)
             }
             sc.icon("git-commit", float(dockX + 12), float(y + 3), 12.0, pal.textMuted)
             sc.text(c.shortHash, float(dockX + 28), float(y + 2), pal.textPrimary, "monoBold")
-            sc.text(c.date, float(dockX + dockW - 76), float(y + 2), pal.textMuted, "monoSm")
-            sc.text(truncateText(c.subject, max(16, (dockW - 34) / 7)), float(dockX + 14), float(y + 16), pal.textSecondary, "uiSm")
-            sc.addHit("action", "git.openCommitDiff:" + c.hash, dockX + 8, y - 1, dockW - 16, 33)
-            sc.line(float(dockX + 12), float(y + 32), float(dockX + dockW - 12), float(y + 32), pal.borderHairline, 0.6)
+            sc.text(c.date, float(dockX + dockW - 80), float(y + 2), pal.textMuted, "monoSm")
+            sc.text(truncateText(c.subject, max(16, (dockW - 38) / 7)), float(dockX + 14), float(y + 16), pal.textSecondary, "uiSm")
+            sc.addHit("action", "git.openCommitDiff:" + c.hash, dockX + 8, y - 1, dockW - 20, 33)
+            sc.line(float(dockX + 12), float(y + 32), float(dockX + dockW - 14), float(y + 32), pal.borderHairline, 0.6)
             y += 36
         }
+        paintScrollbar(sc, pal, dockX + dockW - 7, cTopY, max(24, maxBottom - cTopY), cStart, cVis, len(app.git.commits))
     }
 }
 

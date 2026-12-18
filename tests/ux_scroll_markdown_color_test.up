@@ -1,0 +1,345 @@
+# upstudio/tests/ux_scroll_markdown_color_test.up - Tests for hit-tested multi-pane scrolling, Markdown viewer, inline color palette picker, Find & Replace All, Auto Format & Sort Imports
+
+import file
+import path
+import detectViewerKind, parseMarkdownBlocks, stripInlineMarkdown from core.viewer
+import findColorsInLine, findColorAtCursor, formatColorValue, adjustColorChannel, defaultColorPresets, colorRed, colorGreen, colorBlue, makeRgb from core.color_tools
+import UpStudioApp, AgentTranscriptItem from ide.studio_app
+import buildIdeScene, dispatchIdeScroll, updateIdeHover, handleIdeClick, handleIdeKeyFull from ide.ide_scene
+
+func mkUxTempDir(name: str) -> str {
+    dir = "/tmp/upstudio_ux_" + name
+    file.mkdirAll(dir)
+    file.mkdirAll(path.join(dir, "src"))
+    file.mkdirAll(path.join(dir, "tests"))
+    wsSet = path.join(dir, ".upstudio/settings.json")
+    if file.exists(wsSet) { file.remove(wsSet) }
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"uxdemo\"\nversion = \"0.1.0\"\n")
+    header = "import time\nimport path\nimport file\n\nfunc main() {\n    accent = \"#6EB8FF\"\n    bgHex = 0x111111\n    rgbCol = \"rgb(30, 117, 62)\"\n    shortHex = \"#F0A\"\n    alphaHex = \"#FF5F56CC\"\n"
+    sb = StrBuf()
+    sb.append(header)
+    for i in range(40) {
+        sb.append("    v" + str(i) + " = path.base(\"a/b.up\")\n")
+    }
+    sb.append("    print(str(file.exists(\"upkg.toml\")))\n}\n")
+    file.writeAll(path.join(dir, "src/main.up"), sb.str())
+    for i in range(25) {
+        file.writeAll(path.join(dir, "src/mod_" + str(i) + ".up"), "func fn" + str(i) + "() -> int { return " + str(i) + " }\n")
+    }
+    file.writeAll(path.join(dir, "README.md"), "# UpStudio Guide\n\n## Features\n\n### Details\n\n> Fast **native** `IDE` with [Docs](https://example.com)\n\n- [x] Hit-tested scroll\n- [ ] Cloud sync\n- Bullet item\n\n```up\nfunc hi() { print(\"ok\") }\n```\n\n| ColA | ColB |\n| --- | --- |\n| 1 | 2 |\n\n---\n\nParagraph text.\n")
+    file.writeAll(path.join(dir, "data.json"), "{\"b\":2,\"a\":1}\n")
+    file.writeAll(path.join(dir, "tests/sample_test.up"), "test \"ux sample\" {\n    assertEq(1 + 1, 2)\n}\n")
+    return dir
+}
+
+test "hit-tested scroll routes independently to sidebar, agent, bottom dock & editor without leaking" {
+    dir = mkUxTempDir("scroll")
+    app = UpStudioApp(dir, "dark", "up-coder-local")
+    app.layout.leftDockOpen = true
+    app.layout.leftDockPanel = "project"
+    app.layout.rightDockOpen = true
+    app.layout.bottomDockOpen = true
+    app.layout.bottomDockPanel = "problems"
+    for i in range(18) {
+        app.agentTranscript.push(AgentTranscriptItem("user", "Prompt " + str(i), "Message body " + str(i)))
+        app.agentTranscript.push(AgentTranscriptItem("assistant", "Reply " + str(i), "Assistant explanation " + str(i)))
+    }
+
+    sc = buildIdeScene(app, 1440, 900)
+    assertEq(app.editorScrollLine, 0)
+    assertEq(app.explorerScroll, 0)
+    assertEq(app.agentScrollOffset, 0)
+
+    # 1. Scroll over Left Sidebar (x=150, y=300) -> ONLY explorerScroll moves, NOT editorScrollLine
+    okLeft = dispatchIdeScroll(app, sc, 150, 300, 3)
+    assertTrue(okLeft)
+    assertTrue(app.explorerScroll > 0)
+    assertEq(app.editorScrollLine, 0)
+
+    # 2. Scroll UP over Right Agent Dock (x=1300, y=300) -> ONLY agentScrollOffset moves up into history
+    okAgentUp = dispatchIdeScroll(app, sc, 1300, 300, -2)
+    assertTrue(okAgentUp)
+    assertEq(app.agentScrollOffset, 2)
+    assertEq(app.editorScrollLine, 0)
+
+    # Re-render with scrolled agent -> Latest pill appears, clicking agent.scrollLatest returns to 0
+    _ = buildIdeScene(app, 1440, 900)
+    _ = app.runAction("agent.scrollLatest")
+    assertEq(app.agentScrollOffset, 0)
+
+    # 3. Scroll over Bottom Dock (Terminal) -> scrolls terminal, NOT editor
+    app.layout.bottomDockPanel = "terminal"
+    for i in range(30) { app.terminals.appendActiveLine("line " + str(i)) }
+    scTerm = buildIdeScene(app, 1440, 900)
+    okTerm = dispatchIdeScroll(app, scTerm, 640, 820, -3)
+    assertTrue(okTerm)
+    assertTrue(app.terminals.activeTab().scrollOffset > 0)
+    assertEq(app.editorScrollLine, 0)
+
+    # 4. Hover-tracked fallback (Win32 WM_MOUSEWHEEL style px=0, py=0 uses app.hoverX/Y)
+    _ = updateIdeHover(app, sc, 150, 300)
+    prevExp = app.explorerScroll
+    okFallback = dispatchIdeScroll(app, sc, 0, 0, 2)
+    assertTrue(okFallback)
+    assertTrue(app.explorerScroll > prevExp)
+    assertEq(app.editorScrollLine, 0)
+
+    # 5. Scroll over Editor center (x=600, y=300) -> scrolls editorScrollLine
+    okEd = dispatchIdeScroll(app, sc, 600, 300, 4)
+    assertTrue(okEd)
+    assertEq(app.editorScrollLine, 4)
+
+    # 6. Other sidebar panels (search, outline, tests, git, debug, remote, modules) all scroll safely
+    app.wsSearch.query = "func"
+    _ = app.runAction("wsSearch.run")
+    app.layout.leftDockPanel = "search"
+    scS = buildIdeScene(app, 1440, 900)
+    _ = dispatchIdeScroll(app, scS, 150, 300, 2)
+    assertTrue(app.leftSearchScroll >= 0)
+
+    app.layout.leftDockPanel = "outline"
+    scO = buildIdeScene(app, 1440, 900)
+    _ = dispatchIdeScroll(app, scO, 150, 300, 1)
+    assertTrue(app.leftOutlineScroll >= 0)
+
+    app.layout.leftDockPanel = "tests"
+    scT = buildIdeScene(app, 1440, 900)
+    _ = dispatchIdeScroll(app, scT, 150, 300, 1)
+    assertTrue(app.leftTestsScroll >= 0)
+
+    app.layout.leftDockPanel = "modules"
+    scM = buildIdeScene(app, 1440, 900)
+    _ = dispatchIdeScroll(app, scM, 150, 300, 1)
+    assertTrue(app.leftModulesScroll >= 0)
+
+    app.layout.leftDockPanel = "git"
+    scG = buildIdeScene(app, 1440, 900)
+    _ = dispatchIdeScroll(app, scG, 150, 300, 1)
+    assertTrue(app.leftGitScroll >= 0)
+
+    app.layout.leftDockPanel = "debug"
+    scD = buildIdeScene(app, 1440, 900)
+    _ = dispatchIdeScroll(app, scD, 150, 300, 1)
+    assertTrue(app.leftDebugScroll >= 0)
+
+    app.layout.leftDockPanel = "remote"
+    scR = buildIdeScene(app, 1440, 900)
+    _ = dispatchIdeScroll(app, scR, 150, 300, 1)
+    assertTrue(app.leftRemoteScroll >= 0)
+
+    app.layout.bottomDockPanel = "problems"
+    scPr = buildIdeScene(app, 1440, 900)
+    _ = dispatchIdeScroll(app, scPr, 640, 820, 1)
+    assertTrue(app.problemsScroll >= 0)
+
+    # 7. Command Palette modal traps wheel scroll without scrolling editor
+    edBefore = app.editorScrollLine
+    _ = app.runAction("palette.toggle")
+    scPal = buildIdeScene(app, 1440, 900)
+    okPal = dispatchIdeScroll(app, scPal, 700, 200, 3)
+    assertTrue(okPal)
+    assertTrue(app.layout.paletteScroll > 0)
+    assertEq(app.editorScrollLine, edBefore)
+    _ = app.runAction("palette.toggle")
+}
+
+test "markdown live viewer detects .md, parses blocks, renders split/preview/source & scrolls preview independently" {
+    assertEq(detectViewerKind("README.md"), "markdown")
+    assertEq(detectViewerKind("docs/guide.markdown"), "markdown")
+    assertEq(stripInlineMarkdown("Fast **native** `IDE` [Docs](https://up.dev)"), "Fast native IDE Docs")
+
+    dir = mkUxTempDir("markdown")
+    app = UpStudioApp(dir, "light", "up-coder-local")
+    assertTrue(app.openFile("README.md"))
+    assertEq(app.activeViewerKind(), "markdown")
+    assertEq(app.markdownViewMode, "split")
+
+    blocks = parseMarkdownBlocks(app.activeBuffer().text())
+    assertTrue(len(blocks) >= 12)
+    hasH1 = false
+    hasCode = false
+    hasTable = false
+    hasCheck = false
+    for i in range(len(blocks)) {
+        if blocks[i].kind == "h1" { hasH1 = true }
+        if blocks[i].kind == "code" { hasCode = true }
+        if blocks[i].kind == "table" { hasTable = true }
+        if blocks[i].kind == "checkDone" { hasCheck = true }
+    }
+    assertTrue(hasH1)
+    assertTrue(hasCode)
+    assertTrue(hasTable)
+    assertTrue(hasCheck)
+
+    # Split mode: right half has markdownPreview scroll region independent from left editor
+    scSplit = buildIdeScene(app, 1440, 900)
+    prevEd = app.editorScrollLine
+    okMdScroll = dispatchIdeScroll(app, scSplit, 920, 320, 3)
+    assertTrue(okMdScroll)
+    assertEq(app.viewerScroll, 3)
+    assertEq(app.editorScrollLine, prevEd)
+
+    # Cycle modes: split -> preview -> source -> split
+    _ = app.runAction("viewer.markdownMode")
+    assertEq(app.markdownViewMode, "preview")
+    _ = buildIdeScene(app, 1440, 900)
+    _ = app.runAction("viewer.markdownMode")
+    assertEq(app.markdownViewMode, "source")
+    _ = buildIdeScene(app, 1440, 900)
+    _ = app.runAction("viewer.markdownMode:split")
+    assertEq(app.markdownViewMode, "split")
+}
+
+test "inline color swatch detection, automatic color palette popup & in-place literal editing" {
+    line = "c1 = \"#6EB8FF\"; c2 = 0x112233; c3 = rgb(30, 117, 62); c4 = #F0A; c5 = #FF5F56CC"
+    ms = findColorsInLine(line, 1)
+    assertEq(len(ms), 5)
+    assertEq(ms[0].rgb, 0x6EB8FF)
+    assertEq(ms[0].formatKind, "hex6")
+    assertEq(ms[1].rgb, 0x112233)
+    assertEq(ms[1].formatKind, "0x6")
+    assertEq(ms[2].rgb, makeRgb(30, 117, 62))
+    assertEq(ms[2].formatKind, "rgb")
+    assertEq(ms[3].rgb, 0xFF00AA)
+    assertEq(ms[3].formatKind, "hex3")
+    assertEq(ms[4].rgb, 0xFF5F56)
+    assertEq(ms[4].formatKind, "hex8")
+
+    assertEq(formatColorValue(0x6EB8FF, "hex6"), "#6EB8FF")
+    assertEq(formatColorValue(0x6EB8FF, "0x6"), "0x6EB8FF")
+    assertEq(formatColorValue(makeRgb(30, 117, 62), "rgb"), "rgb(30, 117, 62)")
+    assertEq(formatColorValue(0xFF00AA, "hex3"), "#F0A")
+    assertEq(formatColorValue(0xFF5F56, "hex8"), "#FF5F56FF")
+
+    adj = adjustColorChannel(makeRgb(100, 100, 100), 16, -16, 0)
+    assertEq(colorRed(adj), 116)
+    assertEq(colorGreen(adj), 84)
+    assertEq(colorBlue(adj), 100)
+    assertTrue(len(defaultColorPresets()) >= 24)
+
+    dir = mkUxTempDir("colors")
+    app = UpStudioApp(dir, "dark", "up-coder-local")
+    assertTrue(app.openFile("src/main.up"))
+    buf = app.activeBuffer()
+    # Line 6 has: accent = "#6EB8FF"
+    buf.setCursor(6, 16)
+    assertTrue(app.syncAutoColorPicker())
+    assertTrue(app.colorPicker.open)
+    assertEq(app.colorPicker.rgb, 0x6EB8FF)
+
+    # Render popover & pick Coral (0xFF5F56)
+    _ = buildIdeScene(app, 1440, 900)
+    _ = app.runAction("color.pick:" + str(0xFF5F56))
+    assertTrue(buf.lineAt(6).contains("#FF5F56"))
+
+    # Channel adjust & Escape close
+    _ = app.runAction("color.adjust:light")
+    assertTrue(!buf.lineAt(6).contains("#FF5F56"))
+    assertTrue(handleIdeKeyFull(app, "Escape", "", false, false, false, false))
+    assertTrue(!app.colorPicker.open)
+
+    # Format preserved for 0xRRGGBB on line 7
+    buf.setCursor(7, 15)
+    assertTrue(app.syncAutoColorPicker())
+    assertEq(app.colorPicker.formatKind, "0x6")
+    _ = app.runAction("color.pick:" + str(0x27C93F))
+    assertTrue(buf.lineAt(7).contains("0x27C93F"))
+}
+
+test "in-file Find & Replace All, Auto Format (.up & .json), Sort Imports & Gutter Test Play" {
+    dir = mkUxTempDir("edittools")
+    app = UpStudioApp(dir, "dark", "up-coder-local")
+    assertTrue(app.openFile("src/main.up"))
+
+    # 1. Cmd+H opens Find & Replace bar, Tab switches field, Replace One & Replace All work cleanly
+    assertTrue(handleIdeKeyFull(app, "h", "h", true, false, false, false))
+    assertTrue(app.layout.findBarOpen)
+    assertTrue(app.layout.findReplaceOpen)
+    assertTrue(handleIdeKeyFull(app, "Tab", "", false, false, false, false))
+    assertEq(app.layout.findFocusedField, "find")
+    assertTrue(handleIdeKeyFull(app, "Tab", "", false, false, false, false))
+    assertEq(app.layout.findFocusedField, "replace")
+    assertTrue(handleIdeKeyFull(app, "x", "x", false, false, false, false))
+    assertTrue(handleIdeKeyFull(app, "BackSpace", "", false, false, false, false))
+    app.layout.findQuery = "v1"
+    app.layout.findReplaceQuery = "valOne"
+    assertTrue(app.replaceCurrentFindMatch())
+    assertTrue(app.activeBuffer().text().contains("valOne"))
+    app.layout.findQuery = "v0"
+    app.layout.findReplaceQuery = "valZero"
+    _ = buildIdeScene(app, 1440, 900)
+    repCount = app.replaceAllInActiveBuffer()
+    assertEq(repCount, 1)
+    assertTrue(app.activeBuffer().text().contains("valZero"))
+
+    # 2. Sort & Organize Imports removes unused `import time` and sorts `file` before `path`
+    changed = app.sortAndOrganizeImportsNow()
+    assertTrue(changed)
+    txtAfter = app.activeBuffer().text()
+    assertTrue(!txtAfter.contains("import time"))
+    assertTrue(txtAfter.indexOf("import file") < txtAfter.indexOf("import path"))
+
+    # 3. Format Document works for .up and .json preserving Undo, plus Save with formatOnSave + organizeImportsOnSave
+    resUp = app.formatActiveDocument()
+    assertTrue(resUp.contains("Formatted"))
+    assertTrue(app.settings.applyAction("settings.formatOnSave.toggle") != "")
+    assertTrue(app.settings.applyAction("settings.organizeImportsOnSave.toggle") != "")
+    assertTrue(app.settings.organizeImportsOnSave)
+    assertTrue(app.saveActiveBuffer())
+
+    assertTrue(app.openFile("data.json"))
+    resJson = app.formatActiveDocument()
+    assertTrue(resJson.contains("Formatted JSON"))
+    assertTrue(app.activeBuffer().text().contains("\n"))
+    assertTrue(app.saveActiveBuffer())
+
+    # 4. Color picker manual toggle (Alt+C), swatch hitbox click, settings toggle & Gutter Test Play click
+    assertTrue(app.openFile("src/main.up"))
+    app.activeBuffer().setCursor(6, 1)
+    assertTrue(handleIdeKeyFull(app, "c", "c", false, true, false, false))
+    assertTrue(app.colorPicker.open)
+    assertTrue(handleIdeKeyFull(app, "c", "c", false, true, false, false))
+    assertTrue(!app.colorPicker.open)
+    scCol = buildIdeScene(app, 1440, 900)
+    for i in range(len(scCol.hits)) {
+        if scCol.hits[i].id == "colorSwatch" {
+            assertTrue(handleIdeClick(app, scCol, scCol.hits[i].x + 2, scCol.hits[i].y + 2))
+            assertTrue(app.colorPicker.open)
+            break
+        }
+    }
+    _ = app.runAction("color.adjust:r+")
+    _ = app.runAction("color.adjust:r-")
+    _ = app.runAction("color.adjust:g+")
+    _ = app.runAction("color.adjust:g-")
+    _ = app.runAction("color.adjust:b+")
+    _ = app.runAction("color.adjust:b-")
+    _ = app.runAction("color.adjust:dark")
+    _ = app.runAction("color.picker.close")
+    assertTrue(!app.colorPicker.open)
+
+    _ = app.settings.applyAction("settings.colorPickerAuto.toggle")
+    assertTrue(!app.settings.colorPickerAuto)
+    assertTrue(app.settings.saveWorkspace(dir))
+    assertTrue(app.openFile("tests/sample_test.up"))
+    scTest = buildIdeScene(app, 1440, 900)
+    hasRunHit = false
+    for i in range(len(scTest.hits)) {
+        if scTest.hits[i].id == "runTestLine" {
+            hasRunHit = true
+            _ = handleIdeClick(app, scTest, scTest.hits[i].x + 2, scTest.hits[i].y + 2)
+            break
+        }
+    }
+    assertTrue(hasRunHit)
+}
+
+test "color scanning & markdown parsing have 0-byte memory leaks" {
+    assertNoLeak("color_and_markdown") {
+        ms = findColorsInLine("bg = #112233; fg = 0xAABBCC; c = rgb(10, 20, 30)", 1)
+        assertEq(len(ms), 3)
+        _ = formatColorValue(ms[0].rgb, "hex6")
+        bs = parseMarkdownBlocks("# Title\n\n- item\n\n```up\nprint(1)\n```\n")
+        assertTrue(len(bs) >= 4)
+    }
+}

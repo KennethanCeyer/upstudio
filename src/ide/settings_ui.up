@@ -68,6 +68,8 @@ func allSearchableSettings() -> List<SettingSearchItem> {
     items.push(SettingSearchItem("editor", "Indent Guides", "Display vertical indentation guide lines", "toggle", "indentGuides", "guides.toggle", ""))
     items.push(SettingSearchItem("editor", "Line Numbers", "Show line numbers in editor gutter", "toggle", "lineNumbers", "settings.lineNumbers.toggle", ""))
     items.push(SettingSearchItem("editor", "Format on Save", "Run builtin.up-fmt automatically on save", "toggle", "formatOnSave", "settings.formatOnSave.toggle", ""))
+    items.push(SettingSearchItem("editor", "Organize Imports on Save", "Sort & prune unused imports automatically on save", "toggle", "organizeImportsOnSave", "settings.organizeImportsOnSave.toggle", ""))
+    items.push(SettingSearchItem("editor", "Auto Color Palette Popup", "Automatically open inline color picker on color literals", "toggle", "colorPickerAuto", "settings.colorPickerAuto.toggle", ""))
     items.push(SettingSearchItem("editor", "Auto Save", "off · afterDelay · onFocusChange", "cycle", "autoSave", "settings.autoSave.cycle", ""))
 
     # Appearance
@@ -136,6 +138,8 @@ func settingBoolVal(app: UpStudioApp, key: str) -> bool {
     if key == "indentGuides" { return s.indentGuides }
     if key == "lineNumbers" { return s.lineNumbers }
     if key == "formatOnSave" { return s.formatOnSave }
+    if key == "organizeImportsOnSave" { return s.organizeImportsOnSave }
+    if key == "colorPickerAuto" { return s.colorPickerAuto }
     if key == "showMenuBar" { return s.showMenuBar }
     if key == "showStatusBar" { return s.showStatusBar }
     if key == "lintOnSave" { return s.lintOnSave }
@@ -309,6 +313,8 @@ func paintEditorSettingsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, px
     y = paintSettingToggleRow(sc, pal, px, y, pw, "Minimap & Overview Ruler", "Render code minimap & breakpoint ruler", s.minimap, "minimap.toggle")
     y = paintSettingToggleRow(sc, pal, px, y, pw, "Indent Guides", "Display vertical indentation guide lines", s.indentGuides, "guides.toggle")
     y = paintSettingToggleRow(sc, pal, px, y, pw, "Format on Save", "Run builtin.up-fmt automatically on save", s.formatOnSave, "settings.formatOnSave.toggle")
+    y = paintSettingToggleRow(sc, pal, px, y, pw, "Organize Imports on Save", "Sort & prune unused imports on save", s.organizeImportsOnSave, "settings.organizeImportsOnSave.toggle")
+    y = paintSettingToggleRow(sc, pal, px, y, pw, "Auto Color Palette Popup", "Show color palette popover on color literals", s.colorPickerAuto, "settings.colorPickerAuto.toggle")
     paintSettingCycleRow(sc, pal, px, y, pw, "Auto Save", "off · afterDelay · onFocusChange", s.autoSave, "settings.autoSave.cycle")
 }
 

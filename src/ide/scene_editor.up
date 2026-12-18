@@ -2,12 +2,13 @@
 
 import TextBuffer from core.buffer
 import UpStudioApp from ide.studio_app
-import IdeScene, IdePalette, truncateText, padLineNum, iconForFile, estimateTextWidthPx, paintImePreedit from ide.scene_types
+import IdeScene, IdePalette, truncateText, padLineNum, iconForFile, estimateTextWidthPx, paintImePreedit, paintScrollbar from ide.scene_types
 import paintQuickFixPopover from ide.quickfix_ui
 import paintBreakpointBadge, paintDataTipPopover from ide.debug_ui
 import paintSideBySideDiffPane from ide.git_ui
 import tokenizeLine from core.syntax
-import parseCsvTable, inspectJsonText, inspectImageFile from core.viewer
+import parseCsvTable, inspectJsonText, inspectImageFile, parseMarkdownBlocks from core.viewer
+import findColorsInLine, defaultColorPresets, colorRed, colorGreen, colorBlue, formatColorValue from core.color_tools
 
 func buildSquigglePoints(startX: float, baseY: float, widthPx: float) -> str {
     w = widthPx
@@ -63,51 +64,166 @@ func paintMinimap(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: TextBuff
 
 func paintInlineFindBar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, edX: int, edY: int, edW: int) -> nil {
     if !app.layout.findBarOpen { return }
-    bw = min(332, edW - 24)
+    bw = min(376, edW - 24)
+    bh = 36
+    if app.layout.findReplaceOpen { bh = 68 }
     bx = edX + edW - bw - 14
     by = edY + 8
-    sc.popover(float(bx), float(by), float(bw), 34.0, 8.0, pal.bgElevated, pal.borderFocus)
-    sc.icon("search", float(bx + 10), float(by + 10), 13.0, pal.textMuted)
+    sc.popover(float(bx), float(by), float(bw), float(bh), 8.0, pal.bgElevated, pal.borderFocus)
+
+    # Toggle Replace chevron
+    chevIc = "chevron-right"
+    if app.layout.findReplaceOpen { chevIc = "chevron-down" }
+    sc.icon(chevIc, float(bx + 7), float(by + 11), 11.0, pal.textSecondary)
+    sc.addHit("action", "find.replaceToggle", bx + 3, by + 6, 18, 22)
+
+    sc.icon("search", float(bx + 24), float(by + 11), 12.0, pal.textMuted)
     findPre = ""
-    if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "findBar" {
+    if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "findBar" && app.layout.findFocusedField != "replace" {
         findPre = app.imePreedit
     }
+    inX = float(bx + 40)
     if app.layout.findQuery == "" && findPre == "" {
-        sc.text("Find in file…", float(bx + 28), float(by + 10), pal.textMuted, "monoSm")
-        if app.activeImeTarget() == "findBar" {
-            app.setImeCaret(float(bx + 28), float(by + 8), 18.0)
+        sc.text("Find in file…", inX, float(by + 10), pal.textMuted, "monoSm")
+        if app.activeImeTarget() == "findBar" && app.layout.findFocusedField != "replace" {
+            sc.line(inX, float(by + 8), inX, float(by + 25), pal.textPrimary, 1.5)
+            app.setImeCaret(inX, float(by + 8), 18.0)
         }
     } else {
         shownF = truncateText(app.layout.findQuery, 18)
-        sc.text(shownF, float(bx + 28), float(by + 10), pal.textPrimary, "monoSm")
-        fx = float(bx + 28) + estimateTextWidthPx(shownF, 7.0)
+        sc.text(shownF, inX, float(by + 10), pal.textPrimary, "monoSm")
+        fx = inX + estimateTextWidthPx(shownF, 7.0)
         if findPre != "" {
             pw = paintImePreedit(sc, findPre, fx, float(by + 10), 16.0, 7.0, pal.textPrimary, "monoSm")
             app.setImeCaret(fx + pw, float(by + 8), 18.0)
-        } else if app.activeImeTarget() == "findBar" {
+        } else if app.activeImeTarget() == "findBar" && app.layout.findFocusedField != "replace" {
             sc.line(fx, float(by + 8), fx, float(by + 25), pal.textPrimary, 1.5)
             app.setImeCaret(fx, float(by + 8), 18.0)
         }
     }
+    sc.addHit("action", "find.focus:find", bx + 22, by + 4, bw - 160, 26)
 
     matches = app.findMatchCount()
     sc.text(str(matches) + " hits", float(bx + bw - 134), float(by + 10), pal.accent, "monoSm")
 
     # Case & Regex icon pills + Close
     cBg = pal.bgSubtle
-    if app.layout.findCaseSensitive { cBg = pal.accentSoft }
+    if app.layout.findCaseSensitive { cBg = pal.bgActive }
     sc.surface(float(bx + bw - 82), float(by + 6), 22.0, 22.0, 5.0, cBg)
     sc.text("Aa", float(bx + bw - 78), float(by + 10), pal.textPrimary, "monoSm")
     sc.addHit("action", "find.case", bx + bw - 82, by + 6, 22, 22)
 
     rBg = pal.bgSubtle
-    if app.layout.findRegex { rBg = pal.accentSoft }
+    if app.layout.findRegex { rBg = pal.bgActive }
     sc.surface(float(bx + bw - 56), float(by + 6), 22.0, 22.0, 5.0, rBg)
     sc.text(".*", float(bx + bw - 52), float(by + 10), pal.textPrimary, "monoSm")
     sc.addHit("action", "find.regex", bx + bw - 56, by + 6, 22, 22)
 
     sc.icon("close", float(bx + bw - 24), float(by + 11), 11.0, pal.textMuted)
     sc.addHit("action", "find.toggle", bx + bw - 30, by + 6, 24, 22)
+
+    # Row 2: Replace input + Replace + Replace All
+    if app.layout.findReplaceOpen {
+        ry2 = by + 36
+        sc.line(float(bx + 8), float(ry2 - 2), float(bx + bw - 8), float(ry2 - 2), pal.borderHairline, 0.8)
+        sc.surface(float(bx + 24), float(ry2 + 2), float(bw - 160), 24.0, 5.0, pal.bgCanvas)
+        repPre = ""
+        if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "findBar" && app.layout.findFocusedField == "replace" {
+            repPre = app.imePreedit
+        }
+        rxIn = float(bx + 30)
+        if app.layout.findReplaceQuery == "" && repPre == "" {
+            sc.text("Replace with…", rxIn, float(ry2 + 7), pal.textMuted, "monoSm")
+            if app.activeImeTarget() == "findBar" && app.layout.findFocusedField == "replace" {
+                sc.line(rxIn, float(ry2 + 5), rxIn, float(ry2 + 21), pal.textPrimary, 1.5)
+                app.setImeCaret(rxIn, float(ry2 + 5), 17.0)
+            }
+        } else {
+            shownR = truncateText(app.layout.findReplaceQuery, 18)
+            sc.text(shownR, rxIn, float(ry2 + 7), pal.textPrimary, "monoSm")
+            rxCur = rxIn + estimateTextWidthPx(shownR, 7.0)
+            if repPre != "" {
+                pw2 = paintImePreedit(sc, repPre, rxCur, float(ry2 + 7), 15.0, 7.0, pal.textPrimary, "monoSm")
+                app.setImeCaret(rxCur + pw2, float(ry2 + 5), 17.0)
+            } else if app.activeImeTarget() == "findBar" && app.layout.findFocusedField == "replace" {
+                sc.line(rxCur, float(ry2 + 5), rxCur, float(ry2 + 21), pal.textPrimary, 1.5)
+                app.setImeCaret(rxCur, float(ry2 + 5), 17.0)
+            }
+        }
+        sc.addHit("action", "find.focus:replace", bx + 24, ry2 + 2, bw - 160, 24)
+
+        sc.surface(float(bx + bw - 130), float(ry2 + 2), 58.0, 24.0, 5.0, pal.bgSubtle)
+        sc.text("Replace", float(bx + bw - 124), float(ry2 + 7), pal.textPrimary, "monoSm")
+        sc.addHit("action", "find.replaceOne", bx + bw - 130, ry2 + 2, 58, 24)
+
+        sc.surface(float(bx + bw - 68), float(ry2 + 2), 60.0, 24.0, 5.0, pal.bgActive)
+        sc.text("All", float(bx + bw - 48), float(ry2 + 7), pal.textPrimary, "monoSm")
+        sc.addHit("action", "find.replaceAll", bx + bw - 68, ry2 + 2, 60, 24)
+    }
+}
+
+func paintColorPickerPopover(sc: IdeScene, app: UpStudioApp, pal: IdePalette, ax: int, ay: int) -> nil {
+    if !app.colorPicker.open { return }
+    pw = 252
+    ph = 216
+    px = clamp(ax, 16, max(16, sc.winW - pw - 16))
+    py = clamp(ay, 48, max(48, sc.winH - ph - 36))
+    sc.popover(float(px), float(py), float(pw), float(ph), 10.0, pal.bgSubtle, pal.borderFocus)
+    sc.addScrollRegion("colorPicker", "color", px, py, pw, ph)
+
+    # Header: live swatch + formatted literal + RGB summary + close
+    rgb = app.colorPicker.rgb
+    sc.roundRect(float(px + 12), float(py + 12), 26.0, 26.0, 6.0, rgb, 1.0)
+    sc.strokeRoundRect(float(px + 12), float(py + 12), 26.0, 26.0, 6.0, pal.borderFocus, 0.9)
+    fmtStr = formatColorValue(rgb, app.colorPicker.formatKind)
+    sc.text(truncateText(fmtStr, 18), float(px + 46), float(py + 11), pal.textPrimary, "monoBold")
+    rgbInfo = "R " + str(colorRed(rgb)) + "  G " + str(colorGreen(rgb)) + "  B " + str(colorBlue(rgb))
+    sc.text(rgbInfo, float(px + 46), float(py + 26), pal.textMuted, "monoSm")
+    sc.icon("close", float(px + pw - 22), float(py + 14), 11.0, pal.textMuted)
+    sc.addHit("action", "color.picker.close", px + pw - 28, py + 8, 22, 22)
+
+    sc.line(float(px + 12), float(py + 46), float(px + pw - 12), float(py + 46), pal.borderHairline, 0.8)
+
+    # 4 x 6 Curated Color Swatch Grid
+    presets = defaultColorPresets()
+    cellW = 34
+    cellH = 22
+    gx0 = px + 14
+    gy0 = py + 54
+    for i in range(len(presets)) {
+        col = i % 6
+        row = i / 6
+        cx = gx0 + col * (cellW + 4)
+        cy = gy0 + row * (cellH + 4)
+        pr = presets[i]
+        sc.roundRect(float(cx), float(cy), float(cellW), float(cellH), 5.0, pr.rgb, 1.0)
+        bCol = pal.borderHairline
+        if pr.rgb == rgb { bCol = pal.textPrimary }
+        sc.strokeRoundRect(float(cx), float(cy), float(cellW), float(cellH), 5.0, bCol, 0.9)
+        sc.addHit("action", "color.pick:" + str(pr.rgb), cx, cy, cellW, cellH)
+    }
+
+    # Fine-tune channel & brightness stepper strip
+    ty = py + ph - 52
+    sc.line(float(px + 12), float(ty - 4), float(px + pw - 12), float(ty - 4), pal.borderHairline, 0.8)
+    adjLabels = ["R-", "R+", "G-", "G+", "B-", "B+"]
+    adjKeys = ["r-", "r+", "g-", "g+", "b-", "b+"]
+    aw = 34
+    for i in range(len(adjLabels)) {
+        bx = px + 14 + i * (aw + 4)
+        sc.surface(float(bx), float(ty), float(aw), 20.0, 5.0, pal.bgElevated)
+        sc.text(adjLabels[i], float(bx + 10), float(ty + 4), pal.textPrimary, "monoSm")
+        sc.addHit("action", "color.adjust:" + adjKeys[i], bx, ty, aw, 20)
+    }
+    ty2 = ty + 24
+    halfW = (pw - 32) / 2
+    sc.surface(float(px + 14), float(ty2), float(halfW), 20.0, 5.0, pal.bgElevated)
+    sc.text("Darker", float(px + 14 + halfW / 2 - 20), float(ty2 + 4), pal.textSecondary, "monoSm")
+    sc.addHit("action", "color.adjust:dark", px + 14, ty2, halfW, 20)
+
+    sc.surface(float(px + 18 + halfW), float(ty2), float(halfW), 20.0, 5.0, pal.bgElevated)
+    sc.text("Lighter", float(px + 18 + halfW + halfW / 2 - 22), float(ty2 + 4), pal.textPrimary, "monoSm")
+    sc.addHit("action", "color.adjust:light", px + 18 + halfW, ty2, halfW, 20)
 }
 
 func paintAutocompletePopup(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int) -> nil {
@@ -284,6 +400,9 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
                         sc.icon("info", float(x + 10), float(ry + 2), 11.0, pal.tokKeyword)
                     }
                     if isPrimary { sc.addHit("action", "edit.quickFix", x + 4, ry - 2, 22, lineH) }
+                } else if isPrimary && lang == "up" && srcLine.trim().startsWith("test \"") {
+                    sc.icon("play", float(x + 10), float(ry + 3), 10.0, pal.diffAdd)
+                    sc.addHit("runTestLine", str(lineNo), x + 4, ry - 2, 22, lineH)
                 } else if isPrimary {
                     sc.addHit("toggleBp", str(lineNo), x, ry - 2, 24, lineH)
                 }
@@ -386,6 +505,25 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
                     if tk.kind == "keyword" { fk = "monoBold" }
                     visCol = seg.indentCols + (ovStart - seg.startCol)
                     sc.text(piece, float(x + gutterW + 10 + visCol * charW), float(ry + 2), pal.colorForToken(tk.kind), fk)
+                }
+            }
+
+            # Inline color swatch badges right beside detected #hex / 0xRRGGBB / rgb() literals
+            if isFirstSeg {
+                cMatches = findColorsInLine(srcLine, lineNo)
+                for cmi in range(len(cMatches)) {
+                    cm = cMatches[cmi]
+                    if cm.endCol > seg.startCol && cm.startCol < seg.endCol {
+                        swCol = seg.indentCols + min(cm.endCol, seg.endCol) - seg.startCol
+                        swX = x + gutterW + 12 + swCol * charW
+                        if swX + 12 < x + w - miniW - 8 {
+                            sc.roundRect(float(swX), float(ry + 3), 10.0, 10.0, 2.5, cm.rgb, 1.0)
+                            sc.strokeRoundRect(float(swX), float(ry + 3), 10.0, 10.0, 2.5, pal.borderFocus, 0.9)
+                            if isPrimary {
+                                sc.addHit("colorSwatch", str(lineNo) + ":" + str(cm.startCol), swX - 2, ry, 14, lineH)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -563,13 +701,20 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
         if app.debugger.state == "paused" && !isNil(app.debugger.activeDataTip) {
             paintDataTipPopover(sc, app, pal, caretPx, caretPy - 20, sc.winW, sc.winH)
         }
+        if app.colorPicker.open {
+            cpX = app.colorPicker.anchorX
+            cpY = app.colorPicker.anchorY
+            if cpX <= 0 { cpX = clamp(caretPx + 12, x + gutterW, x + w - miniW - 260) }
+            if cpY <= 0 { cpY = clamp(caretPy + 4, y + 12, y + h - 224) }
+            paintColorPickerPopover(sc, app, pal, cpX, cpY)
+        }
     }
 }
 
-func paintCsvViewerPane(sc: IdeScene, pal: IdePalette, buf: TextBuffer, x: int, y: int, w: int, h: int) -> nil {
+func paintCsvViewerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: TextBuffer, x: int, y: int, w: int, h: int) -> nil {
     tbl = parseCsvTable(buf.text(), ",")
     cols = max(1, min(tbl.colCount(), 6))
-    colW = max(84, (w - 28) / cols)
+    colW = max(84, (w - 34) / cols)
 
     sc.surface(float(x + 10), float(y + 6), float(w - 20), 26.0, 6.0, pal.bgSubtle)
     for c in range(min(len(tbl.headers), cols)) {
@@ -578,9 +723,10 @@ func paintCsvViewerPane(sc: IdeScene, pal: IdePalette, buf: TextBuffer, x: int, 
 
     ry = y + 36
     maxRows = max(1, (h - 76) / 24)
-    for r in range(min(tbl.rowCount(), maxRows)) {
-        if r % 2 == 1 {
-            sc.roundRect(float(x + 10), float(ry), float(w - 20), 22.0, 5.0, pal.bgSubtle, 0.72)
+    startRow = clamp(app.viewerScroll, 0, max(0, tbl.rowCount() - 1))
+    for r in range(startRow, min(tbl.rowCount(), startRow + maxRows)) {
+        if (r - startRow) % 2 == 1 {
+            sc.roundRect(float(x + 10), float(ry), float(w - 26), 22.0, 5.0, pal.bgSubtle, 0.72)
         }
         row = tbl.rows[r]
         for c in range(min(len(row), cols)) {
@@ -590,6 +736,7 @@ func paintCsvViewerPane(sc: IdeScene, pal: IdePalette, buf: TextBuffer, x: int, 
         }
         ry += 24
     }
+    paintScrollbar(sc, pal, x + w - 9, y + 36, max(24, h - 76), startRow, maxRows, tbl.rowCount())
 
     sy = y + h - 34
     sc.surface(float(x + 10), float(sy), float(w - 20), 24.0, 6.0, pal.bgSubtle)
@@ -598,7 +745,7 @@ func paintCsvViewerPane(sc: IdeScene, pal: IdePalette, buf: TextBuffer, x: int, 
     sc.text(truncateText(statTxt, max(20, (w - 32) / 7)), float(x + 18), float(sy + 6), pal.diffAdd, "monoSm")
 }
 
-func paintJsonViewerPane(sc: IdeScene, pal: IdePalette, buf: TextBuffer, x: int, y: int, w: int, h: int) -> nil {
+func paintJsonViewerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: TextBuffer, x: int, y: int, w: int, h: int) -> nil {
     vr = inspectJsonText(buf.text())
     sc.surface(float(x + 10), float(y + 6), float(w - 20), 26.0, 6.0, pal.bgSubtle)
     hdr = "JSON Inspector · valid=" + str(vr.valid) + " · root=" + vr.rootKind + " · keys=" + str(vr.keyCount)
@@ -608,8 +755,9 @@ func paintJsonViewerPane(sc: IdeScene, pal: IdePalette, buf: TextBuffer, x: int,
     if !vr.valid { lines = buf.lines }
     ry = y + 38
     maxRows = max(1, (h - 48) / 20)
-    maxChars = max(16, (w - 64) / 8)
-    for i in range(min(len(lines), maxRows)) {
+    startIdx = clamp(app.viewerScroll, 0, max(0, len(lines) - 1))
+    maxChars = max(16, (w - 72) / 8)
+    for i in range(startIdx, min(len(lines), startIdx + maxRows)) {
         sc.text(padLineNum(i + 1), float(x + 14), float(ry), pal.textMuted, "monoSm")
         toks = tokenizeLine(lines[i], "json")
         for t in range(len(toks)) {
@@ -622,6 +770,150 @@ func paintJsonViewerPane(sc: IdeScene, pal: IdePalette, buf: TextBuffer, x: int,
             }
         }
         ry += 20
+    }
+    paintScrollbar(sc, pal, x + w - 9, y + 38, max(24, h - 48), startIdx, maxRows, len(lines))
+}
+
+func paintMarkdownPreviewPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: TextBuffer, x: int, y: int, w: int, h: int) -> nil {
+    sc.addScrollRegion("markdownPreview", "markdown", x, y, w, h)
+    blocks = parseMarkdownBlocks(buf.text())
+    ry = y + 10
+    maxY = y + h - 10
+    startIdx = clamp(app.viewerScroll, 0, max(0, len(blocks) - 1))
+    maxUiChars = max(16, (w - 44) / 7)
+    maxCodeChars = max(14, (w - 56) / 8)
+    rendered = 0
+    for i in range(startIdx, len(blocks)) {
+        b = blocks[i]
+        if b.kind == "blank" {
+            ry += 10
+            rendered += 1
+            if ry >= maxY { break }
+            continue
+        }
+        if b.kind == "hr" {
+            if ry + 14 > maxY { break }
+            sc.line(float(x + 18), float(ry + 6), float(x + w - 24), float(ry + 6), pal.borderHairline, 1.0)
+            ry += 16
+            rendered += 1
+            continue
+        }
+        if b.kind == "h1" {
+            if ry + 32 > maxY { break }
+            sc.text(truncateText(b.text, max(12, maxUiChars - 6)), float(x + 18), float(ry + 2), pal.textPrimary, "uiBold")
+            sc.line(float(x + 18), float(ry + 24), float(x + w - 24), float(ry + 24), pal.borderHairline, 1.0)
+            ry += 32
+            rendered += 1
+            continue
+        }
+        if b.kind == "h2" {
+            if ry + 28 > maxY { break }
+            sc.text(truncateText(b.text, max(12, maxUiChars - 4)), float(x + 18), float(ry + 2), pal.textPrimary, "uiBold")
+            sc.line(float(x + 18), float(ry + 21), float(x + min(w - 24, 240)), float(ry + 21), pal.borderHairline, 0.7)
+            ry += 28
+            rendered += 1
+            continue
+        }
+        if b.kind == "h3" {
+            if ry + 24 > maxY { break }
+            sc.text(truncateText(b.text, maxUiChars), float(x + 18), float(ry + 2), pal.textSecondary, "uiBold")
+            ry += 24
+            rendered += 1
+            continue
+        }
+        if b.kind == "quote" {
+            if ry + 22 > maxY { break }
+            sc.roundRect(float(x + 18), float(ry + 2), 2.5, 16.0, 1.2, pal.borderFocus, 1.0)
+            sc.text(truncateText(b.text, max(12, maxUiChars - 4)), float(x + 28), float(ry + 2), pal.textSecondary, "uiSm")
+            ry += 22
+            rendered += 1
+            continue
+        }
+        if b.kind == "checkDone" || b.kind == "checkTodo" {
+            if ry + 21 > maxY { break }
+            ic = "clock"
+            icCol = pal.textMuted
+            if b.kind == "checkDone" { ic = "check-circle"; icCol = pal.diffAdd }
+            sc.icon(ic, float(x + 20), float(ry + 4), 11.0, icCol)
+            sc.text(truncateText(b.text, max(12, maxUiChars - 4)), float(x + 36), float(ry + 2), pal.textPrimary, "uiSm")
+            ry += 21
+            rendered += 1
+            continue
+        }
+        if b.kind == "bullet" {
+            if ry + 21 > maxY { break }
+            sc.circle(float(x + 24), float(ry + 9), 2.2, pal.textSecondary, 0.9)
+            sc.text(truncateText(b.text, max(12, maxUiChars - 4)), float(x + 34), float(ry + 2), pal.textPrimary, "uiSm")
+            ry += 21
+            rendered += 1
+            continue
+        }
+        if b.kind == "codeLang" {
+            if ry + 18 > maxY { break }
+            sc.text(b.text.toUpper(), float(x + 24), float(ry + 2), pal.textMuted, "monoSm")
+            ry += 18
+            rendered += 1
+            continue
+        }
+        if b.kind == "code" {
+            if ry + 19 > maxY { break }
+            sc.fillRect(float(x + 18), float(ry), float(w - 40), 19.0, pal.bgSubtle, 1.0)
+            sc.text(truncateText(b.text, maxCodeChars), float(x + 26), float(ry + 3), pal.tokString, "monoSm")
+            ry += 19
+            rendered += 1
+            continue
+        }
+        if b.kind == "table" {
+            if ry + 21 > maxY { break }
+            sc.surface(float(x + 18), float(ry), float(w - 40), 19.0, 4.0, pal.bgSubtle)
+            sc.text(truncateText(b.text, maxCodeChars), float(x + 24), float(ry + 3), pal.textPrimary, "monoSm")
+            ry += 21
+            rendered += 1
+            continue
+        }
+        if ry + 21 > maxY { break }
+        sc.text(truncateText(b.text, maxUiChars), float(x + 18), float(ry + 2), pal.textPrimary, "ui")
+        ry += 21
+        rendered += 1
+    }
+    paintScrollbar(sc, pal, x + w - 9, y + 10, max(24, h - 20), startIdx, max(1, rendered), len(blocks))
+}
+
+func paintMarkdownViewerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: TextBuffer, relPath: str, isPrimary: bool, x: int, y: int, w: int, h: int) -> nil {
+    # Top Markdown viewer toolbar: Source | Split | Preview
+    sc.surface(float(x + 10), float(y + 4), float(w - 20), 26.0, 6.0, pal.bgSubtle)
+    sc.icon("file-text", float(x + 18), float(y + 11), 12.0, pal.textSecondary)
+    sc.text("Markdown Viewer", float(x + 35), float(y + 10), pal.textPrimary, "monoBold")
+
+    modes = ["source", "split", "preview"]
+    mLabels = ["Source", "Split", "Preview"]
+    mw = 58
+    mx = x + w - (mw * 3 + 22)
+    for i in range(len(modes)) {
+        act = app.markdownViewMode == modes[i]
+        bg = pal.bgElevated
+        fg = pal.textSecondary
+        if act {
+            bg = pal.bgActive
+            fg = pal.textPrimary
+        }
+        sc.surface(float(mx), float(y + 7), float(mw), 20.0, 5.0, bg)
+        sc.text(mLabels[i], float(mx + 10), float(y + 11), fg, "monoSm")
+        sc.addHit("action", "viewer.markdownMode:" + modes[i], mx, y + 7, mw, 20)
+        mx += mw + 4
+    }
+
+    bodyY = y + 34
+    bodyH = max(48, h - 34)
+    if app.markdownViewMode == "source" {
+        paintCodeBufferPane(sc, app, pal, buf, "markdown", relPath, isPrimary, x, bodyY, w, bodyH)
+    } else if app.markdownViewMode == "preview" || w < 520 {
+        paintMarkdownPreviewPane(sc, app, pal, buf, x, bodyY, w, bodyH)
+    } else {
+        halfW = (w - 6) / 2
+        paintCodeBufferPane(sc, app, pal, buf, "markdown", relPath, isPrimary, x, bodyY, halfW, bodyH)
+        sc.line(float(x + halfW + 3), float(bodyY + 4), float(x + halfW + 3), float(bodyY + bodyH - 8), pal.borderHairline, 1.0)
+        paintMarkdownPreviewPane(sc, app, pal, buf, x + halfW + 6, bodyY, w - halfW - 6, bodyH)
     }
 }
 
@@ -638,8 +930,9 @@ func paintImageViewerPane(sc: IdeScene, pal: IdePalette, buf: TextBuffer, x: int
 }
 
 func paintPaneByKind(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: TextBuffer, lang: str, relPath: str, vk: str, isPrimary: bool, x: int, y: int, w: int, h: int) -> nil {
-    if vk == "csv" { paintCsvViewerPane(sc, pal, buf, x, y, w, h) }
-    else if vk == "json" { paintJsonViewerPane(sc, pal, buf, x, y, w, h) }
+    if vk == "csv" { paintCsvViewerPane(sc, app, pal, buf, x, y, w, h) }
+    else if vk == "json" { paintJsonViewerPane(sc, app, pal, buf, x, y, w, h) }
+    else if vk == "markdown" { paintMarkdownViewerPane(sc, app, pal, buf, relPath, isPrimary, x, y, w, h) }
     else if vk == "image" { paintImageViewerPane(sc, pal, buf, x, y, w, h) }
     else if vk == "diff" { paintSideBySideDiffPane(sc, app, pal, x, y, w, h) }
     else { paintCodeBufferPane(sc, app, pal, buf, lang, relPath, isPrimary, x, y, w, h) }
@@ -720,6 +1013,7 @@ func paintCenterWorkspace(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: in
 
     edY = by + 22
     edH = max(80, h - 62)
+    sc.addScrollRegion("editor", app.activeViewerKind(), x, edY, w, edH)
 
     if app.layout.splitMode == "vertical" && w >= 520 {
         halfW = (w - 6) / 2

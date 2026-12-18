@@ -4,7 +4,7 @@ import path
 import UpStudioApp from ide.studio_app
 import LspDiagnostic from toolchain.lsp_client
 import TerminalTab, shellProfileLabel, shellProfileIcon from toolchain.terminal_mgr
-import IdeScene, IdePalette, truncateText, estimateTextWidthPx, paintImePreedit from ide.scene_types
+import IdeScene, IdePalette, truncateText, estimateTextWidthPx, paintImePreedit, paintScrollbar from ide.scene_types
 import paintLiveDebuggerPane from ide.debug_ui
 import paintLiveProfilerPane from ide.profiler_ui
 
@@ -186,10 +186,12 @@ func paintProblemsPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, 
             }
         }
     } else {
-        for i in range(min(len(probs), maxRows)) {
-            paintProblemRow(sc, pal, probs[i], i, i == app.layout.problemsActiveIdx, i % 2 == 1, x, dy, w, 0)
+        pStart = clamp(app.problemsScroll, 0, max(0, len(probs) - 1))
+        for i in range(pStart, min(len(probs), pStart + maxRows)) {
+            paintProblemRow(sc, pal, probs[i], i, i == app.layout.problemsActiveIdx, i % 2 == 1, x, dy, w - 8, 0)
             dy += 24
         }
+        paintScrollbar(sc, pal, x + w - 7, listY, max(24, h - 36), pStart, maxRows, len(probs))
     }
 }
 
@@ -363,6 +365,7 @@ func paintMultiTabTerminalPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, 
 
 func paintBottomDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, x: int, y: int, w: int, h: int) -> nil {
     sc.surface(float(x), float(y), float(w), float(h), 10.0, pal.bgSubtle)
+    sc.addScrollRegion("bottomDock", app.layout.bottomDockPanel, x, y, w, h)
 
     tabs = ["problems", "debug", "profile", "terminal"]
     labels = ["Problems", "Debugger", "Profiler", "Terminal"]

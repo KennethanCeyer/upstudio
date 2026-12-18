@@ -2,7 +2,7 @@
 
 import path
 import UpStudioApp from ide.studio_app
-import IdeScene, IdePalette, truncateText, iconForFile, fmtOneDecimal, estimateTextWidthPx, paintImePreedit from ide.scene_types
+import IdeScene, IdePalette, truncateText, iconForFile, fmtOneDecimal, estimateTextWidthPx, paintImePreedit, paintScrollbar from ide.scene_types
 import paintBreakpointBadge from ide.debug_ui
 import paintGitSourceControlDock from ide.git_ui
 import paintWorkspaceSearchDock, paintTestExplorerDock from ide.ws_panels_ui
@@ -80,7 +80,8 @@ func paintRemoteSshDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, dockX: 
         sc.text("Auto-loads ~/.ssh/config", float(dockX + 14), float(y + 20), pal.textMuted, "uiSm")
         y += 44
     } else {
-        for i in range(min(len(app.remote.hosts), 4)) {
+        hStart = clamp(app.leftRemoteScroll, 0, max(0, len(app.remote.hosts) - 1))
+        for i in range(hStart, len(app.remote.hosts)) {
             if y + 40 > maxBottom - 70 { break }
             h = app.remote.hosts[i]
             isConn = app.remote.connected && app.remote.activeAlias == h.alias
@@ -98,6 +99,7 @@ func paintRemoteSshDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, dockX: 
             sc.addHit("action", "remote.connect:" + h.alias, dockX + 8, y, dockW - 16, 38)
             y += 44
         }
+        paintScrollbar(sc, pal, dockX + dockW - 7, yStart + 58, max(32, maxBottom - yStart - 130), hStart, max(1, (maxBottom - yStart - 130) / 44), len(app.remote.hosts))
     }
 
     if y + 48 < maxBottom {
@@ -150,6 +152,7 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
     dockW = clamp(app.layout.leftDockWidth, 160, 420)
     dockX = railX + railW + 8
     sc.surface(float(dockX), float(topY), float(dockW), float(bodyH), 10.0, pal.bgSubtle)
+    sc.addScrollRegion("leftDock", app.layout.leftDockPanel, dockX, topY, dockW, bodyH)
 
     hdr = "EXPLORER"
     if app.layout.leftDockPanel == "outline" { hdr = "OUTLINE" }
@@ -172,11 +175,12 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
         sc.text(app.workspace.manifest.name, float(dockX + 42), float(y + 2), pal.textPrimary, "uiBold")
         y += 26
         startIdx = clamp(app.explorerScroll, 0, max(0, len(app.workspace.files) - 1))
-        for i in range(startIdx, min(len(app.workspace.files), startIdx + maxRows - 1)) {
+        visFiles = max(1, maxRows - 1)
+        for i in range(startIdx, min(len(app.workspace.files), startIdx + visFiles)) {
             fe = app.workspace.files[i]
             isSel = fe.relPath == activeRp
             if isSel {
-                sc.surface(float(dockX + 8), float(y - 2), float(dockW - 16), 22.0, 6.0, pal.bgActive)
+                sc.surface(float(dockX + 8), float(y - 2), float(dockW - 18), 22.0, 6.0, pal.bgActive)
             }
             icName = iconForFile(fe.langId, fe.viewerKind)
             icCol = pal.textMuted
@@ -184,28 +188,31 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
             sc.icon(icName, float(dockX + 18), float(y + 3), 13.0, icCol)
             col = pal.textSecondary
             if isSel { col = pal.textPrimary }
-            sc.text(truncateText(fe.relPath, 23), float(dockX + 36), float(y + 3), col, "uiSm")
-            sc.addHit("openFile", fe.relPath, dockX + 6, y - 2, dockW - 12, 22)
+            sc.text(truncateText(fe.relPath, max(12, (dockW - 52) / 7)), float(dockX + 36), float(y + 3), col, "uiSm")
+            sc.addHit("openFile", fe.relPath, dockX + 6, y - 2, dockW - 16, 22)
             y += 24
         }
+        paintScrollbar(sc, pal, dockX + dockW - 7, topY + 64, max(32, bodyH - 74), startIdx, visFiles, len(app.workspace.files))
     } else if app.layout.leftDockPanel == "remote" {
         paintRemoteSshDock(sc, app, pal, dockX, y, dockW, topY + bodyH - 8)
     } else if app.layout.leftDockPanel == "outline" {
         syms = app.indexer.fileOutline(activeRp)
         if len(syms) == 0 {
-            syms = app.indexer.searchSymbols("", maxRows)
+            syms = app.indexer.searchSymbols("", 200)
         }
-        for i in range(min(len(syms), maxRows)) {
+        oStart = clamp(app.leftOutlineScroll, 0, max(0, len(syms) - 1))
+        for i in range(oStart, min(len(syms), oStart + maxRows)) {
             s = syms[i]
             symIc = "sym-func"
             if s.kind == "class" { symIc = "sym-class" }
             else if s.kind == "enum" { symIc = "sym-enum" }
             sc.icon(symIc, float(dockX + 14), float(y + 3), 13.0, pal.textSecondary)
             sc.text(truncateText(s.name, 18), float(dockX + 32), float(y + 3), pal.textPrimary, "uiSm")
-            sc.text(":" + str(s.line), float(dockX + dockW - 36), float(y + 3), pal.textMuted, "monoSm")
-            sc.addHit("jumpLine", str(s.line), dockX + 6, y - 2, dockW - 12, 22)
+            sc.text(":" + str(s.line), float(dockX + dockW - 40), float(y + 3), pal.textMuted, "monoSm")
+            sc.addHit("jumpLine", str(s.line), dockX + 6, y - 2, dockW - 16, 22)
             y += 24
         }
+        paintScrollbar(sc, pal, dockX + dockW - 7, topY + 38, max(32, bodyH - 48), oStart, maxRows, len(syms))
     } else if app.layout.leftDockPanel == "debug" {
         sc.surface(float(dockX + 10), float(y), float(dockW - 20), 30.0, 7.0, pal.bgElevated)
         sc.icon("play", float(dockX + 18), float(y + 8), 13.0, pal.textPrimary)
@@ -224,15 +231,18 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
 
         sc.text("BREAKPOINTS (" + str(len(app.debugger.breakpoints)) + ")", float(dockX + 14), float(y), pal.textMuted, "monoSm")
         y += 20
-        for i in range(min(len(app.debugger.breakpoints), maxRows - 6)) {
+        bpStart = clamp(app.leftDebugScroll, 0, max(0, len(app.debugger.breakpoints) - 1))
+        bpVis = max(1, maxRows - 6)
+        for i in range(bpStart, min(len(app.debugger.breakpoints), bpStart + bpVis)) {
             bp = app.debugger.breakpoints[i]
             paintBreakpointBadge(sc, pal, bp, float(dockX + 19), float(y + 8))
             bCol = pal.textSecondary
             if !bp.enabled { bCol = pal.textMuted }
             sc.text(truncateText(bp.toSpec(), 23), float(dockX + 30), float(y + 2), bCol, "monoSm")
-            sc.addHit("editBp", str(bp.id), dockX + 10, y - 2, dockW - 20, 20)
+            sc.addHit("editBp", str(bp.id), dockX + 10, y - 2, dockW - 24, 20)
             y += 22
         }
+        paintScrollbar(sc, pal, dockX + dockW - 7, topY + 130, max(32, bodyH - 140), bpStart, bpVis, len(app.debugger.breakpoints))
         if len(app.debugger.watchItems) > 0 && y + 36 < topY + bodyH {
             y += 8
             sc.text("WATCHES (" + str(len(app.debugger.watchItems)) + ")", float(dockX + 14), float(y), pal.textMuted, "monoSm")
@@ -247,16 +257,19 @@ func paintLeftRailAndDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, topY:
         }
     } else if app.layout.leftDockPanel == "modules" {
         ids = app.modules.listIds()
-        for i in range(min(len(ids), maxRows)) {
+        mStart = clamp(app.leftModulesScroll, 0, max(0, len(ids) - 1))
+        mVis = max(1, (bodyH - 46) / 40)
+        for i in range(mStart, len(ids)) {
+            if y + 36 > topY + bodyH { break }
             mid = ids[i]
             md = app.modules.modules.get(mid)
             sc.icon("modules", float(dockX + 14), float(y + 7), 13.0, pal.textSecondary)
             sc.text(truncateText(md.name, 18), float(dockX + 33), float(y + 3), pal.textPrimary, "uiSm")
             sc.text(md.kind + " · v" + md.version, float(dockX + 33), float(y + 17), pal.textMuted, "monoSm")
-            sc.line(float(dockX + 12), float(y + 34), float(dockX + dockW - 12), float(y + 34), pal.borderHairline, 0.7)
+            sc.line(float(dockX + 12), float(y + 34), float(dockX + dockW - 14), float(y + 34), pal.borderHairline, 0.7)
             y += 40
-            if y + 36 > topY + bodyH { break }
         }
+        paintScrollbar(sc, pal, dockX + dockW - 7, topY + 38, max(32, bodyH - 48), mStart, mVis, len(ids))
     } else if app.layout.leftDockPanel == "tests" {
         paintTestExplorerDock(sc, app, pal, dockX, y, dockW, topY + bodyH - 8)
     } else if app.layout.leftDockPanel == "git" {
@@ -273,6 +286,7 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
     x = w - dockW - 8
     # Single clean flat rounded dock surface — zero "box inside box inside box" card clutter!
     sc.surface(float(x), float(topY), float(dockW), float(bodyH), 10.0, pal.bgSubtle)
+    sc.addScrollRegion("rightDock", "agent", x, topY, dockW, bodyH)
 
     # Clean flat header (no nested pill boxes)
     sc.icon("sparkle", float(x + 16), float(topY + 12), 15.0, pal.textPrimary)
@@ -298,27 +312,31 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
     }
     sc.line(float(x), float(modeY + 21), float(x + dockW), float(modeY + 21), pal.borderHairline, 1.0)
 
-    # Spacious flat edge-to-edge conversation stream (no nested message boxes, auto-tailed to newest items)
+    # Spacious flat edge-to-edge conversation stream with interactive scrollback & auto-tail
     composerH = 114
     composerY = topY + bodyH - composerH
     yStart = modeY + 34
     maxY = composerY - 12
     availH = max(40, maxY - yStart)
-    startIdx = len(app.agentTranscript)
+    totalMsgs = len(app.agentTranscript)
+    scrollBack = clamp(app.agentScrollOffset, 0, max(0, totalMsgs - 1))
+    endIdx = max(0, totalMsgs - scrollBack)
+    startIdx = endIdx
     usedH = 0
-    scan = len(app.agentTranscript) - 1
+    scan = endIdx - 1
     while scan >= 0 {
         it = app.agentTranscript[scan]
         rh = 54
         if it.role == "tool" || it.role == "thinking" { rh = 26 }
         else if it.role == "assistant" { rh = 74 }
-        if usedH + rh > availH && startIdx < len(app.agentTranscript) { break }
+        if usedH + rh > availH && startIdx < endIdx { break }
         usedH += rh
         startIdx = scan
         scan -= 1
     }
+    visCount = max(1, endIdx - startIdx)
     y = yStart
-    for i in range(startIdx, len(app.agentTranscript)) {
+    for i in range(startIdx, endIdx) {
         item = app.agentTranscript[i]
         rowH = 54
         if item.role == "tool" || item.role == "thinking" { rowH = 26 }
@@ -365,6 +383,16 @@ func paintRightAgentDock(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int
             }
             y += rowH
         }
+    }
+    paintScrollbar(sc, pal, x + dockW - 7, yStart, availH, startIdx, visCount, totalMsgs)
+    if scrollBack > 0 {
+        pillW = 78
+        pillX = x + dockW - pillW - 14
+        pillY = composerY - 28
+        sc.surface(float(pillX), float(pillY), float(pillW), 20.0, 10.0, pal.bgActive)
+        sc.text("Latest", float(pillX + 14), float(pillY + 4), pal.textPrimary, "monoSm")
+        sc.icon("chevron-down", float(pillX + 58), float(pillY + 5), 10.0, pal.textPrimary)
+        sc.addHit("action", "agent.scrollLatest", pillX, pillY, pillW, 20)
     }
 
     # Spacious full-width edge-to-edge bottom Composer Dock (NO floating box inside box!)

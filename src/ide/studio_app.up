@@ -7,10 +7,11 @@ import platformCurrentOs from upkit.platform.platform
 import Workspace from core.workspace
 import TextBuffer from core.buffer
 import ProjectIndexer, GitFileStatus, GutterDiffMark from core.indexer
-import RefactorPlan, planExtractVariable, planExtractFunction, planInlineVariable, planInlineFunctionOpt, planOptimizeImports, applyBufferRefactorPlan from core.refactor
+import RefactorPlan, planExtractVariable, planExtractFunction, planInlineVariable, planInlineFunctionOpt, planOptimizeImports, optimizeImportsSource, applyBufferRefactorPlan from core.refactor
 import ParamSpec, parseParamSpecs, formatParamSpecs, parseFunctionSignature, planSafeRename, planChangeSignatureWithReturn, planInlineFunctionWorkspace, planMoveFile, planMoveSymbol from core.refactor_ws
 import MigrationManager, previewMigrationRecipe, initMigrationsTemplate from core.migration
-import WorkspaceSearchState, searchWorkspace, replaceAllWorkspace from core.ws_search
+import WorkspaceSearchState, searchWorkspace, replaceAllWorkspace, findSpansInLine, applyLineSpansReplace from core.ws_search
+import ColorPickerState, ColorMatch, findColorsInLine, findColorAtCursor, formatColorValue, adjustColorChannel from core.color_tools
 import GitClient from core.git_client
 import WorkspaceSessionState, SavedBreakpoint, saveSessionToWorkspace, loadSessionFromWorkspace from core.session
 import StudioSettings, defaultUserSettingsPath from core.settings
@@ -107,6 +108,20 @@ class UpStudioApp {
     startupUs: int
     editorScrollLine: int
     explorerScroll: int
+    leftSearchScroll: int
+    leftGitScroll: int
+    leftDebugScroll: int
+    leftTestsScroll: int
+    leftOutlineScroll: int
+    leftRemoteScroll: int
+    leftModulesScroll: int
+    agentScrollOffset: int
+    problemsScroll: int
+    viewerScroll: int
+    hoverX: int
+    hoverY: int
+    markdownViewMode: str
+    colorPicker: ColorPickerState
     paletteQuery: str
     agentProfile: str
     agentPromptInput: str
@@ -166,6 +181,20 @@ class UpStudioApp {
         this.platformName = platformCurrentOs()
         this.editorScrollLine = 0
         this.explorerScroll = 0
+        this.leftSearchScroll = 0
+        this.leftGitScroll = 0
+        this.leftDebugScroll = 0
+        this.leftTestsScroll = 0
+        this.leftOutlineScroll = 0
+        this.leftRemoteScroll = 0
+        this.leftModulesScroll = 0
+        this.agentScrollOffset = 0
+        this.problemsScroll = 0
+        this.viewerScroll = 0
+        this.hoverX = 0
+        this.hoverY = 0
+        this.markdownViewMode = "split"
+        this.colorPicker = ColorPickerState()
         this.paletteQuery = ""
         this.agentProfile = "build"
         this.agentPromptInput = ""
@@ -381,6 +410,8 @@ class UpStudioApp {
         this.layout.openTab("tab_" + relPath, path.base(full), relPath, lang, viewer)
         this.recordRecentFile(relPath)
         this.editorScrollLine = 0
+        this.viewerScroll = 0
+        this.colorPicker.close()
         this.activeGutterDiffs = this.indexer.gitDiffMarksForFile(this.workspace.rootDir, relPath)
         if this.gitBlameVisible {
             _ = this.git.loadBlame(relPath)
@@ -989,6 +1020,308 @@ class UpStudioApp {
         return true
     }
 
+    func markActiveTabDirty() -> nil {
+        if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
+            this.layout.tabs[this.layout.activeTabIdx].dirty = true
+        }
+    }
+
+    func replaceCurrentFindMatch() -> bool {
+        q = this.layout.findQuery
+        if q == "" { return false }
+        buf = this.activeBuffer()
+        rep = this.layout.findReplaceQuery
+        ln = buf.cursorLine
+        raw = buf.lineAt(ln)
+        spans = findSpansInLine(raw, q, this.layout.findCaseSensitive, false, this.layout.findRegex)
+        if len(spans) == 0 {
+            if !this.jumpToFindMatch(1) { return false }
+            ln = buf.cursorLine
+            raw = buf.lineAt(ln)
+            spans = findSpansInLine(raw, q, this.layout.findCaseSensitive, false, this.layout.findRegex)
+            if len(spans) == 0 { return false }
+        }
+        # Pick span at/after cursor or first span on line
+        c0 = max(0, min(buf.cursorCol, buf.selAnchorCol) - 1)
+        chosen = spans[0]
+        for i in range(len(spans)) {
+            if spans[i].start >= c0 {
+                chosen = spans[i]
+                break
+            }
+        }
+        buf.setSelection(ln, chosen.start + 1, ln, chosen.end + 1)
+        buf.insertText(rep)
+        this.markActiveTabDirty()
+        this.statusMessage = "Replaced match on Ln " + str(ln)
+        _ = this.jumpToFindMatch(1)
+        return true
+    }
+
+    func replaceAllInActiveBuffer() -> int {
+        q = this.layout.findQuery
+        if q == "" { return 0 }
+        buf = this.activeBuffer()
+        rep = this.layout.findReplaceQuery
+        lines = buf.text().split("\n")
+        total = 0
+        for i in range(len(lines)) {
+            spans = findSpansInLine(lines[i], q, this.layout.findCaseSensitive, false, this.layout.findRegex)
+            if len(spans) > 0 {
+                lines[i] = applyLineSpansReplace(lines[i], spans, rep)
+                total += len(spans)
+            }
+        }
+        if total > 0 {
+            _ = buf.replaceAllText(lines.join("\n"))
+            this.markActiveTabDirty()
+            this.statusMessage = "Replaced " + str(total) + " match(es) in " + path.base(this.activeRelPath())
+        } else {
+            this.statusMessage = "Replace All: 0 matches for \"" + q + "\""
+        }
+        return total
+    }
+
+    func syncAutoColorPicker() -> bool {
+        if !this.settings.colorPickerAuto { return false }
+        vk = this.activeViewerKind()
+        if vk != "code" && vk != "markdown" && vk != "json" {
+            if this.colorPicker.open {
+                this.colorPicker.close()
+                return true
+            }
+            return false
+        }
+        buf = this.activeBuffer()
+        ln = buf.cursorLine
+        mOpt = findColorAtCursor(buf.lineAt(ln), ln, buf.cursorCol)
+        if !isNil(mOpt) {
+            m = expect(mOpt, "colorMatch")
+            changed = !this.colorPicker.open || this.colorPicker.lineNo != m.lineNo || this.colorPicker.startCol != m.startCol || this.colorPicker.rgb != m.rgb
+            this.colorPicker.openForMatch(m, this.colorPicker.anchorX, this.colorPicker.anchorY)
+            return changed
+        }
+        if this.colorPicker.open {
+            this.colorPicker.close()
+            return true
+        }
+        return false
+    }
+
+    func openColorPickerAtCursor() -> bool {
+        buf = this.activeBuffer()
+        ln = buf.cursorLine
+        lineTxt = buf.lineAt(ln)
+        mOpt = findColorAtCursor(lineTxt, ln, buf.cursorCol)
+        if !isNil(mOpt) {
+            this.colorPicker.openForMatch(expect(mOpt, "cm"), 0, 0)
+            this.statusMessage = "Color picker: " + this.colorPicker.rawText
+            return true
+        }
+        ms = findColorsInLine(lineTxt, ln)
+        if len(ms) > 0 {
+            this.colorPicker.openForMatch(ms[0], 0, 0)
+            this.statusMessage = "Color picker: " + this.colorPicker.rawText
+            return true
+        }
+        this.statusMessage = "No color literal on Ln " + str(ln)
+        return false
+    }
+
+    func applyColorPickerRgb(newRgb: int) -> bool {
+        if !this.colorPicker.open || this.colorPicker.lineNo < 1 { return false }
+        buf = this.activeBuffer()
+        ln = this.colorPicker.lineNo
+        if ln > buf.lineCount() { return false }
+        lineTxt = buf.lineAt(ln)
+        sCol = this.colorPicker.startCol
+        eCol = this.colorPicker.endCol
+        if sCol < 0 || eCol > len(lineTxt) || eCol <= sCol { return false }
+        formatted = formatColorValue(newRgb, this.colorPicker.formatKind)
+        buf.setSelection(ln, sCol + 1, ln, eCol + 1)
+        buf.insertText(formatted)
+        this.colorPicker.rgb = newRgb
+        this.colorPicker.rawText = formatted
+        this.colorPicker.endCol = sCol + len(formatted)
+        this.markActiveTabDirty()
+        this.statusMessage = "Color updated -> " + formatted
+        return true
+    }
+
+    func formatActiveDocument() -> str {
+        buf = this.activeBuffer()
+        lang = this.activeLanguage()
+        vk = this.activeViewerKind()
+        if lang == "up" || lang == "upx" {
+            resp = this.modules.invoke("builtin.up-fmt", "format", buf.text(), "")
+            if resp.ok {
+                if resp.output != buf.text() {
+                    _ = buf.replaceAllText(resp.output)
+                    this.markActiveTabDirty()
+                }
+                this.statusMessage = "Formatted (" + str(resp.elapsedUs) + "us)"
+                return this.statusMessage
+            }
+        } else if lang == "json" || vk == "json" {
+            resp = this.modules.invoke("builtin.json-schema", "format", buf.text(), "")
+            if resp.ok {
+                if resp.output != buf.text() {
+                    _ = buf.replaceAllText(resp.output)
+                    this.markActiveTabDirty()
+                }
+                this.statusMessage = "Formatted JSON (" + str(resp.elapsedUs) + "us)"
+                return this.statusMessage
+            }
+            this.statusMessage = "JSON format failed: " + resp.error
+            return this.statusMessage
+        }
+        this.statusMessage = "No formatter for " + lang
+        return this.statusMessage
+    }
+
+    func sortAndOrganizeImportsNow() -> bool {
+        if this.activeLanguage() != "up" {
+            this.statusMessage = "Sort Imports: only .up files supported"
+            return false
+        }
+        buf = this.activeBuffer()
+        before = buf.text()
+        after = optimizeImportsSource(before)
+        if after == before {
+            this.statusMessage = "Imports already sorted & clean"
+            return false
+        }
+        _ = buf.replaceAllText(after)
+        this.markActiveTabDirty()
+        this.statusMessage = "Sorted & organized imports"
+        return true
+    }
+
+    func scrollActiveLeftDock(step: int) -> bool {
+        p = this.layout.leftDockPanel
+        if p == "project" {
+            maxS = max(0, len(this.workspace.files) - 1)
+            next = clamp(this.explorerScroll + step, 0, maxS)
+            if next == this.explorerScroll { return false }
+            this.explorerScroll = next
+            return true
+        }
+        if p == "search" {
+            maxS = max(0, len(this.wsSearch.matches) - 1)
+            next = clamp(this.leftSearchScroll + step, 0, maxS)
+            if next == this.leftSearchScroll { return false }
+            this.leftSearchScroll = next
+            return true
+        }
+        if p == "git" {
+            totalG = len(this.git.stagedEntries()) + len(this.git.unstagedEntries()) + len(this.git.branches) + len(this.git.commits)
+            maxS = max(0, totalG - 1)
+            next = clamp(this.leftGitScroll + step, 0, maxS)
+            if next == this.leftGitScroll { return false }
+            this.leftGitScroll = next
+            return true
+        }
+        if p == "debug" {
+            maxS = max(0, len(this.debugger.breakpoints) + len(this.debugger.watchItems) - 1)
+            next = clamp(this.leftDebugScroll + step, 0, maxS)
+            if next == this.leftDebugScroll { return false }
+            this.leftDebugScroll = next
+            return true
+        }
+        if p == "tests" {
+            totalT = len(this.testExplorer.tests) + len(this.testExplorer.groupedTests())
+            maxS = max(0, totalT - 1)
+            next = clamp(this.leftTestsScroll + step, 0, maxS)
+            if next == this.leftTestsScroll { return false }
+            this.leftTestsScroll = next
+            return true
+        }
+        if p == "outline" {
+            syms = this.indexer.fileOutline(this.activeRelPath())
+            if len(syms) == 0 { syms = this.indexer.searchSymbols("", 200) }
+            maxS = max(0, len(syms) - 1)
+            next = clamp(this.leftOutlineScroll + step, 0, maxS)
+            if next == this.leftOutlineScroll { return false }
+            this.leftOutlineScroll = next
+            return true
+        }
+        if p == "remote" {
+            maxS = max(0, len(this.remote.hosts) + len(this.remote.forwardedPorts) - 1)
+            next = clamp(this.leftRemoteScroll + step, 0, maxS)
+            if next == this.leftRemoteScroll { return false }
+            this.leftRemoteScroll = next
+            return true
+        }
+        if p == "modules" {
+            maxS = max(0, len(this.modules.listIds()) - 1)
+            next = clamp(this.leftModulesScroll + step, 0, maxS)
+            if next == this.leftModulesScroll { return false }
+            this.leftModulesScroll = next
+            return true
+        }
+        return false
+    }
+
+    func scrollAgentTranscript(step: int) -> bool {
+        # agentScrollOffset = 0 means pinned to bottom (newest messages); > 0 means scrolled up into history
+        maxOff = max(0, len(this.agentTranscript) - 1)
+        next = clamp(this.agentScrollOffset - step, 0, maxOff)
+        if next == this.agentScrollOffset { return false }
+        this.agentScrollOffset = next
+        return true
+    }
+
+    func scrollBottomDock(step: int) -> bool {
+        bp = this.layout.bottomDockPanel
+        if bp == "terminal" {
+            if step < 0 { _ = this.terminals.activeTab().scrollUp(max(1, 0 - step)) }
+            else { _ = this.terminals.activeTab().scrollDown(max(1, step)) }
+            return true
+        }
+        if bp == "problems" {
+            probs = this.filteredProblems()
+            maxS = max(0, len(probs) - 1)
+            next = clamp(this.problemsScroll + step, 0, maxS)
+            if next == this.problemsScroll { return false }
+            this.problemsScroll = next
+            return true
+        }
+        return false
+    }
+
+    func scrollEditorOrViewer(step: int) -> bool {
+        vk = this.activeViewerKind()
+        if vk == "diff" {
+            _ = this.git.scrollDiff(step)
+            return true
+        }
+        if vk == "csv" || vk == "json" || (vk == "markdown" && this.markdownViewMode == "preview") {
+            maxV = max(0, this.activeBuffer().lineCount() + 20)
+            nextV = clamp(this.viewerScroll + step, 0, maxV)
+            if nextV == this.viewerScroll { return false }
+            this.viewerScroll = nextV
+            return true
+        }
+        nextE = clamp(this.editorScrollLine + step, 0, max(0, this.activeBuffer().lineCount() - 1))
+        if nextE == this.editorScrollLine { return false }
+        this.editorScrollLine = nextE
+        return true
+    }
+
+    func runTestAtLine(lineNo: int) -> str {
+        rp = this.activeRelPath()
+        for i in range(len(this.testExplorer.tests)) {
+            t = this.testExplorer.tests[i]
+            if (t.filePath == rp || path.base(t.filePath) == path.base(rp)) && t.line == lineNo {
+                this.testExplorer.selectedIdx = i
+                this.layout.setDockPanel("left", "tests")
+                return this.runAction("tests.runSingle:" + str(i))
+            }
+        }
+        this.statusMessage = "Running tests in " + path.base(rp)
+        return this.runAction("tests.runAll")
+    }
+
     func moveEditorHome(keepSelection: bool) -> nil {
         buf = this.activeBuffer()
         lnText = buf.lineAt(buf.cursorLine)
@@ -1025,11 +1358,24 @@ class UpStudioApp {
 
     func saveActiveBuffer() -> bool {
         buf = this.activeBuffer()
-        if this.settings.formatOnSave && this.activeLanguage() == "up" {
-            resp = this.modules.invoke("builtin.up-fmt", "format", buf.text(), "")
-            if resp.ok {
-                buf = TextBuffer(buf.filePath, resp.output)
-                this.buffers.set(this.activeRelPath(), buf)
+        if this.settings.organizeImportsOnSave && this.activeLanguage() == "up" {
+            org = optimizeImportsSource(buf.text())
+            if org != buf.text() {
+                _ = buf.replaceAllText(org)
+            }
+        }
+        if this.settings.formatOnSave {
+            lang = this.activeLanguage()
+            if lang == "up" || lang == "upx" {
+                resp = this.modules.invoke("builtin.up-fmt", "format", buf.text(), "")
+                if resp.ok && resp.output != buf.text() {
+                    _ = buf.replaceAllText(resp.output)
+                }
+            } else if lang == "json" {
+                resp = this.modules.invoke("builtin.json-schema", "format", buf.text(), "")
+                if resp.ok && resp.output != buf.text() {
+                    _ = buf.replaceAllText(resp.output)
+                }
             }
         }
         ok = buf.saveToDisk()
@@ -2096,6 +2442,10 @@ class UpStudioApp {
             w = this.activeBuffer().wordAtCursor()
             return this.openRefactorPreview("moveSymbol", "src/core/moved.up", w)
         }
+        if actionId == "refactor.sortImports" {
+            ok = this.sortAndOrganizeImportsNow()
+            return "refactor.sortImports=" + str(ok)
+        }
         if actionId == "refactor.optimizeImports" {
             buf = this.activeBuffer()
             plan = planOptimizeImports(buf)
@@ -2720,12 +3070,98 @@ class UpStudioApp {
         if actionId == "palette.toggle" {
             this.layout.paletteOpen = !this.layout.paletteOpen
             this.layout.paletteSelectedIdx = 0
+            this.layout.paletteScroll = 0
             this.layout.settingsOpen = false
             return "palette=" + str(this.layout.paletteOpen)
         }
+        if actionId == "agent.scrollLatest" {
+            this.agentScrollOffset = 0
+            return "agent.scrollLatest"
+        }
         if actionId == "find.toggle" {
             this.layout.findBarOpen = !this.layout.findBarOpen
+            if this.layout.findBarOpen { this.layout.findFocusedField = "find" }
             return "find=" + str(this.layout.findBarOpen)
+        }
+        if actionId == "find.replaceToggle" {
+            if !this.layout.findBarOpen {
+                this.layout.findBarOpen = true
+                this.layout.findReplaceOpen = true
+                this.layout.findFocusedField = "replace"
+            } else {
+                this.layout.findReplaceOpen = !this.layout.findReplaceOpen
+                if this.layout.findReplaceOpen { this.layout.findFocusedField = "replace" }
+                else { this.layout.findFocusedField = "find" }
+            }
+            return "findReplace=" + str(this.layout.findReplaceOpen)
+        }
+        if actionId == "find.focus:find" {
+            this.layout.findBarOpen = true
+            this.layout.findFocusedField = "find"
+            return "find.focus=find"
+        }
+        if actionId == "find.focus:replace" {
+            this.layout.findBarOpen = true
+            this.layout.findReplaceOpen = true
+            this.layout.findFocusedField = "replace"
+            return "find.focus=replace"
+        }
+        if actionId == "find.replaceOne" {
+            ok = this.replaceCurrentFindMatch()
+            return "find.replaceOne=" + str(ok)
+        }
+        if actionId == "find.replaceAll" {
+            cnt = this.replaceAllInActiveBuffer()
+            return "find.replaceAll=" + str(cnt)
+        }
+        if actionId == "viewer.markdownMode" {
+            if this.markdownViewMode == "split" { this.markdownViewMode = "preview" }
+            else if this.markdownViewMode == "preview" { this.markdownViewMode = "source" }
+            else { this.markdownViewMode = "split" }
+            this.statusMessage = "Markdown view: " + this.markdownViewMode
+            return "markdownMode=" + this.markdownViewMode
+        }
+        if actionId.startsWith("viewer.markdownMode:") {
+            mode = actionId.readN(20, len(actionId) - 20).toStr()
+            if mode == "split" || mode == "preview" || mode == "source" {
+                this.markdownViewMode = mode
+                this.statusMessage = "Markdown view: " + mode
+                return "markdownMode=" + mode
+            }
+        }
+        if actionId == "color.picker.toggle" {
+            if this.colorPicker.open {
+                this.colorPicker.close()
+                return "colorPicker=false"
+            }
+            ok = this.openColorPickerAtCursor()
+            return "colorPicker=" + str(ok)
+        }
+        if actionId == "color.picker.close" {
+            this.colorPicker.close()
+            return "colorPicker=false"
+        }
+        if actionId.startsWith("color.pick:") {
+            rgbVal = actionId.readN(11, len(actionId) - 11).toStr().toInt()
+            ok = this.applyColorPickerRgb(rgbVal)
+            return "color.pick=" + str(ok)
+        }
+        if actionId.startsWith("color.adjust:") {
+            spec = actionId.readN(13, len(actionId) - 13).toStr()
+            dr = 0
+            dg = 0
+            db = 0
+            if spec == "r+" { dr = 16 }
+            else if spec == "r-" { dr = -16 }
+            else if spec == "g+" { dg = 16 }
+            else if spec == "g-" { dg = -16 }
+            else if spec == "b+" { db = 16 }
+            else if spec == "b-" { db = -16 }
+            else if spec == "light" { dr = 20; dg = 20; db = 20 }
+            else if spec == "dark" { dr = -20; dg = -20; db = -20 }
+            nextRgb = adjustColorChannel(this.colorPicker.rgb, dr, dg, db)
+            ok = this.applyColorPickerRgb(nextRgb)
+            return "color.adjust=" + str(ok)
         }
         if actionId == "find.next" {
             ok = this.jumpToFindMatch(1)
@@ -2841,13 +3277,7 @@ class UpStudioApp {
             return this.statusMessage
         }
         if actionId == "format.active" {
-            buf = this.activeBuffer()
-            resp = this.modules.invoke("builtin.up-fmt", "format", buf.text(), "")
-            if resp.ok {
-                this.buffers.set(this.activeRelPath(), TextBuffer(buf.filePath, resp.output))
-                this.statusMessage = "Formatted (" + str(resp.elapsedUs) + "us)"
-                return this.statusMessage
-            }
+            return this.formatActiveDocument()
         }
         return "noop:" + actionId
     }
@@ -3612,6 +4042,7 @@ class UpStudioApp {
 
         this.agentPromptInput = ""
         this.agentComposer.cursor = 0
+        this.agentScrollOffset = 0
         this.layout.rightDockOpen = true
         this.agentComposer.focused = true
 
@@ -3842,7 +4273,11 @@ class UpStudioApp {
             return true
         }
         if target == "findBar" {
-            this.layout.findQuery = this.layout.findQuery + committed
+            if this.layout.findReplaceOpen && this.layout.findFocusedField == "replace" {
+                this.layout.findReplaceQuery = this.layout.findReplaceQuery + committed
+            } else {
+                this.layout.findQuery = this.layout.findQuery + committed
+            }
             return true
         }
         if target == "wsSearch" {

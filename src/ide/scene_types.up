@@ -258,6 +258,7 @@ class IdePalette {
 class IdeScene {
     cmds: List<DrawCmd>
     hits: List<HitBox>
+    scrollRegions: List<HitBox>
     winW: int
     winH: int
     monoFontSize: int
@@ -265,6 +266,7 @@ class IdeScene {
     func init(winW: int, winH: int) {
         this.cmds = []
         this.hits = []
+        this.scrollRegions = []
         this.winW = max(640, winW)
         this.winH = max(420, winH)
         this.monoFontSize = 13
@@ -345,6 +347,33 @@ class IdeScene {
         }
         return nil
     }
+
+    func addScrollRegion(id: str, arg: str, x: int, y: int, w: int, h: int) -> nil {
+        if w <= 0 || h <= 0 { return }
+        this.scrollRegions.push(HitBox(id, arg, x, y, w, h))
+    }
+
+    func scrollRegionAt(px: int, py: int) -> HitBox? {
+        i = len(this.scrollRegions) - 1
+        while i >= 0 {
+            if this.scrollRegions[i].contains(px, py) {
+                return this.scrollRegions[i]
+            }
+            i -= 1
+        }
+        return nil
+    }
+}
+
+func paintScrollbar(sc: IdeScene, pal: IdePalette, trackX: int, trackY: int, trackH: int, offset: int, visibleCount: int, totalCount: int) -> nil {
+    if totalCount <= visibleCount || trackH < 24 || visibleCount <= 0 { return }
+    maxOff = max(1, totalCount - visibleCount)
+    clampedOff = clamp(offset, 0, maxOff)
+    thumbH = clamp((visibleCount * trackH) / totalCount, 20, max(20, trackH - 4))
+    travel = max(0, trackH - thumbH)
+    thumbY = trackY + (clampedOff * travel) / maxOff
+    sc.roundRect(float(trackX), float(trackY), 4.0, float(trackH), 2.0, pal.borderHairline, 0.35)
+    sc.roundRect(float(trackX), float(thumbY), 4.0, float(thumbH), 2.0, pal.textMuted, 0.65)
 }
 
 func truncateText(s: str, maxChars: int) -> str {

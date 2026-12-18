@@ -12,6 +12,7 @@ func detectViewerKind(filePath: str) -> str {
     }
     if low.endsWith(".json") { return "json" }
     if low.endsWith(".csv") || low.endsWith(".tsv") { return "csv" }
+    if low.endsWith(".md") || low.endsWith(".markdown") || low.endsWith(".mdx") { return "markdown" }
     if low.endsWith(".txt") || low.endsWith(".log") { return "text" }
     lang = detectLanguageId(filePath)
     if lang != "text" { return "code" }
@@ -388,4 +389,110 @@ func parseCsvTable(raw: str, delimiter: str) -> CsvTable {
         }
     }
     return CsvTable(headers, rows, d)
+}
+
+class MarkdownBlock {
+    kind: str
+    text: str
+    level: int
+    lineNo: int
+
+    func init(kind: str, text: str, level: int, lineNo: int) {
+        this.kind = kind
+        this.text = text
+        this.level = level
+        this.lineNo = lineNo
+    }
+}
+
+func stripInlineMarkdown(s: str) -> str {
+    # Cleanly unwraps **bold**, `code`, and [label](url) -> label for legible preview typography
+    cur = s.replace("**", "").replace("__", "").replace("`", "")
+    sb = StrBuf()
+    n = len(cur)
+    i = 0
+    while i < n {
+        if cur.byteAt(i) == 91 {
+            closeB = -1
+            j = i + 1
+            while j < n {
+                if cur.byteAt(j) == 93 {
+                    closeB = j
+                    break
+                }
+                j += 1
+            }
+            if closeB > i + 1 && closeB + 1 < n && cur.byteAt(closeB + 1) == 40 {
+                closeP = -1
+                k = closeB + 2
+                while k < n {
+                    if cur.byteAt(k) == 41 {
+                        closeP = k
+                        break
+                    }
+                    k += 1
+                }
+                if closeP > closeB + 2 {
+                    sb.append(cur.readN(i + 1, closeB - i - 1).toStr())
+                    i = closeP + 1
+                    continue
+                }
+            }
+        }
+        sb.appendByte(byte(cur.byteAt(i)))
+        i += 1
+    }
+    return sb.str()
+}
+
+func parseMarkdownBlocks(raw: str) -> List<MarkdownBlock> {
+    out: List<MarkdownBlock> = []
+    lines = raw.split("\n")
+    inFence = false
+    for i in range(len(lines)) {
+        ln = lines[i]
+        tr = ln.trim()
+        lineNo = i + 1
+        if tr.startsWith("```") {
+            inFence = !inFence
+            if inFence && len(tr) > 3 {
+                out.push(MarkdownBlock("codeLang", tr.readN(3, len(tr) - 3).toStr().trim(), 0, lineNo))
+            }
+            continue
+        }
+        if inFence {
+            out.push(MarkdownBlock("code", ln, 0, lineNo))
+            continue
+        }
+        if tr == "" {
+            out.push(MarkdownBlock("blank", "", 0, lineNo))
+            continue
+        }
+        if tr == "---" || tr == "***" || tr == "___" {
+            out.push(MarkdownBlock("hr", "", 0, lineNo))
+            continue
+        }
+        if tr.startsWith("### ") {
+            out.push(MarkdownBlock("h3", stripInlineMarkdown(tr.readN(4, len(tr) - 4).toStr()), 3, lineNo))
+        } else if tr.startsWith("## ") {
+            out.push(MarkdownBlock("h2", stripInlineMarkdown(tr.readN(3, len(tr) - 3).toStr()), 2, lineNo))
+        } else if tr.startsWith("# ") {
+            out.push(MarkdownBlock("h1", stripInlineMarkdown(tr.readN(2, len(tr) - 2).toStr()), 1, lineNo))
+        } else if tr.startsWith("> ") {
+            out.push(MarkdownBlock("quote", stripInlineMarkdown(tr.readN(2, len(tr) - 2).toStr()), 0, lineNo))
+        } else if tr.startsWith("- [x] ") || tr.startsWith("- [X] ") {
+            out.push(MarkdownBlock("checkDone", stripInlineMarkdown(tr.readN(6, len(tr) - 6).toStr()), 0, lineNo))
+        } else if tr.startsWith("- [ ] ") {
+            out.push(MarkdownBlock("checkTodo", stripInlineMarkdown(tr.readN(6, len(tr) - 6).toStr()), 0, lineNo))
+        } else if tr.startsWith("- ") || tr.startsWith("* ") {
+            out.push(MarkdownBlock("bullet", stripInlineMarkdown(tr.readN(2, len(tr) - 2).toStr()), 0, lineNo))
+        } else if tr.startsWith("|") && tr.endsWith("|") {
+            if !tr.contains("---") {
+                out.push(MarkdownBlock("table", stripInlineMarkdown(tr), 0, lineNo))
+            }
+        } else {
+            out.push(MarkdownBlock("para", stripInlineMarkdown(tr), 0, lineNo))
+        }
+    }
+    return out
 }
