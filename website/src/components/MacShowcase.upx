@@ -1255,7 +1255,7 @@ export func MacShowcase({ theme }) {
                 <span className="ide-anchor-eyebrow tnum">
                     WORKFLOW TOUR  /  {activeChapter.num} OF 06
                 </span>
-                <h2 className="ide-anchor-title">One native window. Six fluid workflows.</h2>
+                <h2 className="ide-anchor-title">One window, 6 workflows</h2>
                 <div className="ide-mobile-tabs" role="tablist" aria-label="IDE Workflow Chapters Mobile">
                     {CHAPTERS.map((ch, idx) => (
                         <button
@@ -1279,7 +1279,7 @@ export func MacShowcase({ theme }) {
                         <span className="ide-anchor-eyebrow tnum">
                             WORKFLOW TOUR  /  {activeChapter.num} OF 06
                         </span>
-                        <h2 className="ide-anchor-title">One native window. Six fluid workflows.</h2>
+                        <h2 className="ide-anchor-title">One window, 6 workflows</h2>
                     </div>
 
                     <div className="ide-accordion" role="tablist" aria-orientation="vertical" aria-label="IDE Workflow Chapters">

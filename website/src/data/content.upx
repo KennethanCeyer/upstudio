@@ -10,7 +10,7 @@ export const INSTALLER_PACKAGES = [
         arch: "arm64",
         recommended: true,
         label: "macOS Apple Silicon",
-        format: "Disk Image (.dmg · UpStudio.app)",
+        format: "Disk Image (.dmg, UpStudio.app)",
         size: "3.0 MB",
         icon: "ri-apple-fill",
         file: "UpStudio-v0.2.0-darwin-arm64.dmg",
@@ -108,7 +108,7 @@ export const INSTALLER_PACKAGES = [
         arch: "x86_64",
         recommended: true,
         label: "Windows x64",
-        format: "Portable Bundle (.zip) · WiX .msi ready",
+        format: "Portable Bundle (.zip) and .msi installer",
         size: "1.8 MB",
         icon: "ri-windows-fill",
         file: "upstudio-v0.2.0-windows-x86_64.zip",
@@ -130,11 +130,11 @@ export const DOC_CHAPTERS = [
     {
         slug: "quick-start",
         title: "Quick Start",
-        description: "Install the native desktop bundle, open a workspace, and run live up diagnostics.",
+        description: "Install UpStudio, open a workspace, and run live up diagnostics.",
         imageBase: "ide_editor",
         code: "curl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh\nupstudio .\nupstudio --index UpStudioApp\nupstudio --lsp src/main.up\nupstudio --debug src/main.up main",
         sections: [
-            { heading: "Single Native Desktop Executable", body: "UpStudio compiles with up and LLVM into a 2.5 MB macOS Apple Silicon .dmg (3.3 MB Linux -O3 binary) with 78 authentic Remix Icons, UpLight color themes, native Cocoa/CoreText Retina rendering on macOS, GTK3/Cairo on Linux, and zero Electron or JVM overhead." },
+            { heading: "Single Desktop Executable", body: "UpStudio compiles with up and LLVM into a 3.0 MB macOS Apple Silicon .dmg (1.2 MB Linux .deb) with Remix Icons, UpLight color themes, Cocoa/CoreText rendering on macOS, GTK3/Cairo on Linux, and no Electron or JVM overhead." },
             { heading: "Instant Project Indexing", body: "Opening any workspace parses upkg.toml, indexes classes, methods, functions, and enums across the project in milliseconds, tracks Git gutter diff markers, and loads 6 built-in productivity tools." }
         ]
     },
@@ -145,7 +145,7 @@ export const DOC_CHAPTERS = [
         imageBase: "ide_agent",
         code: "upstudio ssh dev@prod-up.internal:/srv/upstudio\nupstudio --ssh-list\nupstudio --ssh-probe prod-up\nupstudio --ssh-setup dev@10.24.0.18:/srv/upstudio",
         sections: [
-            { heading: "Zero-Friction ~/.ssh/config Discovery", body: "UpStudio automatically parses Host, HostName, User, Port, IdentityFile, ProxyJump, and ForwardAgent entries from ~/.ssh/config and shows them in the left Remote SSH panel (ri-server-line) and bottom-left SSH status bar pill." },
+            { heading: "Automatic ~/.ssh/config Discovery", body: "UpStudio automatically parses Host, HostName, User, Port, IdentityFile, ProxyJump, and ForwardAgent entries from ~/.ssh/config and shows them in the left Remote SSH panel (ri-server-line) and bottom-left SSH status bar pill." },
             { heading: "Port Forwarding & Workspace Profiles", body: "Save team-safe aliases in .upstudio/remotes.json, verify remote up/up lsp availability with a single probe, and manage forwarded ports (:4321 up lsp bridge, :3000 dev preview) directly inside the IDE." }
         ]
     },
@@ -206,12 +206,12 @@ export const DOC_CHAPTERS = [
     {
         slug: "architecture",
         title: "Architecture (Contributors)",
-        description: "Internal modular source structure, authentic Remix Icons vector engine, SSH remote manager, and Cocoa/GTK3 rendering.",
+        description: "Modular source structure, Remix Icons vector renderer, SSH remote manager, and Cocoa/GTK3 rendering.",
         imageBase: "ide_editor",
         code: "src/\n  core/       # TextBuffer, ProjectIndexer (def/refs/rename/git), syntax (21 langs), viewers\n  remote/     # SshRemoteManager (~/.ssh/config parser, remotes.json, port forwarding, probes)\n  toolchain/  # LSP 3.17 client, udb live debugger + inline hints, live telemetry profiler\n  extensions/ # extension manager + in-process ModuleBus (6 built-in tools)\n  ide/        # UpLight themes, Remix Icons vector geometry, scene chrome/editor/bottom, Cocoa & GTK3 GUI\nagent/        # native up AI coding assistant (Gemini API + safety checks)",
         sections: [
-            { heading: "Authentic Remix Icons & Flat Tonal Design", body: "Renders official 24x24 Remix Icon vector geometry directly in CoreGraphics and Cairo without external icon fonts or cryptic text abbreviations." },
-            { heading: "Native OS Graphics via upkit", body: "Calls Apple Cocoa/AppKit and CoreText at Retina 2x on macOS and GTK3 and Cairo/Pango on Linux directly without a webview or Electron wrapper." }
+            { heading: "Remix Icons and Flat Tonal Design", body: "Renders official 24x24 Remix Icon vector geometry directly in CoreGraphics and Cairo without external icon fonts or text abbreviations." },
+            { heading: "Desktop Graphics via upkit", body: "Calls Apple Cocoa/AppKit and CoreText at Retina 2x on macOS and GTK3 and Cairo/Pango on Linux directly without a webview or Electron wrapper." }
         ]
     },
     {
@@ -244,13 +244,13 @@ export const AGENT_PROFILES = [
 ]
 
 export const IDE_CAPABILITIES = [
-    { area: "Commercial UI & Icons", feature: "Top Application Menu Bar (File..Help + native macOS NSMenu), neutral monochrome chrome, 78 authentic Remix Icons, 7-category persistent Settings, resizable splitters & session persistence" },
+    { area: "Desktop UI & Icons", feature: "Top Application Menu Bar (File..Help + macOS NSMenu), neutral monochrome chrome, 78 Remix Icons, 7 settings categories, resizable splitters & session persistence" },
     { area: "Editing & Navigation", feature: "Multi-cursor editing (Cmd+D, Alt+Click), interactive code folding, workspace regex Find & Replace, fast Go to Line/Symbol/Recent Files popups, and dual-buffer splits" },
     { area: "Live Lint & Quick Fix", feature: "Unified up lsp + up check + up lint diagnostics with inline squiggles, filterable Problems dock, gutter lightbulb, and Alt+Enter / Cmd+. single-Undo Quick Fixes" },
-    { area: "Refactoring & Migration", feature: "JetBrains Extract Variable/Constant/Function/Method, Inline, Safe Rename, Change Signature, Move File/Symbol, Optimize Imports, and declarative Migration Refactor with SHA-256 rollback" },
+    { area: "Refactoring & Migration", feature: "Extract Variable/Constant/Function/Method, Inline, Safe Rename, Change Signature, Move File/Symbol, Optimize Imports, and declarative Migration Refactor with SHA-256 rollback" },
     { area: "Multi-Tab Terminal & Git", feature: "Multi-tab & split integrated terminals with full right-click tab context menus, plus interactive Git hunk staging, commits, branches, stashes, inline Blame, and Side-by-Side Diff" },
     { area: "Conditional Debugger", feature: "Conditional, hit-count, logpoint, function, and exception breakpoints with expandable VariableNode trees, frame switching, Debug Console REPL, Run to Cursor, and DataTips" },
-    { area: "Data-Driven Profiler", feature: "Interactive CPU Flamegraph, Top-Down/Bottom-Up Call Tree, Hotspots with baseline delta %, Heap Snapshot A-vs-B leak diff, and real OS CPU/RSS telemetry" },
+    { area: "CPU & Heap Profiler", feature: "Interactive CPU Flamegraph, Top-Down/Bottom-Up Call Tree, Hotspots with baseline delta %, Heap Snapshot A-vs-B leak diff, and live CPU/RSS metrics" },
     { area: "Test Explorer & Viewers", feature: "Interactive Test Explorer with LLVM line-coverage gutter bars, 21 highlighted languages, Image/JSONPath/CSV viewers, Remote SSH, and interactive AI Coding Assistant" }
 ]
 

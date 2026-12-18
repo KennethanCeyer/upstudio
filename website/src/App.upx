@@ -30,7 +30,7 @@ export func getRouteMeta(route) {
         return { title: "Benchmarks | UpStudio", description: "8.2 ms cold start, 645 KB macOS bundle, and 8.5 ms LSP roundtrip compared with modern desktop IDEs." }
     }
     if p === "/install" {
-        return { title: "Install | UpStudio", description: "Install UpStudio natively on macOS, Linux, and Windows." }
+        return { title: "Install | UpStudio", description: "Install UpStudio on macOS, Linux, and Windows." }
     }
     if p === "/docs" || p.startsWith("/docs/") {
         const slug = p === "/docs" ? "quick-start" : p.slice(6)
@@ -42,8 +42,8 @@ export func getRouteMeta(route) {
         return { title: "Documentation | UpStudio", description: "UpStudio IDE guides for installation, debugging, profiling, viewers, AI assistant, and extensions." }
     }
     return {
-        title: "UpStudio | Native Desktop IDE for the up Language",
-        description: "Native desktop IDE for the up programming language with live code intelligence, interactive debugging, CPU flamegraphs, built-in file viewers, and an AI coding assistant."
+        title: "UpStudio | Desktop IDE for the up Language",
+        description: "Desktop IDE for the up programming language with live code intelligence, interactive debugging, CPU flamegraphs, built-in file viewers, and an AI coding assistant."
     }
 }
 

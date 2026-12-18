@@ -12,7 +12,7 @@ const OS_TABS = [
 const STEP_GUIDES = {
     macos: {
         title: "macOS Step-by-Step Installation (.dmg)",
-        lead: "Drag UpStudio.app from the Apple Silicon disk image into Applications, clear browser quarantine if needed, and launch natively on Cocoa/CoreText.",
+        lead: "Drag UpStudio.app from the Apple Silicon disk image into Applications, clear browser quarantine if needed, and launch on macOS.",
         steps: [
             {
                 title: "Download & Mount the .dmg Disk Image",
@@ -34,7 +34,7 @@ const STEP_GUIDES = {
 # 2. Verify SHA-256 checksum
 shasum -a 256 ~/Downloads/UpStudio-v0.2.0-darwin-arm64.dmg
 
-# 3. Launch native Retina IDE or check workspace CLI
+# 3. Launch UpStudio or check workspace CLI
 /Applications/UpStudio.app/Contents/MacOS/upstudio --version
 upstudio .`
     },
@@ -98,7 +98,7 @@ upstudio .`
     },
     ssh: {
         title: "Remote SSH Environment Step-by-Step Setup",
-        lead: "Develop seamlessly against remote Linux/macOS servers with automatic ~/.ssh/config discovery, remote up toolchain probes, and port forwarding.",
+        lead: "Work against remote Linux and macOS servers with automatic ~/.ssh/config discovery, remote up toolchain probes, and port forwarding.",
         steps: [
             {
                 title: "Register Your Remote Server in One Command",
@@ -259,8 +259,8 @@ export func InstallPage({ theme }) {
                     </div>
                     <div className="dl-primary-sub tnum">
                         {selectedOs === "ssh"
-                            ? "Parses ~/.ssh/config · Saves .upstudio/remotes.json · Forwards LSP & Dev ports"
-                            : (primaryPkg.format + " · " + primaryPkg.size + " · " + primaryPkg.file)}
+                            ? "Parses ~/.ssh/config, saves .upstudio/remotes.json, and forwards LSP and dev ports"
+                            : (primaryPkg.format + " (" + primaryPkg.size + ", " + primaryPkg.file + ")")}
                     </div>
                 </div>
                 <div className="cta-row">

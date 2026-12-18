@@ -6,7 +6,7 @@
 <h1 align="center">UpStudio</h1>
 
 <p align="center">
-  Native desktop IDE for the <a href="https://uplang.dev">up</a> programming language, built with native OS UI (Cocoa on macOS, Win32 on Windows, GTK3 on Linux), live code intelligence, an interactive debugger, CPU flamegraphs, and a built-in AI coding assistant.
+  Desktop IDE for the <a href="https://uplang.dev">up</a> programming language with live code intelligence, an interactive debugger, CPU flamegraphs, and a built-in AI coding assistant.
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
   <img src="./docs/assets/workflow_light.webp#gh-light-mode-only" width="900" alt="UpStudio desktop IDE preview" />
 </p>
 
-UpStudio compiles directly to native machine code via standalone `up v0.3.0` (`[toolchain] up = "0.3.0"`) and LLVM 18 without bundling Electron, Chromium, or a JVM. The macOS Apple Silicon `.dmg` is 3.0 MB (portable `.tar.gz`: 2.5 MB, Linux `-O3` `.deb`: 1.2 MB), and it integrates directly with the `up v0.3.0` toolchain (`up lsp` semantic tokens, inlay hints, rename, formatting, workspace symbols & diagnostics; `up debug --dap` / `udb`, `up lint`, `up profile`, `up trace`, and `up test`).
+UpStudio builds directly with `up` and LLVM 18 using Cocoa on macOS, Win32 on Windows, and GTK3 on Linux, without bundling Electron, Chromium, or a JVM. The macOS Apple Silicon `.dmg` is 3.0 MB (Linux `.deb`: 1.2 MB), and it integrates directly with `up lsp` (semantic tokens, inlay hints, rename, formatting, workspace symbols, and diagnostics), `up debug --dap` / `udb`, `up lint`, `up profile`, `up trace`, and `up test`.
 
 ## Install
 
@@ -91,12 +91,12 @@ upstudio --profile examples/fib.up            # measure runtime latency and gene
 
 ## What Is Included
 
-- **Native Desktop Interface & Persistent Settings:** Renders directly through Cocoa/CoreText on macOS (including native `NSMenu`), Win32/DWM/GDI+ on Windows, and GTK3/Cairo on Linux with a neutral monochrome Top Application Menu Bar (`File`..`Help`), 78 authentic Remix Icons, UpLight 4-theme suite, 7-category persistent Settings (`.upstudio/settings.json`), resizable dock splitters, and `.upstudio/session.json` layout persistence.
-- **Commercial Editing, Navigation & Refactoring:** Multi-cursor editing (`Cmd+D`, `Alt+Click`), interactive code folding, workspace regex Find & Replace, fast navigation popups (`Cmd+G`, `Cmd+Shift+O`, `Cmd+T`, `Cmd+E`), JetBrains-grade automated refactorings (`Extract Variable/Constant/Function/Method`, `Inline`, `Safe Rename`, `Change Signature`, `Move File/Symbol`, `Optimize Imports`), and a declarative Migration Refactor engine with SHA-256 atomic rollback.
-- **Live `up lint`, Diagnostics & Quick Fix (`Alt+Enter` / `Cmd+.`):** Unifies `up lsp`, `up check`, and `up lint` into inline editor squiggles, gutter severity indicators, a filterable Problems dock, and automated single-Undo Quick Fix transformations.
-- **Conditional Debugger & Data-Driven Profiler:** Conditional, hit-count, logpoint, function, and exception breakpoints with expandable `VariableNode` trees, call-stack frame switching, Debug Console REPL, and DataTips; paired with an interactive CPU Flamegraph, Top-Down/Bottom-Up Call Tree, Hotspots with baseline regression %, Heap Snapshot A-vs-B leak diff, and real OS CPU/RSS telemetry.
-- **Multi-Tab Terminal, Full Git Source Control & Test Explorer:** Multi-tab & split integrated terminals and full right-click tab context menus (`Close Others/Right/Left/Unmodified/All`, `Pin/Unpin`, `Split Right`), interactive Git hunk staging/commits/branches/stashes/inline Blame/Side-by-Side Diff viewer, and a Test Explorer with live LLVM line-coverage gutter bars.
-- **Syntax Highlighting, Viewers, Extensions & AI Coding Assistant:** Highlighting for 21 languages, built-in Image/JSONPath/CSV viewers, 6 built-in productivity tools + `extension.json` packages, Remote SSH (`~/.ssh/config`), and an interactive native AI coding assistant with 5 modes (`build`, `plan`, `explore`, `debug`, `review`), frameless composer, and SHA-256 file rollback.
+- **Desktop Interface and Persistent Settings:** Built with Cocoa/CoreText on macOS, Win32/DWM/GDI+ on Windows, and GTK3/Cairo on Linux with a top application menu bar (`File`..`Help`), Remix Icons, 4 UpLight themes, 7 settings categories (`.upstudio/settings.json`), resizable dock splitters, and layout persistence (`.upstudio/session.json`).
+- **Editing, Navigation, and Refactoring:** Multi-cursor editing (`Cmd+D`, `Alt+Click`), code folding, workspace regex Find and Replace, quick navigation (`Cmd+G`, `Cmd+Shift+O`, `Cmd+T`, `Cmd+E`), automated refactorings (`Extract Variable/Constant/Function/Method`, `Inline`, `Safe Rename`, `Change Signature`, `Move File/Symbol`, `Optimize Imports`), and declarative migration refactors with SHA-256 rollback.
+- **Live `up lint`, Diagnostics, and Quick Fix (`Alt+Enter` / `Cmd+.`):** Combines `up lsp`, `up check`, and `up lint` into inline squiggles, gutter severity markers, a filterable Problems dock, and single-undo Quick Fixes.
+- **Debugger and Profiler:** Conditional, hit-count, logpoint, function, and exception breakpoints with expandable `VariableNode` trees, call-stack frame switching, Debug Console REPL, and DataTips, paired with a CPU flamegraph, Top-Down/Bottom-Up call tree, hotspots with baseline regression delta, heap snapshot diff, and live CPU/RSS metrics.
+- **Integrated Terminal, Git Source Control, and Test Explorer:** Multi-tab and split terminals, tab context menus (`Close Others/Right/Left/Unmodified/All`, `Pin/Unpin`, `Split Right`), interactive Git hunk staging, commits, branches, stashes, inline blame, side-by-side diffs, and a Test Explorer with line-coverage gutter bars.
+- **Syntax Highlighting, Viewers, Extensions, and AI Coding Assistant:** Highlighting for 21 languages, built-in Image/JSONPath/CSV viewers, 6 built-in tools plus `extension.json` packages, Remote SSH (`~/.ssh/config`), and an interactive AI coding assistant with 5 modes (`build`, `plan`, `explore`, `debug`, `review`) and SHA-256 file rollback.
 
 ## Benchmarks
 
@@ -106,7 +106,7 @@ Measured head-to-head by [benchmarks/run_benchmarks.up](./benchmarks/run_benchma
 ![UpStudio vs Installed IDE Peers](./docs/assets/bench_ide_light.svg#gh-light-mode-only)
 
 <details>
-<summary>Full measured IDE comparison table (zero estimates, lower is better)</summary>
+<summary>Full measured IDE comparison table (lower is better)</summary>
 
 | IDE | Version & Runtime | Installed Footprint | Cold Start | Live `up lsp` Hover | Peak Process-Tree RSS |
 | --- | --- | ---: | ---: | ---: | ---: |

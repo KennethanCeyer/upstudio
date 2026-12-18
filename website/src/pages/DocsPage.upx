@@ -33,7 +33,7 @@ export func DocsPage({ slug, theme, onNavigate }) {
                 <h1>{active.title}</h1>
                 <p>{active.description}</p>
                 <figure className="mac-frame" style={{ marginBottom: "24px" }}>
-                    <img src={"/images/" + active.imageBase + "_" + mode + ".webp"} alt={active.title + " native IDE capture"} />
+                    <img src={"/images/" + active.imageBase + "_" + mode + ".webp"} alt={active.title + " IDE capture"} />
                 </figure>
                 <pre className="code-block"><code>{highlightCode(active.code, active.slug === "shortcuts" ? "plain" : "bash")}</code></pre>
                 {active.sections.map((s) => (

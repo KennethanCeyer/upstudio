@@ -32,10 +32,10 @@ export func HomePage({ theme, onNavigate }) {
     }
 
     const features = [
-        { icon: "ri-flashlight-line", title: "Commercial Native Speed & 78 Remix Icons", body: "Native macOS .dmg & Linux -O3 binary with 78 authentic Remix Icons, Top Menu Bar, 7-category persistent Settings, UpLight themes, and zero Electron/JVM bloat." },
-        { icon: "ri-code-s-slash-line", title: "JetBrains Refactoring & Live up lint", body: "Multi-cursor editing, interactive folding, Extract/Inline/Change Signature/Safe Rename, SHA-256 Migration Refactor, live up lint squiggles, and Alt+Enter Quick Fixes." },
+        { icon: "ri-flashlight-line", title: "Fast Startup and Remix Icons", body: "macOS .dmg and Linux -O3 executable with 78 Remix Icons, top menu bar, 7 settings categories, UpLight themes, and no Electron or JVM overhead." },
+        { icon: "ri-code-s-slash-line", title: "Refactoring and Live up lint", body: "Multi-cursor editing, interactive folding, Extract/Inline/Change Signature/Safe Rename, SHA-256 Migration Refactor, live up lint squiggles, and Alt+Enter Quick Fixes." },
         { icon: "ri-bug-line", title: "Conditional Debugger & Variable Tree", body: "Conditional, hit-count, logpoint, function, and exception breakpoints with expandable VariableNode trees, frame switching, Debug Console REPL, and live DataTips." },
-        { icon: "ri-pulse-line", title: "Data-Driven Profiler & Heap Snapshot Diff", body: "Interactive CPU Flamegraph, Top-Down/Bottom-Up Call Tree, Hotspots with baseline delta %, Heap Snapshot A-vs-B leak diff, and real OS CPU/RSS telemetry." },
+        { icon: "ri-pulse-line", title: "CPU Profiler and Heap Snapshot Diff", body: "Interactive CPU Flamegraph, Top-Down/Bottom-Up Call Tree, Hotspots with baseline delta %, Heap Snapshot A-vs-B leak diff, and live CPU/RSS metrics." },
         { icon: "ri-git-branch-line", title: "Full Git Source Control & Test Explorer", body: "Interactive hunk staging, commits, branches, stashes, inline Git Blame, Side-by-Side Diff viewer, multi-tab terminal with right-click menus, and LLVM coverage gutter." },
         { icon: "ri-sparkling-2-line", title: "AI Coding Assistant & Remote SSH", body: "Interactive Agent composer with 5 modes, SHA-256 rollback, ~/.ssh/config discovery, 21 highlighted languages, and built-in CSV/JSON/Image viewers." }
     ]
@@ -44,10 +44,10 @@ export func HomePage({ theme, onNavigate }) {
         <div className="page-wrap page-wrap-top">
             <section className="hero-split">
                 <div className="hero-left">
-                    <p className="eyebrow tnum">UpStudio {RELEASE_TAG} | Native Desktop IDE</p>
-                    <h1>The native desktop IDE for the up language.</h1>
+                    <p className="eyebrow tnum">UpStudio {RELEASE_TAG} | Desktop IDE</p>
+                    <h1>Desktop IDE for the up language.</h1>
                     <p className="hero-lead">
-                        Commercial-grade editing, Remote SSH workspaces, live up lsp diagnostics, real-time udb debugging with inline values, live CPU/RAM profiler charts, and an AI coding assistant in a single native binary.
+                        Multi-cursor editing, Remote SSH workspaces, live up lsp diagnostics, udb debugging with inline values, CPU/RAM profiler charts, and an AI coding assistant in one executable.
                     </p>
 
                     <div className="cta-row">
@@ -122,8 +122,8 @@ export func HomePage({ theme, onNavigate }) {
         </div>
 
         <div className="page-wrap page-wrap-bottom">
-            <h2 className="section-title">Commercial IDE ergonomics with native speed</h2>
-            <p className="section-sub">Compiled ahead of time to native machine code with authentic Remix Icons, UpLight syntax colors, Remote SSH, and live debugging/profiling visualizations.</p>
+            <h2 className="section-title">Desktop ergonomics with fast startup</h2>
+            <p className="section-sub">Compiled ahead of time to machine code with Remix Icons, UpLight syntax colors, Remote SSH, and built-in debugging and profiling.</p>
             <section className="grid-3">
                 {features.map((f) => (
                     <article key={f.title} className="feature-tile">
