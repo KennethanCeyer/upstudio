@@ -1,0 +1,767 @@
+# upstudio/src/ide/actions_workspace.up - File, Tab, Explorer, Terminal, Settings, Remote, Search, Session & Agent Composer router
+
+import file
+import path
+import TextBuffer from core.buffer
+import detectLanguageId from core.syntax
+import detectViewerKind from core.viewer
+import Workspace, workspaceFolderName from core.workspace
+import GitClient from core.git_client
+import replaceAllWorkspace from core.ws_search
+import optimizeImportsSource from core.refactor
+import loadSessionFromWorkspace from core.session
+import collectDirtyTabsForClose, computeContentDigest, ExternalDiskChangeReport, detectExternalDiskChanges from ide.editor_tabs_mgr
+import recordRecentItem from ide.workspace_ops
+import dispatchTerminalAction from ide.terminal_explorer_ops
+import applySessionDockLayout, applySessionBreakpoints from ide.session_ops
+import compactAgentLine, startBackgroundAgentJob, pollBackgroundAgentJob from ide.agent_composer
+import UpStudioApp, AgentTranscriptItem from ide.studio_app
+
+func openFileWithLintImpl(app: UpStudioApp, relPath: str, allowLint: bool) -> bool {
+    full = relPath
+    isAbs = relPath.startsWith("/") || (len(relPath) >= 2 && relPath.byteAt(1) == 58)
+    if !isAbs { full = path.join(app.workspace.rootDir, relPath) }
+    if !file.exists(full) { return false }
+    lang = detectLanguageId(full)
+    viewer = detectViewerKind(full)
+    if viewer != "image" && app.isBinaryFilePath(full) {
+        bName = path.base(full)
+        placeholder = "# Binary file preview unavailable: " + bName + "\n# Path: " + full + "\n# UpStudio skipped loading raw binary bytes to keep the editor responsive.\n"
+        app.buffers.set(relPath, TextBuffer(full, placeholder))
+        app.layout.openTab("tab_" + relPath, bName, relPath, "text", "code")
+        app.editorScrollLine = 0; app.viewerScroll = 0; app.colorPicker.close()
+        app.statusMessage = "Skipped binary file: " + bName
+        return true
+    }
+    content = file.tryReadAll(full)
+    if viewer != "image" {
+        scanN = min(len(content), 512)
+        hasNul = false
+        for bi in range(scanN) {
+            if content.byteAt(bi) == 0 { hasNul = true; break }
+        }
+        if hasNul || len(content) > 2097152 {
+            bName = path.base(full)
+            reason = "binary content"
+            if !hasNul { reason = "file size > 2 MB (" + str(len(content) / 1024) + " KB)" }
+            content = "# Large/binary file skipped (" + reason + "): " + bName + "\n# Path: " + full + "\n"
+            lang = "text"; viewer = "code"
+        }
+    }
+    app.buffers.set(relPath, TextBuffer(full, content))
+    app.knownDiskHashes.set(relPath, computeContentDigest(content))
+    app.layout.openTab("tab_" + relPath, path.base(full), relPath, lang, viewer)
+    app.recordRecentFile(relPath)
+    app.editorScrollLine = 0; app.viewerScroll = 0; app.colorPicker.close()
+    app.activeGutterDiffs = app.indexer.gitDiffMarksForFile(app.workspace.rootDir, relPath)
+    _ = app.git.loadGutterChanges(relPath)
+    if app.gitBlameVisible { _ = app.git.loadBlame(relPath) }
+    app.extensions.dispatchHook("onOpen", relPath)
+    if allowLint && lang == "up" && app.settings.lintOnOpen {
+        _ = app.runDiagnosticsForFile(relPath, false, true)
+    }
+    app.statusMessage = "Opened " + relPath
+    return true
+}
+
+func saveActiveBufferImpl(app: UpStudioApp) -> bool {
+    buf = app.activeBuffer()
+    if app.settings.organizeImportsOnSave && app.activeLanguage() == "up" {
+        org = optimizeImportsSource(buf.text())
+        if org != buf.text() { _ = buf.replaceAllText(org) }
+    }
+    if app.settings.formatOnSave {
+        lang = app.activeLanguage()
+        if lang == "up" || lang == "upx" {
+            resp = app.modules.invoke("builtin.up-fmt", "format", buf.text(), "")
+            if resp.ok && resp.output != buf.text() { _ = buf.replaceAllText(resp.output) }
+        } else if lang == "json" {
+            resp = app.modules.invoke("builtin.json-schema", "format", buf.text(), "")
+            if resp.ok && resp.output != buf.text() { _ = buf.replaceAllText(resp.output) }
+        }
+    }
+    ok = buf.saveToDisk()
+    if ok && app.layout.activeTabIdx >= 0 && app.layout.activeTabIdx < len(app.layout.tabs) {
+        app.layout.tabs[app.layout.activeTabIdx].dirty = false
+        app.knownDiskHashes.set(app.layout.tabs[app.layout.activeTabIdx].relPath, computeContentDigest(buf.text()))
+        app.extensions.dispatchHook("onSave", buf.filePath)
+        if app.settings.lintOnSave && app.activeLanguage() == "up" {
+            cnt = app.runDiagnosticsForFile(app.activeRelPath(), true, true)
+            app.statusMessage = "Saved & linted " + path.base(buf.filePath) + " (" + str(cnt) + " issue(s))"
+        } else {
+            app.statusMessage = "Saved " + path.base(buf.filePath)
+        }
+    }
+    return ok
+}
+
+func saveAllBuffersImpl(app: UpStudioApp) -> int {
+    saved = 0
+    for i in range(len(app.layout.tabs)) {
+        rp = app.layout.tabs[i].relPath
+        if app.buffers.has(rp) {
+            b = app.buffers.get(rp)
+            isAbs = b.filePath.startsWith("/") || (len(b.filePath) >= 2 && b.filePath.byteAt(1) == 58)
+            if b.filePath != "" && isAbs && b.saveToDisk() {
+                app.layout.tabs[i].dirty = false
+                app.knownDiskHashes.set(rp, computeContentDigest(b.text()))
+                saved += 1
+            }
+        }
+    }
+    app.statusMessage = "Saved " + str(saved) + " file(s)"
+    return saved
+}
+
+func saveTabByRelPathImpl(app: UpStudioApp, relPath: str) -> bool {
+    if !app.buffers.has(relPath) { return false }
+    b = app.buffers.get(relPath)
+    isAbs = b.filePath.startsWith("/") || (len(b.filePath) >= 2 && b.filePath.byteAt(1) == 58)
+    if !isAbs { b.filePath = path.join(app.workspace.rootDir, relPath) }
+    if b.saveToDisk() {
+        for i in range(len(app.layout.tabs)) {
+            if app.layout.tabs[i].relPath == relPath { app.layout.tabs[i].dirty = false }
+        }
+        app.knownDiskHashes.set(relPath, computeContentDigest(b.text()))
+        return true
+    }
+    return false
+}
+
+func executeTabCloseActionUncheckedImpl(app: UpStudioApp, action: str, targetIdx: int) -> str {
+    if action == "closeTab" {
+        ok = app.layout.closeTab(targetIdx)
+        if ok { _ = app.autoSaveSessionIfEnabled() }
+        app.statusMessage = "Closed tab (" + str(ok) + ")"
+        return "closeTab=" + str(ok)
+    }
+    if action == "closeOthers" {
+        cnt = app.layout.closeOtherTabs(targetIdx)
+        if cnt > 0 { _ = app.autoSaveSessionIfEnabled() }
+        app.statusMessage = "Closed " + str(cnt) + " other tab(s)"
+        return "tab.closeOthers=" + str(cnt)
+    }
+    if action == "closeRight" {
+        cnt = app.layout.closeTabsToRight(targetIdx)
+        if cnt > 0 { _ = app.autoSaveSessionIfEnabled() }
+        app.statusMessage = "Closed " + str(cnt) + " tab(s) to right"
+        return "tab.closeRight=" + str(cnt)
+    }
+    if action == "closeLeft" {
+        cnt = app.layout.closeTabsToLeft(targetIdx)
+        if cnt > 0 { _ = app.autoSaveSessionIfEnabled() }
+        app.statusMessage = "Closed " + str(cnt) + " tab(s) to left"
+        return "tab.closeLeft=" + str(cnt)
+    }
+    if action == "closeAll" {
+        cnt = app.layout.closeAllTabs()
+        if cnt > 0 { _ = app.autoSaveSessionIfEnabled() }
+        app.statusMessage = "Closed " + str(cnt) + " tab(s)"
+        return "tab.closeAll=" + str(cnt)
+    }
+    if action == "quitApp" {
+        _ = app.autoSaveSessionIfEnabled()
+        app.unsavedPrompt.shouldQuitApp = true
+        app.statusMessage = "Closing UpStudio"
+        return "quit=ready"
+    }
+    return "noop"
+}
+
+func requestCloseWithUnsavedCheckImpl(app: UpStudioApp, action: str, targetIdx: int) -> str {
+    dirtyTabs = collectDirtyTabsForClose(app.layout.tabs, action, targetIdx)
+    if len(dirtyTabs) > 0 {
+        app.unsavedPrompt.openForDirtyTabs(action, targetIdx, dirtyTabs)
+        app.layout.openMenuId = ""; app.layout.closeContextMenu()
+        app.statusMessage = "Unsaved changes (" + str(len(dirtyTabs)) + " file(s)) — Save, Don't Save, or Cancel"
+        return "unsavedPrompt=open"
+    }
+    return executeTabCloseActionUncheckedImpl(app, action, targetIdx)
+}
+
+func resolveUnsavedPromptImpl(app: UpStudioApp, choice: str) -> str {
+    if !app.unsavedPrompt.open { return "unsavedPrompt=closed" }
+    act = app.unsavedPrompt.pendingAction
+    tIdx = app.unsavedPrompt.targetTabIdx
+    dirtyPaths = app.unsavedPrompt.dirtyRelPaths
+    if choice == "cancel" {
+        app.unsavedPrompt.close()
+        app.statusMessage = "Cancelled close — kept unsaved edits"
+        return "unsavedPrompt=cancelled"
+    }
+    if choice == "save" {
+        for i in range(len(dirtyPaths)) { _ = saveTabByRelPathImpl(app, dirtyPaths[i]) }
+    } else if choice == "discard" {
+        for i in range(len(dirtyPaths)) {
+            for ti in range(len(app.layout.tabs)) {
+                if app.layout.tabs[ti].relPath == dirtyPaths[i] { app.layout.tabs[ti].dirty = false }
+            }
+        }
+    }
+    app.unsavedPrompt.close()
+    return executeTabCloseActionUncheckedImpl(app, act, tIdx)
+}
+
+func restoreWorkspaceSessionImpl(app: UpStudioApp) -> bool {
+    stOpt = loadSessionFromWorkspace(app.workspace.rootDir)
+    if isNil(stOpt) { return false }
+    st = expect(stOpt, "session")
+    applySessionDockLayout(app.layout, st)
+    if len(st.recentFiles) > 0 { app.recentFiles = st.recentFiles }
+    if len(st.openTabPaths) > 0 {
+        app.layout.tabs.clear(); app.layout.activeTabIdx = -1
+        for i in range(len(st.openTabPaths)) { _ = app.openFile(st.openTabPaths[i]) }
+        for p in range(len(st.pinnedTabPaths)) {
+            for ti in range(len(app.layout.tabs)) {
+                if app.layout.tabs[ti].relPath == st.pinnedTabPaths[p] && !app.layout.tabs[ti].pinned {
+                    _ = app.layout.togglePinTab(ti); break
+                }
+            }
+        }
+        if st.activeTabPath != "" {
+            for ti in range(len(app.layout.tabs)) {
+                if app.layout.tabs[ti].relPath == st.activeTabPath { app.layout.activeTabIdx = ti; break }
+            }
+        }
+    }
+    applySessionBreakpoints(app.debugger, st)
+    app.statusMessage = "Session restored (" + str(len(app.layout.tabs)) + " tabs)"
+    return true
+}
+
+func checkExternalFileChangesImpl(app: UpStudioApp) -> ExternalDiskChangeReport {
+    rep = detectExternalDiskChanges(app.workspace.rootDir, app.buffers, app.layout.tabs, app.knownDiskHashes)
+    for i in range(len(rep.changedPaths)) {
+        rp = rep.changedPaths[i]
+        full = path.join(app.workspace.rootDir, rp)
+        if file.exists(full) {
+            diskText = file.tryReadAll(full)
+            app.buffers.set(rp, TextBuffer(full, diskText))
+            app.knownDiskHashes.set(rp, computeContentDigest(diskText))
+        }
+    }
+    if len(rep.conflictingDirtyPaths) > 0 {
+        app.statusMessage = "External disk change conflict in " + str(len(rep.conflictingDirtyPaths)) + " dirty file(s)"
+    } else if len(rep.deletedPaths) > 0 {
+        app.statusMessage = "Externally deleted file(s): " + str(len(rep.deletedPaths))
+    } else if len(rep.changedPaths) > 0 {
+        app.statusMessage = "Reloaded " + str(len(rep.changedPaths)) + " externally modified file(s)"
+    }
+    return rep
+}
+
+func scrollActiveLeftDockImpl(app: UpStudioApp, step: int) -> bool {
+    p = app.layout.leftDockPanel
+    if p == "project" {
+        nx = clamp(app.explorerScroll + step, 0, max(0, len(app.workspace.files) - 1))
+        if nx == app.explorerScroll { return false }
+        app.explorerScroll = nx; return true
+    }
+    if p == "search" {
+        nx = clamp(app.leftSearchScroll + step, 0, max(0, len(app.wsSearch.matches) - 1))
+        if nx == app.leftSearchScroll { return false }
+        app.leftSearchScroll = nx; return true
+    }
+    if p == "git" {
+        totalG = len(app.git.stagedEntries()) + len(app.git.unstagedEntries()) + len(app.git.branches) + len(app.git.commits)
+        nx = clamp(app.leftGitScroll + step, 0, max(0, totalG - 1))
+        if nx == app.leftGitScroll { return false }
+        app.leftGitScroll = nx; return true
+    }
+    if p == "debug" {
+        nx = clamp(app.leftDebugScroll + step, 0, max(0, len(app.debugger.breakpoints) + len(app.debugger.watchItems) - 1))
+        if nx == app.leftDebugScroll { return false }
+        app.leftDebugScroll = nx; return true
+    }
+    if p == "tests" {
+        nx = clamp(app.leftTestsScroll + step, 0, max(0, len(app.testExplorer.tests) + len(app.testExplorer.groupedTests()) - 1))
+        if nx == app.leftTestsScroll { return false }
+        app.leftTestsScroll = nx; return true
+    }
+    if p == "outline" {
+        syms = app.indexer.fileOutline(app.activeRelPath())
+        if len(syms) == 0 { syms = app.indexer.searchSymbols("", 200) }
+        nx = clamp(app.leftOutlineScroll + step, 0, max(0, len(syms) - 1))
+        if nx == app.leftOutlineScroll { return false }
+        app.leftOutlineScroll = nx; return true
+    }
+    if p == "remote" {
+        nx = clamp(app.leftRemoteScroll + step, 0, max(0, len(app.remote.hosts) + len(app.remote.forwardedPorts) - 1))
+        if nx == app.leftRemoteScroll { return false }
+        app.leftRemoteScroll = nx; return true
+    }
+    if p == "modules" {
+        nx = clamp(app.leftModulesScroll + step, 0, max(0, len(app.modules.listIds()) - 1))
+        if nx == app.leftModulesScroll { return false }
+        app.leftModulesScroll = nx; return true
+    }
+    return false
+}
+
+func executeAgentHarnessTurnImpl(app: UpStudioApp, enrichedPrompt: str) -> str {
+    prevMsgCount = 0
+    if app.agentComposer.sessionId != "" && app.agent.sessions.has(app.agentComposer.sessionId) {
+        prevMsgCount = len(app.agent.sessions.get(app.agentComposer.sessionId).messages)
+    }
+    res = app.agent.runPrompt(app.agentComposer.sessionId, app.agentProfile, enrichedPrompt)
+    if res.sessionId != "" { app.agentComposer.sessionId = res.sessionId }
+    app.removeTrailingThinkingItem()
+    if res.sessionId != "" && app.agent.sessions.has(res.sessionId) {
+        ses = app.agent.sessions.get(res.sessionId)
+        for i in range(prevMsgCount, len(ses.messages)) {
+            m = ses.messages[i]
+            if m.role == "tool" {
+                tName = m.toolName
+                if tName == "" { tName = "tool" }
+                app.agentTranscript.push(AgentTranscriptItem("tool", tName, compactAgentLine(m.content, 60)))
+            }
+        }
+    }
+    mdl = app.agent.provider.model
+    if res.ok {
+        reply = res.finalText.trim()
+        if reply == "" { reply = "(completed with no text output)" }
+        app.agentTranscript.push(AgentTranscriptItem("assistant", mdl + " (" + app.agentProfile + ")", reply))
+        app.trimAgentTranscript()
+        app.statusMessage = "Agent completed (" + str(res.steps) + " step(s), " + str(res.toolExecutions) + " tool(s))"
+        return "agent.done"
+    }
+    errMsg = res.error
+    if errMsg == "" { errMsg = "Agent execution failed" }
+    app.agentTranscript.push(AgentTranscriptItem("assistant", mdl + " (" + app.agentProfile + ") · error", errMsg))
+    app.trimAgentTranscript()
+    app.statusMessage = "Agent error: " + compactAgentLine(errMsg, 64)
+    return "agent.error"
+}
+
+func runAgentSlashCommandImpl(app: UpStudioApp, rawPrompt: str, activeFile: str) -> str {
+    low = rawPrompt.toLower()
+    if low == "/check" {
+        cnt = 0
+        if activeFile != "" && file.exists(path.join(app.workspace.rootDir, activeFile)) { cnt = app.runDiagnosticsForFile(activeFile, true, true) }
+        app.agentTranscript.push(AgentTranscriptItem("tool", "check · " + activeFile, str(cnt) + " diagnostic(s)"))
+        app.agentTranscript.push(AgentTranscriptItem("assistant", "Toolchain (" + app.agentProfile + ")", "Check finished for " + activeFile + ": " + str(cnt) + " issue(s)."))
+        app.statusMessage = "Agent /check: " + str(cnt) + " issue(s)"; return "agent.done"
+    }
+    if low == "/lint" {
+        cnt = app.lintWorkspace()
+        app.agentTranscript.push(AgentTranscriptItem("tool", "lint · workspace", str(cnt) + " issue(s)"))
+        app.agentTranscript.push(AgentTranscriptItem("assistant", "Toolchain (" + app.agentProfile + ")", "Workspace lint completed with " + str(cnt) + " issue(s)."))
+        app.statusMessage = "Agent /lint: " + str(cnt) + " issue(s)"; return "agent.done"
+    }
+    if low == "/symbols" || low.startsWith("/symbols ") {
+        q = ""
+        if len(rawPrompt) > 9 { q = rawPrompt.readN(9, len(rawPrompt) - 9).toStr().trim() }
+        syms = app.indexer.searchSymbols(q, 8)
+        names: List<str> = []
+        for i in range(len(syms)) { names.push(syms[i].name) }
+        summary = "No symbols matched"
+        if len(names) > 0 { summary = names.join(", ") }
+        app.agentTranscript.push(AgentTranscriptItem("tool", "indexer · symbols", str(len(syms)) + " match(es)"))
+        app.agentTranscript.push(AgentTranscriptItem("assistant", "Indexer (" + app.agentProfile + ")", summary))
+        app.statusMessage = "Agent /symbols: " + str(len(syms)) + " match(es)"; return "agent.done"
+    }
+    if low == "/git" {
+        app.git.refreshStatus(); nChg = len(app.git.entries)
+        app.agentTranscript.push(AgentTranscriptItem("tool", "git · status", str(nChg) + " change(s) on " + app.workspace.gitBranch))
+        app.agentTranscript.push(AgentTranscriptItem("assistant", "Git (" + app.agentProfile + ")", "Branch " + app.workspace.gitBranch + " has " + str(nChg) + " modified file(s)."))
+        app.statusMessage = "Agent /git: " + str(nChg) + " change(s)"; return "agent.done"
+    }
+    if low == "/debug" {
+        out = app.runAction("debug.start")
+        app.agentTranscript.push(AgentTranscriptItem("tool", "debug · udb", out))
+        app.agentTranscript.push(AgentTranscriptItem("assistant", "Debugger (" + app.agentProfile + ")", "Debugger session state: " + out))
+        return "agent.done"
+    }
+    if low == "/profile" {
+        out = app.runAction("profile.run")
+        app.agentTranscript.push(AgentTranscriptItem("tool", "profile · telemetry", out))
+        app.agentTranscript.push(AgentTranscriptItem("assistant", "Profiler (" + app.agentProfile + ")", "Live profiler active (" + str(app.profiler.latestCpuPct()) + "% CPU)."))
+        return "agent.done"
+    }
+    if low == "/refactor" {
+        out = app.runAction("refactor.popup")
+        app.agentTranscript.push(AgentTranscriptItem("tool", "refactor · popup", out))
+        app.agentTranscript.push(AgentTranscriptItem("assistant", "Refactor (" + app.agentProfile + ")", "Opened Refactor This menu for " + activeFile + "."))
+        return "agent.done"
+    }
+    return ""
+}
+
+func submitAgentPromptImpl(app: UpStudioApp) -> str {
+    rawPrompt = app.agentPromptInput.trim()
+    if rawPrompt == "" {
+        _ = app.focusAgentComposer(); app.statusMessage = "Enter a prompt for Agent"; return "agent.empty"
+    }
+    if app.agentComposer.jobActive { app.statusMessage = "Agent is already running..."; return "agent.busy" }
+    app.agentPromptInput = ""; app.agentComposer.cursor = 0; app.agentScrollOffset = 0
+    app.layout.rightDockOpen = true; app.agentComposer.focused = true
+    if rawPrompt.toLower() == "/clear" {
+        app.agentTranscript.clear(); app.statusMessage = "Agent transcript cleared"; return "agent.cleared"
+    }
+    activeFile = app.activeRelPath()
+    userTitle = "Prompt"
+    if activeFile != "" { userTitle = "Prompt · @" + path.base(activeFile) }
+    app.agentTranscript.push(AgentTranscriptItem("user", userTitle, rawPrompt))
+    slashRes = runAgentSlashCommandImpl(app, rawPrompt, activeFile)
+    if slashRes != "" { app.trimAgentTranscript(); return slashRes }
+    enriched = rawPrompt
+    if activeFile != "" && (rawPrompt.contains("@file") || rawPrompt.contains("@active")) {
+        enriched = rawPrompt + "\n\n[Active file: " + activeFile + "]"
+    }
+    mdl = app.agent.provider.model
+    app.agentTranscript.push(AgentTranscriptItem("thinking", mdl + " (" + app.agentProfile + ")", "Thinking..."))
+    app.trimAgentTranscript()
+    if app.agent.provider.mockCursor < len(app.agent.provider.mockResponses) {
+        return executeAgentHarnessTurnImpl(app, enriched)
+    }
+    selfExe = app.agentComposer.resolveExe()
+    if app.agentComposer.asyncEnabled && selfExe != "" {
+        if startBackgroundAgentJob(app.agentComposer, selfExe, app.workspace.rootDir, app.agentProfile, mdl, enriched) {
+            app.statusMessage = "Agent running (" + app.agentProfile + ")..."; return "agent.running"
+        }
+    }
+    return executeAgentHarnessTurnImpl(app, enriched)
+}
+
+func pollAgentJobImpl(app: UpStudioApp) -> bool {
+    resOpt = pollBackgroundAgentJob(app.agentComposer, 90000, app.agent.provider.model)
+    if isNil(resOpt) { return false }
+    res = expect(resOpt, "agentJobResult")
+    app.removeTrailingThinkingItem()
+    if res.sessionId != "" { app.agentComposer.sessionId = res.sessionId }
+    for i in range(len(res.tools)) { app.agentTranscript.push(AgentTranscriptItem("tool", res.tools[i].name, res.tools[i].summary)) }
+    if res.ok {
+        reply = res.finalText.trim()
+        if reply == "" { reply = "(completed with no text output)" }
+        app.agentTranscript.push(AgentTranscriptItem("assistant", res.model + " (" + res.agentId + ")", reply))
+        app.statusMessage = "Agent completed (" + str(res.steps) + " step(s), " + str(res.toolExecutions) + " tool(s))"
+    } else {
+        errMsg = res.error
+        if errMsg == "" { errMsg = "Agent execution failed" }
+        app.agentTranscript.push(AgentTranscriptItem("assistant", res.model + " (" + res.agentId + ") · error", errMsg))
+        app.statusMessage = "Agent error: " + compactAgentLine(errMsg, 64)
+    }
+    app.trimAgentTranscript()
+    return true
+}
+
+func handleFileMenuAndSessionActions(app: UpStudioApp, actionId: str) -> str {
+    if actionId.startsWith("menu.toggle:") {
+        mid = actionId.readN(12, len(actionId) - 12).toStr()
+        if app.layout.openMenuId == mid { app.layout.openMenuId = ""; app.layout.openMenuSelectedIdx = -1 }
+        else { app.layout.openMenuId = mid; app.layout.openMenuSelectedIdx = 0; app.layout.paletteOpen = false; app.layout.settingsOpen = false }
+        return "menu=" + app.layout.openMenuId
+    }
+    if actionId == "menu.close" { app.layout.openMenuId = ""; app.layout.openMenuSelectedIdx = -1; return "menu=" }
+    if actionId == "file.new" { return "new=" + app.createUntitledBuffer() }
+    if actionId == "file.open" || actionId == "file.find" {
+        app.layout.paletteOpen = true; app.layout.settingsOpen = false; app.layout.openMenuId = ""
+        app.paletteQuery = ""; app.statusMessage = "Open file (Cmd+P)"; return "open=palette"
+    }
+    if actionId == "file.save" { return "save=" + str(saveActiveBufferImpl(app)) }
+    if actionId == "file.saveAll" { return "saveAll=" + str(saveAllBuffersImpl(app)) }
+    if actionId == "file.closeTab" {
+        if app.layout.activeTabIdx >= 0 { return requestCloseWithUnsavedCheckImpl(app, "closeTab", app.layout.activeTabIdx) }
+        return "closeTab=false"
+    }
+    if actionId == "file.quit" { return requestCloseWithUnsavedCheckImpl(app, "quitApp", -1) }
+    if actionId == "unsaved.save" { return resolveUnsavedPromptImpl(app, "save") }
+    if actionId == "unsaved.discard" { return resolveUnsavedPromptImpl(app, "discard") }
+    if actionId == "unsaved.cancel" { return resolveUnsavedPromptImpl(app, "cancel") }
+    if actionId.startsWith("workspace.openRecent:") { return "workspace.open=" + str(app.openWorkspaceDirectory(actionId.readN(21, len(actionId) - 21).toStr())) }
+    if actionId == "session.save" { return "session.save=" + str(app.saveWorkspaceSession()) }
+    if actionId == "session.restore" { return "session.restore=" + str(restoreWorkspaceSessionImpl(app)) }
+    if actionId == "help.shortcuts" {
+        app.layout.settingsOpen = true; app.layout.settingsCategory = "keybindings"
+        app.layout.paletteOpen = false; app.layout.openMenuId = ""; app.statusMessage = "Keyboard Shortcuts"
+        return "help=shortcuts"
+    }
+    if actionId == "help.about" { app.statusMessage = "UpStudio 0.2.0 · " + app.theme.name + " · " + app.nativePlatform(); return app.statusMessage }
+    return ""
+}
+
+func handleTabActions(app: UpStudioApp, actionId: str) -> str {
+    if actionId == "tab.closeOthersActive" { return handleTabActions(app, "tab.closeOthers:" + str(app.layout.activeTabIdx)) }
+    if actionId == "tab.closeRightActive" { return handleTabActions(app, "tab.closeRight:" + str(app.layout.activeTabIdx)) }
+    if actionId == "tab.closeLeftActive" { return handleTabActions(app, "tab.closeLeft:" + str(app.layout.activeTabIdx)) }
+    if actionId == "tab.togglePinActive" { return handleTabActions(app, "tab.togglePin:" + str(app.layout.activeTabIdx)) }
+    if actionId == "tab.moveLeftActive" { return handleTabActions(app, "tab.moveLeft:" + str(app.layout.activeTabIdx)) }
+    if actionId == "tab.moveRightActive" { return handleTabActions(app, "tab.moveRight:" + str(app.layout.activeTabIdx)) }
+    if actionId == "tab.closeUnmodified" { return handleTabActions(app, "tab.closeUnmodified:0") }
+    if actionId == "tab.closeAll" { return handleTabActions(app, "tab.closeAll:0") }
+    if actionId.startsWith("tab.close:") {
+        idx = actionId.readN(10, len(actionId) - 10).toStr().toInt()
+        res = requestCloseWithUnsavedCheckImpl(app, "closeTab", idx)
+        if res == "unsavedPrompt=open" { return res }
+        return "tab.close=" + str(res == "closeTab=true")
+    }
+    if actionId.startsWith("tab.closeOthers:") { return requestCloseWithUnsavedCheckImpl(app, "closeOthers", actionId.readN(16, len(actionId) - 16).toStr().toInt()) }
+    if actionId.startsWith("tab.closeRight:") { return requestCloseWithUnsavedCheckImpl(app, "closeRight", actionId.readN(15, len(actionId) - 15).toStr().toInt()) }
+    if actionId.startsWith("tab.closeLeft:") { return requestCloseWithUnsavedCheckImpl(app, "closeLeft", actionId.readN(14, len(actionId) - 14).toStr().toInt()) }
+    if actionId.startsWith("tab.closeUnmodified:") {
+        cnt = app.layout.closeUnmodifiedTabs()
+        if cnt > 0 { _ = app.autoSaveSessionIfEnabled() }
+        app.statusMessage = "Closed " + str(cnt) + " unmodified tab(s)"
+        return "tab.closeUnmodified=" + str(cnt)
+    }
+    if actionId.startsWith("tab.closeAll:") { return requestCloseWithUnsavedCheckImpl(app, "closeAll", 0) }
+    if actionId.startsWith("tab.togglePin:") {
+        ok = app.layout.togglePinTab(actionId.readN(14, len(actionId) - 14).toStr().toInt())
+        if ok { _ = app.autoSaveSessionIfEnabled() }
+        app.statusMessage = "Toggled tab pin"; return "tab.togglePin=" + str(ok)
+    }
+    if actionId.startsWith("tab.moveLeft:") { ok = app.layout.moveTabLeft(actionId.readN(13, len(actionId) - 13).toStr().toInt()); app.statusMessage = "Moved tab left (" + str(ok) + ")"; return "tab.moveLeft=" + str(ok) }
+    if actionId.startsWith("tab.moveRight:") { ok = app.layout.moveTabRight(actionId.readN(14, len(actionId) - 14).toStr().toInt()); app.statusMessage = "Moved tab right (" + str(ok) + ")"; return "tab.moveRight=" + str(ok) }
+    if actionId.startsWith("tab.splitRight:") {
+        idx = actionId.readN(15, len(actionId) - 15).toStr().toInt()
+        if idx >= 0 && idx < len(app.layout.tabs) {
+            app.splitSecondaryPath = app.layout.tabs[idx].relPath; app.layout.splitMode = "vertical"
+            app.statusMessage = "Split right: " + app.layout.tabs[idx].title; return "tab.splitRight=" + app.splitSecondaryPath
+        }
+        return "tab.splitRight=none"
+    }
+    if actionId.startsWith("tab.copyPath:") {
+        idx = actionId.readN(13, len(actionId) - 13).toStr().toInt()
+        if idx >= 0 && idx < len(app.layout.tabs) {
+            rp = app.layout.tabs[idx].relPath; full = rp
+            if !rp.startsWith("/") && !(len(rp) >= 2 && rp.byteAt(1) == 58) { full = path.join(app.workspace.rootDir, rp) }
+            app.copyToClipboard(full); app.statusMessage = "Copied path: " + full; return "tab.copyPath=" + full
+        }
+        return "tab.copyPath=none"
+    }
+    if actionId.startsWith("tab.copyRelPath:") {
+        idx = actionId.readN(16, len(actionId) - 16).toStr().toInt()
+        if idx >= 0 && idx < len(app.layout.tabs) {
+            rp = app.layout.tabs[idx].relPath; app.copyToClipboard(rp)
+            app.statusMessage = "Copied relative path: " + rp; return "tab.copyRelPath=" + rp
+        }
+        return "tab.copyRelPath=none"
+    }
+    if actionId.startsWith("tab.revealExplorer:") {
+        idx = actionId.readN(19, len(actionId) - 19).toStr().toInt()
+        if idx >= 0 && idx < len(app.layout.tabs) {
+            rp = app.layout.tabs[idx].relPath; app.revealedExplorerPath = rp; app.layout.setDockPanel("left", "project")
+            app.statusMessage = "Revealed in Explorer: " + rp; return "tab.revealExplorer=" + rp
+        }
+        return "tab.revealExplorer=none"
+    }
+    return ""
+}
+
+func handleExplorerAndTerminalActions(app: UpStudioApp, actionId: str) -> str {
+    if actionId.startsWith("explorer.open:") {
+        rp = actionId.readN(14, len(actionId) - 14).toStr()
+        ok = app.openFile(rp); app.focusTarget = "editor"; return "explorer.open=" + str(ok)
+    }
+    if actionId.startsWith("explorer.openSide:") {
+        rp = actionId.readN(18, len(actionId) - 18).toStr()
+        if !app.buffers.has(rp) {
+            full = path.join(app.workspace.rootDir, rp)
+            if file.exists(full) { app.buffers.set(rp, TextBuffer(full, file.tryReadAll(full))) }
+        }
+        app.splitSecondaryPath = rp; app.layout.splitMode = "vertical"; app.focusTarget = "editor"
+        app.statusMessage = "Opened to the side: " + rp; return "explorer.openSide=" + rp
+    }
+    if actionId.startsWith("explorer.newFile:") {
+        dir = path.dir(actionId.readN(17, len(actionId) - 17).toStr())
+        app.untitledCounter += 1
+        baseName = "untitled_" + str(app.untitledCounter) + ".up"
+        newRp = baseName
+        if dir != "" && dir != "." { newRp = dir + "/" + baseName }
+        _ = app.openVirtualBuffer(newRp, baseName, "# " + newRp + "\nfunc main() {\n    print(\"ready\")\n}\n")
+        app.focusTarget = "editor"; app.statusMessage = "New file: " + newRp; return "explorer.newFile=" + newRp
+    }
+    if actionId.startsWith("explorer.rename:") {
+        rp = actionId.readN(16, len(actionId) - 16).toStr()
+        _ = app.openFile(rp); app.focusTarget = "editor"; _ = app.openRefactorPreview("moveFile", rp, "")
+        return "explorer.rename=" + rp
+    }
+    if actionId.startsWith("explorer.copyPath:") {
+        rp = actionId.readN(18, len(actionId) - 18).toStr(); full = rp
+        if !rp.startsWith("/") && !(len(rp) >= 2 && rp.byteAt(1) == 58) { full = path.join(app.workspace.rootDir, rp) }
+        app.copyToClipboard(full); app.statusMessage = "Copied path: " + full; return "explorer.copyPath=" + full
+    }
+    if actionId.startsWith("explorer.copyRelPath:") {
+        rp = actionId.readN(21, len(actionId) - 21).toStr()
+        app.copyToClipboard(rp); app.statusMessage = "Copied relative path: " + rp; return "explorer.copyRelPath=" + rp
+    }
+    if actionId.startsWith("explorer.openTerminal:") {
+        rp = actionId.readN(22, len(actionId) - 22).toStr(); full = rp
+        if !rp.startsWith("/") && !(len(rp) >= 2 && rp.byteAt(1) == 58) { full = path.join(app.workspace.rootDir, rp) }
+        targetDir = app.workspace.rootDir; candDir = path.dir(full)
+        if candDir != "" && file.exists(candDir) { targetDir = candDir }
+        app.layout.setDockPanel("bottom", "terminal")
+        idx = app.terminals.newTab(app.terminals.defaultProfile, path.base(targetDir), targetDir)
+        app.terminals.tabs[idx].appendLine("$ cd " + targetDir)
+        app.focusTarget = "terminal"; app.agentComposer.focused = false
+        app.statusMessage = "Opened terminal in " + targetDir; return "explorer.openTerminal=" + targetDir
+    }
+    if actionId.startsWith("terminal.") || actionId.startsWith("termTab.") {
+        tOut = dispatchTerminalAction(actionId, app.terminals, app.layout, app.workspace, app.settings)
+        if tOut.handled {
+            if tOut.focusTerminal { app.focusTarget = "terminal"; app.agentComposer.focused = false }
+            if tOut.clearOtherInputs {
+                app.layout.problemsSearchFocused = false; app.wsSearch.focusedField = ""
+                app.git.focusedInput = ""; app.profiler.filterFocused = false
+            }
+            if tOut.statusMessage != "" { app.statusMessage = tOut.statusMessage }
+            return tOut.result
+        }
+    }
+    return ""
+}
+
+func handleSettingsActions(app: UpStudioApp, actionId: str) -> str {
+    if actionId == "settings.toggle" {
+        app.layout.settingsOpen = !app.layout.settingsOpen; app.layout.paletteOpen = false
+        app.layout.settingsSearchFocused = false; app.layout.settingsEditingField = ""; app.layout.settingsCaptureKeybindId = ""
+        return "settings=" + str(app.layout.settingsOpen)
+    }
+    if actionId == "settings.search.focus" {
+        app.layout.settingsOpen = true; app.layout.settingsSearchFocused = true
+        app.layout.settingsEditingField = ""; app.layout.settingsCaptureKeybindId = ""; return "settings.search=focused"
+    }
+    if actionId == "settings.search.clear" { app.layout.settingsSearchQuery = ""; app.layout.settingsSearchFocused = true; return "settings.search=cleared" }
+    if actionId.startsWith("settings.field.edit:") {
+        fld = actionId.readN(20, len(actionId) - 20).toStr()
+        app.layout.settingsEditingField = fld; app.layout.settingsEditDraft = app.settingFieldCurrentValue(fld)
+        app.layout.settingsSearchFocused = false; app.layout.settingsCaptureKeybindId = ""
+        app.statusMessage = "Editing " + fld + " (Enter to save, Esc to cancel)"; return "settings.field.edit=" + fld
+    }
+    if actionId == "settings.field.commit" { return app.commitSettingsFieldEdit() }
+    if actionId == "settings.field.cancel" { app.layout.settingsEditingField = ""; app.layout.settingsEditDraft = ""; return "settings.field=cancelled" }
+    if actionId.startsWith("settings.keybind.scroll:") {
+        app.layout.settingsKeybindScroll = max(0, app.layout.settingsKeybindScroll + actionId.readN(24, len(actionId) - 24).toStr().toInt())
+        return "settings.keybind.scroll=" + str(app.layout.settingsKeybindScroll)
+    }
+    if actionId.startsWith("settings.keybind.capture:") {
+        aid = actionId.readN(25, len(actionId) - 25).toStr()
+        if app.layout.settingsCaptureKeybindId == aid { app.layout.settingsCaptureKeybindId = ""; return "settings.keybind.capture=off" }
+        app.layout.settingsCaptureKeybindId = aid; app.layout.settingsSearchFocused = false; app.layout.settingsEditingField = ""
+        app.statusMessage = "Press key chord for " + aid + " (Esc to cancel)"; return "settings.keybind.capture=" + aid
+    }
+    if actionId == "settings.keybind.cancelCapture" { app.layout.settingsCaptureKeybindId = ""; return "settings.keybind.capture=off" }
+    if actionId == "settings.openJson" { return "settings.openJson=" + str(app.openSettingsJsonInEditor()) }
+    if actionId.startsWith("settings.category:") {
+        app.layout.settingsCategory = actionId.readN(18, len(actionId) - 18).toStr(); app.layout.settingsOpen = true
+        app.layout.settingsSearchQuery = ""; app.layout.settingsSearchFocused = false
+        app.layout.settingsEditingField = ""; app.layout.settingsCaptureKeybindId = ""
+        return "category=" + app.layout.settingsCategory
+    }
+    if actionId.startsWith("settings.scope:") {
+        sc = actionId.readN(15, len(actionId) - 15).toStr()
+        if sc == "user" || sc == "workspace" { app.layout.settingsScope = sc }
+        return "scope=" + app.layout.settingsScope
+    }
+    if actionId == "settings.save" { return "settings.save=" + str(app.saveCurrentSettings()) }
+    if actionId == "settings.reload" { return "settings.reload=" + str(app.reloadSettings()) }
+    if actionId == "settings.reset" {
+        app.settings.resetToDefaults(); app.applySettingsToLiveState()
+        app.statusMessage = "Settings reset to defaults"; return "settings.reset=ok"
+    }
+    if actionId.startsWith("settings.") || actionId == "editor.wordWrap.toggle" {
+        sRes = app.settings.applyAction(actionId)
+        if sRes != "" { app.applySettingsToLiveState(); app.statusMessage = "Updated " + sRes; return sRes }
+    }
+    return ""
+}
+
+func handleWsSearchViewRemoteAndAgent(app: UpStudioApp, actionId: str) -> str {
+    if actionId == "wsSearch.run" {
+        cnt = app.runWorkspaceSearch()
+        app.statusMessage = "Workspace search: " + str(cnt) + " matches in " + str(app.wsSearch.filesMatched) + " files"
+        return "wsSearch=" + str(cnt)
+    }
+    if actionId == "wsSearch.toggleCase" { app.wsSearch.caseSensitive = !app.wsSearch.caseSensitive; _ = app.runWorkspaceSearch(); return "wsCase=" + str(app.wsSearch.caseSensitive) }
+    if actionId == "wsSearch.toggleWholeWord" { app.wsSearch.wholeWord = !app.wsSearch.wholeWord; _ = app.runWorkspaceSearch(); return "wsWord=" + str(app.wsSearch.wholeWord) }
+    if actionId == "wsSearch.toggleRegex" { app.wsSearch.useRegex = !app.wsSearch.useRegex; _ = app.runWorkspaceSearch(); return "wsRegex=" + str(app.wsSearch.useRegex) }
+    if actionId == "wsSearch.resetFilters" {
+        app.wsSearch.caseSensitive = false; app.wsSearch.wholeWord = false; app.wsSearch.useRegex = false
+        _ = app.runWorkspaceSearch(); app.statusMessage = "Reset workspace search filters"; return "wsSearch.resetFilters=true"
+    }
+    if actionId == "wsSearch.clear" {
+        app.wsSearch.query = ""; app.wsSearch.caseSensitive = false; app.wsSearch.wholeWord = false; app.wsSearch.useRegex = false
+        _ = app.runWorkspaceSearch(); app.statusMessage = "Cleared workspace search"; return "wsSearch.clear=true"
+    }
+    if actionId.startsWith("wsSearch.focus:") {
+        fld = actionId.readN(15, len(actionId) - 15).toStr()
+        app.wsSearch.focusedField = fld; app.layout.setDockPanel("left", "search"); return "wsFocus=" + fld
+    }
+    if actionId == "wsSearch.replaceAll" {
+        rep = replaceAllWorkspace(app.workspace, app.wsSearch.query, app.wsSearch.replaceWith, app.wsSearch.caseSensitive, app.wsSearch.wholeWord, app.wsSearch.useRegex)
+        app.wsSearch.lastReplaceCount = rep
+        if rep > 0 { _ = app.reloadOpenBuffersFromDisk() }
+        _ = app.runWorkspaceSearch(); app.statusMessage = "Replaced " + str(rep) + " occurrences across workspace"
+        return "wsReplaced=" + str(rep)
+    }
+    if actionId == "theme.toggle" { return app.toggleTheme() }
+    if actionId.startsWith("theme.set:") { return app.setThemeId(actionId.readN(10, len(actionId) - 10).toStr()) }
+    if actionId == "split.vertical" { m = app.layout.toggleSplit(); app.statusMessage = "Split: " + m; return m }
+    if actionId == "completion.toggle" { app.layout.completionOpen = !app.layout.completionOpen; return "completion=" + str(app.layout.completionOpen) }
+    if actionId == "minimap.toggle" { app.layout.minimapVisible = !app.layout.minimapVisible; app.settings.minimap = app.layout.minimapVisible; return "minimap=" + str(app.layout.minimapVisible) }
+    if actionId == "guides.toggle" { app.layout.indentGuidesVisible = !app.layout.indentGuidesVisible; app.settings.indentGuides = app.layout.indentGuidesVisible; return "guides=" + str(app.layout.indentGuidesVisible) }
+    if actionId == "dock.left" { app.layout.leftDockOpen = !app.layout.leftDockOpen; return "left=" + str(app.layout.leftDockOpen) }
+    if actionId == "dock.bottom" { app.layout.bottomDockOpen = !app.layout.bottomDockOpen; return "bottom=" + str(app.layout.bottomDockOpen) }
+    if actionId == "dock.right" {
+        app.layout.rightDockOpen = !app.layout.rightDockOpen
+        if !app.layout.rightDockOpen { app.agentComposer.focused = false }
+        return "right=" + str(app.layout.rightDockOpen)
+    }
+    if actionId == "remote.panel" { app.layout.setDockPanel("left", "remote"); app.statusMessage = "Remote SSH (" + str(len(app.remote.hosts)) + " hosts)"; return app.statusMessage }
+    if actionId.startsWith("remote.connect:") {
+        alias = actionId.readN(15, len(actionId) - 15).toStr()
+        if app.remote.selectActiveHost(alias) { app.statusMessage = "Connected SSH: " + alias; return app.statusMessage }
+        return "unknown ssh host"
+    }
+    if actionId == "remote.disconnect" { app.remote.disconnect(); app.statusMessage = "Switched to Local workspace"; return app.statusMessage }
+    if actionId == "build.run" {
+        app.layout.setDockPanel("bottom", "terminal"); app.terminals.appendActiveLine("$ up build -O3 src/main.up")
+        app.profiler.recordEvent("build", "Build -O3", "src/main.up", 12.0); app.statusMessage = "Build queued"; return app.statusMessage
+    }
+    return ""
+}
+
+func handleAgentAndProposalActions(app: UpStudioApp, actionId: str) -> str {
+    if actionId == "agent.scrollLatest" { app.agentScrollOffset = 0; return "agent.scrollLatest" }
+    if actionId == "agent.focus" || actionId == "agent.composer.focus" { return app.focusAgentComposer() }
+    if actionId == "agent.send" { return submitAgentPromptImpl(app) }
+    if actionId == "agent.clear" { app.agentTranscript.clear(); app.statusMessage = "Agent transcript cleared"; return "agent.cleared" }
+    if !actionId.startsWith("agent.proposal.") || isNil(app.agentComposer.activeProposal) { return "" }
+    prop = expect(app.agentComposer.activeProposal, "prop")
+    if actionId == "agent.proposal.acceptAll" { return "proposal.accepted=" + str(prop.acceptAll()) }
+    if actionId == "agent.proposal.rejectAll" { return "proposal.rejected=" + str(prop.rejectAll()) }
+    if actionId == "agent.proposal.apply" {
+        cpId = prop.applyAccepted(app.workspace.rootDir)
+        if cpId != "" { _ = app.reloadOpenBuffersFromDisk(); app.statusMessage = "Applied AI proposal checkpoint " + cpId }
+        return "proposal.apply=" + cpId
+    }
+    if actionId == "agent.proposal.rollback" {
+        n = prop.rollbackCheckpoint("")
+        if n > 0 { _ = app.reloadOpenBuffersFromDisk(); app.statusMessage = "Rolled back " + str(n) + " file(s) from AI checkpoint" }
+        return "proposal.rollback=" + str(n)
+    }
+    if actionId.startsWith("agent.proposal.acceptFile:") { return "proposal.acceptFile=" + str(prop.acceptFile(actionId.readN(26, len(actionId) - 26).toStr().toInt())) }
+    if actionId.startsWith("agent.proposal.rejectFile:") { return "proposal.rejectFile=" + str(prop.rejectFile(actionId.readN(26, len(actionId) - 26).toStr().toInt())) }
+    return ""
+}
+
+func dispatchWorkspaceAction(app: UpStudioApp, actionId: str) -> str {
+    r1 = handleFileMenuAndSessionActions(app, actionId)
+    if r1 != "" { return r1 }
+    if actionId.startsWith("tab.") {
+        r2 = handleTabActions(app, actionId)
+        if r2 != "" { return r2 }
+    }
+    if actionId.startsWith("explorer.") || actionId.startsWith("terminal.") || actionId.startsWith("termTab.") {
+        r3 = handleExplorerAndTerminalActions(app, actionId)
+        if r3 != "" { return r3 }
+    }
+    if actionId.startsWith("settings.") || actionId == "editor.wordWrap.toggle" {
+        r4 = handleSettingsActions(app, actionId)
+        if r4 != "" { return r4 }
+    }
+    r5 = handleWsSearchViewRemoteAndAgent(app, actionId)
+    if r5 != "" { return r5 }
+    return handleAgentAndProposalActions(app, actionId)
+}

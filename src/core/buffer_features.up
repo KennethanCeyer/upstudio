@@ -1,0 +1,247 @@
+# upstudio/src/core/buffer_features.up - Syntax/indent folding, Sticky Scroll & bracket pair colorization helpers
+
+import LineRope from core.rope_buffer
+
+class FoldRegion {
+    startLine: int
+    endLine: int
+    label: str
+    collapsed: bool
+    depth: int
+    kind: str
+
+    func init(startLine: int, endLine: int, label: str, collapsed: bool) {
+        this.startLine = startLine
+        this.endLine = endLine
+        this.label = label
+        this.collapsed = collapsed
+        this.depth = 0
+        this.kind = "brace"
+    }
+}
+
+class StickyHeader {
+    line: int
+    depth: int
+    label: str
+
+    func init(line: int, depth: int, label: str) {
+        this.line = line
+        this.depth = depth
+        this.label = label
+    }
+}
+
+class BracketColorSpan {
+    col: int
+    depth: int
+    ch: str
+    isOpen: bool
+
+    func init(col: int, depth: int, ch: str, isOpen: bool) {
+        this.col = col
+        this.depth = depth
+        this.ch = ch
+        this.isOpen = isOpen
+    }
+}
+
+func indentWidth(line: str) -> int {
+    n = len(line)
+    w = 0
+    i = 0
+    while i < n {
+        b = line.byteAt(i)
+        if b == 32 {
+            w += 1
+        } else if b == 9 {
+            w += 4
+        } else {
+            break
+        }
+        i += 1
+    }
+    return w
+}
+
+func detectBraceFolds(rope: LineRope, collapsed: Map<int, bool>) -> List<FoldRegion> {
+    folds: List<FoldRegion> = []
+    starts: List<int> = []
+    labels: List<str> = []
+    n = rope.lineCount()
+    for i in range(n) {
+        tr = rope.lineAtZero(i).trim()
+        if tr.endsWith("{") {
+            starts.push(i + 1)
+            labels.push(tr)
+        }
+        if tr.startsWith("}") && len(starts) > 0 {
+            sLine = starts.pop()
+            lbl = labels.pop()
+            if i + 1 > sLine {
+                isCol = collapsed.has(sLine) && collapsed.get(sLine)
+                fr = FoldRegion(sLine, i + 1, lbl, isCol)
+                fr.depth = len(starts)
+                fr.kind = "brace"
+                folds.push(fr)
+            }
+        }
+    }
+    return folds
+}
+
+func detectIndentFolds(rope: LineRope, collapsed: Map<int, bool>, existingStarts: Map<int, bool>) -> List<FoldRegion> {
+    folds: List<FoldRegion> = []
+    n = rope.lineCount()
+    if n < 2 { return folds }
+    for i in range(n - 1) {
+        cur = rope.lineAtZero(i)
+        tr = cur.trim()
+        if tr == "" || tr.startsWith("#") || tr.startsWith("//") { continue }
+        startLine = i + 1
+        if existingStarts.has(startLine) { continue }
+        baseInd = indentWidth(cur)
+        nxt = i + 1
+        while nxt < n && rope.lineAtZero(nxt).trim() == "" { nxt += 1 }
+        if nxt >= n { continue }
+        if indentWidth(rope.lineAtZero(nxt)) <= baseInd { continue }
+        endLine = nxt + 1
+        k = nxt + 1
+        while k < n {
+            ln = rope.lineAtZero(k)
+            if ln.trim() != "" {
+                if indentWidth(ln) <= baseInd { break }
+                endLine = k + 1
+            }
+            k += 1
+        }
+        if endLine > startLine {
+            isCol = collapsed.has(startLine) && collapsed.get(startLine)
+            fr = FoldRegion(startLine, endLine, tr, isCol)
+            fr.depth = baseInd / 4
+            fr.kind = "indent"
+            folds.push(fr)
+        }
+    }
+    return folds
+}
+
+func detectAllFolds(rope: LineRope, collapsed: Map<int, bool>, includeIndent: bool) -> List<FoldRegion> {
+    folds = detectBraceFolds(rope, collapsed)
+    if !includeIndent { return folds }
+    seen = Map<int, bool>()
+    for i in range(len(folds)) {
+        seen.set(folds[i].startLine, true)
+    }
+    indFolds = detectIndentFolds(rope, collapsed, seen)
+    for i in range(len(indFolds)) {
+        folds.push(indFolds[i])
+    }
+    return folds
+}
+
+func isStickyScopeHeader(trimmed: str) -> bool {
+    if trimmed.startsWith("class ") || trimmed.startsWith("func ") || trimmed.startsWith("enum ") { return true }
+    if trimmed.startsWith("struct ") || trimmed.startsWith("impl ") || trimmed.startsWith("trait ") { return true }
+    if trimmed.startsWith("def ") || trimmed.startsWith("fn ") || trimmed.startsWith("interface ") { return true }
+    if trimmed.startsWith("export func ") || trimmed.startsWith("export class ") { return true }
+    return false
+}
+
+func computeStickyHeaders(rope: LineRope, topLine: int, maxDepth: int) -> List<StickyHeader> {
+    out: List<StickyHeader> = []
+    if topLine <= 1 || rope.lineCount() == 0 { return out }
+    lim = min(topLine, rope.lineCount())
+    stackLine: List<int> = []
+    stackLabel: List<str> = []
+    stackDepth: List<int> = []
+    braceDepth = 0
+    for l in range(1, lim) {
+        tr = rope.lineAtZero(l - 1).trim()
+        opens = 0
+        closes = 0
+        inStr = false
+        for ci in range(len(tr)) {
+            b = tr.byteAt(ci)
+            if b == 34 { inStr = !inStr }
+            if !inStr {
+                if b == 123 { opens += 1 }
+                else if b == 125 { closes += 1 }
+            }
+        }
+        if closes > 0 {
+            braceDepth = max(0, braceDepth - closes)
+            while len(stackDepth) > 0 && stackDepth[len(stackDepth) - 1] >= braceDepth {
+                _ = stackDepth.pop()
+                _ = stackLine.pop()
+                _ = stackLabel.pop()
+            }
+        }
+        if opens > 0 && isStickyScopeHeader(tr) {
+            stackLine.push(l)
+            stackLabel.push(tr)
+            stackDepth.push(braceDepth)
+        }
+        braceDepth += opens
+    }
+    cap = max(1, maxDepth)
+    startIdx = max(0, len(stackLine) - cap)
+    for i in range(startIdx, len(stackLine)) {
+        out.push(StickyHeader(stackLine[i], i, stackLabel[i]))
+    }
+    return out
+}
+
+func computeBracketColorSpans(rope: LineRope, targetOneBased: int) -> List<BracketColorSpan> {
+    out: List<BracketColorSpan> = []
+    if targetOneBased < 1 || targetOneBased > rope.lineCount() { return out }
+    depth = 0
+    scanStart = max(1, targetOneBased - 200)
+    for l in range(scanStart, targetOneBased + 1) {
+        ln = rope.lineAtZero(l - 1)
+        inStr = false
+        quoteCh = 0
+        esc = false
+        for c in range(len(ln)) {
+            b = ln.byteAt(c)
+            if inStr {
+                if esc { esc = false }
+                else if b == 92 { esc = true }
+                else if b == quoteCh { inStr = false }
+                continue
+            }
+            if b == 34 || b == 39 {
+                inStr = true
+                quoteCh = b
+                continue
+            }
+            if b == 35 { break }
+            if b == 47 && c + 1 < len(ln) && ln.byteAt(c + 1) == 47 { break }
+            if b == 40 || b == 91 || b == 123 {
+                if l == targetOneBased {
+                    out.push(BracketColorSpan(c + 1, depth % 6, chr(b), true))
+                }
+                depth += 1
+            } else if b == 41 || b == 93 || b == 125 {
+                depth = max(0, depth - 1)
+                if l == targetOneBased {
+                    out.push(BracketColorSpan(c + 1, depth % 6, chr(b), false))
+                }
+            }
+        }
+    }
+    return out
+}
+
+func matchingCloseBracket(ch: str) -> str {
+    if ch == "(" { return ")" }
+    if ch == "[" { return "]" }
+    if ch == "{" { return "}" }
+    if ch == "\"" { return "\"" }
+    if ch == "'" { return "'" }
+    return ""
+}
+
+func isCloseBracketChar(ch: str) -> bool {
+    return ch == ")" || ch == "]" || ch == "}" || ch == "\"" || ch == "'"
+}

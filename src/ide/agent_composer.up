@@ -9,6 +9,7 @@ import process
 import platformCurrentOs from upkit.platform.platform
 import LoopResult from upstudio_agent.types
 import AgentSession from upstudio_agent.session
+import AgentPatchProposal from upstudio_agent.patch_proposal
 
 class ComposerEditResult {
     text: str
@@ -68,6 +69,7 @@ class AgentComposerState {
     jobStartMs: int
     jobPrompt: str
     jobProfile: str
+    activeProposal: AgentPatchProposal?
 
     func init() {
         this.focused = false
@@ -83,6 +85,7 @@ class AgentComposerState {
         this.jobStartMs = 0
         this.jobPrompt = ""
         this.jobProfile = "build"
+        this.activeProposal = nil
     }
 
     func resolveExe() -> str {

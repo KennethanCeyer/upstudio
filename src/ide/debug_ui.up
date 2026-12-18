@@ -2,7 +2,7 @@
 
 import path
 import UpStudioApp from ide.studio_app
-import Breakpoint from toolchain.debugger
+import Breakpoint from toolchain.dap_breakpoints
 import FlatVarRow from toolchain.debug_eval
 import IdeScene, IdePalette, truncateText, estimateTextWidthPx, paintImePreedit from ide.scene_types
 

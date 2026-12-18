@@ -1,0 +1,493 @@
+# upstudio/src/core/refactor_inline.up - Inline variable/function & organize imports refactoring planners
+
+import TextBuffer, leadingSpaces, isWordByte from core.buffer
+import FileEdit, RefactorConflict, RefactorPlan, sortStringsLex, isReservedKeyword, isBuiltinName, astIsValidIdent, astReplaceIdentCodeAware, astReplaceLocalIdentCodeAware, codeContainsIdent, computeLineDiffEdits, findEnclosingFuncStart, findBlockEnd, astParseAssignLhs, parseAssignRhs, splitBalancedArgs, findMatchingParen, isStdlibModuleName from core.refactor_ast
+
+func wrapInlineExpr(expr: str) -> str {
+    tr = expr.trim()
+    if tr.contains(" + ") || tr.contains(" - ") || tr.contains(" * ") || tr.contains(" / ") || tr.contains(" && ") || tr.contains(" || ") {
+        if !tr.startsWith("(") || !tr.endsWith(")") {
+            return "(" + tr + ")"
+        }
+    }
+    return tr
+}
+
+func planInlineVariableImpl(buf: TextBuffer, lineNoIn: int, varNameIn: str) -> RefactorPlan {
+    plan = RefactorPlan("inlineVar", "Inline Variable", buf.filePath)
+    plan.previewOld = buf.text()
+    lines = buf.text().split("\n")
+    lnNo = lineNoIn
+    if lnNo <= 0 { lnNo = buf.cursorLine }
+    curIdx = clamp(lnNo - 1, 0, len(lines) - 1)
+    fnStart = findEnclosingFuncStart(lines, curIdx)
+    fnEnd = findBlockEnd(lines, fnStart)
+
+    targetName = varNameIn.trim()
+    if targetName == "" {
+        targetName = astParseAssignLhs(lines[curIdx])
+    }
+    if targetName == "" {
+        targetName = buf.wordAtCursor()
+    }
+    if targetName == "" {
+        plan.addConflict("error", buf.filePath, lnNo, "No local variable found at cursor to inline.")
+        return plan
+    }
+
+    declIdx = -1
+    rhs = ""
+    i = curIdx
+    while i >= fnStart {
+        if astParseAssignLhs(lines[i]) == targetName {
+            declIdx = i
+            rhs = parseAssignRhs(lines[i])
+            break
+        }
+        i -= 1
+    }
+    if declIdx < 0 || rhs == "" {
+        plan.addConflict("error", buf.filePath, lnNo, "Declaration for variable '" + targetName + "' not found in scope.")
+        return plan
+    }
+
+    # Conflict check: ensure variable is not reassigned later in the same scope
+    for j in range(declIdx + 1, min(len(lines), fnEnd + 1)) {
+        tr = lines[j].trim()
+        if astParseAssignLhs(lines[j]) == targetName || tr.startsWith(targetName + " += ") || tr.startsWith(targetName + " -= ") || tr.startsWith(targetName + " *= ") {
+            plan.addConflict("error", buf.filePath, j + 1, "Cannot inline '" + targetName + "': reassigned on line " + str(j + 1) + ".")
+            return plan
+        }
+    }
+
+    wrapped = wrapInlineExpr(rhs)
+    newLines: List<str> = []
+    usesReplaced = 0
+    for j in range(len(lines)) {
+        if j == declIdx { continue }
+        ln = lines[j]
+        if j > declIdx && j <= fnEnd && codeContainsIdent(ln, targetName) {
+            ln = astReplaceIdentCodeAware(ln, targetName, wrapped)
+            usesReplaced += 1
+        }
+        newLines.push(ln)
+    }
+
+    if usesReplaced == 0 {
+        plan.addConflict("warning", buf.filePath, declIdx + 1, "Variable '" + targetName + "' has no usages; declaration will be removed.")
+    }
+
+    plan.previewNew = newLines.join("\n")
+    plan.edits = computeLineDiffEdits(buf.filePath, plan.previewOld, plan.previewNew)
+    plan.filesAffected = 1
+    plan.summary = "Inline Variable '" + targetName + "' (" + str(usesReplaced) + " use site(s))"
+    return plan
+}
+
+
+func substituteFunctionCallsInLine(line: str, funcName: str, paramNames: List<str>, bodyExpr: str) -> str {
+    if !line.contains(funcName + "(") { return line }
+    n = len(line)
+    fnLen = len(funcName)
+    sb = StrBuf()
+    inStr = false
+    quoteCh = 0
+    i = 0
+    while i < n {
+        b = line.byteAt(i)
+        if !inStr && b == 35 {
+            sb.append(line.readN(i, n - i).toStr())
+            break
+        }
+        if inStr {
+            sb.append(line.readN(i, 1).toStr())
+            if b == 92 && i + 1 < n { sb.append(line.readN(i + 1, 1).toStr()); i += 2; continue }
+            if b == quoteCh { inStr = false }
+            i += 1
+            continue
+        }
+        if b == 34 || b == 39 {
+            inStr = true; quoteCh = b
+            sb.append(line.readN(i, 1).toStr())
+            i += 1
+            continue
+        }
+        if i + fnLen < n && line.readN(i, fnLen).toStr() == funcName && line.byteAt(i + fnLen) == 40 {
+            leftOk = i == 0 || (!isWordByte(line.byteAt(i - 1)) && line.byteAt(i - 1) != 46)
+            if leftOk {
+                closePos = findMatchingParen(line, i + fnLen)
+                if closePos > i + fnLen {
+                    argSlice = line.readN(i + fnLen + 1, closePos - i - fnLen - 1).toStr()
+                    args = splitBalancedArgs(argSlice)
+                    if len(args) == len(paramNames) {
+                        expanded = bodyExpr
+                        for k in range(len(paramNames)) {
+                            expanded = astReplaceIdentCodeAware(expanded, paramNames[k], wrapInlineExpr(args[k]))
+                        }
+                        sb.append(wrapInlineExpr(expanded))
+                        i = closePos + 1
+                        continue
+                    }
+                }
+            }
+        }
+        sb.append(line.readN(i, 1).toStr())
+        i += 1
+    }
+    return sb.str()
+}
+
+class ParsedInlineBody {
+    valid: bool
+    errorMsg: str
+    paramNames: List<str>
+    preludeStmts: List<str>
+    returnExpr: str
+    hasReturn: bool
+    isSingleExpr: bool
+
+    func init() {
+        this.valid = false
+        this.errorMsg = ""
+        this.paramNames = []
+        this.preludeStmts = []
+        this.returnExpr = ""
+        this.hasReturn = false
+        this.isSingleExpr = false
+    }
+}
+
+func parseInlineFunctionBody(lines: List<str>, defStart: int, defEnd: int, fnName: str) -> ParsedInlineBody {
+    body = ParsedInlineBody()
+    header = lines[defStart].trim()
+    p1 = header.indexOf("(")
+    p2 = findMatchingParen(header, p1)
+    if p1 >= 0 && p2 > p1 + 1 {
+        rawParams = splitBalancedArgs(header.readN(p1 + 1, p2 - p1 - 1).toStr())
+        for k in range(len(rawParams)) {
+            rp = rawParams[k]
+            col = rp.indexOf(":")
+            if col > 0 { rp = rp.readN(0, col).toStr().trim() }
+            if rp != "" { body.paramNames.push(rp) }
+        }
+    }
+
+    bodyStmts: List<str> = []
+    for i in range(defStart + 1, defEnd) {
+        tr = lines[i].trim()
+        if tr == "" || tr.startsWith("#") { continue }
+        bodyStmts.push(tr)
+    }
+    if len(bodyStmts) == 0 {
+        body.errorMsg = "Cannot inline empty function '" + fnName + "'."
+        return body
+    }
+
+    for i in range(len(bodyStmts)) {
+        st = bodyStmts[i]
+        if st.contains(fnName + "(") {
+            body.errorMsg = "Cannot inline recursive function '" + fnName + "'."
+            return body
+        }
+        if i < len(bodyStmts) - 1 {
+            if st.startsWith("return ") || st == "return" || st.contains(" return ") || st.contains("{ return ") {
+                body.errorMsg = "Cannot inline '" + fnName + "': early return statements are not supported."
+                return body
+            }
+        }
+    }
+
+    last = bodyStmts[len(bodyStmts) - 1]
+    if len(bodyStmts) == 1 && last.startsWith("return ") {
+        body.isSingleExpr = true
+        body.hasReturn = true
+        body.returnExpr = last.readN(7, len(last) - 7).toStr().trim()
+        body.valid = true
+        return body
+    }
+
+    if last.startsWith("return ") {
+        body.hasReturn = true
+        body.returnExpr = last.readN(7, len(last) - 7).toStr().trim()
+        for i in range(len(bodyStmts) - 1) {
+            body.preludeStmts.push(bodyStmts[i])
+        }
+    } else if last == "return" {
+        body.hasReturn = false
+        for i in range(len(bodyStmts) - 1) {
+            body.preludeStmts.push(bodyStmts[i])
+        }
+    } else {
+        body.hasReturn = false
+        for i in range(len(bodyStmts)) {
+            body.preludeStmts.push(bodyStmts[i])
+        }
+    }
+    body.valid = true
+    return body
+}
+
+func findFreeCallSite(line: str, funcName: str) -> int {
+    n = len(line)
+    fnLen = len(funcName)
+    inStr = false
+    quoteCh = 0
+    i = 0
+    while i < n {
+        b = line.byteAt(i)
+        if !inStr && b == 35 { break }
+        if inStr {
+            if b == 92 && i + 1 < n { i += 2; continue }
+            if b == quoteCh { inStr = false }
+            i += 1
+            continue
+        }
+        if b == 34 || b == 39 { inStr = true; quoteCh = b; i += 1; continue }
+        if i + fnLen < n && line.readN(i, fnLen).toStr() == funcName && line.byteAt(i + fnLen) == 40 {
+            leftOk = i == 0 || (!isWordByte(line.byteAt(i - 1)) && line.byteAt(i - 1) != 46)
+            if leftOk { return i }
+        }
+        i += 1
+    }
+    return -1
+}
+
+func expandInlineCallLine(ln: str, fnName: str, body: ParsedInlineBody) -> List<str> {
+    if !ln.contains(fnName + "(") { return [ln] }
+    if body.isSingleExpr {
+        return [substituteFunctionCallsInLine(ln, fnName, body.paramNames, body.returnExpr)]
+    }
+    callStart = findFreeCallSite(ln, fnName)
+    if callStart < 0 { return [ln] }
+    openPos = callStart + len(fnName)
+    closePos = findMatchingParen(ln, openPos)
+    if closePos <= openPos { return [ln] }
+    argSlice = ln.readN(openPos + 1, closePos - openPos - 1).toStr()
+    args = splitBalancedArgs(argSlice)
+    if len(args) != len(body.paramNames) { return [ln] }
+
+    ind = leadingSpaces(ln)
+    tr = ln.trim()
+    callText = ln.readN(callStart, closePos + 1 - callStart).toStr()
+
+    subPrelude: List<str> = []
+    for i in range(len(body.preludeStmts)) {
+        st = body.preludeStmts[i]
+        for k in range(len(body.paramNames)) {
+            st = astReplaceLocalIdentCodeAware(st, body.paramNames[k], wrapInlineExpr(args[k]))
+        }
+        subPrelude.push(ind + st)
+    }
+
+    subRet = body.returnExpr
+    if body.hasReturn {
+        for k in range(len(body.paramNames)) {
+            subRet = astReplaceLocalIdentCodeAware(subRet, body.paramNames[k], wrapInlineExpr(args[k]))
+        }
+    }
+
+    out: List<str> = []
+    if tr == callText {
+        for i in range(len(subPrelude)) { out.push(subPrelude[i]) }
+        if body.hasReturn && subRet != "" {
+            out.push(ind + "_ = " + subRet)
+        }
+        return out
+    }
+    if tr == "return " + callText {
+        for i in range(len(subPrelude)) { out.push(subPrelude[i]) }
+        if body.hasReturn { out.push(ind + "return " + subRet) }
+        else { out.push(ind + "return") }
+        return out
+    }
+    lhs = astParseAssignLhs(tr)
+    if lhs != "" && parseAssignRhs(tr) == callText && body.hasReturn {
+        for i in range(len(subPrelude)) { out.push(subPrelude[i]) }
+        out.push(ind + lhs + " = " + subRet)
+        return out
+    }
+    if body.hasReturn {
+        tmpVar = "_inlined_" + fnName
+        for i in range(len(subPrelude)) { out.push(subPrelude[i]) }
+        out.push(ind + tmpVar + " = " + subRet)
+        out.push(ln.readN(0, callStart).toStr() + tmpVar + ln.readN(closePos + 1, len(ln) - closePos - 1).toStr())
+        return out
+    }
+    return [ln]
+}
+
+func planInlineFunctionOptImpl(buf: TextBuffer, funcNameIn: str, keepDeclaration: bool) -> RefactorPlan {
+    plan = RefactorPlan("inlineFunc", "Inline Function", buf.filePath)
+    plan.previewOld = buf.text()
+    lines = buf.text().split("\n")
+
+    fnName = funcNameIn.trim()
+    if fnName == "" { fnName = buf.wordAtCursor() }
+    if fnName == "" {
+        plan.addConflict("error", buf.filePath, buf.cursorLine, "Place cursor on a function name to inline.")
+        return plan
+    }
+
+    defStart = -1
+    for i in range(len(lines)) {
+        tr = lines[i].trim()
+        if tr.startsWith("func " + fnName + "(") || tr.startsWith("export func " + fnName + "(") {
+            defStart = i
+            break
+        }
+    }
+    if defStart < 0 {
+        plan.addConflict("error", buf.filePath, buf.cursorLine, "Function '" + fnName + "' definition not found in active file.")
+        return plan
+    }
+
+    defEnd = findBlockEnd(lines, defStart)
+    body = parseInlineFunctionBody(lines, defStart, defEnd, fnName)
+    if !body.valid {
+        plan.addConflict("error", buf.filePath, defStart + 1, body.errorMsg)
+        return plan
+    }
+
+    newLines: List<str> = []
+    callsInlined = 0
+    skipBlankAfterDef = false
+    for i in range(len(lines)) {
+        if i >= defStart && i <= defEnd {
+            if keepDeclaration {
+                newLines.push(lines[i])
+            } else {
+                skipBlankAfterDef = true
+            }
+            continue
+        }
+        if skipBlankAfterDef && lines[i].trim() == "" {
+            skipBlankAfterDef = false
+            continue
+        }
+        skipBlankAfterDef = false
+        ln = lines[i]
+        expanded = expandInlineCallLine(ln, fnName, body)
+        if len(expanded) != 1 || expanded[0] != ln {
+            callsInlined += 1
+        }
+        for k in range(len(expanded)) {
+            newLines.push(expanded[k])
+        }
+    }
+
+    plan.previewNew = newLines.join("\n")
+    plan.edits = computeLineDiffEdits(buf.filePath, plan.previewOld, plan.previewNew)
+    plan.filesAffected = 1
+    keepLbl = ""
+    if keepDeclaration { keepLbl = ", kept decl" }
+    plan.summary = "Inline Function '" + fnName + "' (" + str(callsInlined) + " call site(s)" + keepLbl + ")"
+    return plan
+}
+
+func planInlineFunctionImpl(buf: TextBuffer, funcNameIn: str) -> RefactorPlan {
+    return planInlineFunctionOptImpl(buf, funcNameIn, false)
+}
+
+
+func optimizeImportsSourceImpl(source: str) -> str {
+    lines = source.split("\n")
+    headerComments: List<str> = []
+    rawImports: List<str> = []
+    bodyLines: List<str> = []
+    inHeader = true
+
+    for i in range(len(lines)) {
+        ln = lines[i]
+        tr = ln.trim()
+        if inHeader && (tr == "" || tr.startsWith("#")) && len(rawImports) == 0 {
+            headerComments.push(ln)
+            continue
+        }
+        if tr.startsWith("import ") && inHeader {
+            rawImports.push(tr)
+            continue
+        }
+        if inHeader && tr == "" && len(rawImports) > 0 { continue }
+        inHeader = false
+        bodyLines.push(ln)
+    }
+
+    bodyText = bodyLines.join("\n")
+    stdlibImports: List<str> = []
+    workspaceImports: List<str> = []
+    seen = Map<str, bool>()
+
+    for i in range(len(rawImports)) {
+        imp = rawImports[i]
+        rest = imp.readN(7, len(imp) - 7).toStr().trim()
+        fromIdx = rest.indexOf(" from ")
+        if fromIdx > 0 {
+            spec = rest.readN(0, fromIdx).toStr()
+            modPath = rest.readN(fromIdx + 6, len(rest) - fromIdx - 6).toStr().trim()
+            syms = spec.split(",")
+            keptSyms: List<str> = []
+            symSeen = Map<str, bool>()
+            for k in range(len(syms)) {
+                nm = syms[k].trim()
+                if nm == "" || symSeen.has(nm) { continue }
+                if codeContainsIdent(bodyText, nm) {
+                    symSeen.set(nm, true)
+                    keptSyms.push(nm)
+                }
+            }
+            if len(keptSyms) > 0 {
+                norm = "import " + keptSyms.join(", ") + " from " + modPath
+                if !seen.has(norm) {
+                    seen.set(norm, true)
+                    workspaceImports.push(norm)
+                }
+            }
+        } else {
+            aliasName = rest
+            asIdx = rest.indexOf(" as ")
+            if asIdx > 0 && asIdx + 4 < len(rest) {
+                aliasName = rest.readN(asIdx + 4, len(rest) - asIdx - 4).toStr().trim()
+            } else if rest.contains(".") {
+                parts = rest.split(".")
+                aliasName = parts[len(parts) - 1].trim()
+            }
+            if aliasName != "" && codeContainsIdent(bodyText, aliasName) {
+                if !seen.has(imp) {
+                    seen.set(imp, true)
+                    if isStdlibModuleName(rest) {
+                        stdlibImports.push(imp)
+                    } else {
+                        workspaceImports.push(imp)
+                    }
+                }
+            }
+        }
+    }
+
+    sortedStd = sortStringsLex(stdlibImports)
+    sortedWs = sortStringsLex(workspaceImports)
+    sb = StrBuf()
+    for i in range(len(headerComments)) { sb.append(headerComments[i] + "\n") }
+    for i in range(len(sortedStd)) { sb.append(sortedStd[i] + "\n") }
+    if len(sortedStd) > 0 && len(sortedWs) > 0 { sb.append("\n") }
+    for i in range(len(sortedWs)) { sb.append(sortedWs[i] + "\n") }
+    if (len(sortedStd) > 0 || len(sortedWs) > 0) && len(bodyLines) > 0 {
+        sb.append("\n")
+    }
+    for i in range(len(bodyLines)) {
+        if i > 0 { sb.append("\n") }
+        sb.append(bodyLines[i])
+    }
+    return sb.str()
+}
+
+func planOptimizeImportsImpl(buf: TextBuffer) -> RefactorPlan {
+    plan = RefactorPlan("optimizeImports", "Optimize Imports", buf.filePath)
+    plan.previewOld = buf.text()
+    plan.previewNew = optimizeImportsSourceImpl(plan.previewOld)
+    plan.edits = computeLineDiffEdits(buf.filePath, plan.previewOld, plan.previewNew)
+    if len(plan.edits) > 0 { plan.filesAffected = 1 }
+    plan.summary = "Optimize Imports (" + str(len(plan.edits)) + " change(s))"
+    return plan
+}
+

@@ -1,0 +1,560 @@
+# upstudio/src/ide/gui_linux.up - Linux GTK3/Cairo/Pango native desktop IDE renderer & IME bridge
+
+import c
+import os
+import time
+import encodeUtf8Cp from upkit.native.term_state
+import UpStudioApp from ide.studio_app
+import IdeScene, linuxMonoPangoDesc from ide.scene_types
+import uiUpLogoPointsX, uiUpLogoPointsY from ide.ui_tokens
+import buildIdeScene, handleIdeKeyFull, dispatchIdeMouseWithMods, dispatchIdeScroll, updateSplitterDrag, endSplitterDrag, updateIdeHover from ide.ide_scene
+import drawVectorIconCairoAlpha from ide.ide_icons
+import GdkEventButton, GdkEventMotion, GdkEventKey, GdkEventScroll, lxGtkInitCheck, lxGtkEventsPending, lxGtkMainIterDo, lxGtkMainQuit, lxGtkWindowNew, lxGtkWindowSetTitle, lxGtkWindowSetDefSize, lxGtkDrawingAreaNew, lxGtkContainerAdd, lxGtkSetCanFocus, lxGtkGrabFocus, lxGtkAddEvents, lxGtkQueueDraw, lxGtkShowAll, lxGtkGetWindow, lxGtkAllocW, lxGtkAllocH, lxGtkImNew, lxGtkImSetWin, lxGtkImFilterKey, lxGtkImFocusIn, lxGtkImFocusOut, lxGtkImSetCursor, lxGtkImGetPreedit, lxGtkImUsePreedit, lxGtkImReset, lxGSignalConnect, lxGObjectUnref, lxGFree, lxGdkKeyvalToUnicode, lxGdkAtomIntern, lxGtkClipboardGet, lxGtkClipboardWaitText, lxGtkClipboardSetText, lxCairoImgSurfCreate, lxCairoCreate, lxCairoDestroy, lxCairoSurfDestroy, lxCairoSurfWritePng, lxCairoSetHex, lxCairoRect, lxCairoFill, lxCairoStroke, lxCairoClip, lxCairoLineWidth, lxCairoMoveTo, lxCairoLineTo, lxCairoNewPath, lxCairoClosePath, lxCairoArc, lxCairoSave, lxCairoRestore, lxCairoScale, lxPangoCreateLayout, lxPangoShowLayout, lxPangoSetText, lxPangoSetFontDesc, lxPangoFontFromStr, lxPangoFontFree from upkit.native.linux_api
+
+class LinuxIdeFonts {
+    mono: Ptr
+    monoBold: Ptr
+    monoSm: Ptr
+    uiTitle: Ptr
+    ui: Ptr
+    uiBold: Ptr
+    uiSm: Ptr
+    uiCaption: Ptr
+    monoPtSize: int
+
+    func init() {
+        this.mono = c.null()
+        this.monoBold = c.null()
+        this.monoSm = c.null()
+        this.monoPtSize = 0
+        _ = this.syncMonoFontSize(13)
+        this.uiTitle = lxPangoFontFromStr("Gilroy, Pretendard, Sans Bold 10.2")
+        this.ui = lxPangoFontFromStr("Gilroy, Pretendard, Sans 9.2")
+        this.uiBold = lxPangoFontFromStr("Gilroy, Pretendard, Sans Bold 9.2")
+        this.uiSm = lxPangoFontFromStr("Gilroy, Pretendard, Sans 8.6")
+        this.uiCaption = lxPangoFontFromStr("Gilroy, Pretendard, Sans Bold 7.8")
+    }
+
+    func syncMonoFontSize(ptSize: int) -> bool {
+        target = clamp(ptSize, 10, 28)
+        if target == this.monoPtSize && !this.mono.isNull() {
+            return false
+        }
+        if !this.mono.isNull() { lxPangoFontFree(this.mono) }
+        if !this.monoBold.isNull() { lxPangoFontFree(this.monoBold) }
+        if !this.monoSm.isNull() { lxPangoFontFree(this.monoSm) }
+        this.mono = lxPangoFontFromStr(linuxMonoPangoDesc(target, false, false))
+        this.monoBold = lxPangoFontFromStr(linuxMonoPangoDesc(target, true, false))
+        this.monoSm = lxPangoFontFromStr(linuxMonoPangoDesc(target, false, true))
+        this.monoPtSize = target
+        return true
+    }
+
+    func fontFor(kind: str) -> Ptr {
+        if kind == "monoBold" { return this.monoBold }
+        if kind == "monoSm" { return this.monoSm }
+        if kind == "mono" { return this.mono }
+        if kind == "uiTitle" { return this.uiTitle }
+        if kind == "uiBold" { return this.uiBold }
+        if kind == "uiSm" { return this.uiSm }
+        if kind == "uiCaption" { return this.uiCaption }
+        return this.ui
+    }
+
+    func cleanup() -> nil {
+        if !this.mono.isNull() { lxPangoFontFree(this.mono) }
+        if !this.monoBold.isNull() { lxPangoFontFree(this.monoBold) }
+        if !this.monoSm.isNull() { lxPangoFontFree(this.monoSm) }
+        if !this.uiTitle.isNull() { lxPangoFontFree(this.uiTitle) }
+        if !this.ui.isNull() { lxPangoFontFree(this.ui) }
+        if !this.uiBold.isNull() { lxPangoFontFree(this.uiBold) }
+        if !this.uiSm.isNull() { lxPangoFontFree(this.uiSm) }
+        if !this.uiCaption.isNull() { lxPangoFontFree(this.uiCaption) }
+    }
+}
+
+func cairoRoundRect(cr: Ptr, x: float, y: float, w: float, h: float, r: float) -> nil {
+    rad = r
+    if rad > w * 0.5 { rad = w * 0.5 }
+    if rad > h * 0.5 { rad = h * 0.5 }
+    pi = 3.141592653589793
+    lxCairoNewPath(cr)
+    lxCairoArc(cr, x + w - rad, y + rad, rad, -pi * 0.5, 0.0)
+    lxCairoArc(cr, x + w - rad, y + h - rad, rad, 0.0, pi * 0.5)
+    lxCairoArc(cr, x + rad, y + h - rad, rad, pi * 0.5, pi)
+    lxCairoArc(cr, x + rad, y + rad, rad, pi, pi * 1.5)
+    lxCairoClosePath(cr)
+}
+
+func paintSceneCairo(cr: Ptr, fonts: LinuxIdeFonts, sc: IdeScene, scale: float) -> nil {
+    _ = fonts.syncMonoFontSize(sc.monoFontSize)
+    lxCairoSave(cr)
+    if scale != 1.0 { lxCairoScale(cr, scale, scale) }
+    xs = uiUpLogoPointsX()
+    ys = uiUpLogoPointsY()
+    lay = lxPangoCreateLayout(cr)
+    lastFontKind = ""
+
+    for i in range(len(sc.cmds)) {
+        cmd = sc.cmds[i]
+        if cmd.kind == "clipPush" {
+            lxCairoSave(cr)
+            lxCairoRect(cr, cmd.x, cmd.y, cmd.w, cmd.h)
+            lxCairoClip(cr)
+        } else if cmd.kind == "clipPop" {
+            lxCairoRestore(cr)
+        } else if cmd.kind == "rect" {
+            lxCairoSetHex(cr, cmd.color, cmd.alpha)
+            lxCairoRect(cr, cmd.x, cmd.y, cmd.w, cmd.h)
+            lxCairoFill(cr)
+        } else if cmd.kind == "roundRect" {
+            lxCairoSetHex(cr, cmd.color, cmd.alpha)
+            cairoRoundRect(cr, cmd.x, cmd.y, cmd.w, cmd.h, cmd.r)
+            lxCairoFill(cr)
+        } else if cmd.kind == "strokeRoundRect" {
+            lxCairoSetHex(cr, cmd.color, cmd.alpha)
+            lxCairoLineWidth(cr, 1.0)
+            cairoRoundRect(cr, cmd.x + 0.5, cmd.y + 0.5, cmd.w - 1.0, cmd.h - 1.0, cmd.r)
+            lxCairoStroke(cr)
+        } else if cmd.kind == "strokeRect" {
+            lxCairoSetHex(cr, cmd.color, cmd.alpha)
+            lxCairoLineWidth(cr, 1.0)
+            lxCairoRect(cr, cmd.x + 0.5, cmd.y + 0.5, cmd.w - 1.0, cmd.h - 1.0)
+            lxCairoStroke(cr)
+        } else if cmd.kind == "line" {
+            lxCairoSetHex(cr, cmd.color, cmd.alpha)
+            lxCairoLineWidth(cr, cmd.r)
+            lxCairoMoveTo(cr, cmd.x, cmd.y)
+            lxCairoLineTo(cr, cmd.w, cmd.h)
+            lxCairoStroke(cr)
+        } else if cmd.kind == "circle" {
+            lxCairoSetHex(cr, cmd.color, cmd.alpha)
+            lxCairoNewPath(cr)
+            lxCairoArc(cr, cmd.x, cmd.y, cmd.r, 0.0, 6.283185307179586)
+            lxCairoFill(cr)
+        } else if cmd.kind == "upLogo" {
+            lxCairoSetHex(cr, cmd.color, 1.0)
+            lxCairoNewPath(cr)
+            for p in range(len(xs)) {
+                px = cmd.x + (xs[p] / 160.0) * cmd.w
+                py = cmd.y + (ys[p] / 112.0) * cmd.h
+                if p == 0 { lxCairoMoveTo(cr, px, py) }
+                else { lxCairoLineTo(cr, px, py) }
+            }
+            lxCairoClosePath(cr)
+            lxCairoFill(cr)
+        } else if cmd.kind == "icon" {
+            drawVectorIconCairoAlpha(cr, cmd.text, cmd.x, cmd.y, cmd.w, cmd.color, cmd.alpha)
+        } else if cmd.kind == "area" || cmd.kind == "polyline" {
+            pts = cmd.text.split(" ")
+            if len(pts) >= 2 {
+                lxCairoNewPath(cr)
+                started = false
+                for p in range(len(pts)) {
+                    tk = pts[p]
+                    cm = tk.indexOf(",")
+                    if cm <= 0 { continue }
+                    px = float(tk.readN(0, cm).toStr().toInt()) * 0.1
+                    py = float(tk.readN(cm + 1, len(tk) - cm - 1).toStr().toInt()) * 0.1
+                    if !started {
+                        lxCairoMoveTo(cr, px, py)
+                        started = true
+                    } else {
+                        lxCairoLineTo(cr, px, py)
+                    }
+                }
+                if started {
+                    if cmd.kind == "area" {
+                        lxCairoSetHex(cr, cmd.color, cmd.alpha)
+                        lxCairoClosePath(cr)
+                        lxCairoFill(cr)
+                    } else {
+                        lxCairoSetHex(cr, cmd.color, cmd.alpha)
+                        lxCairoLineWidth(cr, cmd.r)
+                        lxCairoStroke(cr)
+                    }
+                }
+            }
+        } else if cmd.kind == "text" {
+            lxCairoSetHex(cr, cmd.color, 1.0)
+            if cmd.fontKind != lastFontKind {
+                lxPangoSetFontDesc(lay, fonts.fontFor(cmd.fontKind))
+                lastFontKind = cmd.fontKind
+            }
+            lxPangoSetText(lay, cmd.text, -1)
+            lxCairoMoveTo(cr, cmd.x, cmd.y - 1.0)
+            lxPangoShowLayout(cr, lay)
+        }
+    }
+    lxGObjectUnref(lay)
+    lxCairoRestore(cr)
+}
+
+class LxStudioGuiCtx {
+    app: UpStudioApp
+    fonts: LinuxIdeFonts
+    lastScene: IdeScene
+    da: Ptr
+    imCtx: Ptr
+
+    func init(app: UpStudioApp) {
+        this.app = app
+        this.fonts = LinuxIdeFonts()
+        this.lastScene = IdeScene(1440, 900)
+        this.da = c.null()
+        this.imCtx = c.null()
+    }
+
+    func cleanup() -> nil {
+        if !this.imCtx.isNull() {
+            lxGObjectUnref(this.imCtx)
+            this.imCtx = c.null()
+        }
+        this.fonts.cleanup()
+    }
+}
+
+func lxStudioSyncImCursor(ctx: LxStudioGuiCtx) -> nil {
+    if ctx.imCtx.isNull() { return }
+    rect = c.alloc(16)
+    rect.writeI32(0, int(ctx.app.imeCaretX))
+    rect.writeI32(4, int(ctx.app.imeCaretY))
+    rect.writeI32(8, 2)
+    rect.writeI32(12, max(16, int(ctx.app.imeCaretH)))
+    lxGtkImSetCursor(ctx.imCtx, rect.ptr())
+}
+
+func lxStudioFlushIm(ctx: LxStudioGuiCtx) -> bool {
+    changed = false
+    if ctx.app.imeComposing || ctx.app.imePreedit != "" {
+        pending = ctx.app.imePreedit
+        if !ctx.imCtx.isNull() {
+            lxGtkImReset(ctx.imCtx)
+        }
+        changed = ctx.app.flushImeWithText(pending)
+    }
+    return changed
+}
+
+@c.callback
+func lxStudioOnImCommit(im: Ptr, txtPtr: Ptr, ud: Ptr) -> nil {
+    if ud.isNull() || txtPtr.isNull() { return }
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    s = txtPtr.readStr()
+    if s != "" {
+        _ = ctx.app.routeImeCommit(s)
+    }
+    ctx.app.clearImeState()
+    lxStudioSyncImCursor(ctx)
+    if !ctx.da.isNull() { lxGtkQueueDraw(ctx.da) }
+}
+
+@c.callback
+func lxStudioOnImPreeditStart(im: Ptr, ud: Ptr) -> nil {
+    if ud.isNull() { return }
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    ctx.app.imeComposing = true
+    lxStudioSyncImCursor(ctx)
+    if !ctx.da.isNull() { lxGtkQueueDraw(ctx.da) }
+}
+
+@c.callback
+func lxStudioOnImPreeditChanged(im: Ptr, ud: Ptr) -> nil {
+    if ud.isNull() || im.isNull() { return }
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    strOut = c.alloc(8)
+    posOut = c.alloc(8)
+    lxGtkImGetPreedit(im, strOut.ptr(), c.null(), posOut.ptr())
+    sp = strOut.readPtr(0)
+    pre = ""
+    if !sp.isNull() {
+        pre = sp.readStr()
+        lxGFree(sp)
+    }
+    ctx.app.setImePreedit(pre, pre != "")
+    lxStudioSyncImCursor(ctx)
+    if !ctx.da.isNull() { lxGtkQueueDraw(ctx.da) }
+}
+
+@c.callback
+func lxStudioOnImPreeditEnd(im: Ptr, ud: Ptr) -> nil {
+    if ud.isNull() { return }
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    ctx.app.clearImeState()
+    if !ctx.da.isNull() { lxGtkQueueDraw(ctx.da) }
+}
+
+@c.callback
+func lxStudioOnFocusIn(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
+    if ud.isNull() { return 0 }
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    if !ctx.imCtx.isNull() {
+        lxGtkImFocusIn(ctx.imCtx)
+        lxStudioSyncImCursor(ctx)
+    }
+    return 0
+}
+
+@c.callback
+func lxStudioOnFocusOut(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
+    if ud.isNull() { return 0 }
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    if !ctx.imCtx.isNull() {
+        lxGtkImFocusOut(ctx.imCtx)
+    }
+    return 0
+}
+
+@c.callback
+func lxStudioOnDraw(widget: Ptr, cr: Ptr, ud: Ptr) -> int32 {
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    _ = ctx.app.pollAgentJob()
+    w = max(640, int(lxGtkAllocW(widget)))
+    h = max(420, int(lxGtkAllocH(widget)))
+    ctx.lastScene = buildIdeScene(ctx.app, w, h)
+    lxStudioSyncImCursor(ctx)
+    paintSceneCairo(cr, ctx.fonts, ctx.lastScene, 1.0)
+    return 0
+}
+
+func lxStudioClipboardCopy(text: str) -> nil {
+    cb = lxGtkClipboardGet(lxGdkAtomIntern("CLIPBOARD", 0))
+    if !cb.isNull() { lxGtkClipboardSetText(cb, text, -1) }
+}
+
+func lxSyncStudioClipboard(app: UpStudioApp) -> nil {
+    if app.clipboardDirty && app.lastClipboardText != "" {
+        lxStudioClipboardCopy(app.lastClipboardText)
+        app.clipboardDirty = false
+    }
+}
+
+func lxPullClipboardIfPresent(app: UpStudioApp) -> nil {
+    cb = lxGtkClipboardGet(lxGdkAtomIntern("CLIPBOARD", 0))
+    if !cb.isNull() {
+        rawClip = lxGtkClipboardWaitText(cb)
+        if !rawClip.isNull() {
+            clip = rawClip.readStr()
+            lxGFree(rawClip)
+            if clip != "" { app.lastClipboardText = clip }
+        }
+    }
+}
+
+@c.callback
+func lxStudioOnButton(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    ev = c.load<GdkEventButton>(evPtr)
+    flushed = lxStudioFlushIm(ctx)
+    if int(ev.button) == 1 && ctx.app.layout.contextMenuOpen {
+        lxPullClipboardIfPresent(ctx.app)
+    }
+    altMod = (int(ev.state) & 8) != 0
+    if dispatchIdeMouseWithMods(ctx.app, ctx.lastScene, int(ev.button), int(ev.x), int(ev.y), altMod) || flushed {
+        lxSyncStudioClipboard(ctx.app)
+        lxStudioSyncImCursor(ctx)
+        lxGtkQueueDraw(widget)
+    }
+    return 1
+}
+
+@c.callback
+func lxStudioOnButtonRelease(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
+    if evPtr.isNull() { return 0 }
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    if endSplitterDrag(ctx.app) {
+        lxGtkQueueDraw(widget)
+    }
+    return 1
+}
+
+@c.callback
+func lxStudioOnMotion(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    ev = c.load<GdkEventMotion>(evPtr)
+    if ctx.app.layout.draggingSplitter == "" {
+        if updateIdeHover(ctx.app, ctx.lastScene, int(ev.x), int(ev.y)) {
+            lxGtkQueueDraw(widget)
+        }
+        return 0
+    }
+    if updateSplitterDrag(ctx.app, int(ev.x), int(ev.y), ctx.lastScene.winW, ctx.lastScene.winH) {
+        lxGtkQueueDraw(widget)
+    }
+    return 1
+}
+
+@c.callback
+func lxStudioOnScroll(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    ev = c.load<GdkEventScroll>(evPtr)
+    step = 0
+    if ev.direction == 0 { step = -2 }
+    else if ev.direction == 1 { step = 2 }
+    else if ev.deltaY < 0.0 { step = -2 }
+    else if ev.deltaY > 0.0 { step = 2 }
+    if step == 0 { return 1 }
+    spx = int(ev.x)
+    spy = int(ev.y)
+    ctx.app.hoverX = spx
+    ctx.app.hoverY = spy
+    if dispatchIdeScroll(ctx.app, ctx.lastScene, spx, spy, step) {
+        lxGtkQueueDraw(widget)
+    }
+    return 1
+}
+
+@c.callback
+func lxStudioOnKeyRelease(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    ev = c.load<GdkEventKey>(evPtr)
+    kv = int(ev.keyval)
+    if kv == 65505 || kv == 65506 {
+        if ctx.app.onShiftKeyUp(time.nowMs()) {
+            lxStudioSyncImCursor(ctx)
+            if !ctx.da.isNull() { lxGtkQueueDraw(ctx.da) }
+            return 1
+        }
+    }
+    return 0
+}
+
+@c.callback
+func lxStudioOnKey(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
+    ctx = c.fromHandle<LxStudioGuiCtx>(ud)
+    ev = c.load<GdkEventKey>(evPtr)
+    ctrlMod = (ev.state & 4) != 0
+    altMod = (ev.state & 8) != 0
+    shiftMod = (ev.state & 1) != 0
+    kv0 = int(ev.keyval)
+    if kv0 == 65505 || kv0 == 65506 {
+        if !ctrlMod && !altMod {
+            ctx.app.onShiftKeyDown()
+        } else {
+            ctx.app.cancelShiftTap()
+        }
+        return 0
+    }
+    ctx.app.cancelShiftTap()
+    if ctrlMod {
+        _ = lxStudioFlushIm(ctx)
+    } else if !altMod && !ctx.imCtx.isNull() && ctx.app.activeImeTarget() != "none" {
+        lxStudioSyncImCursor(ctx)
+        if lxGtkImFilterKey(ctx.imCtx, evPtr) != 0 {
+            return 1
+        }
+    }
+    kv = int(ev.keyval)
+    kn = ""
+    ch = ""
+    if kv == 65307 { kn = "Escape" }
+    else if kv == 65293 || kv == 65421 { kn = "Return" }
+    else if kv == 65288 { kn = "BackSpace" }
+    else if kv == 65535 { kn = "Delete" }
+    else if kv == 65289 { kn = "Tab" }
+    else if kv == 65360 { kn = "Home" }
+    else if kv == 65367 { kn = "End" }
+    else if kv == 65365 { kn = "PageUp" }
+    else if kv == 65366 { kn = "PageDown" }
+    else if kv == 65471 { kn = "F2" }
+    else if kv == 65477 { kn = "F8" }
+    else if kv == 65479 { kn = "F10" }
+    else if kv == 65480 { kn = "F11" }
+    else if kv == 65481 { kn = "F12" }
+    else if kv == 65362 { kn = "Up" }
+    else if kv == 65364 { kn = "Down" }
+    else if kv == 65361 { kn = "Left" }
+    else if kv == 65363 { kn = "Right" }
+    else {
+        u = int(lxGdkKeyvalToUnicode(ev.keyval))
+        if u >= 32 {
+            ch = encodeUtf8Cp(u)
+            kn = ch
+        }
+    }
+    if (ctrlMod && kn.toLower() == "v") || (ctx.app.layout.contextMenuOpen && kn == "Return") {
+        lxPullClipboardIfPresent(ctx.app)
+    }
+    if kn != "" && handleIdeKeyFull(ctx.app, kn, ch, ctrlMod, altMod, ctrlMod, shiftMod) {
+        if ctx.app.unsavedPrompt.shouldQuitApp {
+            lxGtkMainQuit()
+            return 1
+        }
+        lxSyncStudioClipboard(ctx.app)
+        lxStudioSyncImCursor(ctx)
+        if !ctx.da.isNull() { lxGtkQueueDraw(ctx.da) }
+        return 1
+    }
+    return 0
+}
+
+
+func runLinuxDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int) -> int {
+    hasDisplay = os.env("DISPLAY") != "" || os.env("WAYLAND_DISPLAY") != ""
+    if !hasDisplay || lxGtkInitCheck(c.null(), c.null()) == 0 { return -1 }
+    win = lxGtkWindowNew(0)
+    lxGtkWindowSetTitle(win, title)
+    lxGtkWindowSetDefSize(win, initW, initH)
+    da = lxGtkDrawingAreaNew()
+    lxGtkSetCanFocus(da, 1)
+    lxGtkAddEvents(da, 0x3FFFFFF)
+    lxGtkContainerAdd(win, da)
+    ctx = LxStudioGuiCtx(app)
+    ctx.da = da
+    ctx.imCtx = lxGtkImNew()
+    lxGtkImUsePreedit(ctx.imCtx, 1)
+    ud = c.handleOf(ctx)
+    lxGSignalConnect(da, "draw", c.fnPtr(lxStudioOnDraw), ud, c.null(), 0)
+    lxGSignalConnect(da, "button-press-event", c.fnPtr(lxStudioOnButton), ud, c.null(), 0)
+    lxGSignalConnect(da, "button-release-event", c.fnPtr(lxStudioOnButtonRelease), ud, c.null(), 0)
+    lxGSignalConnect(da, "motion-notify-event", c.fnPtr(lxStudioOnMotion), ud, c.null(), 0)
+    lxGSignalConnect(da, "scroll-event", c.fnPtr(lxStudioOnScroll), ud, c.null(), 0)
+    lxGSignalConnect(win, "key-press-event", c.fnPtr(lxStudioOnKey), ud, c.null(), 0)
+    lxGSignalConnect(win, "key-release-event", c.fnPtr(lxStudioOnKeyRelease), ud, c.null(), 0)
+    lxGSignalConnect(win, "focus-in-event", c.fnPtr(lxStudioOnFocusIn), ud, c.null(), 0)
+    lxGSignalConnect(win, "focus-out-event", c.fnPtr(lxStudioOnFocusOut), ud, c.null(), 0)
+    lxGSignalConnect(ctx.imCtx, "commit", c.fnPtr(lxStudioOnImCommit), ud, c.null(), 0)
+    lxGSignalConnect(ctx.imCtx, "preedit-start", c.fnPtr(lxStudioOnImPreeditStart), ud, c.null(), 0)
+    lxGSignalConnect(ctx.imCtx, "preedit-changed", c.fnPtr(lxStudioOnImPreeditChanged), ud, c.null(), 0)
+    lxGSignalConnect(ctx.imCtx, "preedit-end", c.fnPtr(lxStudioOnImPreeditEnd), ud, c.null(), 0)
+    lxGtkShowAll(win)
+    lxGtkGrabFocus(da)
+    lxGtkImSetWin(ctx.imCtx, lxGtkGetWindow(da))
+    lxGtkImFocusIn(ctx.imCtx)
+    w = max(1280, int(lxGtkAllocW(da)))
+    h = max(800, int(lxGtkAllocH(da)))
+    ctx.lastScene = buildIdeScene(app, w, h)
+    lxStudioSyncImCursor(ctx)
+    for _ in range(5) {
+        if lxGtkEventsPending() != 0 { lxGtkMainIterDo(0) }
+    }
+    ctx.cleanup()
+    return 0
+}
+
+func runLinuxBenchFrame(sc: IdeScene) -> str {
+    mode = "cairo-headless"
+    hasDisplay = os.env("DISPLAY") != "" || os.env("WAYLAND_DISPLAY") != ""
+    if hasDisplay && lxGtkInitCheck(c.null(), c.null()) != 0 {
+        win = lxGtkWindowNew(0)
+        lxGtkWindowSetTitle(win, "UpStudio Bench")
+        lxGtkWindowSetDefSize(win, 1280, 800)
+        da = lxGtkDrawingAreaNew()
+        lxGtkContainerAdd(win, da)
+        lxGtkShowAll(win)
+        for _ in range(8) {
+            if lxGtkEventsPending() != 0 { lxGtkMainIterDo(0) }
+        }
+        mode = "gtk3-x11"
+    }
+    surf = lxCairoImgSurfCreate(0, 1280, 800)
+    if !surf.isNull() {
+        cr = lxCairoCreate(surf)
+        fonts = LinuxIdeFonts()
+        paintSceneCairo(cr, fonts, sc, 1.0)
+        fonts.cleanup()
+        lxCairoDestroy(cr)
+        lxCairoSurfDestroy(surf)
+    }
+    return mode
+}

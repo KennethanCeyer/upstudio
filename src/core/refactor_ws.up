@@ -5,7 +5,8 @@ import path
 import Workspace from core.workspace
 import ProjectIndexer from core.indexer
 import isWordByte from core.buffer
-import FileEdit, RefactorPlan, isValidIdent, replaceIdentCodeAware, replaceLocalIdentCodeAware, codeContainsIdent, findBlockEnd, splitBalancedArgs, findMatchingParen, parseAssignLhs, parseInlineFunctionBody, expandInlineCallLine from core.refactor
+import FileEdit, RefactorPlan, astIsValidIdent, astReplaceIdentCodeAware, astReplaceLocalIdentCodeAware, codeContainsIdent, findBlockEnd, splitBalancedArgs, findMatchingParen, astParseAssignLhs from core.refactor_ast
+import parseInlineFunctionBody, expandInlineCallLine from core.refactor_inline
 
 class ParamSpec {
     oldName: str
@@ -96,7 +97,7 @@ func formatParamSpecs(specs: List<ParamSpec>) -> str {
 func parseFunctionSignature(ws: Workspace, indexer: ProjectIndexer, fnNameIn: str) -> ParsedSignature {
     fnName = fnNameIn.trim()
     res = ParsedSignature(fnName)
-    if fnName == "" || !isValidIdent(fnName) { return res }
+    if fnName == "" || !astIsValidIdent(fnName) { return res }
     defs = indexer.findDefinition(fnName)
     for i in range(len(defs)) {
         if defs[i].kind == "function" || defs[i].kind == "method" {
@@ -151,11 +152,11 @@ func planSafeRename(ws: Workspace, indexer: ProjectIndexer, oldNameIn: str, newN
     oldName = oldNameIn.trim()
     newName = newNameIn.trim()
     plan = RefactorPlan("safeRename", "Safe Rename: " + oldName + " -> " + newName, ws.rootDir)
-    if oldName == "" || !isValidIdent(oldName) {
+    if oldName == "" || !astIsValidIdent(oldName) {
         plan.addConflict("error", "", 0, "Invalid source symbol name '" + oldName + "'.")
         return plan
     }
-    if newName == "" || !isValidIdent(newName) {
+    if newName == "" || !astIsValidIdent(newName) {
         plan.addConflict("error", "", 0, "Invalid target identifier '" + newName + "' (must be valid non-keyword identifier).")
         return plan
     }
@@ -188,14 +189,14 @@ func planSafeRename(ws: Workspace, indexer: ProjectIndexer, oldNameIn: str, newN
 
         # Local declaration conflict check in files referencing oldName
         for li in range(len(lines)) {
-            if parseAssignLhs(lines[li]) == newName {
+            if astParseAssignLhs(lines[li]) == newName {
                 plan.addConflict("error", fe.relPath, li + 1, "Local variable '" + newName + "' already exists in " + fe.relPath + ":" + str(li + 1) + ".")
             }
         }
 
         for li in range(len(lines)) {
             orig = lines[li]
-            updated = replaceIdentCodeAware(orig, oldName, newName)
+            updated = astReplaceIdentCodeAware(orig, oldName, newName)
             if updated != orig {
                 plan.edits.push(FileEdit(fe.relPath, li + 1, orig, updated, "replace"))
                 if !seenFiles.has(fe.relPath) {
@@ -320,7 +321,7 @@ func rewriteCallsInLine(line: str, funcName: str, oldParamNames: List<str>, newS
 func planChangeSignatureWithReturn(ws: Workspace, indexer: ProjectIndexer, funcNameIn: str, newSpecs: List<ParamSpec>, newReturnTypeIn: str) -> RefactorPlan {
     fnName = funcNameIn.trim()
     plan = RefactorPlan("changeSignature", "Change Signature: " + fnName, ws.rootDir)
-    if fnName == "" || !isValidIdent(fnName) {
+    if fnName == "" || !astIsValidIdent(fnName) {
         plan.addConflict("error", "", 0, "Invalid function name '" + fnName + "'.")
         return plan
     }
@@ -329,7 +330,7 @@ func planChangeSignatureWithReturn(ws: Workspace, indexer: ProjectIndexer, funcN
     paramSeen = Map<str, bool>()
     for i in range(len(newSpecs)) {
         nm = newSpecs[i].newName
-        if !isValidIdent(nm) {
+        if !astIsValidIdent(nm) {
             plan.addConflict("error", "", 0, "Invalid parameter name '" + nm + "'.")
             return plan
         }
@@ -407,7 +408,7 @@ func planChangeSignatureWithReturn(ws: Workspace, indexer: ProjectIndexer, funcN
             for k in range(len(newSpecs)) {
                 sp = newSpecs[k]
                 if sp.oldName != "" && sp.oldName != sp.newName {
-                    cur = replaceLocalIdentCodeAware(cur, sp.oldName, sp.newName)
+                    cur = astReplaceLocalIdentCodeAware(cur, sp.oldName, sp.newName)
                 }
             }
             cur = rewriteCallsInLine(cur, fnName, oldParamNames, newSpecs)
@@ -457,7 +458,7 @@ func planChangeSignature(ws: Workspace, indexer: ProjectIndexer, funcNameIn: str
 func planInlineFunctionWorkspace(ws: Workspace, indexer: ProjectIndexer, funcNameIn: str, keepDeclaration: bool) -> RefactorPlan {
     fnName = funcNameIn.trim()
     plan = RefactorPlan("inlineFuncWs", "Inline Function (Workspace): " + fnName, ws.rootDir)
-    if fnName == "" || !isValidIdent(fnName) {
+    if fnName == "" || !astIsValidIdent(fnName) {
         plan.addConflict("error", "", 0, "Invalid function name '" + fnName + "'.")
         return plan
     }
@@ -624,7 +625,7 @@ func planMoveSymbol(ws: Workspace, indexer: ProjectIndexer, symNameIn: str, from
     fromRel = fromRelIn.trim()
     toRel = toRelIn.trim()
     plan = RefactorPlan("moveSymbol", "Move Symbol: " + symName + " -> " + toRel, fromRel)
-    if symName == "" || !isValidIdent(symName) {
+    if symName == "" || !astIsValidIdent(symName) {
         plan.addConflict("error", fromRel, 0, "Invalid symbol name '" + symName + "'.")
         return plan
     }

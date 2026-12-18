@@ -8,6 +8,7 @@ import time
 import process
 
 import BuildDiagnostic from toolchain.builder
+import LspLocation, LspSignatureInfo, LspSignatureHelp, LspPeekState, LspRenameFilePreview, LspRenamePreview, LspRenameBackup, uriToRelPath, parseLocationsResult, parseSignatureHelpResult, signatureHelpLocal, buildPreviewDiffLines, isRenameKeywordBlocked, applyLspRenameWithRollback, rollbackLspRename from toolchain.lsp_extensions
 
 class LspDiagnostic {
     filePath: str
@@ -448,6 +449,10 @@ class LspClient {
     lastRenameEdits: List<LspTextEdit>
     lastFormatEdits: List<LspTextEdit>
     lastCodeActions: List<LspCodeAction>
+    lastReferences: List<LspLocation>
+    lastImplementations: List<LspLocation>
+    lastSignatureHelp: LspSignatureHelp
+    peek: LspPeekState
     lastLatencyUs: int
     hoverText: str
 
@@ -468,6 +473,10 @@ class LspClient {
         this.lastRenameEdits = []
         this.lastFormatEdits = []
         this.lastCodeActions = []
+        this.lastReferences = []
+        this.lastImplementations = []
+        this.lastSignatureHelp = LspSignatureHelp()
+        this.peek = LspPeekState()
         this.lastLatencyUs = 0
         this.hoverText = ""
     }
@@ -554,6 +563,14 @@ class LspClient {
 
     func buildCompletionReq(fileUri: str, line: int, col: int) -> str {
         return this.buildPositionReq("textDocument/completion", fileUri, line, col)
+    }
+
+    func buildImplementationReq(fileUri: str, line: int, col: int) -> str {
+        return this.buildPositionReq("textDocument/implementation", fileUri, line, col)
+    }
+
+    func buildSignatureHelpReq(fileUri: str, line: int, col: int) -> str {
+        return this.buildPositionReq("textDocument/signatureHelp", fileUri, line, col)
     }
 
     func buildReferencesReq(fileUri: str, line: int, col: int) -> str {
@@ -716,15 +733,15 @@ class LspClient {
         }
         if res.has("capabilities") && res.get("capabilities").kind() == "object" {
             c = res.get("capabilities")
-            if c.has("hoverProvider") { caps.hover = c.get("hoverProvider").asBool() }
-            if c.has("inlayHintProvider") { caps.inlayHint = c.get("inlayHintProvider").asBool() }
+            if c.has("hoverProvider") { caps.hover = c.get("hoverProvider").kind() == "object" || c.get("hoverProvider").asBool() }
+            if c.has("inlayHintProvider") { caps.inlayHint = c.get("inlayHintProvider").kind() == "object" || c.get("inlayHintProvider").asBool() }
             if c.has("completionProvider") { caps.completion = true }
-            if c.has("definitionProvider") { caps.definition = c.get("definitionProvider").asBool() }
-            if c.has("documentSymbolProvider") { caps.documentSymbol = c.get("documentSymbolProvider").asBool() }
-            if c.has("documentFormattingProvider") { caps.formatting = c.get("documentFormattingProvider").asBool() }
-            if c.has("renameProvider") { caps.rename = c.get("renameProvider").asBool() }
-            if c.has("workspaceSymbolProvider") { caps.workspaceSymbol = c.get("workspaceSymbolProvider").asBool() }
-            if c.has("codeActionProvider") { caps.codeAction = c.get("codeActionProvider").asBool() }
+            if c.has("definitionProvider") { caps.definition = c.get("definitionProvider").kind() == "object" || c.get("definitionProvider").asBool() }
+            if c.has("documentSymbolProvider") { caps.documentSymbol = c.get("documentSymbolProvider").kind() == "object" || c.get("documentSymbolProvider").asBool() }
+            if c.has("documentFormattingProvider") { caps.formatting = c.get("documentFormattingProvider").kind() == "object" || c.get("documentFormattingProvider").asBool() }
+            if c.has("renameProvider") { caps.rename = c.get("renameProvider").kind() == "object" || c.get("renameProvider").asBool() }
+            if c.has("workspaceSymbolProvider") { caps.workspaceSymbol = c.get("workspaceSymbolProvider").kind() == "object" || c.get("workspaceSymbolProvider").asBool() }
+            if c.has("codeActionProvider") { caps.codeAction = c.get("codeActionProvider").kind() == "object" || c.get("codeActionProvider").asBool() }
             if c.has("semanticTokensProvider") && c.get("semanticTokensProvider").kind() == "object" {
                 caps.semanticTokens = true
                 stp = c.get("semanticTokensProvider")
@@ -1061,5 +1078,62 @@ class LspClient {
             }
         }
         return out
+    }
+
+    func buildMultiFileRenamePreview(rootDir: str, symbolName: str, newName: str, edits: List<LspTextEdit>) -> LspRenamePreview {
+        preview = LspRenamePreview(symbolName, newName)
+        blocked = isRenameKeywordBlocked(newName)
+        byUri = Map<str, List<LspTextEdit>>()
+        uriOrder: List<str> = []
+        for i in range(len(edits)) {
+            e = edits[i]
+            if !byUri.has(e.uri) {
+                emptyEdits: List<LspTextEdit> = []
+                byUri.set(e.uri, emptyEdits)
+                uriOrder.push(e.uri)
+            }
+            byUri.get(e.uri).push(e)
+        }
+        for ui in range(len(uriOrder)) {
+            u = uriOrder[ui]
+            fEdits = byUri.get(u)
+            rp = uriToRelPath(u, rootDir)
+            full = path.join(rootDir, rp)
+            if !file.exists(full) {
+                fpMissing = LspRenameFilePreview(u, rp, "", "", len(fEdits))
+                fpMissing.hasConflict = true
+                fpMissing.conflictReason = "Target file does not exist on disk"
+                preview.conflictCount += 1
+                preview.files.push(fpMissing)
+                continue
+            }
+            before = file.readAll(full)
+            after = applyLspTextEdits(before, fEdits)
+            fp = LspRenameFilePreview(u, rp, before, after, len(fEdits))
+            fp.diffLines = buildPreviewDiffLines(before, after)
+            if blocked {
+                fp.hasConflict = true
+                fp.conflictReason = "Invalid or reserved identifier: " + newName
+                preview.conflictCount += 1
+            }
+            preview.totalEdits += len(fEdits)
+            preview.files.push(fp)
+        }
+        return preview
+    }
+
+    func openPeekLocations(kind: str, symbolName: str, locs: List<LspLocation>) -> int {
+        if kind == "implementations" {
+            this.lastImplementations = locs
+        } else {
+            this.lastReferences = locs
+        }
+        this.peek.openWith(kind, symbolName, locs)
+        return len(locs)
+    }
+
+    func signatureHelpFor(source: str, lineOneBased: int, colOneBased: int) -> LspSignatureHelp {
+        this.lastSignatureHelp = signatureHelpLocal(source, lineOneBased, colOneBased)
+        return this.lastSignatureHelp
     }
 }

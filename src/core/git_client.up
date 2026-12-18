@@ -4,6 +4,7 @@ import os
 import file
 import path
 import process
+import MergeConflictBlock, parseGutterChanges, detectMergeConflicts, resolveMergeConflict, resolveAllMergeConflicts from core.git_merge_gutter
 
 class GitStatusEntry {
     relPath: str
@@ -332,6 +333,8 @@ class GitClient {
     diffRows: List<DiffRow>
     blamePath: str
     blameLines: List<GitBlameLine>
+    gutterPath: str
+    gutterChanges: Map<int, str>
 
     func init(rootDir: str) {
         this.rootDir = rootDir
@@ -352,6 +355,8 @@ class GitClient {
         this.diffRows = []
         this.blamePath = ""
         this.blameLines = []
+        this.gutterPath = ""
+        this.gutterChanges = Map<int, str>()
     }
 
     func runGit(args: str) -> str {
@@ -470,6 +475,57 @@ class GitClient {
             this.lastError = out.trim()
             return false
         }
+        this.refreshStatus()
+        return true
+    }
+
+    func revertHunk(relPath: str, hunkIdx: int) -> bool {
+        raw = this.runGit("diff -- " + shQuote(relPath))
+        patch = extractSingleHunkPatch(raw, hunkIdx)
+        if patch == "" { return false }
+        tmpPatch = path.join(this.rootDir, ".git/upstudio_revert_hunk.patch")
+        file.writeAll(tmpPatch, patch)
+        out = this.runGit("apply -R " + shQuote(tmpPatch))
+        if file.exists(tmpPatch) { file.remove(tmpPatch) }
+        if out.startsWith("error:") || out.startsWith("fatal:") {
+            this.lastError = out.trim()
+            return false
+        }
+        this.refreshStatus()
+        _ = this.loadGutterChanges(relPath)
+        return true
+    }
+
+    func loadGutterChanges(relPath: str) -> Map<int, str> {
+        this.gutterPath = relPath
+        this.gutterChanges = Map<int, str>()
+        if relPath == "" { return this.gutterChanges }
+        raw = this.runGit("diff -U0 HEAD -- " + shQuote(relPath))
+        if raw.startsWith("fatal:") || raw.trim() == "" {
+            raw = this.runGit("diff -U0 -- " + shQuote(relPath))
+        }
+        this.gutterChanges = parseGutterChanges(raw)
+        return this.gutterChanges
+    }
+
+    func gutterKindForLine(relPath: str, lineNo: int) -> str {
+        if this.gutterPath != relPath { return "" }
+        if !this.gutterChanges.has(lineNo) { return "" }
+        return this.gutterChanges.get(lineNo)
+    }
+
+    func conflictBlocksForContent(content: str) -> List<MergeConflictBlock> {
+        return detectMergeConflicts(content)
+    }
+
+    func resolveFileConflict(relPath: str, conflictIdx: int, mode: str) -> bool {
+        if relPath == "" { return false }
+        full = path.join(this.rootDir, relPath)
+        if !file.exists(full) { return false }
+        raw = file.readAll(full)
+        updated = resolveMergeConflict(raw, conflictIdx, mode)
+        if updated == raw { return false }
+        file.writeAll(full, updated)
         this.refreshStatus()
         return true
     }

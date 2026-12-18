@@ -1,0 +1,466 @@
+# upstudio/tests/buffer_rope_multicursor_test.up - O(log N) 100k-line Rope perf, 35+ Multi-Cursor edge cases, UTF-8/Hangul/Emoji, Folding, Sticky Scroll & Brackets
+
+import time
+import LineRope from core.rope_buffer
+import TextBuffer, CursorPos, bufUtf8Prev, bufUtf8Next, snapUtf8Boundary from core.buffer
+import uiBracketColorHex, uiGutterChangeColor, uiStatusBarHeight, uiTopChromeHeight, uiLeftDockOriginX, uiClampLeftDockW, uiClampRightDockW, uiClampBottomDockH, uiUpLogoPointsX, uiUpLogoPointsY from ide.ui_tokens
+
+test "O(log N) AVL Chunked Rope: 100,000-line (>10MB) editing, indexing, slicing & search under 50ms" {
+    # Build 100,000-line > 10MB file (~108 bytes/line -> ~10.8 MB)
+    padPayload = "const payload_segment_alpha_beta_gamma_delta_epsilon_zeta_eta_theta_iota_kappa_lambda_mu_nu_xi_omicron = "
+    sb = StrBuf()
+    for i in range(100000) {
+        if i > 0 { sb.append("\n") }
+        if i == 98764 {
+            sb.append("func targetNeedle_98765(x: int) -> int { return x + 98765 } // NEEDLE_98765_MATCH")
+        } else {
+            sb.append(padPayload + str(i))
+        }
+    }
+    bigText = sb.str()
+    assertGt(len(bigText), 10485760)
+
+    buf = TextBuffer("big_100k.up", bigText)
+    assertEq(buf.lineCount(), 100000)
+    assertEq(buf.byteLength(), len(bigText))
+    # O(log N) AVL height for ~782 leaves (128 lines/leaf) must be <= 14
+    assertLe(buf.ropeHeight(), 14)
+    assertGe(buf.ropeHeight(), 8)
+    assertTrue(buf.lineAt(1).startsWith(padPayload))
+    assertTrue(buf.lineAt(100000).endsWith("99999"))
+    assertTrue(buf.lineAt(98765).contains("NEEDLE_98765_MATCH"))
+
+    # O(log N) byte-offset <-> line lookup roundtrip at start, middle, and end
+    tIdx0 = time.nowMs()
+    off1 = buf.byteOffsetOfLine(1)
+    offMid = buf.byteOffsetOfLine(50000)
+    offEnd = buf.byteOffsetOfLine(100000)
+    p1 = buf.lineAtByteOffset(off1)
+    pMid = buf.lineAtByteOffset(offMid + 5)
+    pEnd = buf.lineAtByteOffset(offEnd + 3)
+    idxMs = time.nowMs() - tIdx0
+    assertLt(idxMs, 50)
+    assertEq(off1, 0)
+    assertGt(offMid, 4500000)
+    assertGt(offEnd, 9000000)
+    assertEq(p1.line, 1)
+    assertEq(p1.col, 1)
+    assertEq(pMid.line, 50000)
+    assertEq(pMid.col, 6)
+    assertEq(pEnd.line, 100000)
+    assertEq(pEnd.col, 4)
+
+    # O(log N) middle edit, insert, delete & slice must each complete well under 50ms
+    tEd0 = time.nowMs()
+    origMid = buf.lineAt(50000)
+    assertTrue(buf.replaceLine(50000, "edited_middle_line_50000"))
+    assertEq(buf.lineAt(50000), "edited_middle_line_50000")
+    assertTrue(buf.insertLine(50001, "inserted_line_50001"))
+    assertEq(buf.lineCount(), 100001)
+    assertEq(buf.lineAt(50001), "inserted_line_50001")
+    assertTrue(buf.deleteLine(50001))
+    assertEq(buf.lineCount(), 100000)
+    sl = buf.sliceLines(49999, 50002)
+    assertEq(len(sl), 4)
+    assertEq(sl[1], "edited_middle_line_50000")
+    edMs = time.nowMs() - tEd0
+    assertLt(edMs, 50)
+
+    # Undo/Redo on 100k-line file in O(log N) < 50ms
+    tUndo0 = time.nowMs()
+    assertTrue(buf.undo()) # undo delete
+    assertEq(buf.lineCount(), 100001)
+    assertTrue(buf.undo()) # undo insert
+    assertEq(buf.lineCount(), 100000)
+    assertTrue(buf.undo()) # undo replace
+    assertEq(buf.lineAt(50000), origMid)
+    assertTrue(buf.redo())
+    assertEq(buf.lineAt(50000), "edited_middle_line_50000")
+    assertTrue(buf.undo())
+    assertEq(buf.lineAt(50000), origMid)
+    undoMs = time.nowMs() - tUndo0
+    assertLt(undoMs, 50)
+
+    # Search across 100,000 lines < 50ms
+    tSrch0 = time.nowMs()
+    hits = buf.searchLimited("NEEDLE_98765_MATCH", true, 5)
+    srchMs = time.nowMs() - tSrch0
+    assertLt(srchMs, 50)
+    assertEq(len(hits), 1)
+    assertEq(hits[0].line, 98765)
+    assertTrue(hits[0].preview.contains("targetNeedle_98765"))
+
+    # Stress leaf splitting & AVL rebalancing (insert 320 lines at same point, then delete 320 lines)
+    small = LineRope("L0\nL1")
+    for k in range(320) {
+        small.insertLineZero(1, "S_" + str(k))
+    }
+    assertEq(small.lineCount(), 322)
+    assertLe(small.treeHeight(), 6)
+    assertEq(small.lineAtZero(0), "L0")
+    assertEq(small.lineAtZero(321), "L1")
+    for _ in range(320) {
+        _ = small.deleteLineZero(1)
+    }
+    assertEq(small.lineCount(), 2)
+    assertEq(small.text(), "L0\nL1")
+}
+
+test "35+ Multi-Cursor edge cases: Cmd+D, skip, Column/Box, overlap merge, Copy/Paste, multi-line & atomic Undo/Redo" {
+    # 1-5: Cmd+D selectNextOccurrence, wrap-around, skipNextOccurrence, selectAllOccurrences, clear
+    src1 = "alpha = 1\nbeta = alpha + 2\ngamma = alpha * 3\ndelta = alpha\n"
+    b1 = TextBuffer("m1.up", src1)
+    b1.setCursor(1, 2) # inside "alpha"
+    assertTrue(b1.selectNextOccurrence())
+    assertEq(b1.selectedText(), "alpha")
+    assertEq(b1.cursorCount(), 1)
+    assertTrue(b1.selectNextOccurrence())
+    assertEq(b1.cursorCount(), 2)
+    assertTrue(b1.skipNextOccurrence()) # skips line 2, moves extra cursor to line 3
+    assertEq(b1.cursorCount(), 2)
+    assertEq(b1.extraCursors[0].line, 3)
+    assertTrue(b1.selectNextOccurrence()) # selects line 4
+    assertEq(b1.cursorCount(), 3)
+    assertTrue(b1.selectNextOccurrence()) # wraps to line 2
+    assertEq(b1.cursorCount(), 4)
+    assertFalse(b1.selectNextOccurrence()) # all 4 already selected
+
+    # Simultaneous replace at all 4 occurrences in ONE atomic undo transaction
+    assertTrue(b1.insertText("omega"))
+    assertEq(b1.lineAt(1), "omega = 1")
+    assertEq(b1.lineAt(2), "beta = omega + 2")
+    assertEq(b1.lineAt(3), "gamma = omega * 3")
+    assertEq(b1.lineAt(4), "delta = omega")
+    assertEq(b1.cursorCount(), 4)
+
+    # Single Undo restores EXACT original text AND exact 4 cursor selections!
+    assertTrue(b1.undo())
+    assertEq(b1.text(), src1)
+    assertEq(b1.cursorCount(), 4)
+    assertEq(b1.selectedText(), "alpha")
+    assertTrue(b1.redo())
+    assertEq(b1.lineAt(4), "delta = omega")
+    assertTrue(b1.undo())
+    assertEq(b1.text(), src1)
+
+    b1.clearExtraCursors()
+    assertEq(b1.cursorCount(), 1)
+    assertFalse(b1.hasMultiCursor())
+
+    # 6-10: selectAllOccurrences, addCursorAbove, addCursorBelow & boundary guards
+    b1.clearSelection()
+    b1.setCursor(2, 9)
+    assertEq(b1.selectAllOccurrences(), 4)
+    b1.clearExtraCursors()
+    b1.clearSelection()
+    b1.setCursor(1, 1)
+    assertFalse(b1.addCursorAbove()) # already at line 1
+    assertTrue(b1.addCursorBelow())
+    assertTrue(b1.addCursorBelow())
+    assertEq(b1.cursorCount(), 3)
+    assertFalse(b1.addCursor(1, 1)) # duplicate of primary rejected
+    assertFalse(b1.addCursor(2, 1)) # duplicate of extra rejected
+
+    # 11-16: Column / Box selection (uniform, reversed, ragged short lines, edit & atomic Undo)
+    srcCol = "aaa_111\nbbb_222\ncc\nddd_444"
+    bCol = TextBuffer("col.up", srcCol)
+    cntCol = bCol.selectColumnBox(1, 1, 4, 4)
+    assertEq(cntCol, 4)
+    assertEq(bCol.selectedText(), "aaa")
+    assertEq(bCol.extraCursors[0].line, 2)
+    assertEq(bCol.extraCursors[1].line, 3)
+    assertEq(bCol.extraCursors[1].col, 3) # clamped cleanly to short line "cc"
+    assertEq(bCol.extraCursors[2].line, 4)
+    assertTrue(bCol.insertText("XYZ"))
+    assertEq(bCol.lineAt(1), "XYZ_111")
+    assertEq(bCol.lineAt(2), "XYZ_222")
+    assertEq(bCol.lineAt(3), "XYZ")
+    assertEq(bCol.lineAt(4), "XYZ_444")
+    assertTrue(bCol.undo())
+    assertEq(bCol.text(), srcCol)
+    # Reversed box selection (startLine > endLine)
+    assertEq(bCol.selectColumnBox(4, 1, 2, 3), 3)
+    assertEq(bCol.cursorLine, 2)
+
+    # 17-22: Overlap & adjacent cursor merging (mergeOverlappingCursors)
+    bMrg = TextBuffer("mrg.up", "abcdefghij\n0123456789")
+    bMrg.setSelection(1, 2, 1, 6) # "bcde"
+    bMrg.extraCursors.push(CursorPos(1, 8, 1, 4)) # overlapping "defg" -> merges to [2..8]
+    bMrg.extraCursors.push(CursorPos(1, 5, 0, 0)) # caret inside selection -> absorbed
+    bMrg.extraCursors.push(CursorPos(2, 3, 0, 0))
+    bMrg.extraCursors.push(CursorPos(2, 3, 0, 0)) # duplicate caret -> deduped
+    mergedCnt = bMrg.mergeOverlappingCursors()
+    assertEq(mergedCnt, 2)
+    assertEq(bMrg.cursorLine, 1)
+    assertEq(bMrg.selAnchorCol, 2)
+    assertEq(bMrg.cursorCol, 8)
+    assertEq(bMrg.selectedText(), "bcdefg")
+    assertEq(bMrg.extraCursors[0].line, 2)
+    assertEq(bMrg.extraCursors[0].col, 3)
+
+    # 23-27: Multi-cursor Copy & Paste (1:1 distribution AND broadcast paste)
+    bCp = TextBuffer("cp.up", "one\ntwo\nthree")
+    _ = bCp.selectColumnBox(1, 1, 3, 6)
+    copied = bCp.copyMultiCursor()
+    assertEq(copied, "one\ntwo\nthree")
+
+    bDst = TextBuffer("dst.up", "x = []\ny = []\nz = []")
+    bDst.setCursor(1, 6)
+    assertTrue(bDst.addCursor(2, 6))
+    assertTrue(bDst.addCursor(3, 6))
+    # 1:1 distribution: 3 clipboard lines -> 3 cursors!
+    assertTrue(bDst.pasteMultiCursor("10\n20\n30"))
+    assertEq(bDst.lineAt(1), "x = [10]")
+    assertEq(bDst.lineAt(2), "y = [20]")
+    assertEq(bDst.lineAt(3), "z = [30]")
+    assertTrue(bDst.undo())
+    assertEq(bDst.text(), "x = []\ny = []\nz = []")
+    assertEq(bDst.cursorCount(), 3)
+
+    # Broadcast paste: 1 clipboard line -> inserted at all 3 cursors
+    assertTrue(bDst.pasteMultiCursor("99"))
+    assertEq(bDst.lineAt(1), "x = [99]")
+    assertEq(bDst.lineAt(2), "y = [99]")
+    assertEq(bDst.lineAt(3), "z = [99]")
+    assertFalse(bDst.pasteMultiCursor(""))
+
+    # 28-35: Multi-cursor multi-line insert, same-line cursors, backspace/delete line-join & newline indent
+    bSame = TextBuffer("same.up", "a + b + c")
+    bSame.setCursor(1, 2)
+    assertTrue(bSame.addCursor(1, 6))
+    assertTrue(bSame.addCursor(1, 10))
+    assertTrue(bSame.insertText("0"))
+    assertEq(bSame.lineAt(1), "a0 + b0 + c0")
+    assertTrue(bSame.backspace())
+    assertEq(bSame.lineAt(1), "a + b + c")
+    assertTrue(bSame.undo())
+    assertEq(bSame.lineAt(1), "a0 + b0 + c0")
+    assertTrue(bSame.undo())
+    assertEq(bSame.lineAt(1), "a + b + c")
+
+    # Multi-cursor backspace at col 1 joins lines & deleteForward at EOL joins lines
+    bJoin = TextBuffer("join.up", "L1\nL2\nL3\nL4")
+    bJoin.setCursor(2, 1)
+    assertTrue(bJoin.addCursor(4, 1))
+    assertTrue(bJoin.backspace())
+    assertEq(bJoin.lineCount(), 2)
+    assertEq(bJoin.lineAt(1), "L1L2")
+    assertEq(bJoin.lineAt(2), "L3L4")
+    assertTrue(bJoin.undo())
+    assertEq(bJoin.text(), "L1\nL2\nL3\nL4")
+
+    bDelEol = TextBuffer("del.up", "A\nB\nC\nD")
+    bDelEol.setCursor(1, 2)
+    assertTrue(bDelEol.addCursor(3, 2))
+    assertTrue(bDelEol.deleteForward())
+    assertEq(bDelEol.lineCount(), 2)
+    assertEq(bDelEol.lineAt(1), "AB")
+    assertEq(bDelEol.lineAt(2), "CD")
+    assertTrue(bDelEol.undo())
+    assertEq(bDelEol.text(), "A\nB\nC\nD")
+
+    # Multi-cursor newline with auto-indent on brace lines
+    bNl = TextBuffer("nl.up", "func a() {\nfunc b() {")
+    bNl.setCursor(1, 11)
+    assertTrue(bNl.addCursor(2, 11))
+    assertTrue(bNl.insertNewlineWithIndent())
+    assertEq(bNl.lineCount(), 4)
+    assertEq(bNl.lineAt(2), "    ")
+    assertEq(bNl.lineAt(4), "    ")
+    assertTrue(bNl.undo())
+    assertEq(bNl.text(), "func a() {\nfunc b() {")
+
+    # Multi-cursor multi-line snippet insertion
+    bMl = TextBuffer("ml.up", "p1;\np2;")
+    bMl.setCursor(1, 3)
+    assertTrue(bMl.addCursor(2, 3))
+    assertTrue(bMl.insertText("\n  next"))
+    assertEq(bMl.lineCount(), 4)
+    assertEq(bMl.lineAt(2), "  next;")
+    assertEq(bMl.lineAt(4), "  next;")
+    assertTrue(bMl.undo())
+    assertEq(bMl.text(), "p1;\np2;")
+}
+
+test "UTF-8 Hangul & 4-byte Emoji cursor boundaries, snapping & multi-cursor UTF-8 editing" {
+    line = "가나🚀다A🎉"
+    # Verify codepoint stepping boundaries (Hangul = 3 bytes, Emoji = 4 bytes, ASCII = 1 byte)
+    assertEq(bufUtf8Next(line, 0), 3)   # 가
+    assertEq(bufUtf8Next(line, 3), 6)   # 나
+    assertEq(bufUtf8Next(line, 6), 10)  # 🚀
+    assertEq(bufUtf8Next(line, 10), 13) # 다
+    assertEq(bufUtf8Next(line, 13), 14) # A
+    assertEq(bufUtf8Next(line, 14), 18) # 🎉
+    assertEq(bufUtf8Prev(line, 18), 14)
+    assertEq(bufUtf8Prev(line, 14), 13)
+    assertEq(bufUtf8Prev(line, 13), 10)
+    assertEq(bufUtf8Prev(line, 10), 6)
+    assertEq(bufUtf8Prev(line, 6), 3)
+    assertEq(bufUtf8Prev(line, 3), 0)
+
+    # Arbitrary mid-codepoint offsets snap safely back to valid UTF-8 start bytes
+    assertEq(snapUtf8Boundary(line, 1), 0)
+    assertEq(snapUtf8Boundary(line, 2), 0)
+    assertEq(snapUtf8Boundary(line, 8), 6)
+    assertEq(snapUtf8Boundary(line, 9), 6)
+    assertEq(snapUtf8Boundary(line, 17), 14)
+
+    # Cursor stepping Left/Right over Hangul + Emoji + Backspace + DeleteForward + Undo
+    uBuf = TextBuffer("utf8.up", "한글🚀테스트\n서울🎉부산")
+    uBuf.setCursor(1, 2) # mid-codepoint byte 2 -> snapped to col 1
+    assertEq(uBuf.cursorCol, 1)
+    uBuf.moveCursor(0, 1, false) # past 한 (3 bytes -> col 4)
+    assertEq(uBuf.cursorCol, 4)
+    uBuf.moveCursor(0, 1, false) # past 글 (col 7)
+    assertEq(uBuf.cursorCol, 7)
+    uBuf.moveCursor(0, 1, false) # past 🚀 (4 bytes -> col 11)
+    assertEq(uBuf.cursorCol, 11)
+    assertTrue(uBuf.backspace()) # deletes 🚀 cleanly
+    assertEq(uBuf.lineAt(1), "한글테스트")
+    assertTrue(uBuf.deleteForward()) # deletes 테 cleanly
+    assertEq(uBuf.lineAt(1), "한글스트")
+    assertTrue(uBuf.undo())
+    assertTrue(uBuf.undo())
+    assertEq(uBuf.lineAt(1), "한글🚀테스트")
+
+    # Multi-cursor UTF-8 Hangul + Emoji simultaneous editing & atomic Undo
+    uBuf.setCursor(1, 1)
+    assertTrue(uBuf.addCursor(2, 1))
+    assertTrue(uBuf.insertText("★안녕 "))
+    assertEq(uBuf.lineAt(1), "★안녕 한글🚀테스트")
+    assertEq(uBuf.lineAt(2), "★안녕 서울🎉부산")
+    assertTrue(uBuf.backspace()) # deletes space at both cursors
+    assertTrue(uBuf.backspace()) # deletes 녕 (3 bytes) at both cursors!
+    assertEq(uBuf.lineAt(1), "★안한글🚀테스트")
+    assertEq(uBuf.lineAt(2), "★안서울🎉부산")
+    assertTrue(uBuf.undo())
+    assertTrue(uBuf.undo())
+    assertTrue(uBuf.undo())
+    assertEq(uBuf.text(), "한글🚀테스트\n서울🎉부산")
+}
+
+test "Syntax & Indent Folding, Sticky Scroll, Bracket Pair Colorization, Auto-Close Brackets, Trim Whitespace & 0-leak" {
+    code = "class Engine {\n    func run(a: int) -> int {\n        if a > 0 {\n            val = ((a + [1, 2][0]) * {3})\n            return val\n        }\n        return 0\n    }\n}\n"
+    buf = TextBuffer("eng.up", code)
+
+    # Brace folds + depth + foldLevel + cached visibility
+    f0 = buf.detectFolds()
+    assertEq(len(f0), 3)
+    # Cached hit on same version
+    f0Again = buf.detectFolds()
+    assertEq(len(f0Again), 3)
+    assertTrue(buf.toggleFoldAt(3))
+    assertTrue(buf.isLineHiddenByFold(4))
+    assertTrue(buf.isLineHiddenByFold(5))
+    assertFalse(buf.isLineHiddenByFold(3))
+    vis = buf.visibleLineNumbers()
+    assertLt(len(vis), buf.lineCount())
+    assertGe(buf.foldLevel(1), 2)
+    assertGe(buf.unfoldAll(), 1)
+
+    # Indentation-based folding (Python/YAML style without braces)
+    pySrc = "def compute(n):\n    total = 0\n    for i in range(n):\n        total += i\n    return total\n\nprint(compute(5))\n"
+    pyBuf = TextBuffer("calc.py", pySrc)
+    indFolds = pyBuf.detectFoldsWithIndent(true)
+    assertGe(len(indFolds), 2)
+    assertEq(indFolds[0].kind, "indent")
+    assertEq(indFolds[0].startLine, 1)
+    assertEq(indFolds[0].endLine, 5)
+
+    # Sticky Scroll headers above topLine
+    stInside = buf.stickyScrollHeaders(5, 3)
+    assertEq(len(stInside), 2) # class Engine + func run
+    assertTrue(stInside[0].label.startsWith("class Engine"))
+    assertTrue(stInside[1].label.startsWith("func run"))
+    stCap1 = buf.stickyScrollHeaders(5, 1)
+    assertEq(len(stCap1), 1)
+    assertTrue(stCap1[0].label.startsWith("func run"))
+    stAfter = buf.stickyScrollHeaders(10, 3) # after closing '}' of class
+    assertEq(len(stAfter), 0)
+
+    # Bracket Pair Colorization (depths + string/comment ignore)
+    bSpans = buf.bracketColorSpansForLine(4)
+    assertGe(len(bSpans), 8)
+    # Check UI token helpers for dark/light bracket colors, gutter markers & layout metrics
+    for d in range(6) {
+        assertGt(uiBracketColorHex(d, true), 0)
+        assertGt(uiBracketColorHex(d, false), 0)
+    }
+    assertNe(uiBracketColorHex(0, true), uiBracketColorHex(1, true))
+    assertNe(uiBracketColorHex(2, false), uiBracketColorHex(3, false))
+    assertNe(uiGutterChangeColor("added", true), uiGutterChangeColor("deleted", true))
+    assertNe(uiGutterChangeColor("modified", false), uiGutterChangeColor("added", false))
+    assertGt(uiGutterChangeColor("deleted", false), 0)
+    assertGt(uiGutterChangeColor("other", true), 0)
+    assertEq(uiStatusBarHeight(true), 28)
+    assertEq(uiStatusBarHeight(false), 8)
+    assertEq(uiTopChromeHeight(true), 72)
+    assertEq(uiTopChromeHeight(false), 48)
+    assertEq(uiLeftDockOriginX(), 60)
+    assertGe(uiClampLeftDockW(200, 1440), 160)
+    assertGe(uiClampRightDockW(320, 1440), 240)
+    assertGe(uiClampBottomDockH(240, 900), 120)
+    assertEq(len(uiUpLogoPointsX()), len(uiUpLogoPointsY()))
+
+    # Case-insensitive rope search + empty query + out-of-bounds guards
+    ciBuf = TextBuffer("ci.up", "Hello World\nFOO_BAR\nbaz_qux\n")
+    ciHits = ciBuf.search("foo_bar", false)
+    assertEq(len(ciHits), 1)
+    assertEq(ciHits[0].line, 2)
+    assertEq(len(ciBuf.search("", true)), 0)
+    assertEq(ciBuf.lineAt(0), "")
+    assertEq(ciBuf.lineAt(999), "")
+    assertFalse(ciBuf.replaceLine(999, "x"))
+    assertFalse(ciBuf.deleteLine(999))
+    assertEq(len(ciBuf.allLines()), 4)
+    # Multi-cursor auto-close bracket insert
+    mcAc = TextBuffer("mcac.up", "a\nb")
+    mcAc.setCursor(1, 2)
+    assertTrue(mcAc.addCursor(2, 2))
+    assertTrue(mcAc.insertAutoCloseBracket("["))
+    assertEq(mcAc.lineAt(1), "a[]")
+    assertEq(mcAc.lineAt(2), "b[]")
+    assertTrue(mcAc.undo())
+    assertEq(mcAc.text(), "a\nb")
+
+    # Auto-close brackets, selection wrap, overtype closer & pair-backspace
+    acBuf = TextBuffer("ac.up", "call")
+    acBuf.setCursor(1, 5)
+    assertTrue(acBuf.insertAutoCloseBracket("("))
+    assertEq(acBuf.lineAt(1), "call()")
+    assertEq(acBuf.cursorCol, 6) # cursor sits between ( and )
+    # Overtype ')' moves past existing ')' without duplicating
+    assertTrue(acBuf.insertAutoCloseBracket(")"))
+    assertEq(acBuf.lineAt(1), "call()")
+    assertEq(acBuf.cursorCol, 7)
+    # Move back inside empty () and pair-backspace deletes BOTH
+    acBuf.setCursor(1, 6)
+    assertTrue(acBuf.backspaceAutoClosePair())
+    assertEq(acBuf.lineAt(1), "call")
+    assertEq(acBuf.cursorCol, 5)
+    # Wrapping selected text with quotes
+    acBuf.setSelection(1, 1, 1, 5)
+    assertTrue(acBuf.insertAutoCloseBracket("\""))
+    assertEq(acBuf.lineAt(1), "\"call\"")
+
+    # Trim trailing whitespace in single atomic Undo transaction
+    wsBuf = TextBuffer("ws.up", "a = 1   \nb = 2\t \nc = 3")
+    trimmedCnt = wsBuf.trimTrailingWhitespace()
+    assertEq(trimmedCnt, 2)
+    assertEq(wsBuf.text(), "a = 1\nb = 2\nc = 3")
+    assertTrue(wsBuf.undo())
+    assertEq(wsBuf.text(), "a = 1   \nb = 2\t \nc = 3")
+}
+
+test "zero-byte leak check on Rope, Multi-Cursor, Folding, Sticky Scroll & Brackets" {
+    assertNoLeak {
+        lb = TextBuffer("leak.up", "class A {\n    func f() {\n        x = (1 + [2])\n    }\n}\n")
+        _ = lb.detectFoldsWithIndent(true)
+        _ = lb.stickyScrollHeaders(4, 2)
+        _ = lb.bracketColorSpansForLine(3)
+        _ = lb.selectColumnBox(1, 1, 3, 2)
+        _ = lb.insertText("Z")
+        _ = lb.undo()
+        assertEq(lb.lineCount(), 6)
+    }
+}

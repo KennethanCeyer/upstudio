@@ -1,6 +1,8 @@
-# upstudio/src/core/buffer.up - High-speed character & line text buffer with selection, auto-indent, bracket matching, folding & undo/redo
+# upstudio/src/core/buffer.up - O(log N) Rope-backed text buffer with atomic undo groups, true multi-cursor, folding, Sticky Scroll & brackets
 
 import file
+import LineRope, LinePos from core.rope_buffer
+import FoldRegion, StickyHeader, BracketColorSpan, detectAllFolds, computeStickyHeaders, computeBracketColorSpans, matchingCloseBracket, isCloseBracketChar from core.buffer_features
 
 func bufUtf8Prev(ln: str, pos: int) -> int {
     p = clamp(pos, 0, len(ln))
@@ -23,6 +25,31 @@ func bufUtf8Next(ln: str, pos: int) -> int {
     return p
 }
 
+func snapUtf8Boundary(ln: str, pos: int) -> int {
+    p = clamp(pos, 0, len(ln))
+    while p > 0 && p < len(ln) && (ln.byteAt(p) & 192) == 128 {
+        p -= 1
+    }
+    return p
+}
+
+func isWordByte(b: int) -> bool {
+    if b >= 97 && b <= 122 { return true }
+    if b >= 65 && b <= 90 { return true }
+    if b >= 48 && b <= 57 { return true }
+    return b == 95
+}
+
+func leadingSpaces(line: str) -> str {
+    n = len(line)
+    i = 0
+    while i < n && (line.byteAt(i) == 32 || line.byteAt(i) == 9) {
+        i += 1
+    }
+    if i == 0 { return "" }
+    return line.readN(0, i).toStr()
+}
+
 class EditOp {
     kind: str
     lineIdx: int
@@ -38,20 +65,6 @@ class EditOp {
         this.afterText = afterText
         this.cursorLine = cursorLine
         this.cursorCol = cursorCol
-    }
-}
-
-class FoldRegion {
-    startLine: int
-    endLine: int
-    label: str
-    collapsed: bool
-
-    func init(startLine: int, endLine: int, label: str, collapsed: bool) {
-        this.startLine = startLine
-        this.endLine = endLine
-        this.label = label
-        this.collapsed = collapsed
     }
 }
 
@@ -102,69 +115,157 @@ class CursorPos {
         if this.anchorLine <= 0 { return false }
         return this.anchorLine != this.line || this.anchorCol != this.col
     }
-}
 
-func isWordByte(b: int) -> bool {
-    if b >= 97 && b <= 122 { return true }
-    if b >= 65 && b <= 90 { return true }
-    if b >= 48 && b <= 57 { return true }
-    return b == 95
-}
-
-func leadingSpaces(line: str) -> str {
-    n = len(line)
-    i = 0
-    while i < n && (line.byteAt(i) == 32 || line.byteAt(i) == 9) {
-        i += 1
+    func startLine() -> int {
+        if !this.hasSelection() { return this.line }
+        return min(this.line, this.anchorLine)
     }
-    if i == 0 { return "" }
-    return line.readN(0, i).toStr()
+
+    func startCol() -> int {
+        if !this.hasSelection() { return this.col }
+        if this.anchorLine < this.line { return this.anchorCol }
+        if this.line < this.anchorLine { return this.col }
+        return min(this.col, this.anchorCol)
+    }
+
+    func endLine() -> int {
+        if !this.hasSelection() { return this.line }
+        return max(this.line, this.anchorLine)
+    }
+
+    func endCol() -> int {
+        if !this.hasSelection() { return this.col }
+        if this.anchorLine > this.line { return this.anchorCol }
+        if this.line > this.anchorLine { return this.col }
+        return max(this.col, this.anchorCol)
+    }
+}
+
+class EditTransaction {
+    ops: List<EditOp>
+    beforeCursors: List<CursorPos>
+    afterCursors: List<CursorPos>
+
+    func init(beforeCursors: List<CursorPos>) {
+        this.ops = []
+        this.beforeCursors = beforeCursors
+        this.afterCursors = []
+    }
+}
+
+func posLessOrEq(l1: int, c1: int, l2: int, c2: int) -> bool {
+    return l1 < l2 || (l1 == l2 && c1 <= c2)
+}
+
+func posLess(l1: int, c1: int, l2: int, c2: int) -> bool {
+    return l1 < l2 || (l1 == l2 && c1 < c2)
+}
+
+func cursorsOverlapOrTouch(a: CursorPos, b: CursorPos) -> bool {
+    if !a.hasSelection() && !b.hasSelection() {
+        return a.line == b.line && a.col == b.col
+    }
+    aSL = a.startLine(); aSC = a.startCol(); aEL = a.endLine(); aEC = a.endCol()
+    bSL = b.startLine(); bSC = b.startCol(); bEL = b.endLine(); bEC = b.endCol()
+    if !a.hasSelection() {
+        return posLessOrEq(bSL, bSC, a.line, a.col) && posLessOrEq(a.line, a.col, bEL, bEC)
+    }
+    if !b.hasSelection() {
+        return posLessOrEq(aSL, aSC, b.line, b.col) && posLessOrEq(b.line, b.col, aEL, aEC)
+    }
+    return posLessOrEq(bSL, bSC, aEL, aEC) && posLessOrEq(aSL, aSC, bEL, bEC)
+}
+
+func mergeTwoCursors(a: CursorPos, b: CursorPos) -> CursorPos {
+    sL = a.startLine(); sC = a.startCol()
+    if posLess(b.startLine(), b.startCol(), sL, sC) {
+        sL = b.startLine(); sC = b.startCol()
+    }
+    eL = a.endLine(); eC = a.endCol()
+    if posLess(eL, eC, b.endLine(), b.endCol()) {
+        eL = b.endLine(); eC = b.endCol()
+    }
+    if sL == eL && sC == eC {
+        return CursorPos(sL, sC, 0, 0)
+    }
+    return CursorPos(eL, eC, sL, sC)
 }
 
 class TextBuffer {
     filePath: str
-    lines: List<str>
-    undoStack: List<EditOp>
-    redoStack: List<EditOp>
+    rope: LineRope
+    undoStack: List<EditTransaction>
+    redoStack: List<EditTransaction>
+    txDepth: int
+    activeTxOps: List<EditOp>
+    activeTxBefore: List<CursorPos>
     cursorLine: int
     cursorCol: int
     selAnchorLine: int
     selAnchorCol: int
     extraCursors: List<CursorPos>
     collapsedFoldStarts: Map<int, bool>
+    cachedFoldsVersion: int
+    cachedFoldsIndent: bool
+    cachedFolds: List<FoldRegion>
     dirty: bool
     version: int
 
     func init(filePath: str, content: str) {
         this.filePath = filePath
-        this.lines = content.split("\n")
-        if len(this.lines) == 0 {
-            this.lines.push("")
-        }
+        this.rope = LineRope(content)
         this.undoStack = []
         this.redoStack = []
+        this.txDepth = 0
+        this.activeTxOps = []
+        this.activeTxBefore = []
         this.cursorLine = 1
         this.cursorCol = 1
         this.selAnchorLine = 0
         this.selAnchorCol = 0
         this.extraCursors = []
         this.collapsedFoldStarts = Map<int, bool>()
+        this.cachedFoldsVersion = -1
+        this.cachedFoldsIndent = false
+        this.cachedFolds = []
         this.dirty = false
         this.version = 1
     }
 
     func lineCount() -> int {
-        return len(this.lines)
+        return this.rope.lineCount()
+    }
+
+    func byteLength() -> int {
+        return this.rope.byteLength()
+    }
+
+    func ropeHeight() -> int {
+        return this.rope.treeHeight()
+    }
+
+    func byteOffsetOfLine(oneBased: int) -> int {
+        return this.rope.byteOffsetOfLine(oneBased)
+    }
+
+    func lineAtByteOffset(byteOff: int) -> LinePos {
+        return this.rope.lineAtByteOffset(byteOff)
     }
 
     func lineAt(oneBased: int) -> str {
-        idx = oneBased - 1
-        if idx < 0 || idx >= len(this.lines) { return "" }
-        return this.lines[idx]
+        return this.rope.lineAtZero(oneBased - 1)
+    }
+
+    func sliceLines(startOneBased: int, endOneBased: int) -> List<str> {
+        return this.rope.sliceLines(startOneBased, endOneBased)
+    }
+
+    func allLines() -> List<str> {
+        return this.rope.allLines()
     }
 
     func text() -> str {
-        return this.lines.join("\n")
+        return this.rope.text()
     }
 
     func saveToDisk() -> bool {
@@ -172,6 +273,73 @@ class TextBuffer {
         file.writeAll(this.filePath, this.text())
         this.dirty = false
         return true
+    }
+
+    func snapshotCursors() -> List<CursorPos> {
+        return this.collectAllCursors()
+    }
+
+    func restoreCursors(cs: List<CursorPos>) -> nil {
+        if len(cs) == 0 { return }
+        p = cs[0]
+        this.setCursor(p.line, p.col)
+        if p.hasSelection() {
+            this.selAnchorLine = clamp(p.anchorLine, 1, this.lineCount())
+            alLen = len(this.lineAt(this.selAnchorLine))
+            this.selAnchorCol = clamp(p.anchorCol, 1, alLen + 1)
+        } else {
+            this.clearSelection()
+        }
+        this.extraCursors.clear()
+        for i in range(1, len(cs)) {
+            c = cs[i]
+            cl = clamp(c.line, 1, this.lineCount())
+            cc = clamp(c.col, 1, len(this.lineAt(cl)) + 1)
+            al = 0
+            ac = 0
+            if c.hasSelection() {
+                al = clamp(c.anchorLine, 1, this.lineCount())
+                ac = clamp(c.anchorCol, 1, len(this.lineAt(al)) + 1)
+            }
+            this.extraCursors.push(CursorPos(cl, cc, al, ac))
+        }
+    }
+
+    func beginTransaction() -> nil {
+        if this.txDepth == 0 {
+            this.activeTxOps = []
+            this.activeTxBefore = this.snapshotCursors()
+        }
+        this.txDepth += 1
+    }
+
+    func endTransaction() -> nil {
+        if this.txDepth <= 0 { return }
+        this.txDepth -= 1
+        if this.txDepth == 0 && len(this.activeTxOps) > 0 {
+            tx = EditTransaction(this.activeTxBefore)
+            tx.ops = this.activeTxOps
+            tx.afterCursors = this.snapshotCursors()
+            this.undoStack.push(tx)
+            this.redoStack.clear()
+            this.activeTxOps = []
+            this.activeTxBefore = []
+        }
+    }
+
+    func recordOp(op: EditOp) -> nil {
+        if this.txDepth > 0 {
+            this.activeTxOps.push(op)
+        } else {
+            before = this.snapshotCursors()
+            tx = EditTransaction(before)
+            tx.ops.push(op)
+            tx.afterCursors = before
+            this.undoStack.push(tx)
+            this.redoStack.clear()
+        }
+        this.dirty = true
+        this.version += 1
     }
 
     func clearSelection() -> nil {
@@ -185,60 +353,47 @@ class TextBuffer {
     }
 
     func setSelection(aLine: int, aCol: int, cLine: int, cCol: int) -> nil {
-        this.selAnchorLine = clamp(aLine, 1, len(this.lines))
-        alLen = len(this.lines[this.selAnchorLine - 1])
-        this.selAnchorCol = clamp(aCol, 1, alLen + 1)
+        this.selAnchorLine = clamp(aLine, 1, this.lineCount())
+        aLn = this.lineAt(this.selAnchorLine)
+        this.selAnchorCol = snapUtf8Boundary(aLn, clamp(aCol - 1, 0, len(aLn))) + 1
         this.setCursor(cLine, cCol)
     }
 
-    func selectedText() -> str {
-        if !this.hasSelection() { return "" }
-        sLine = this.selAnchorLine
-        sCol = this.selAnchorCol
-        eLine = this.cursorLine
-        eCol = this.cursorCol
-        if sLine > eLine || (sLine == eLine && sCol > eCol) {
-            tmpL = sLine; sLine = eLine; eLine = tmpL
-            tmpC = sCol; sCol = eCol; eCol = tmpC
-        }
+    func extractRangeText(sLine: int, sCol: int, eLine: int, eCol: int) -> str {
         if sLine == eLine {
-            ln = this.lines[sLine - 1]
-            startIdx = clamp(sCol - 1, 0, len(ln))
-            endIdx = clamp(eCol - 1, startIdx, len(ln))
-            if endIdx <= startIdx { return "" }
-            return ln.readN(startIdx, endIdx - startIdx).toStr()
+            ln = this.lineAt(sLine)
+            st = clamp(sCol - 1, 0, len(ln))
+            en = clamp(eCol - 1, st, len(ln))
+            if en <= st { return "" }
+            return ln.readN(st, en - st).toStr()
         }
         sb = StrBuf()
-        first = this.lines[sLine - 1]
+        first = this.lineAt(sLine)
         fs = clamp(sCol - 1, 0, len(first))
         sb.append(first.readN(fs, len(first) - fs).toStr())
         for l in range(sLine + 1, eLine) {
             sb.append("\n")
-            sb.append(this.lines[l - 1])
+            sb.append(this.lineAt(l))
         }
-        last = this.lines[eLine - 1]
+        last = this.lineAt(eLine)
         le = clamp(eCol - 1, 0, len(last))
         sb.append("\n")
         sb.append(last.readN(0, le).toStr())
         return sb.str()
     }
 
+    func selectedText() -> str {
+        if !this.hasSelection() { return "" }
+        cp = CursorPos(this.cursorLine, this.cursorCol, this.selAnchorLine, this.selAnchorCol)
+        return this.extractRangeText(cp.startLine(), cp.startCol(), cp.endLine(), cp.endCol())
+    }
+
     func setCursor(line: int, col: int) -> nil {
-        if line < 1 {
-            this.cursorLine = 1
-        } else if line > len(this.lines) {
-            this.cursorLine = len(this.lines)
-        } else {
-            this.cursorLine = line
-        }
-        lineLen = len(this.lines[this.cursorLine - 1])
-        if col < 1 {
-            this.cursorCol = 1
-        } else if col > lineLen + 1 {
-            this.cursorCol = lineLen + 1
-        } else {
-            this.cursorCol = col
-        }
+        nLines = this.lineCount()
+        this.cursorLine = clamp(line, 1, max(1, nLines))
+        ln = this.lineAt(this.cursorLine)
+        snapped = snapUtf8Boundary(ln, clamp(col - 1, 0, len(ln)))
+        this.cursorCol = snapped + 1
     }
 
     func stepSingleCursorPos(cp: CursorPos, dLine: int, dCol: int, keepSelection: bool) -> CursorPos {
@@ -251,7 +406,8 @@ class TextBuffer {
             aLine = 0
             aCol = 0
         }
-        curL = clamp(cp.line, 1, len(this.lines))
+        nLines = this.lineCount()
+        curL = clamp(cp.line, 1, nLines)
         curLn = this.lineAt(curL)
         curC = clamp(cp.col, 1, len(curLn) + 1)
         newLine = curL + dLine
@@ -263,30 +419,54 @@ class TextBuffer {
         }
         if dLine == 0 && dCol < 0 && newCol < 1 && curL > 1 {
             newLine = curL - 1
-            newCol = len(this.lines[newLine - 1]) + 1
-        } else if dLine == 0 && dCol > 0 && newCol > len(curLn) + 1 && curL < len(this.lines) {
+            newCol = len(this.lineAt(newLine)) + 1
+        } else if dLine == 0 && dCol > 0 && newCol > len(curLn) + 1 && curL < nLines {
             newLine = curL + 1
             newCol = 1
         }
-        cl = clamp(newLine, 1, len(this.lines))
-        cc = clamp(newCol, 1, len(this.lines[cl - 1]) + 1)
+        cl = clamp(newLine, 1, nLines)
+        tLn = this.lineAt(cl)
+        cc = snapUtf8Boundary(tLn, clamp(newCol - 1, 0, len(tLn))) + 1
         return CursorPos(cl, cc, aLine, aCol)
     }
 
-    func normalizeCursors() -> nil {
-        if len(this.extraCursors) == 0 { return }
-        seen = Map<str, bool>()
-        seen.set(str(this.cursorLine) + ":" + str(this.cursorCol), true)
-        kept: List<CursorPos> = []
-        for i in range(len(this.extraCursors)) {
-            c = this.extraCursors[i]
-            key = str(c.line) + ":" + str(c.col)
-            if !seen.has(key) {
-                seen.set(key, true)
-                kept.push(c)
+    func mergeOverlappingCursors() -> int {
+        if len(this.extraCursors) == 0 { return 1 }
+        all = this.collectAllCursors()
+        n = len(all)
+        # Sort by normalized start (startLine, startCol) ascending
+        for i in range(1, n) {
+            cur = all[i]
+            j = i - 1
+            while j >= 0 && posLess(cur.startLine(), cur.startCol(), all[j].startLine(), all[j].startCol()) {
+                all[j + 1] = all[j]
+                j -= 1
+            }
+            all[j + 1] = cur
+        }
+        merged: List<CursorPos> = [all[0]]
+        for i in range(1, n) {
+            lastIdx = len(merged) - 1
+            if cursorsOverlapOrTouch(merged[lastIdx], all[i]) {
+                merged[lastIdx] = mergeTwoCursors(merged[lastIdx], all[i])
+            } else {
+                merged.push(all[i])
             }
         }
-        this.extraCursors = kept
+        p = merged[0]
+        this.cursorLine = p.line
+        this.cursorCol = p.col
+        this.selAnchorLine = p.anchorLine
+        this.selAnchorCol = p.anchorCol
+        this.extraCursors.clear()
+        for i in range(1, len(merged)) {
+            this.extraCursors.push(merged[i])
+        }
+        return len(merged)
+    }
+
+    func normalizeCursors() -> nil {
+        _ = this.mergeOverlappingCursors()
     }
 
     func moveCursor(dLine: int, dCol: int, keepSelection: bool) -> nil {
@@ -321,40 +501,28 @@ class TextBuffer {
 
     func replaceLine(oneBased: int, newText: str) -> bool {
         idx = oneBased - 1
-        if idx < 0 || idx >= len(this.lines) { return false }
-        oldText = this.lines[idx]
+        if idx < 0 || idx >= this.lineCount() { return false }
+        oldText = this.rope.lineAtZero(idx)
         if oldText == newText { return true }
-        this.lines[idx] = newText
-        this.undoStack.push(EditOp("replace", idx, oldText, newText, this.cursorLine, this.cursorCol))
-        this.redoStack.clear()
-        this.dirty = true
-        this.version += 1
+        _ = this.rope.replaceLineZero(idx, newText)
+        this.recordOp(EditOp("replace", idx, oldText, newText, this.cursorLine, this.cursorCol))
         return true
     }
 
     func insertLine(oneBased: int, text: str) -> bool {
-        idx = oneBased - 1
-        if idx < 0 { idx = 0 }
-        if idx > len(this.lines) { idx = len(this.lines) }
-        this.lines.insert(idx, text)
-        this.undoStack.push(EditOp("insert", idx, "", text, this.cursorLine, this.cursorCol))
-        this.redoStack.clear()
-        this.dirty = true
-        this.version += 1
+        idx = clamp(oneBased - 1, 0, this.lineCount())
+        this.rope.insertLineZero(idx, text)
+        this.recordOp(EditOp("insert", idx, "", text, this.cursorLine, this.cursorCol))
         return true
     }
 
     func deleteLine(oneBased: int) -> bool {
         idx = oneBased - 1
-        if idx < 0 || idx >= len(this.lines) || len(this.lines) <= 1 { return false }
-        oldText = this.lines[idx]
-        this.lines.remove(idx)
-        this.undoStack.push(EditOp("delete", idx, oldText, "", this.cursorLine, this.cursorCol))
-        this.redoStack.clear()
-        this.dirty = true
-        this.version += 1
-        if this.cursorLine > len(this.lines) {
-            this.cursorLine = len(this.lines)
+        if idx < 0 || idx >= this.lineCount() || this.lineCount() <= 1 { return false }
+        oldText = this.rope.deleteLineZero(idx)
+        this.recordOp(EditOp("delete", idx, oldText, "", this.cursorLine, this.cursorCol))
+        if this.cursorLine > this.lineCount() {
+            this.cursorLine = this.lineCount()
         }
         return true
     }
@@ -367,77 +535,140 @@ class TextBuffer {
         if this.hasSelection() {
             return this.replacePrimarySelection(snippet)
         }
+        this.beginTransaction()
         this.clearSelection()
         ln = this.lineAt(this.cursorLine)
-        pos = clamp(this.cursorCol - 1, 0, len(ln))
+        pos = snapUtf8Boundary(ln, clamp(this.cursorCol - 1, 0, len(ln)))
         pre = ln.readN(0, pos).toStr()
         post = ln.readN(pos, len(ln) - pos).toStr()
         if !snippet.contains("\n") {
             this.replaceLine(this.cursorLine, pre + snippet + post)
             this.setCursor(this.cursorLine, pos + len(snippet) + 1)
+            this.endTransaction()
             return true
         }
         parts = snippet.split("\n")
-        this.replaceLine(this.cursorLine, pre + parts[0])
+        baseLine = this.cursorLine
+        this.replaceLine(baseLine, pre + parts[0])
         for i in range(1, len(parts) - 1) {
-            this.insertLine(this.cursorLine + i, parts[i])
+            this.insertLine(baseLine + i, parts[i])
         }
         lastPart = parts[len(parts) - 1]
-        this.insertLine(this.cursorLine + len(parts) - 1, lastPart + post)
-        this.setCursor(this.cursorLine + len(parts) - 1, len(lastPart) + 1)
+        this.insertLine(baseLine + len(parts) - 1, lastPart + post)
+        this.setCursor(baseLine + len(parts) - 1, len(lastPart) + 1)
+        this.endTransaction()
         return true
     }
 
     func replacePrimarySelection(snippet: str) -> bool {
-        sLine = this.selAnchorLine
-        sCol = this.selAnchorCol
-        eLine = this.cursorLine
-        eCol = this.cursorCol
-        if sLine > eLine || (sLine == eLine && sCol > eCol) {
-            tmpL = sLine; sLine = eLine; eLine = tmpL
-            tmpC = sCol; sCol = eCol; eCol = tmpC
-        }
-        if sLine == eLine {
-            ln = this.lineAt(sLine)
-            st = clamp(sCol - 1, 0, len(ln))
-            en = clamp(eCol - 1, st, len(ln))
-            updated = ln.readN(0, st).toStr() + snippet + ln.readN(en, len(ln) - en).toStr()
-            this.clearSelection()
-            this.replaceLine(sLine, updated)
-            this.setCursor(sLine, st + len(snippet) + 1)
-            return true
-        }
+        cp = CursorPos(this.cursorLine, this.cursorCol, this.selAnchorLine, this.selAnchorCol)
+        sLine = cp.startLine(); sCol = cp.startCol()
+        eLine = cp.endLine(); eCol = cp.endCol()
+        this.beginTransaction()
         first = this.lineAt(sLine)
         last = this.lineAt(eLine)
-        st = clamp(sCol - 1, 0, len(first))
-        en = clamp(eCol - 1, 0, len(last))
-        merged = first.readN(0, st).toStr() + snippet + last.readN(en, len(last) - en).toStr()
-        outLines: List<str> = []
-        for i in range(sLine - 1) { outLines.push(this.lines[i]) }
-        outLines.push(merged)
-        for i in range(eLine, len(this.lines)) { outLines.push(this.lines[i]) }
+        st = snapUtf8Boundary(first, clamp(sCol - 1, 0, len(first)))
+        en = snapUtf8Boundary(last, clamp(eCol - 1, 0, len(last)))
+        pre = first.readN(0, st).toStr()
+        post = last.readN(en, len(last) - en).toStr()
+        # Delete intermediate lines from bottom to top in O(K log N)
+        delLine = eLine
+        while delLine > sLine {
+            _ = this.deleteLine(delLine)
+            delLine -= 1
+        }
         this.clearSelection()
-        this.replaceAllText(outLines.join("\n"))
-        this.setCursor(sLine, st + len(snippet) + 1)
+        if !snippet.contains("\n") {
+            _ = this.replaceLine(sLine, pre + snippet + post)
+            this.setCursor(sLine, st + len(snippet) + 1)
+        } else {
+            parts = snippet.split("\n")
+            _ = this.replaceLine(sLine, pre + parts[0])
+            for i in range(1, len(parts) - 1) {
+                _ = this.insertLine(sLine + i, parts[i])
+            }
+            lastPart = parts[len(parts) - 1]
+            _ = this.insertLine(sLine + len(parts) - 1, lastPart + post)
+            this.setCursor(sLine + len(parts) - 1, len(lastPart) + 1)
+        }
+        this.endTransaction()
         return true
+    }
+
+    func insertAutoCloseBracket(ch: str) -> bool {
+        if len(this.extraCursors) > 0 {
+            closeM = matchingCloseBracket(ch)
+            if closeM == "" { return this.insertText(ch) }
+            return this.insertTextMulti(ch + closeM)
+        }
+        ln = this.lineAt(this.cursorLine)
+        pos = clamp(this.cursorCol - 1, 0, len(ln))
+        # Overtype existing closing bracket/quote
+        if !this.hasSelection() && isCloseBracketChar(ch) && pos < len(ln) {
+            nxt = ln.readN(pos, 1).toStr()
+            if nxt == ch {
+                this.setCursor(this.cursorLine, pos + 2)
+                return true
+            }
+        }
+        closeCh = matchingCloseBracket(ch)
+        if closeCh == "" {
+            return this.insertText(ch)
+        }
+        if this.hasSelection() {
+            sel = this.selectedText()
+            return this.replacePrimarySelection(ch + sel + closeCh)
+        }
+        this.beginTransaction()
+        _ = this.insertText(ch + closeCh)
+        this.setCursor(this.cursorLine, this.cursorCol - len(closeCh))
+        this.endTransaction()
+        return true
+    }
+
+    func backspaceAutoClosePair() -> bool {
+        if this.hasSelection() || len(this.extraCursors) > 0 {
+            return this.backspace()
+        }
+        ln = this.lineAt(this.cursorLine)
+        pos = clamp(this.cursorCol - 1, 0, len(ln))
+        if pos > 0 && pos < len(ln) {
+            prevCh = ln.readN(pos - 1, 1).toStr()
+            nextCh = ln.readN(pos, 1).toStr()
+            if matchingCloseBracket(prevCh) == nextCh && nextCh != "" {
+                this.beginTransaction()
+                updated = ln.readN(0, pos - 1).toStr() + ln.readN(pos + 1, len(ln) - pos - 1).toStr()
+                _ = this.replaceLine(this.cursorLine, updated)
+                this.setCursor(this.cursorLine, pos)
+                this.endTransaction()
+                return true
+            }
+        }
+        return this.backspace()
     }
 
     func insertNewlineWithIndent() -> bool {
         if len(this.extraCursors) > 0 {
             return this.insertNewlineWithIndentMulti()
         }
+        this.beginTransaction()
+        if this.hasSelection() {
+            _ = this.replacePrimarySelection("")
+        }
         this.clearSelection()
         ln = this.lineAt(this.cursorLine)
-        pos = clamp(this.cursorCol - 1, 0, len(ln))
+        pos = snapUtf8Boundary(ln, clamp(this.cursorCol - 1, 0, len(ln)))
         pre = ln.readN(0, pos).toStr()
         post = ln.readN(pos, len(ln) - pos).toStr()
         indent = leadingSpaces(pre)
         if pre.trim().endsWith("{") || pre.trim().endsWith(":") {
             indent = indent + "    "
         }
-        this.replaceLine(this.cursorLine, pre)
-        this.insertLine(this.cursorLine + 1, indent + post.trimStart())
-        this.setCursor(this.cursorLine + 1, len(indent) + 1)
+        curL = this.cursorLine
+        _ = this.replaceLine(curL, pre)
+        _ = this.insertLine(curL + 1, indent + post.trimStart())
+        this.setCursor(curL + 1, len(indent) + 1)
+        this.endTransaction()
         return true
     }
 
@@ -450,20 +681,25 @@ class TextBuffer {
         }
         this.clearSelection()
         ln = this.lineAt(this.cursorLine)
-        pos = clamp(this.cursorCol - 1, 0, len(ln))
+        pos = snapUtf8Boundary(ln, clamp(this.cursorCol - 1, 0, len(ln)))
         if pos > 0 {
+            this.beginTransaction()
             prev = bufUtf8Prev(ln, pos)
             nextLine = ln.readN(0, prev).toStr() + ln.readN(pos, len(ln) - pos).toStr()
-            this.replaceLine(this.cursorLine, nextLine)
+            _ = this.replaceLine(this.cursorLine, nextLine)
             this.setCursor(this.cursorLine, prev + 1)
+            this.endTransaction()
             return true
         }
         if this.cursorLine > 1 {
-            prevLine = this.lineAt(this.cursorLine - 1)
+            this.beginTransaction()
+            curL = this.cursorLine
+            prevLine = this.lineAt(curL - 1)
             joinCol = len(prevLine) + 1
-            this.replaceLine(this.cursorLine - 1, prevLine + ln)
-            this.deleteLine(this.cursorLine)
-            this.setCursor(this.cursorLine - 1, joinCol)
+            _ = this.replaceLine(curL - 1, prevLine + ln)
+            _ = this.deleteLine(curL)
+            this.setCursor(curL - 1, joinCol)
+            this.endTransaction()
             return true
         }
         return false
@@ -478,55 +714,65 @@ class TextBuffer {
         }
         this.clearSelection()
         ln = this.lineAt(this.cursorLine)
-        pos = clamp(this.cursorCol - 1, 0, len(ln))
+        pos = snapUtf8Boundary(ln, clamp(this.cursorCol - 1, 0, len(ln)))
         if pos < len(ln) {
+            this.beginTransaction()
             nxt = bufUtf8Next(ln, pos)
             nextLine = ln.readN(0, pos).toStr() + ln.readN(nxt, len(ln) - nxt).toStr()
-            this.replaceLine(this.cursorLine, nextLine)
+            _ = this.replaceLine(this.cursorLine, nextLine)
+            this.endTransaction()
             return true
         }
-        if this.cursorLine < len(this.lines) {
+        if this.cursorLine < this.lineCount() {
+            this.beginTransaction()
             nxt = this.lineAt(this.cursorLine + 1)
-            this.replaceLine(this.cursorLine, ln + nxt)
-            this.deleteLine(this.cursorLine + 1)
+            _ = this.replaceLine(this.cursorLine, ln + nxt)
+            _ = this.deleteLine(this.cursorLine + 1)
+            this.endTransaction()
             return true
         }
         return false
     }
 
     func duplicateLine(oneBased: int) -> bool {
-        if oneBased < 1 || oneBased > len(this.lines) { return false }
-        src = this.lines[oneBased - 1]
-        this.insertLine(oneBased + 1, src)
+        if oneBased < 1 || oneBased > this.lineCount() { return false }
+        this.beginTransaction()
+        src = this.lineAt(oneBased)
+        _ = this.insertLine(oneBased + 1, src)
         this.setCursor(oneBased + 1, this.cursorCol)
+        this.endTransaction()
         return true
     }
 
     func moveLineUp(oneBased: int) -> bool {
-        if oneBased <= 1 || oneBased > len(this.lines) { return false }
-        cur = this.lines[oneBased - 1]
-        above = this.lines[oneBased - 2]
-        this.replaceLine(oneBased - 1, cur)
-        this.replaceLine(oneBased, above)
+        if oneBased <= 1 || oneBased > this.lineCount() { return false }
+        this.beginTransaction()
+        cur = this.lineAt(oneBased)
+        above = this.lineAt(oneBased - 1)
+        _ = this.replaceLine(oneBased - 1, cur)
+        _ = this.replaceLine(oneBased, above)
         this.setCursor(oneBased - 1, this.cursorCol)
+        this.endTransaction()
         return true
     }
 
     func moveLineDown(oneBased: int) -> bool {
-        if oneBased < 1 || oneBased >= len(this.lines) { return false }
-        cur = this.lines[oneBased - 1]
-        below = this.lines[oneBased]
-        this.replaceLine(oneBased, below)
-        this.replaceLine(oneBased + 1, cur)
+        if oneBased < 1 || oneBased >= this.lineCount() { return false }
+        this.beginTransaction()
+        cur = this.lineAt(oneBased)
+        below = this.lineAt(oneBased + 1)
+        _ = this.replaceLine(oneBased, below)
+        _ = this.replaceLine(oneBased + 1, cur)
         this.setCursor(oneBased + 1, this.cursorCol)
+        this.endTransaction()
         return true
     }
 
     func toggleLineComment(oneBased: int, commentPrefix: str) -> bool {
-        if oneBased < 1 || oneBased > len(this.lines) { return false }
+        if oneBased < 1 || oneBased > this.lineCount() { return false }
         pfx = commentPrefix
         if pfx == "" { pfx = "#" }
-        ln = this.lines[oneBased - 1]
+        ln = this.lineAt(oneBased)
         ind = leadingSpaces(ln)
         rest = ln.readN(len(ind), len(ln) - len(ind)).toStr()
         if rest.startsWith(pfx + " ") {
@@ -539,15 +785,15 @@ class TextBuffer {
     }
 
     func indentLine(oneBased: int, spaces: int) -> bool {
-        if oneBased < 1 || oneBased > len(this.lines) { return false }
+        if oneBased < 1 || oneBased > this.lineCount() { return false }
         pad = ""
         for _ in range(max(1, spaces)) { pad = pad + " " }
-        return this.replaceLine(oneBased, pad + this.lines[oneBased - 1])
+        return this.replaceLine(oneBased, pad + this.lineAt(oneBased))
     }
 
     func outdentLine(oneBased: int, spaces: int) -> bool {
-        if oneBased < 1 || oneBased > len(this.lines) { return false }
-        ln = this.lines[oneBased - 1]
+        if oneBased < 1 || oneBased > this.lineCount() { return false }
+        ln = this.lineAt(oneBased)
         cut = 0
         lim = max(1, spaces)
         while cut < lim && cut < len(ln) && ln.byteAt(cut) == 32 {
@@ -557,14 +803,29 @@ class TextBuffer {
         return this.replaceLine(oneBased, ln.readN(cut, len(ln) - cut).toStr())
     }
 
+    func trimTrailingWhitespace() -> int {
+        changed = 0
+        n = this.lineCount()
+        this.beginTransaction()
+        for i in range(1, n + 1) {
+            ln = this.lineAt(i)
+            trimmed = ln.trimEnd()
+            if trimmed != ln {
+                _ = this.replaceLine(i, trimmed)
+                changed += 1
+            }
+        }
+        this.setCursor(this.cursorLine, this.cursorCol)
+        this.endTransaction()
+        return changed
+    }
+
     func matchBracketAt(oneBased: int, oneCol: int) -> BracketMatch {
         ln = this.lineAt(oneBased)
         idx = oneCol - 1
         if idx < 0 || idx >= len(ln) { return BracketMatch(false, 0, 0, 0, 0) }
         ch = ln.byteAt(idx)
-        openCh = 0
-        closeCh = 0
-        forward = true
+        openCh = 0; closeCh = 0; forward = true
         if ch == 123 { openCh = 123; closeCh = 125; forward = true }
         else if ch == 40 { openCh = 40; closeCh = 41; forward = true }
         else if ch == 91 { openCh = 91; closeCh = 93; forward = true }
@@ -574,9 +835,10 @@ class TextBuffer {
         else { return BracketMatch(false, 0, 0, 0, 0) }
 
         depth = 0
+        nLines = this.lineCount()
         if forward {
-            for l in range(oneBased - 1, len(this.lines)) {
-                cur = this.lines[l]
+            for l in range(oneBased - 1, nLines) {
+                cur = this.rope.lineAtZero(l)
                 startC = 0
                 if l == oneBased - 1 { startC = idx }
                 for c in range(startC, len(cur)) {
@@ -584,16 +846,14 @@ class TextBuffer {
                     if b == openCh { depth += 1 }
                     else if b == closeCh {
                         depth -= 1
-                        if depth == 0 {
-                            return BracketMatch(true, oneBased, oneCol, l + 1, c + 1)
-                        }
+                        if depth == 0 { return BracketMatch(true, oneBased, oneCol, l + 1, c + 1) }
                     }
                 }
             }
         } else {
             l = oneBased - 1
             while l >= 0 {
-                cur = this.lines[l]
+                cur = this.rope.lineAtZero(l)
                 c = len(cur) - 1
                 if l == oneBased - 1 { c = idx }
                 while c >= 0 {
@@ -601,9 +861,7 @@ class TextBuffer {
                     if b == closeCh { depth += 1 }
                     else if b == openCh {
                         depth -= 1
-                        if depth == 0 {
-                            return BracketMatch(true, l + 1, c + 1, oneBased, oneCol)
-                        }
+                        if depth == 0 { return BracketMatch(true, l + 1, c + 1, oneBased, oneCol) }
                     }
                     c -= 1
                 }
@@ -613,36 +871,59 @@ class TextBuffer {
         return BracketMatch(false, 0, 0, 0, 0)
     }
 
+    func bracketColorSpansForLine(oneBased: int) -> List<BracketColorSpan> {
+        return computeBracketColorSpans(this.rope, oneBased)
+    }
+
+    func stickyScrollHeaders(topLine: int, maxDepth: int) -> List<StickyHeader> {
+        return computeStickyHeaders(this.rope, topLine, maxDepth)
+    }
+
     func replaceAllText(newText: str) -> bool {
         oldText = this.text()
         if oldText == newText { return true }
-        this.lines = newText.split("\n")
-        if len(this.lines) == 0 {
-            this.lines.push("")
-        }
-        this.undoStack.push(EditOp("snapshot", 0, oldText, newText, this.cursorLine, this.cursorCol))
-        this.redoStack.clear()
+        this.beginTransaction()
+        this.rope.rebuildFromText(newText)
+        this.recordOp(EditOp("snapshot", 0, oldText, newText, this.cursorLine, this.cursorCol))
         this.setCursor(this.cursorLine, this.cursorCol)
-        this.dirty = true
-        this.version += 1
+        this.endTransaction()
         return true
+    }
+
+    func applyOpUndo(op: EditOp) -> nil {
+        if op.kind == "replace" {
+            _ = this.rope.replaceLineZero(op.lineIdx, op.beforeText)
+        } else if op.kind == "insert" {
+            _ = this.rope.deleteLineZero(op.lineIdx)
+        } else if op.kind == "delete" {
+            this.rope.insertLineZero(op.lineIdx, op.beforeText)
+        } else if op.kind == "snapshot" {
+            this.rope.rebuildFromText(op.beforeText)
+        }
+    }
+
+    func applyOpRedo(op: EditOp) -> nil {
+        if op.kind == "replace" {
+            _ = this.rope.replaceLineZero(op.lineIdx, op.afterText)
+        } else if op.kind == "insert" {
+            this.rope.insertLineZero(op.lineIdx, op.afterText)
+        } else if op.kind == "delete" {
+            _ = this.rope.deleteLineZero(op.lineIdx)
+        } else if op.kind == "snapshot" {
+            this.rope.rebuildFromText(op.afterText)
+        }
     }
 
     func undo() -> bool {
         if len(this.undoStack) == 0 { return false }
-        op = this.undoStack.pop()
-        if op.kind == "replace" {
-            this.lines[op.lineIdx] = op.beforeText
-        } else if op.kind == "insert" {
-            this.lines.remove(op.lineIdx)
-        } else if op.kind == "delete" {
-            this.lines.insert(op.lineIdx, op.beforeText)
-        } else if op.kind == "snapshot" {
-            this.lines = op.beforeText.split("\n")
-            if len(this.lines) == 0 { this.lines.push("") }
+        tx = this.undoStack.pop()
+        i = len(tx.ops) - 1
+        while i >= 0 {
+            this.applyOpUndo(tx.ops[i])
+            i -= 1
         }
-        this.setCursor(op.cursorLine, op.cursorCol)
-        this.redoStack.push(op)
+        this.restoreCursors(tx.beforeCursors)
+        this.redoStack.push(tx)
         this.version += 1
         if len(this.undoStack) == 0 {
             this.dirty = false
@@ -652,72 +933,66 @@ class TextBuffer {
 
     func redo() -> bool {
         if len(this.redoStack) == 0 { return false }
-        op = this.redoStack.pop()
-        if op.kind == "replace" {
-            this.lines[op.lineIdx] = op.afterText
-        } else if op.kind == "insert" {
-            this.lines.insert(op.lineIdx, op.afterText)
-        } else if op.kind == "delete" {
-            this.lines.remove(op.lineIdx)
-        } else if op.kind == "snapshot" {
-            this.lines = op.afterText.split("\n")
-            if len(this.lines) == 0 { this.lines.push("") }
+        tx = this.redoStack.pop()
+        for i in range(len(tx.ops)) {
+            this.applyOpRedo(tx.ops[i])
         }
-        this.undoStack.push(op)
+        this.restoreCursors(tx.afterCursors)
+        this.undoStack.push(tx)
         this.dirty = true
         this.version += 1
         return true
     }
 
     func search(query: str, caseSensitive: bool) -> List<SearchHit> {
+        return this.searchLimited(query, caseSensitive, 0)
+    }
+
+    func searchLimited(query: str, caseSensitive: bool, maxHits: int) -> List<SearchHit> {
+        raw = this.rope.search(query, caseSensitive, maxHits)
         hits: List<SearchHit> = []
-        if query == "" { return hits }
-        needle = query
-        if !caseSensitive { needle = query.toLower() }
-        for i in range(len(this.lines)) {
-            hay = this.lines[i]
-            probe = hay
-            if !caseSensitive { probe = hay.toLower() }
-            pos = probe.indexOf(needle)
-            if pos >= 0 {
-                hits.push(SearchHit(i + 1, pos + 1, len(query), hay.trim()))
-            }
+        for i in range(len(raw)) {
+            r = raw[i]
+            hits.push(SearchHit(r.line, r.col, r.length, r.preview))
         }
         return hits
     }
 
     func replaceAll(target: str, replacement: str) -> int {
         if target == "" { return 0 }
+        hits = this.rope.search(target, true, 0)
+        if len(hits) == 0 { return 0 }
+        this.beginTransaction()
         changed = 0
-        for i in range(len(this.lines)) {
-            if this.lines[i].contains(target) {
-                this.replaceLine(i + 1, this.lines[i].replace(target, replacement))
+        for i in range(len(hits)) {
+            lNo = hits[i].line
+            ln = this.lineAt(lNo)
+            if ln.contains(target) {
+                _ = this.replaceLine(lNo, ln.replace(target, replacement))
                 changed += 1
             }
         }
+        this.endTransaction()
         return changed
     }
 
-    func detectFolds() -> List<FoldRegion> {
-        folds: List<FoldRegion> = []
-        starts: List<int> = []
-        labels: List<str> = []
-        for i in range(len(this.lines)) {
-            tr = this.lines[i].trim()
-            if tr.endsWith("{") {
-                starts.push(i + 1)
-                labels.push(tr)
+    func detectFoldsWithIndent(includeIndent: bool) -> List<FoldRegion> {
+        if this.cachedFoldsVersion == this.version && this.cachedFoldsIndent == includeIndent {
+            for i in range(len(this.cachedFolds)) {
+                sL = this.cachedFolds[i].startLine
+                this.cachedFolds[i].collapsed = this.collapsedFoldStarts.has(sL) && this.collapsedFoldStarts.get(sL)
             }
-            if tr.startsWith("}") && len(starts) > 0 {
-                sLine = starts.pop()
-                lbl = labels.pop()
-                if i + 1 > sLine {
-                    isCol = this.collapsedFoldStarts.has(sLine) && this.collapsedFoldStarts.get(sLine)
-                    folds.push(FoldRegion(sLine, i + 1, lbl, isCol))
-                }
-            }
+            return this.cachedFolds
         }
+        folds = detectAllFolds(this.rope, this.collapsedFoldStarts, includeIndent)
+        this.cachedFolds = folds
+        this.cachedFoldsVersion = this.version
+        this.cachedFoldsIndent = includeIndent
         return folds
+    }
+
+    func detectFolds() -> List<FoldRegion> {
+        return this.detectFoldsWithIndent(false)
     }
 
     func hasMultiCursor() -> bool {
@@ -733,8 +1008,9 @@ class TextBuffer {
     }
 
     func addCursor(line: int, col: int) -> bool {
-        cl = clamp(line, 1, len(this.lines))
-        cc = clamp(col, 1, len(this.lines[cl - 1]) + 1)
+        cl = clamp(line, 1, this.lineCount())
+        ln = this.lineAt(cl)
+        cc = snapUtf8Boundary(ln, clamp(col - 1, 0, len(ln))) + 1
         if cl == this.cursorLine && cc == this.cursorCol { return false }
         for i in range(len(this.extraCursors)) {
             if this.extraCursors[i].line == cl && this.extraCursors[i].col == cc {
@@ -769,8 +1045,35 @@ class TextBuffer {
                 targetCol = ec.col
             }
         }
-        if botLine >= len(this.lines) { return false }
+        if botLine >= this.lineCount() { return false }
         return this.addCursor(botLine + 1, targetCol)
+    }
+
+    func selectColumnBox(startLine: int, startCol: int, endLine: int, endCol: int) -> int {
+        nLines = this.lineCount()
+        loL = clamp(min(startLine, endLine), 1, nLines)
+        hiL = clamp(max(startLine, endLine), 1, nLines)
+        aCol = max(1, startCol)
+        cCol = max(1, endCol)
+        this.extraCursors.clear()
+        firstSet = false
+        for l in range(loL, hiL + 1) {
+            ln = this.lineAt(l)
+            sc = snapUtf8Boundary(ln, clamp(aCol - 1, 0, len(ln))) + 1
+            ec = snapUtf8Boundary(ln, clamp(cCol - 1, 0, len(ln))) + 1
+            al = l
+            if sc == ec { al = 0; sc = 0 }
+            if !firstSet {
+                this.cursorLine = l
+                this.cursorCol = ec
+                this.selAnchorLine = al
+                this.selAnchorCol = sc
+                firstSet = true
+            } else {
+                this.extraCursors.push(CursorPos(l, ec, al, sc))
+            }
+        }
+        return this.cursorCount()
     }
 
     func selectAllOccurrences() -> int {
@@ -783,6 +1086,17 @@ class TextBuffer {
             guard += 1
         }
         return this.cursorCount()
+    }
+
+    func skipNextOccurrence() -> bool {
+        if len(this.extraCursors) == 0 {
+            return this.selectNextOccurrence()
+        }
+        lastIdx = len(this.extraCursors) - 1
+        added = this.selectNextOccurrence()
+        if !added { return false }
+        this.extraCursors.remove(lastIdx)
+        return true
     }
 
     func selectNextOccurrence() -> bool {
@@ -804,8 +1118,6 @@ class TextBuffer {
         }
         needle = this.selectedText()
         if needle == "" || needle.contains("\n") { return false }
-
-        # Find starting point after the last added cursor (or primary cursor)
         fromLine = this.cursorLine
         fromCol = max(this.cursorCol, this.selAnchorCol)
         if len(this.extraCursors) > 0 {
@@ -813,22 +1125,16 @@ class TextBuffer {
             fromLine = lastC.line
             fromCol = max(lastC.col, lastC.anchorCol)
         }
-
-        total = len(this.lines)
+        total = this.lineCount()
         nLen = len(needle)
         for scanPass in range(2) {
             startL = fromLine
             endL = total
-            if scanPass == 1 {
-                startL = 1
-                endL = fromLine
-            }
+            if scanPass == 1 { startL = 1; endL = fromLine }
             for l in range(startL, endL + 1) {
-                ln = this.lines[l - 1]
+                ln = this.lineAt(l)
                 searchStart = 0
-                if scanPass == 0 && l == fromLine {
-                    searchStart = clamp(fromCol - 1, 0, len(ln))
-                }
+                if scanPass == 0 && l == fromLine { searchStart = clamp(fromCol - 1, 0, len(ln)) }
                 while searchStart + nLen <= len(ln) {
                     sub = ln.readN(searchStart, len(ln) - searchStart).toStr()
                     rel = sub.indexOf(needle)
@@ -836,15 +1142,10 @@ class TextBuffer {
                     foundIdx = searchStart + rel
                     aCol = foundIdx + 1
                     cCol = foundIdx + nLen + 1
-                    dup = false
-                    if l == this.cursorLine && (cCol == this.cursorCol || aCol == this.selAnchorCol) {
-                        dup = true
-                    }
+                    dup = l == this.cursorLine && (cCol == this.cursorCol || aCol == this.selAnchorCol)
                     for k in range(len(this.extraCursors)) {
                         ec = this.extraCursors[k]
-                        if ec.line == l && (ec.col == cCol || ec.anchorCol == aCol) {
-                            dup = true
-                        }
+                        if ec.line == l && (ec.col == cCol || ec.anchorCol == aCol) { dup = true }
                     }
                     if !dup {
                         this.extraCursors.push(CursorPos(l, cCol, l, aCol))
@@ -867,11 +1168,67 @@ class TextBuffer {
         return all
     }
 
-    func applyMultiCursorOp(mode: str, snippet: str) -> bool {
-        if len(this.extraCursors) == 0 { return false }
+    func copyMultiCursor() -> str {
+        if len(this.extraCursors) == 0 {
+            if this.hasSelection() { return this.selectedText() }
+            return this.lineAt(this.cursorLine)
+        }
         all = this.collectAllCursors()
         n = len(all)
-        # Sort indices by (line desc, col desc) so edits never shift earlier cursor coordinates
+        for i in range(1, n) {
+            cur = all[i]
+            j = i - 1
+            while j >= 0 && posLess(cur.startLine(), cur.startCol(), all[j].startLine(), all[j].startCol()) {
+                all[j + 1] = all[j]
+                j -= 1
+            }
+            all[j + 1] = cur
+        }
+        parts: List<str> = []
+        for i in range(n) {
+            c = all[i]
+            if c.hasSelection() {
+                parts.push(this.extractRangeText(c.startLine(), c.startCol(), c.endLine(), c.endCol()))
+            } else {
+                parts.push(this.lineAt(c.line))
+            }
+        }
+        return parts.join("\n")
+    }
+
+    func pasteMultiCursor(clipText: str) -> bool {
+        if clipText == "" { return false }
+        if len(this.extraCursors) == 0 {
+            return this.insertText(clipText)
+        }
+        clipLines = clipText.split("\n")
+        if len(clipLines) != this.cursorCount() {
+            return this.insertTextMulti(clipText)
+        }
+        # Distribute 1 clipboard line per cursor in document order inside one transaction
+        all = this.collectAllCursors()
+        n = len(all)
+        ascOrder: List<int> = []
+        for i in range(n) { ascOrder.push(i) }
+        for i in range(n) {
+            for j in range(i + 1, n) {
+                a = all[ascOrder[i]]
+                b = all[ascOrder[j]]
+                if posLess(b.startLine(), b.startCol(), a.startLine(), a.startCol()) {
+                    tmp = ascOrder[i]; ascOrder[i] = ascOrder[j]; ascOrder[j] = tmp
+                }
+            }
+        }
+        perCursorText: List<str> = []
+        for _ in range(n) { perCursorText.push("") }
+        for rank in range(n) {
+            perCursorText[ascOrder[rank]] = clipLines[rank]
+        }
+        return this.applyMultiCursorTexts(perCursorText)
+    }
+
+    func sortCursorIndicesDesc(all: List<CursorPos>) -> List<int> {
+        n = len(all)
         order: List<int> = []
         for i in range(n) { order.push(i) }
         for i in range(n) {
@@ -879,57 +1236,45 @@ class TextBuffer {
                 a = all[order[i]]
                 b = all[order[j]]
                 if b.line > a.line || (b.line == a.line && b.col > a.col) {
-                    tmp = order[i]
-                    order[i] = order[j]
-                    order[j] = tmp
+                    tmp = order[i]; order[i] = order[j]; order[j] = tmp
                 }
             }
         }
+        return order
+    }
 
-        workLines: List<str> = []
-        for i in range(len(this.lines)) { workLines.push(this.lines[i]) }
+    func applyMultiCursorTexts(snippets: List<str>) -> bool {
+        if len(this.extraCursors) == 0 { return false }
+        _ = this.mergeOverlappingCursors()
+        all = this.collectAllCursors()
+        n = len(all)
+        order = this.sortCursorIndicesDesc(all)
+        this.beginTransaction()
         changed = false
         for oi in range(n) {
             idx = order[oi]
             cp = all[idx]
-            if cp.line < 1 || cp.line > len(workLines) { continue }
-            ln = workLines[cp.line - 1]
+            snip = snippets[idx]
+            if cp.line < 1 || cp.line > this.lineCount() { continue }
+            ln = this.lineAt(cp.line)
             oldLen = len(ln)
             editCol = cp.col
             if cp.hasSelection() && cp.anchorLine == cp.line {
-                sC = min(cp.anchorCol, cp.col)
-                eC = max(cp.anchorCol, cp.col)
-                st = clamp(sC - 1, 0, len(ln))
-                en = clamp(eC - 1, st, len(ln))
-                rep = snippet
-                if mode != "insert" { rep = "" }
-                workLines[cp.line - 1] = ln.readN(0, st).toStr() + rep + ln.readN(en, len(ln) - en).toStr()
-                all[idx] = CursorPos(cp.line, st + len(rep) + 1, 0, 0)
-                editCol = sC
+                st = snapUtf8Boundary(ln, clamp(cp.startCol() - 1, 0, len(ln)))
+                en = snapUtf8Boundary(ln, clamp(cp.endCol() - 1, st, len(ln)))
+                updated = ln.readN(0, st).toStr() + snip + ln.readN(en, len(ln) - en).toStr()
+                _ = this.replaceLine(cp.line, updated)
+                all[idx] = CursorPos(cp.line, st + len(snip) + 1, 0, 0)
+                editCol = st + 1
                 changed = true
-            } else if mode == "insert" {
-                pos = clamp(cp.col - 1, 0, len(ln))
-                workLines[cp.line - 1] = ln.readN(0, pos).toStr() + snippet + ln.readN(pos, len(ln) - pos).toStr()
-                all[idx] = CursorPos(cp.line, pos + len(snippet) + 1, 0, 0)
+            } else {
+                pos = snapUtf8Boundary(ln, clamp(cp.col - 1, 0, len(ln)))
+                updated = ln.readN(0, pos).toStr() + snip + ln.readN(pos, len(ln) - pos).toStr()
+                _ = this.replaceLine(cp.line, updated)
+                all[idx] = CursorPos(cp.line, pos + len(snip) + 1, 0, 0)
                 changed = true
-            } else if mode == "backspace" {
-                pos = clamp(cp.col - 1, 0, len(ln))
-                if pos > 0 {
-                    prev = bufUtf8Prev(ln, pos)
-                    workLines[cp.line - 1] = ln.readN(0, prev).toStr() + ln.readN(pos, len(ln) - pos).toStr()
-                    all[idx] = CursorPos(cp.line, prev + 1, 0, 0)
-                    changed = true
-                }
-            } else if mode == "delete" {
-                pos = clamp(cp.col - 1, 0, len(ln))
-                if pos < len(ln) {
-                    nxt = bufUtf8Next(ln, pos)
-                    workLines[cp.line - 1] = ln.readN(0, pos).toStr() + ln.readN(nxt, len(ln) - nxt).toStr()
-                    all[idx] = CursorPos(cp.line, pos + 1, 0, 0)
-                    changed = true
-                }
             }
-            delta = len(workLines[cp.line - 1]) - oldLen
+            delta = len(this.lineAt(cp.line)) - oldLen
             if delta != 0 {
                 for prevOi in range(oi) {
                     pIdx = order[prevOi]
@@ -939,15 +1284,114 @@ class TextBuffer {
                 }
             }
         }
-        if !changed { return false }
-        this.replaceAllText(workLines.join("\n"))
-        this.cursorLine = all[0].line
-        this.cursorCol = all[0].col
-        this.clearSelection()
-        this.extraCursors.clear()
-        for i in range(1, len(all)) {
-            this.extraCursors.push(all[i])
+        if !changed {
+            this.endTransaction()
+            return false
         }
+        this.restoreCursors(all)
+        this.normalizeCursors()
+        this.endTransaction()
+        return true
+    }
+
+    func applyMultiCursorOp(mode: str, snippet: str) -> bool {
+        if len(this.extraCursors) == 0 { return false }
+        _ = this.mergeOverlappingCursors()
+        all = this.collectAllCursors()
+        n = len(all)
+        order = this.sortCursorIndicesDesc(all)
+        this.beginTransaction()
+        changed = false
+        for oi in range(n) {
+            idx = order[oi]
+            cp = all[idx]
+            if cp.line < 1 || cp.line > this.lineCount() { continue }
+            ln = this.lineAt(cp.line)
+            oldLen = len(ln)
+            editCol = cp.col
+            lineDelta = 0
+            if cp.hasSelection() && cp.anchorLine == cp.line {
+                st = snapUtf8Boundary(ln, clamp(cp.startCol() - 1, 0, len(ln)))
+                en = snapUtf8Boundary(ln, clamp(cp.endCol() - 1, st, len(ln)))
+                rep = snippet
+                if mode != "insert" { rep = "" }
+                _ = this.replaceLine(cp.line, ln.readN(0, st).toStr() + rep + ln.readN(en, len(ln) - en).toStr())
+                all[idx] = CursorPos(cp.line, st + len(rep) + 1, 0, 0)
+                editCol = st + 1
+                changed = true
+            } else if mode == "insert" {
+                pos = snapUtf8Boundary(ln, clamp(cp.col - 1, 0, len(ln)))
+                if !snippet.contains("\n") {
+                    _ = this.replaceLine(cp.line, ln.readN(0, pos).toStr() + snippet + ln.readN(pos, len(ln) - pos).toStr())
+                    all[idx] = CursorPos(cp.line, pos + len(snippet) + 1, 0, 0)
+                } else {
+                    parts = snippet.split("\n")
+                    pre = ln.readN(0, pos).toStr()
+                    post = ln.readN(pos, len(ln) - pos).toStr()
+                    _ = this.replaceLine(cp.line, pre + parts[0])
+                    for pi in range(1, len(parts) - 1) { _ = this.insertLine(cp.line + pi, parts[pi]) }
+                    lastP = parts[len(parts) - 1]
+                    _ = this.insertLine(cp.line + len(parts) - 1, lastP + post)
+                    lineDelta = len(parts) - 1
+                    all[idx] = CursorPos(cp.line + lineDelta, len(lastP) + 1, 0, 0)
+                }
+                changed = true
+            } else if mode == "backspace" {
+                pos = snapUtf8Boundary(ln, clamp(cp.col - 1, 0, len(ln)))
+                if pos > 0 {
+                    prev = bufUtf8Prev(ln, pos)
+                    _ = this.replaceLine(cp.line, ln.readN(0, prev).toStr() + ln.readN(pos, len(ln) - pos).toStr())
+                    all[idx] = CursorPos(cp.line, prev + 1, 0, 0)
+                    changed = true
+                } else if cp.line > 1 {
+                    prevLn = this.lineAt(cp.line - 1)
+                    jCol = len(prevLn) + 1
+                    _ = this.replaceLine(cp.line - 1, prevLn + ln)
+                    _ = this.deleteLine(cp.line)
+                    lineDelta = -1
+                    all[idx] = CursorPos(cp.line - 1, jCol, 0, 0)
+                    changed = true
+                }
+            } else if mode == "delete" {
+                pos = snapUtf8Boundary(ln, clamp(cp.col - 1, 0, len(ln)))
+                if pos < len(ln) {
+                    nxt = bufUtf8Next(ln, pos)
+                    _ = this.replaceLine(cp.line, ln.readN(0, pos).toStr() + ln.readN(nxt, len(ln) - nxt).toStr())
+                    all[idx] = CursorPos(cp.line, pos + 1, 0, 0)
+                    changed = true
+                } else if cp.line < this.lineCount() {
+                    nxtLn = this.lineAt(cp.line + 1)
+                    _ = this.replaceLine(cp.line, ln + nxtLn)
+                    _ = this.deleteLine(cp.line + 1)
+                    lineDelta = -1
+                    all[idx] = CursorPos(cp.line, pos + 1, 0, 0)
+                    changed = true
+                }
+            }
+            if lineDelta != 0 {
+                for prevOi in range(oi) {
+                    pIdx = order[prevOi]
+                    if all[pIdx].line > cp.line { all[pIdx].line += lineDelta }
+                }
+            } else {
+                delta = len(this.lineAt(cp.line)) - oldLen
+                if delta != 0 {
+                    for prevOi in range(oi) {
+                        pIdx = order[prevOi]
+                        if all[pIdx].line == cp.line && all[pIdx].col >= editCol {
+                            all[pIdx].col = max(1, all[pIdx].col + delta)
+                        }
+                    }
+                }
+            }
+        }
+        if !changed {
+            this.endTransaction()
+            return false
+        }
+        this.restoreCursors(all)
+        this.normalizeCursors()
+        this.endTransaction()
         return true
     }
 
@@ -965,35 +1409,21 @@ class TextBuffer {
 
     func insertNewlineWithIndentMulti() -> bool {
         if len(this.extraCursors) == 0 { return false }
+        _ = this.mergeOverlappingCursors()
         all = this.collectAllCursors()
         n = len(all)
-        order: List<int> = []
-        for i in range(n) { order.push(i) }
-        for i in range(n) {
-            for j in range(i + 1, n) {
-                a = all[order[i]]
-                b = all[order[j]]
-                if b.line > a.line || (b.line == a.line && b.col > a.col) {
-                    tmp = order[i]
-                    order[i] = order[j]
-                    order[j] = tmp
-                }
-            }
-        }
-        workLines: List<str> = []
-        for i in range(len(this.lines)) { workLines.push(this.lines[i]) }
+        order = this.sortCursorIndicesDesc(all)
+        this.beginTransaction()
         for oi in range(n) {
             idx = order[oi]
             cp = all[idx]
-            if cp.line < 1 || cp.line > len(workLines) { continue }
-            ln = workLines[cp.line - 1]
-            st = clamp(cp.col - 1, 0, len(ln))
+            if cp.line < 1 || cp.line > this.lineCount() { continue }
+            ln = this.lineAt(cp.line)
+            st = snapUtf8Boundary(ln, clamp(cp.col - 1, 0, len(ln)))
             en = st
             if cp.hasSelection() && cp.anchorLine == cp.line {
-                sC = min(cp.anchorCol, cp.col)
-                eC = max(cp.anchorCol, cp.col)
-                st = clamp(sC - 1, 0, len(ln))
-                en = clamp(eC - 1, st, len(ln))
+                st = snapUtf8Boundary(ln, clamp(cp.startCol() - 1, 0, len(ln)))
+                en = snapUtf8Boundary(ln, clamp(cp.endCol() - 1, st, len(ln)))
             }
             pre = ln.readN(0, st).toStr()
             post = ln.readN(en, len(ln) - en).toStr()
@@ -1001,39 +1431,24 @@ class TextBuffer {
             if pre.trim().endsWith("{") || pre.trim().endsWith(":") {
                 indent = indent + "    "
             }
-            workLines[cp.line - 1] = pre
-            nextLineText = indent + post.trimStart()
-            if cp.line >= len(workLines) {
-                workLines.push(nextLineText)
-            } else {
-                workLines.insert(cp.line, nextLineText)
-            }
+            _ = this.replaceLine(cp.line, pre)
+            _ = this.insertLine(cp.line + 1, indent + post.trimStart())
             for prevOi in range(oi) {
                 pIdx = order[prevOi]
-                if all[pIdx].line > cp.line {
-                    all[pIdx].line += 1
-                }
+                if all[pIdx].line > cp.line { all[pIdx].line += 1 }
             }
             all[idx] = CursorPos(cp.line + 1, len(indent) + 1, 0, 0)
         }
-        this.replaceAllText(workLines.join("\n"))
-        this.cursorLine = all[0].line
-        this.cursorCol = all[0].col
-        this.clearSelection()
-        this.extraCursors.clear()
-        for i in range(1, len(all)) {
-            this.extraCursors.push(all[i])
-        }
+        this.restoreCursors(all)
         this.normalizeCursors()
+        this.endTransaction()
         return true
     }
 
     func foldStartingAt(startLine: int) -> FoldRegion? {
         folds = this.detectFolds()
         for i in range(len(folds)) {
-            if folds[i].startLine == startLine {
-                return folds[i]
-            }
+            if folds[i].startLine == startLine { return folds[i] }
         }
         return nil
     }
@@ -1048,6 +1463,20 @@ class TextBuffer {
         next = !this.isFoldCollapsed(startLine)
         this.collapsedFoldStarts.set(startLine, next)
         return true
+    }
+
+    func foldLevel(level: int) -> int {
+        folds = this.detectFoldsWithIndent(true)
+        count = 0
+        for i in range(len(folds)) {
+            if folds[i].depth >= level {
+                this.collapsedFoldStarts.set(folds[i].startLine, true)
+                count += 1
+            } else {
+                this.collapsedFoldStarts.set(folds[i].startLine, false)
+            }
+        }
+        return count
     }
 
     func foldAll() -> int {
@@ -1074,9 +1503,7 @@ class TextBuffer {
         folds = this.detectFolds()
         for i in range(len(folds)) {
             f = folds[i]
-            if f.collapsed && lineNo > f.startLine && lineNo <= f.endLine {
-                return true
-            }
+            if f.collapsed && lineNo > f.startLine && lineNo <= f.endLine { return true }
         }
         return false
     }
@@ -1084,7 +1511,7 @@ class TextBuffer {
     func visibleLineNumbers() -> List<int> {
         folds = this.detectFolds()
         out: List<int> = []
-        n = len(this.lines)
+        n = this.lineCount()
         for lineNo in range(1, n + 1) {
             hidden = false
             for fi in range(len(folds)) {
@@ -1094,9 +1521,7 @@ class TextBuffer {
                     break
                 }
             }
-            if !hidden {
-                out.push(lineNo)
-            }
+            if !hidden { out.push(lineNo) }
         }
         return out
     }

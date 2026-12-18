@@ -1,0 +1,207 @@
+# upstudio/src/toolchain/dap_transport.up - DAP Content-Length framing, JSON-RPC request builders, response parsers & live runner
+
+import os
+import file
+import json
+import path
+import process
+import time
+import VariableNode, parseStructuredChildren, inferValueType from toolchain.debug_eval
+import Breakpoint from toolchain.dap_breakpoints
+import StackFrame from toolchain.dap_session
+
+class DapCapabilities {
+    supportsConfigDone: bool
+    supportsFuncBreakpoints: bool
+    supportsCondBreakpoints: bool
+    supportsEvaluateForHovers: bool
+    supportsTerminate: bool
+    supportsSetVariable: bool
+
+    func init() {
+        this.supportsConfigDone = false
+        this.supportsFuncBreakpoints = false
+        this.supportsCondBreakpoints = false
+        this.supportsEvaluateForHovers = false
+        this.supportsTerminate = false
+        this.supportsSetVariable = false
+    }
+}
+
+class DapSessionResult {
+    ok: bool
+    targetFile: str
+    stoppedReason: str
+    verifiedBreakpoints: int
+    frameCount: int
+    localCount: int
+    evalResult: str
+    liveObjects: int
+    liveStrings: int
+    scopeDepth: int
+    rssKiB: int
+    exitedCode: int
+    terminated: bool
+    elapsedMs: int
+    rawMessages: int
+    stdoutOutput: str
+    stepStops: int
+
+    func init(ok: bool, targetFile: str) {
+        this.ok = ok
+        this.targetFile = targetFile
+        this.stoppedReason = ""
+        this.verifiedBreakpoints = 0
+        this.frameCount = 0
+        this.localCount = 0
+        this.evalResult = ""
+        this.liveObjects = 0
+        this.liveStrings = 0
+        this.scopeDepth = 0
+        this.rssKiB = 0
+        this.exitedCode = -1
+        this.terminated = false
+        this.elapsedMs = 0
+        this.rawMessages = 0
+        this.stdoutOutput = ""
+        this.stepStops = 0
+    }
+}
+
+func dapFrame(jsonBody: str) -> str {
+    return "Content-Length: " + str(len(jsonBody)) + "\r\n\r\n" + jsonBody
+}
+
+func dapFindFrom(hay: str, needle: str, start: int) -> int {
+    n = len(hay)
+    if start < 0 || start >= n { return -1 }
+    sub = hay.readN(start, n - start).toStr()
+    rel = sub.indexOf(needle)
+    if rel < 0 { return -1 }
+    return start + rel
+}
+
+func dapUnframe(rawStream: str) -> List<str> {
+    out: List<str> = []
+    n = len(rawStream)
+    pos = 0
+    while pos < n {
+        hdrPos = dapFindFrom(rawStream, "Content-Length:", pos)
+        if hdrPos < 0 { break }
+        sep = dapFindFrom(rawStream, "\r\n\r\n", hdrPos)
+        sepLen = 4
+        sepLf = dapFindFrom(rawStream, "\n\n", hdrPos)
+        if sepLf >= 0 && (sep < 0 || sepLf < sep) {
+            sep = sepLf
+            sepLen = 2
+        }
+        if sep < 0 { break }
+        lenStr = rawStream.readN(hdrPos + 15, sep - (hdrPos + 15)).toStr().trim()
+        bodyLen = lenStr.toInt()
+        bodyStart = sep + sepLen
+        if bodyLen <= 0 || bodyStart + bodyLen > n { break }
+        out.push(rawStream.readN(bodyStart, bodyLen).toStr())
+        pos = bodyStart + bodyLen
+    }
+    return out
+}
+
+func dapBuildReqMsg(seq: int, command: str, args: Json) -> str {
+    body = json.object()
+        .setInt("seq", seq)
+        .setStr("type", "request")
+        .setStr("command", command)
+        .set("arguments", args)
+        .stringify()
+    return dapFrame(body)
+}
+
+func dapBuildSetBreakpointsFull(seq: int, filePath: str, bps: List<Breakpoint>) -> str {
+    bpArr = json.array()
+    for i in range(len(bps)) {
+        bp = bps[i]
+        if !bp.enabled || bp.line <= 0 { continue }
+        o = json.object().setInt("line", bp.line)
+        if bp.condition.trim() != "" { o = o.setStr("condition", bp.condition.trim()) }
+        if bp.hitCondition.trim() != "" { o = o.setStr("hitCondition", bp.hitCondition.trim()) }
+        if bp.logMessage.trim() != "" { o = o.setStr("logMessage", bp.logMessage.trim()) }
+        bpArr.push(o)
+    }
+    args = json.object()
+        .set("source", json.object().setStr("path", filePath))
+        .set("breakpoints", bpArr)
+    return dapBuildReqMsg(seq, "setBreakpoints", args)
+}
+
+func dapParseInitCaps(body: Json) -> DapCapabilities {
+    caps = DapCapabilities()
+    if body.kind() != "object" { return caps }
+    if body.has("supportsConfigurationDoneRequest") { caps.supportsConfigDone = body.get("supportsConfigurationDoneRequest").asBool() }
+    if body.has("supportsFunctionBreakpoints") { caps.supportsFuncBreakpoints = body.get("supportsFunctionBreakpoints").asBool() }
+    if body.has("supportsConditionalBreakpoints") { caps.supportsCondBreakpoints = body.get("supportsConditionalBreakpoints").asBool() }
+    if body.has("supportsEvaluateForHovers") { caps.supportsEvaluateForHovers = body.get("supportsEvaluateForHovers").asBool() }
+    if body.has("supportsTerminateRequest") { caps.supportsTerminate = body.get("supportsTerminateRequest").asBool() }
+    if body.has("supportsSetVariable") { caps.supportsSetVariable = body.get("supportsSetVariable").asBool() }
+    return caps
+}
+
+func dapParseFramesBody(body: Json, fallbackFile: str) -> List<StackFrame> {
+    out: List<StackFrame> = []
+    if !body.has("stackFrames") { return out }
+    arr = body.get("stackFrames")
+    for i in range(arr.len()) {
+        it = arr.at(i)
+        fnNm = it.get("name").asStr()
+        ln = 1
+        if it.has("line") { ln = max(1, int(it.get("line").asInt())) }
+        fp = fallbackFile
+        if it.has("source") && it.get("source").has("path") {
+            fp = it.get("source").get("path").asStr()
+        }
+        sf = StackFrame(i, fnNm, path.base(fp) + ":" + str(ln))
+        sf.filePath = fp
+        sf.line = ln
+        out.push(sf)
+    }
+    return out
+}
+
+func dapIsMemoryStatsArray(arr: Json) -> bool {
+    if arr.len() <= 0 { return false }
+    for i in range(arr.len()) {
+        nm0 = arr.at(i).get("name").asStr()
+        if nm0 != "liveObjects" && nm0 != "liveStrings" && nm0 != "scopeDepth" && nm0 != "rssKiB" && nm0 != "traceEvents" {
+            return false
+        }
+    }
+    return true
+}
+
+func dapParseVariableNodes(arr: Json) -> List<VariableNode> {
+    parsed: List<VariableNode> = []
+    for i in range(arr.len()) {
+        it = arr.at(i)
+        nm = it.get("name").asStr()
+        vl = it.get("value").asStr()
+        tp = inferValueType(vl)
+        if it.has("type") && it.get("type").asStr() != "" { tp = it.get("type").asStr() }
+        mem = ""
+        if it.has("memoryReference") { mem = it.get("memoryReference").asStr() }
+        vid = "dap." + nm
+        vn = VariableNode(vid, nm, tp, vl, mem)
+        kids = parseStructuredChildren(vid, vl)
+        for k in range(len(kids)) { vn.addChild(kids[k]) }
+        parsed.push(vn)
+    }
+    return parsed
+}
+
+func dapRunRawCommand(payload: str, tag: str) -> List<str> {
+    tmpIn = path.join(file.tempDir(), "upstudio_dap_" + tag + "_" + str(os.pid()) + "_" + str(time.nowUs()) + ".dap")
+    file.writeAll(tmpIn, payload)
+    errRedir = "2>/dev/null"
+    if os.platform() == "windows" { errRedir = "2>nul" }
+    raw = process.capture("up debug --dap < \"" + tmpIn + "\" " + errRedir)
+    if file.exists(tmpIn) { file.remove(tmpIn) }
+    return dapUnframe(raw)
+}

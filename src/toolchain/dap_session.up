@@ -1,0 +1,265 @@
+# upstudio/src/toolchain/dap_session.up - StackFrame, RunConfiguration, trace events, udb output parsers & frame helpers
+
+import file
+import json
+import path
+import VariableNode, parseStructuredChildren, inferValueType from toolchain.debug_eval
+
+class RunConfiguration {
+    name: str
+    entryFile: str
+    profile: str
+    args: List<str>
+    cwd: str
+
+    func init(name: str, entryFile: str, profile: str, cwd: str) {
+        this.name = name
+        this.entryFile = entryFile
+        this.profile = profile
+        this.args = []
+        this.cwd = cwd
+    }
+}
+
+class InlineVarHint {
+    line: int
+    label: str
+
+    func init(line: int, label: str) {
+        this.line = line
+        this.label = label
+    }
+}
+
+class StackFrame {
+    index: int
+    funcName: str
+    filePath: str
+    location: str
+    line: int
+    locals: List<VariableNode>
+    inlineHints: List<InlineVarHint>
+
+    func init(index: int, funcName: str, location: str) {
+        this.index = index
+        this.funcName = funcName
+        this.filePath = location
+        this.location = location
+        this.line = 1
+        this.locals = []
+        this.inlineHints = []
+    }
+}
+
+class DebugRunResult {
+    ok: bool
+    engine: str
+    targetFile: str
+    output: str
+    frames: List<StackFrame>
+    locals: Map<str, str>
+    watchValues: Map<str, str>
+    elapsedMs: int
+
+    func init(ok: bool, engine: str, targetFile: str, output: str, elapsedMs: int) {
+        this.ok = ok
+        this.engine = engine
+        this.targetFile = targetFile
+        this.output = output
+        this.frames = []
+        this.locals = Map<str, str>()
+        this.watchValues = Map<str, str>()
+        this.elapsedMs = elapsedMs
+    }
+}
+
+class DebugTraceEvent {
+    seq: int
+    elapsedMs: int
+    action: str
+    location: str
+    detail: str
+
+    func init(seq: int, elapsedMs: int, action: str, location: str, detail: str) {
+        this.seq = seq
+        this.elapsedMs = elapsedMs
+        this.action = action
+        this.location = location
+        this.detail = detail
+    }
+}
+
+func makeSeedAppFrameVars(stepCount: int) -> List<VariableNode> {
+    out: List<VariableNode> = []
+    out.push(VariableNode("f0.workspaceDir", "workspaceDir", "str", "\"repos/upstudio\"", "0x7f10a0"))
+    appNode = VariableNode("f0.app", "app", "UpStudioApp", "UpStudioApp { theme, modules, lsp }", "0x7f10c8")
+    themeNode = VariableNode("f0.app.theme", "theme", "Theme", "{ id: \"uplight-dark\", dark: true }", "0x7f10e0")
+    themeNode.addChild(VariableNode("f0.app.theme.id", "id", "str", "\"uplight-dark\"", ""))
+    themeNode.addChild(VariableNode("f0.app.theme.dark", "dark", "bool", "true", ""))
+    appNode.addChild(themeNode)
+    modsNode = VariableNode("f0.app.modules", "modules", "List<Module>", "[up-fmt, up-lint, up-lsp, udb, profiler, ssh]", "0x7f1120")
+    modsNode.addChild(VariableNode("f0.app.modules.count", "count", "int", "6", ""))
+    modsNode.addChild(VariableNode("f0.app.modules[0]", "[0]", "str", "\"up-fmt\"", ""))
+    modsNode.addChild(VariableNode("f0.app.modules[1]", "[1]", "str", "\"up-lint\"", ""))
+    modsNode.addChild(VariableNode("f0.app.modules[2]", "[2]", "str", "\"up-lsp\"", ""))
+    appNode.addChild(modsNode)
+    appNode.expanded = true
+    out.push(appNode)
+    out.push(VariableNode("f0.startupUs", "startupUs", "int", str(8240 + stepCount * 115), "0x7f1160"))
+    out.push(VariableNode("f0.stepCount", "stepCount", "int", str(stepCount), "0x7f1168"))
+    out.push(VariableNode("f0.lspReady", "lspReady", "bool", "true", "0x7f1170"))
+    return out
+}
+
+func makeSeedIndexerFrameVars(stepCount: int) -> List<VariableNode> {
+    out: List<VariableNode> = []
+    out.push(VariableNode("f1.rootDir", "rootDir", "str", "\"repos/upstudio\"", "0x7f2010"))
+    out.push(VariableNode("f1.fileCount", "fileCount", "int", str(48 + stepCount), "0x7f2018"))
+    out.push(VariableNode("f1.symbolCount", "symbolCount", "int", "312", "0x7f2020"))
+    stats = VariableNode("f1.stats", "stats", "IndexStats", "{ elapsedMs: 6, errors: 0 }", "0x7f2040")
+    stats.addChild(VariableNode("f1.stats.elapsedMs", "elapsedMs", "int", "6", ""))
+    stats.addChild(VariableNode("f1.stats.errors", "errors", "int", "0", ""))
+    out.push(stats)
+    return out
+}
+
+func makeSeedMainFrameVars() -> List<VariableNode> {
+    out: List<VariableNode> = []
+    args = VariableNode("f2.args", "args", "List<str>", "[\"upstudio\", \"--gui\"]", "0x7f3010")
+    args.addChild(VariableNode("f2.args[0]", "[0]", "str", "\"upstudio\"", ""))
+    args.addChild(VariableNode("f2.args[1]", "[1]", "str", "\"--gui\"", ""))
+    out.push(args)
+    out.push(VariableNode("f2.exitCode", "exitCode", "int", "0", "0x7f3028"))
+    return out
+}
+
+func parseUdbLocation(locText: str, fallbackFile: str) -> StackFrame {
+    idx = 0
+    fnName = locText
+    fp = fallbackFile
+    ln = 1
+    t = locText.trim()
+    if t.startsWith("#") {
+        sp = t.indexOf(" ")
+        if sp > 1 {
+            idx = t.readN(1, sp - 1).toStr().toInt()
+            rest = t.readN(sp + 1, len(t) - sp - 1).toStr().trim()
+            atIdx = rest.indexOf(" at ")
+            if atIdx > 0 {
+                fnName = rest.readN(0, atIdx).toStr().trim()
+                locPart = rest.readN(atIdx + 4, len(rest) - atIdx - 4).toStr().trim()
+                colon = locPart.lastIndexOf(":")
+                if colon > 0 {
+                    fp = locPart.readN(0, colon).toStr().trim()
+                    ln = max(1, locPart.readN(colon + 1, len(locPart) - colon - 1).toStr().trim().toInt())
+                } else {
+                    fp = locPart
+                }
+            } else {
+                fnName = rest
+            }
+        }
+    }
+    sf = StackFrame(idx, fnName, fp + ":" + str(ln))
+    sf.filePath = fp
+    sf.line = ln
+    return sf
+}
+
+func parseUdbLocalLine(line: str, frameIdx: int) -> VariableNode? {
+    eq = line.indexOf(" = ")
+    if eq <= 0 { return nil }
+    lhs = line.readN(0, eq).toStr().trim()
+    rhs = line.readN(eq + 3, len(line) - eq - 3).toStr().trim()
+    if lhs == "" { return nil }
+    vName = lhs
+    vType = inferValueType(rhs)
+    col = lhs.indexOf(":")
+    if col > 0 {
+        vName = lhs.readN(0, col).toStr().trim()
+        vType = lhs.readN(col + 1, len(lhs) - col - 1).toStr().trim()
+    }
+    if vName == "" || vName.contains(" ") { return nil }
+    vid = "f" + str(frameIdx) + "." + vName
+    node = VariableNode(vid, vName, vType, rhs, "")
+    kids = parseStructuredChildren(vid, rhs)
+    for k in range(len(kids)) { node.addChild(kids[k]) }
+    return node
+}
+
+func rebuildFrameInlineHints(f: StackFrame) -> nil {
+    f.inlineHints.clear()
+    ln = max(1, f.line)
+    summary = StrBuf()
+    shown = 0
+    for i in range(len(f.locals)) {
+        nd = f.locals[i]
+        if nd.hasChildren() { continue }
+        if shown > 0 { summary.append("  ") }
+        summary.append(nd.name + " = " + nd.value)
+        shown += 1
+        if shown >= 3 { break }
+    }
+    if shown > 0 { f.inlineHints.push(InlineVarHint(ln, summary.str())) }
+    extra = StrBuf()
+    extraCnt = 0
+    for i in range(len(f.locals)) {
+        nd = f.locals[i]
+        if !nd.hasChildren() { continue }
+        for j in range(len(nd.children)) {
+            ch = nd.children[j]
+            if ch.changed {
+                if extraCnt > 0 { extra.append("  ") }
+                extra.append(nd.name + "." + ch.name + " = " + ch.value)
+                extraCnt += 1
+            }
+            for k in range(len(ch.children)) {
+                gc = ch.children[k]
+                if gc.changed {
+                    if extraCnt > 0 { extra.append("  ") }
+                    extra.append(nd.name + "." + ch.name + "." + gc.name + " = " + gc.value)
+                    extraCnt += 1
+                }
+            }
+        }
+    }
+    if extraCnt > 0 { f.inlineHints.push(InlineVarHint(ln + 1, extra.str())) }
+}
+
+func saveLaunchConfigsDisk(rootDir: str, configs: List<RunConfiguration>) -> bool {
+    cfgDir = path.join(rootDir, ".upstudio")
+    file.mkdirAll(cfgDir)
+    arr = json.array()
+    for i in range(len(configs)) {
+        c = configs[i]
+        arr.push(
+            json.object()
+                .setStr("name", c.name)
+                .setStr("entryFile", c.entryFile)
+                .setStr("profile", c.profile)
+                .setStr("cwd", c.cwd)
+        )
+    }
+    root = json.object().setStr("version", "0.2.0").set("configurations", arr)
+    file.writeAll(path.join(cfgDir, "launch.json"), root.stringify() + "\n")
+    return true
+}
+
+func loadLaunchConfigsDisk(rootDir: str) -> List<RunConfiguration> {
+    out: List<RunConfiguration> = []
+    p = path.join(rootDir, ".upstudio/launch.json")
+    if !file.exists(p) { return out }
+    obj = json.parse(file.readAll(p))
+    if obj.kind() != "object" || !obj.has("configurations") { return out }
+    arr = obj.get("configurations")
+    for i in range(arr.len()) {
+        item = arr.at(i)
+        out.push(RunConfiguration(
+            item.get("name").asStr(),
+            item.get("entryFile").asStr(),
+            item.get("profile").asStr(),
+            item.get("cwd").asStr()
+        ))
+    }
+    return out
+}

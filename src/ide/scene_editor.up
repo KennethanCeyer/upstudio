@@ -4,6 +4,7 @@ import TextBuffer from core.buffer
 import UpStudioApp from ide.studio_app
 import defaultShortcutCheatsheet, buildRecentProjectsList, workspaceEmptyKind from ide.workspace_ops
 import IdeScene, IdePalette, truncateText, padLineNum, iconForFile, estimateTextWidthPx, paintImePreedit, paintScrollbar from ide.scene_types
+import UI_STICKY_ROW_H, uiGutterChangeColor from ide.ui_tokens
 import paintQuickFixPopover from ide.quickfix_ui
 import paintBreakpointBadge, paintDataTipPopover from ide.debug_ui
 import paintSideBySideDiffPane from ide.git_ui
@@ -323,6 +324,23 @@ func computeSoftWrapSegments(srcLine: str, maxChars: int) -> List<WrapSegment> {
     return out
 }
 
+func paintStickyScrollBar(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: TextBuffer, x: int, y: int, w: int, miniW: int, topLine: int) -> int {
+    if !app.stickyScrollEnabled || topLine <= 1 { return 0 }
+    headers = buf.stickyScrollHeaders(topLine, 3)
+    if len(headers) == 0 { return 0 }
+    barH = len(headers) * UI_STICKY_ROW_H + 4
+    sc.fillRect(float(x + 4), float(y), float(w - miniW - 8), float(barH), pal.bgSubtle, 0.96)
+    sc.line(float(x + 4), float(y + barH), float(x + w - miniW - 4), float(y + barH), pal.borderHairline, 1.0)
+    for i in range(len(headers)) {
+        hd = headers[i]
+        hy = y + 2 + i * UI_STICKY_ROW_H
+        sc.text(padLineNum(hd.line), float(x + 24), float(hy + 2), pal.textMuted, "monoSm")
+        sc.text(truncateText(hd.label, max(20, (w - miniW - 90) / 8)), float(x + 74 + hd.depth * 10), float(hy + 2), pal.textSecondary, "monoSm")
+        sc.addHit("jumpLine", str(hd.line), x + 4, hy, w - miniW - 8, UI_STICKY_ROW_H)
+    }
+    return barH
+}
+
 func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: TextBuffer, lang: str, relPath: str, isPrimary: bool, x: int, y: int, w: int, h: int) -> nil {
     gutterW = 66
     miniW = 0
@@ -333,12 +351,17 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
     charW = editorCharWidthPx(app.settings.fontSize)
     lineH = editorLineHeightPx(app.settings.fontSize, app.settings.uiDensity)
 
-    visLines = max(1, (h - 14) / lineH)
     visibleNums = buf.visibleLineNumbers()
     startLn = 0
     if isPrimary {
         startLn = clamp(app.editorScrollLine, 0, max(0, len(visibleNums) - 1))
     }
+    stickyH = 0
+    if isPrimary && startLn > 0 && startLn < len(visibleNums) {
+        stickyH = paintStickyScrollBar(sc, app, pal, buf, x, y, w, miniW, visibleNums[startLn])
+    }
+    codeTopY = y + stickyH
+    visLines = max(1, (h - stickyH - 14) / lineH)
     maxChars = max(16, codeW / charW)
     caretPx = x + gutterW + 12
     caretPy = y + 28
@@ -365,10 +388,30 @@ func paintCodeBufferPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
         for si in range(len(segs)) {
             if visRow >= visLines { break }
             seg = segs[si]
-            ry = y + 8 + visRow * lineH
+            ry = codeTopY + 8 + visRow * lineH
             visRow += 1
             isFirstSeg = !seg.isContinuation
             isLastSeg = si == len(segs) - 1
+
+            # Git inline gutter change marker bar (added/modified/deleted)
+            if isFirstSeg && isPrimary {
+                gKind = app.git.gutterKindForLine(relPath, lineNo)
+                if gKind != "" {
+                    gCol = uiGutterChangeColor(gKind, pal.isDark)
+                    sc.roundRect(float(x + gutterW - 3), float(ry), 2.5, float(lineH - 2), 1.0, gCol, 0.9)
+                }
+            }
+
+            # 3-way merge conflict inline action strip on <<<<<<< header lines
+            if isFirstSeg && isPrimary && srcLine.startsWith("<<<<<<<") {
+                sc.roundRect(float(x + gutterW + 6), float(ry - 2), float(codeW), float(lineH), 4.0, pal.bgElevated, 0.95)
+                sc.text("Accept Current", float(x + gutterW + 12), float(ry + 2), pal.diffAdd, "uiCaption")
+                sc.addHit("action", "git.conflict.current:0", x + gutterW + 10, ry - 2, 92, lineH)
+                sc.text("Accept Incoming", float(x + gutterW + 112), float(ry + 2), pal.tokKeyword, "uiCaption")
+                sc.addHit("action", "git.conflict.incoming:0", x + gutterW + 110, ry - 2, 102, lineH)
+                sc.text("Accept Both", float(x + gutterW + 222), float(ry + 2), pal.textPrimary, "uiCaption")
+                sc.addHit("action", "git.conflict.both:0", x + gutterW + 220, ry - 2, 82, lineH)
+            }
 
             # Active line or paused debugger highlight
             if isPrimary && app.debugger.state == "paused" && app.debugger.currentLine == lineNo {
@@ -753,7 +796,7 @@ func paintJsonViewerPane(sc: IdeScene, app: UpStudioApp, pal: IdePalette, buf: T
     sc.text(truncateText(hdr, max(20, (w - 32) / 7)), float(x + 18), float(y + 12), pal.diffAdd, "monoSm")
 
     lines = vr.formatted.split("\n")
-    if !vr.valid { lines = buf.lines }
+    if !vr.valid { lines = buf.allLines() }
     ry = y + 38
     maxRows = max(1, (h - 48) / 20)
     startIdx = clamp(app.viewerScroll, 0, max(0, len(lines) - 1))

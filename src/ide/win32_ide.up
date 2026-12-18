@@ -4,6 +4,7 @@ import c
 import time
 import UpStudioApp from ide.studio_app
 import IdeScene, DrawCmd, winMonoPixelHeight, winVkToKeyName from ide.scene_types
+import uiUpLogoPointsX, uiUpLogoPointsY from ide.ui_tokens
 import remixIconPolys from ide.remix_paths
 import buildIdeScene, handleIdeKeyFull, dispatchIdeMouseWithMods, dispatchIdeScroll, updateSplitterDrag, endSplitterDrag, updateIdeHover from ide.ide_scene
 import encodeUtf8Cp from upkit.native.term_state
@@ -28,19 +29,9 @@ func wIdeSetPolyFillMode(hdc: Ptr, mode: int32) -> int32
 @c.extern(lib = "kernel32.dll", sym = "lstrlenW")
 func wIdeStrLenW(p: Ptr) -> int32
 
-func winIdeLogoPointsX() -> List<float> {
-    return [
-        80.0, 69.5, 73.8, 69.9, 50.8, 19.5, 2.8, 24.5, 48.1, 71.1,
-        79.0, 86.0, 88.9, 111.9, 135.5, 157.2, 140.5, 109.2, 90.1, 86.2, 90.5
-    ]
-}
+func winIdeLogoPointsX() -> List<float> { return uiUpLogoPointsX() }
 
-func winIdeLogoPointsY() -> List<float> {
-    return [
-        110.2, 102.3, 85.3, 70.5, 77.6, 54.0, 1.8, 28.2, 41.6, 56.2,
-        42.8, 46.8, 56.2, 41.6, 28.2, 1.8, 54.0, 77.6, 70.5, 85.3, 102.3
-    ]
-}
+func winIdeLogoPointsY() -> List<float> { return uiUpLogoPointsY() }
 
 func winIdeDecodeUtf16(p: Ptr, wcharCount: int) -> str {
     if p.isNull() || wcharCount <= 0 { return "" }

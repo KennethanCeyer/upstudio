@@ -1,0 +1,563 @@
+# upstudio/src/core/rope_buffer.up - O(log N) AVL Weight-Balanced Chunked Rope for large files (10MB+, 100k+ lines)
+
+const ROPE_CHUNK_MAX: int = 256
+const ROPE_CHUNK_SPLIT: int = 128
+
+class RopeNode {
+    isLeaf: bool
+    height: int
+    lineCount: int
+    byteCount: int
+    charMask: int
+    leftIdx: int
+    rightIdx: int
+    lines: List<str>
+
+    func init(isLeaf: bool) {
+        this.isLeaf = isLeaf
+        this.height = 1
+        this.lineCount = 0
+        this.byteCount = 0
+        this.charMask = 0
+        this.leftIdx = -1
+        this.rightIdx = -1
+        this.lines = []
+    }
+}
+
+func ropeCharBit(b: int) -> int {
+    c = b
+    if c >= 65 && c <= 90 { c += 32 }
+    if c >= 97 && c <= 122 { return 1 << (c - 97) }
+    if c >= 48 && c <= 57 { return 1 << (26 + c - 48) }
+    if c == 95 { return 1 << 36 }
+    if c == 46 { return 1 << 37 }
+    if c == 40 { return 1 << 38 }
+    if c == 41 { return 1 << 39 }
+    if c == 123 { return 1 << 40 }
+    if c == 125 { return 1 << 41 }
+    if c == 91 { return 1 << 42 }
+    if c == 93 { return 1 << 43 }
+    if c == 58 { return 1 << 44 }
+    if c == 59 { return 1 << 45 }
+    if c == 44 { return 1 << 46 }
+    if c == 61 { return 1 << 47 }
+    if c == 32 { return 1 << 48 }
+    if c == 45 { return 1 << 49 }
+    if c == 47 { return 1 << 50 }
+    return 1 << 51
+}
+
+func strCharMask(s: str) -> int {
+    m = 0
+    for i in range(len(s)) {
+        m = m | ropeCharBit(s.byteAt(i))
+    }
+    return m
+}
+
+func chunkCharMask(lines: List<str>) -> int {
+    m = 0
+    for i in range(len(lines)) {
+        m = m | strCharMask(lines[i])
+    }
+    return m
+}
+
+class LinePos {
+    line: int
+    col: int
+
+    func init(line: int, col: int) {
+        this.line = line
+        this.col = col
+    }
+}
+
+class RopeSearchMatch {
+    line: int
+    col: int
+    length: int
+    preview: str
+
+    func init(line: int, col: int, length: int, preview: str) {
+        this.line = line
+        this.col = col
+        this.length = length
+        this.preview = preview
+    }
+}
+
+func chunkByteLen(lines: List<str>) -> int {
+    total = 0
+    for i in range(len(lines)) {
+        total += len(lines[i]) + 1
+    }
+    return total
+}
+
+class LineRope {
+    nodes: List<RopeNode>
+    rootIdx: int
+
+    func init(content: str) {
+        this.nodes = []
+        this.rootIdx = -1
+        this.rebuildFromText(content)
+    }
+
+    func allocLeaf(chunk: List<str>) -> int {
+        nd = RopeNode(true)
+        nd.lines = chunk
+        nd.lineCount = len(chunk)
+        nd.byteCount = chunkByteLen(chunk)
+        nd.charMask = chunkCharMask(chunk)
+        nd.height = 1
+        idx = len(this.nodes)
+        this.nodes.push(nd)
+        return idx
+    }
+
+    func allocBranch(leftIdx: int, rightIdx: int) -> int {
+        nd = RopeNode(false)
+        nd.leftIdx = leftIdx
+        nd.rightIdx = rightIdx
+        idx = len(this.nodes)
+        this.nodes.push(nd)
+        this.pull(idx)
+        return idx
+    }
+
+    func nodeHeight(idx: int) -> int {
+        if idx < 0 { return 0 }
+        return this.nodes[idx].height
+    }
+
+    func pull(idx: int) -> nil {
+        nd = this.nodes[idx]
+        if nd.isLeaf {
+            nd.height = 1
+            nd.lineCount = len(nd.lines)
+            return
+        }
+        lh = this.nodeHeight(nd.leftIdx)
+        rh = this.nodeHeight(nd.rightIdx)
+        nd.height = max(lh, rh) + 1
+        lc = 0
+        lb = 0
+        lm = 0
+        if nd.leftIdx >= 0 {
+            lc = this.nodes[nd.leftIdx].lineCount
+            lb = this.nodes[nd.leftIdx].byteCount
+            lm = this.nodes[nd.leftIdx].charMask
+        }
+        rc = 0
+        rb = 0
+        rm = 0
+        if nd.rightIdx >= 0 {
+            rc = this.nodes[nd.rightIdx].lineCount
+            rb = this.nodes[nd.rightIdx].byteCount
+            rm = this.nodes[nd.rightIdx].charMask
+        }
+        nd.lineCount = lc + rc
+        nd.byteCount = lb + rb
+        nd.charMask = lm | rm
+    }
+
+    func rotateLeft(idx: int) -> int {
+        rIdx = this.nodes[idx].rightIdx
+        if rIdx < 0 { return idx }
+        rlIdx = this.nodes[rIdx].leftIdx
+        this.nodes[idx].rightIdx = rlIdx
+        this.nodes[rIdx].leftIdx = idx
+        this.pull(idx)
+        this.pull(rIdx)
+        return rIdx
+    }
+
+    func rotateRight(idx: int) -> int {
+        lIdx = this.nodes[idx].leftIdx
+        if lIdx < 0 { return idx }
+        lrIdx = this.nodes[lIdx].rightIdx
+        this.nodes[idx].leftIdx = lrIdx
+        this.nodes[lIdx].rightIdx = idx
+        this.pull(idx)
+        this.pull(lIdx)
+        return lIdx
+    }
+
+    func balance(idx: int) -> int {
+        this.pull(idx)
+        nd = this.nodes[idx]
+        if nd.isLeaf { return idx }
+        bf = this.nodeHeight(nd.leftIdx) - this.nodeHeight(nd.rightIdx)
+        if bf > 1 {
+            lnd = this.nodes[nd.leftIdx]
+            if this.nodeHeight(lnd.leftIdx) < this.nodeHeight(lnd.rightIdx) {
+                nd.leftIdx = this.rotateLeft(nd.leftIdx)
+            }
+            return this.rotateRight(idx)
+        }
+        if bf < -1 {
+            rnd = this.nodes[nd.rightIdx]
+            if this.nodeHeight(rnd.rightIdx) < this.nodeHeight(rnd.leftIdx) {
+                nd.rightIdx = this.rotateRight(nd.rightIdx)
+            }
+            return this.rotateLeft(idx)
+        }
+        return idx
+    }
+
+    func buildBalanced(leafIds: List<int>, lo: int, hi: int) -> int {
+        if lo >= hi { return -1 }
+        if lo + 1 == hi { return leafIds[lo] }
+        mid = lo + (hi - lo) / 2
+        l = this.buildBalanced(leafIds, lo, mid)
+        r = this.buildBalanced(leafIds, mid, hi)
+        return this.allocBranch(l, r)
+    }
+
+    func rebuildFromLines(allLines: List<str>) -> nil {
+        this.nodes.clear()
+        total = len(allLines)
+        if total == 0 {
+            emptyChunk: List<str> = [""]
+            this.rootIdx = this.allocLeaf(emptyChunk)
+            return
+        }
+        leafIds: List<int> = []
+        i = 0
+        while i < total {
+            end = min(total, i + ROPE_CHUNK_SPLIT)
+            chunk: List<str> = []
+            for k in range(i, end) {
+                chunk.push(allLines[k])
+            }
+            leafIds.push(this.allocLeaf(chunk))
+            i = end
+        }
+        this.rootIdx = this.buildBalanced(leafIds, 0, len(leafIds))
+    }
+
+    func rebuildFromText(content: str) -> nil {
+        parts = content.split("\n")
+        if len(parts) == 0 { parts.push("") }
+        this.rebuildFromLines(parts)
+    }
+
+    func lineCount() -> int {
+        if this.rootIdx < 0 { return 0 }
+        return this.nodes[this.rootIdx].lineCount
+    }
+
+    func byteLength() -> int {
+        if this.rootIdx < 0 { return 0 }
+        bc = this.nodes[this.rootIdx].byteCount
+        if bc <= 0 { return 0 }
+        return bc - 1
+    }
+
+    func treeHeight() -> int {
+        return this.nodeHeight(this.rootIdx)
+    }
+
+    func lineAtZero(zeroIdx: int) -> str {
+        if this.rootIdx < 0 || zeroIdx < 0 || zeroIdx >= this.lineCount() { return "" }
+        cur = this.rootIdx
+        rem = zeroIdx
+        while cur >= 0 {
+            nd = this.nodes[cur]
+            if nd.isLeaf {
+                if rem >= 0 && rem < len(nd.lines) { return nd.lines[rem] }
+                return ""
+            }
+            leftLines = 0
+            if nd.leftIdx >= 0 { leftLines = this.nodes[nd.leftIdx].lineCount }
+            if rem < leftLines {
+                cur = nd.leftIdx
+            } else {
+                rem -= leftLines
+                cur = nd.rightIdx
+            }
+        }
+        return ""
+    }
+
+    func byteOffsetOfLine(oneBased: int) -> int {
+        if this.rootIdx < 0 || oneBased <= 1 { return 0 }
+        target = min(oneBased - 1, this.lineCount())
+        cur = this.rootIdx
+        rem = target
+        accBytes = 0
+        while cur >= 0 {
+            nd = this.nodes[cur]
+            if nd.isLeaf {
+                lim = min(rem, len(nd.lines))
+                for i in range(lim) {
+                    accBytes += len(nd.lines[i]) + 1
+                }
+                return accBytes
+            }
+            leftLines = 0
+            leftBytes = 0
+            if nd.leftIdx >= 0 {
+                leftLines = this.nodes[nd.leftIdx].lineCount
+                leftBytes = this.nodes[nd.leftIdx].byteCount
+            }
+            if rem < leftLines {
+                cur = nd.leftIdx
+            } else {
+                rem -= leftLines
+                accBytes += leftBytes
+                cur = nd.rightIdx
+            }
+        }
+        return accBytes
+    }
+
+    func lineAtByteOffset(byteOff: int) -> LinePos {
+        if this.rootIdx < 0 || byteOff <= 0 { return LinePos(1, 1) }
+        maxB = this.byteLength()
+        rem = clamp(byteOff, 0, maxB)
+        cur = this.rootIdx
+        lineBase = 0
+        while cur >= 0 {
+            nd = this.nodes[cur]
+            if nd.isLeaf {
+                for i in range(len(nd.lines)) {
+                    lnLen = len(nd.lines[i])
+                    if rem <= lnLen || i == len(nd.lines) - 1 {
+                        return LinePos(lineBase + i + 1, min(rem, lnLen) + 1)
+                    }
+                    rem -= (lnLen + 1)
+                }
+                return LinePos(max(1, this.lineCount()), 1)
+            }
+            leftBytes = 0
+            leftLines = 0
+            if nd.leftIdx >= 0 {
+                leftBytes = this.nodes[nd.leftIdx].byteCount
+                leftLines = this.nodes[nd.leftIdx].lineCount
+            }
+            if rem < leftBytes {
+                cur = nd.leftIdx
+            } else {
+                rem -= leftBytes
+                lineBase += leftLines
+                cur = nd.rightIdx
+            }
+        }
+        return LinePos(1, 1)
+    }
+
+    func replaceLineZero(zeroIdx: int, newText: str) -> str {
+        if this.rootIdx < 0 || zeroIdx < 0 || zeroIdx >= this.lineCount() { return "" }
+        pathIds: List<int> = []
+        cur = this.rootIdx
+        rem = zeroIdx
+        while cur >= 0 {
+            pathIds.push(cur)
+            nd = this.nodes[cur]
+            if nd.isLeaf {
+                old = nd.lines[rem]
+                if old == newText { return old }
+                delta = len(newText) - len(old)
+                nd.lines[rem] = newText
+                nd.byteCount += delta
+                nm = strCharMask(newText)
+                nd.charMask = nd.charMask | nm
+                pi = len(pathIds) - 2
+                while pi >= 0 {
+                    this.nodes[pathIds[pi]].byteCount += delta
+                    this.nodes[pathIds[pi]].charMask = this.nodes[pathIds[pi]].charMask | nm
+                    pi -= 1
+                }
+                return old
+            }
+            leftLines = 0
+            if nd.leftIdx >= 0 { leftLines = this.nodes[nd.leftIdx].lineCount }
+            if rem < leftLines {
+                cur = nd.leftIdx
+            } else {
+                rem -= leftLines
+                cur = nd.rightIdx
+            }
+        }
+        return ""
+    }
+
+    func insertLineRec(idx: int, rem: int, text: str) -> int {
+        nd = this.nodes[idx]
+        if nd.isLeaf {
+            pos = clamp(rem, 0, len(nd.lines))
+            nd.lines.insert(pos, text)
+            nd.lineCount += 1
+            nd.byteCount += len(text) + 1
+            nd.charMask = nd.charMask | strCharMask(text)
+            if len(nd.lines) <= ROPE_CHUNK_MAX {
+                return idx
+            }
+            # Split oversized leaf into two balanced leaves
+            mid = len(nd.lines) / 2
+            leftChunk: List<str> = []
+            rightChunk: List<str> = []
+            for i in range(mid) { leftChunk.push(nd.lines[i]) }
+            for i in range(mid, len(nd.lines)) { rightChunk.push(nd.lines[i]) }
+            nd.lines = leftChunk
+            nd.lineCount = len(leftChunk)
+            nd.byteCount = chunkByteLen(leftChunk)
+            nd.charMask = chunkCharMask(leftChunk)
+            rLeaf = this.allocLeaf(rightChunk)
+            return this.allocBranch(idx, rLeaf)
+        }
+        leftLines = 0
+        if nd.leftIdx >= 0 { leftLines = this.nodes[nd.leftIdx].lineCount }
+        if rem <= leftLines && nd.leftIdx >= 0 {
+            nd.leftIdx = this.insertLineRec(nd.leftIdx, rem, text)
+        } else {
+            nd.rightIdx = this.insertLineRec(nd.rightIdx, rem - leftLines, text)
+        }
+        return this.balance(idx)
+    }
+
+    func insertLineZero(zeroIdx: int, text: str) -> nil {
+        if this.rootIdx < 0 {
+            chunk: List<str> = [text]
+            this.rootIdx = this.allocLeaf(chunk)
+            return
+        }
+        pos = clamp(zeroIdx, 0, this.lineCount())
+        this.rootIdx = this.insertLineRec(this.rootIdx, pos, text)
+    }
+
+    func deleteLineRec(idx: int, rem: int) -> int {
+        nd = this.nodes[idx]
+        if nd.isLeaf {
+            if rem >= 0 && rem < len(nd.lines) {
+                old = nd.lines[rem]
+                nd.lines.remove(rem)
+                nd.lineCount -= 1
+                nd.byteCount -= (len(old) + 1)
+            }
+            if len(nd.lines) == 0 {
+                return -1
+            }
+            return idx
+        }
+        leftLines = 0
+        if nd.leftIdx >= 0 { leftLines = this.nodes[nd.leftIdx].lineCount }
+        if rem < leftLines && nd.leftIdx >= 0 {
+            nd.leftIdx = this.deleteLineRec(nd.leftIdx, rem)
+        } else {
+            nd.rightIdx = this.deleteLineRec(nd.rightIdx, rem - leftLines)
+        }
+        if nd.leftIdx < 0 { return nd.rightIdx }
+        if nd.rightIdx < 0 { return nd.leftIdx }
+        return this.balance(idx)
+    }
+
+    func deleteLineZero(zeroIdx: int) -> str {
+        if this.rootIdx < 0 || zeroIdx < 0 || zeroIdx >= this.lineCount() || this.lineCount() <= 1 {
+            return ""
+        }
+        old = this.lineAtZero(zeroIdx)
+        this.rootIdx = this.deleteLineRec(this.rootIdx, zeroIdx)
+        if this.rootIdx < 0 {
+            emptyChunk: List<str> = [""]
+            this.rootIdx = this.allocLeaf(emptyChunk)
+        }
+        return old
+    }
+
+    func collectSliceRec(idx: int, baseLine: int, startZ: int, endZ: int, out: List<str>) -> nil {
+        if idx < 0 { return }
+        nd = this.nodes[idx]
+        nodeEnd = baseLine + nd.lineCount
+        if nodeEnd <= startZ || baseLine >= endZ { return }
+        if nd.isLeaf {
+            lo = max(0, startZ - baseLine)
+            hi = min(len(nd.lines), endZ - baseLine)
+            for i in range(lo, hi) {
+                out.push(nd.lines[i])
+            }
+            return
+        }
+        leftLines = 0
+        if nd.leftIdx >= 0 { leftLines = this.nodes[nd.leftIdx].lineCount }
+        this.collectSliceRec(nd.leftIdx, baseLine, startZ, endZ, out)
+        this.collectSliceRec(nd.rightIdx, baseLine + leftLines, startZ, endZ, out)
+    }
+
+    func sliceLines(startOneBased: int, endOneBased: int) -> List<str> {
+        out: List<str> = []
+        total = this.lineCount()
+        if total == 0 { return out }
+        s = clamp(startOneBased - 1, 0, total)
+        e = clamp(endOneBased, s, total)
+        this.collectSliceRec(this.rootIdx, 0, s, e, out)
+        return out
+    }
+
+    func allLines() -> List<str> {
+        return this.sliceLines(1, this.lineCount())
+    }
+
+    func appendTextRec(idx: int, sb: StrBuf, needSep: List<bool>) -> nil {
+        if idx < 0 { return }
+        nd = this.nodes[idx]
+        if nd.isLeaf {
+            for i in range(len(nd.lines)) {
+                if needSep[0] { sb.append("\n") }
+                sb.append(nd.lines[i])
+                needSep[0] = true
+            }
+            return
+        }
+        this.appendTextRec(nd.leftIdx, sb, needSep)
+        this.appendTextRec(nd.rightIdx, sb, needSep)
+    }
+
+    func text() -> str {
+        sb = StrBuf()
+        needSep: List<bool> = [false]
+        this.appendTextRec(this.rootIdx, sb, needSep)
+        return sb.str()
+    }
+
+    func searchRec(idx: int, baseLine: int, needle: str, qLen: int, qMask: int, caseSensitive: bool, maxHits: int, hits: List<RopeSearchMatch>) -> nil {
+        if idx < 0 || (maxHits > 0 && len(hits) >= maxHits) { return }
+        nd = this.nodes[idx]
+        if (nd.charMask & qMask) != qMask { return }
+        if nd.isLeaf {
+            for i in range(len(nd.lines)) {
+                if maxHits > 0 && len(hits) >= maxHits { return }
+                hay = nd.lines[i]
+                if len(hay) < qLen { continue }
+                pos = -1
+                if caseSensitive {
+                    pos = hay.indexOf(needle)
+                } else {
+                    pos = hay.toLower().indexOf(needle)
+                }
+                if pos >= 0 {
+                    hits.push(RopeSearchMatch(baseLine + i + 1, pos + 1, qLen, hay.trim()))
+                }
+            }
+            return
+        }
+        leftLines = 0
+        if nd.leftIdx >= 0 { leftLines = this.nodes[nd.leftIdx].lineCount }
+        this.searchRec(nd.leftIdx, baseLine, needle, qLen, qMask, caseSensitive, maxHits, hits)
+        this.searchRec(nd.rightIdx, baseLine + leftLines, needle, qLen, qMask, caseSensitive, maxHits, hits)
+    }
+
+    func search(query: str, caseSensitive: bool, maxHits: int) -> List<RopeSearchMatch> {
+        hits: List<RopeSearchMatch> = []
+        if query == "" || this.rootIdx < 0 { return hits }
+        needle = query
+        if !caseSensitive { needle = query.toLower() }
+        qMask = strCharMask(needle)
+        this.searchRec(this.rootIdx, 0, needle, len(query), qMask, caseSensitive, maxHits, hits)
+        return hits
+    }
+}

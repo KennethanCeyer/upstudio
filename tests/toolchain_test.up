@@ -4,7 +4,8 @@ import os
 import file
 import path
 import LspClient, lspFrameMessage, lspUnframeResponses, extractUpSymbols, indexOfFrom from toolchain.lsp_client
-import DebugController, RunConfiguration from toolchain.debugger
+import DebugController from toolchain.debugger
+import RunConfiguration from toolchain.dap_session
 import ProfilerController, compareProfileLatency, parseFlameTree from toolchain.profiler
 import BuildController, parseDiagnostics, parseCoveragePercent, optFlagForProfile from toolchain.builder
 

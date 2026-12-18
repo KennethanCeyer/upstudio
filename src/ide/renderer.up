@@ -4,7 +4,7 @@ import StudioTheme, upLogoSvgPath from ide.theme
 import IdeLayout from ide.layout
 import TextBuffer from core.buffer
 import renderHighlightedHtmlLine from core.syntax
-import Breakpoint from toolchain.debugger
+import Breakpoint from toolchain.dap_breakpoints
 import LspDiagnostic from toolchain.lsp_client
 
 func iconClassForViewer(kind: str) -> str {

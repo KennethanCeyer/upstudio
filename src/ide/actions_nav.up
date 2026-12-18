@@ -1,0 +1,442 @@
+# upstudio/src/ide/actions_nav.up - Navigation, Palette, LSP Peek/Signature Help, Diagnostics & QuickFix command router
+
+import file
+import path
+import time
+import LspDiagnostic, buildDiagsToLsp, mergeDiagnostics, isSameDiagFile, normalizeDiagPath from toolchain.lsp_client
+import LspLocation from toolchain.lsp_extensions
+import QuickFixAction, quickFixesForBuffer, planFixAllInBuffer, fixAllInBuffer, applyQuickFix from toolchain.quickfix
+import UpStudioApp from ide.studio_app
+import extractWordAtCursorImpl from ide.actions_debug
+
+func lintDirtyBufferImpl(app: UpStudioApp) -> int {
+    buf = app.activeBuffer()
+    rp = app.activeRelPath()
+    if rp == "" { rp = buf.filePath }
+    normTarget = normalizeDiagPath(rp, app.workspace.rootDir)
+    res = app.builder.lintBufferContent(app.settings.lintBin, normTarget, buf.text())
+    lntDiags = buildDiagsToLsp(res.diagnostics, app.workspace.rootDir)
+    app.lsp.diagnostics = mergeDiagnostics(app.lsp.diagnostics, lntDiags, "lint", normTarget, app.workspace.rootDir)
+    cnt = len(app.diagnosticsForFile(normTarget))
+    app.statusMessage = "Live lint " + path.base(normTarget) + ": " + str(cnt) + " issue(s) (" + str(res.elapsedMs) + "ms)"
+    return cnt
+}
+
+func runDiagnosticsForFileImpl(app: UpStudioApp, relPath: str, runCheck: bool, runLint: bool) -> int {
+    full = relPath
+    isAbs = relPath.startsWith("/") || (len(relPath) >= 2 && relPath.byteAt(1) == 58)
+    if !isAbs { full = path.join(app.workspace.rootDir, relPath) }
+    if !file.exists(full) { return 0 }
+    normTarget = normalizeDiagPath(relPath, app.workspace.rootDir)
+    if runCheck {
+        chk = app.builder.checkFileWithBin(app.settings.upBin, relPath)
+        chkDiags = buildDiagsToLsp(chk.diagnostics, app.workspace.rootDir)
+        app.lsp.diagnostics = mergeDiagnostics(app.lsp.diagnostics, chkDiags, "check", normTarget, app.workspace.rootDir)
+    }
+    if runLint {
+        lnt = app.builder.lintPathsWithBin(app.settings.lintBin, relPath)
+        lntDiags = buildDiagsToLsp(lnt.diagnostics, app.workspace.rootDir)
+        app.lsp.diagnostics = mergeDiagnostics(app.lsp.diagnostics, lntDiags, "lint", normTarget, app.workspace.rootDir)
+    }
+    return len(app.diagnosticsForFile(normTarget))
+}
+
+func lintWorkspaceImpl(app: UpStudioApp) -> int {
+    target = "."
+    if file.exists(path.join(app.workspace.rootDir, "src")) { target = "src" }
+    res = app.builder.lintPathsWithBin(app.settings.lintBin, target)
+    lntDiags = buildDiagsToLsp(res.diagnostics, app.workspace.rootDir)
+    app.lsp.diagnostics = mergeDiagnostics(app.lsp.diagnostics, lntDiags, "lint", "", app.workspace.rootDir)
+    app.layout.setDockPanel("bottom", "problems")
+    app.terminals.appendActiveLine("$ " + app.settings.lintBin + " " + target + " -> " + str(len(lntDiags)) + " issue(s) (" + str(res.elapsedMs) + "ms)")
+    app.statusMessage = "Lint: " + str(len(lntDiags)) + " issue(s) (" + str(res.elapsedMs) + "ms)"
+    return len(lntDiags)
+}
+
+func activeQuickFixesImpl(app: UpStudioApp) -> List<QuickFixAction> {
+    buf = app.activeBuffer()
+    rp = app.activeRelPath()
+    lineDiags = app.diagnosticsForLine(rp, buf.cursorLine)
+    fixes = quickFixesForBuffer(buf, buf.cursorLine, lineDiags)
+    fileDiags = app.diagnosticsForFile(rp)
+    plan = planFixAllInBuffer(buf, fileDiags)
+    if plan.applied && plan.fixCount > 0 {
+        fixes.push(QuickFixAction("qf.fixAll", "Fix All auto-fixable problems in file (" + str(plan.fixCount) + ")", "source", "source/fix-all", buf.cursorLine, plan.summary, "replaceAll", plan.newText, "", ""))
+    }
+    return fixes
+}
+
+func fixAllActiveBufferImpl(app: UpStudioApp) -> int {
+    buf = app.activeBuffer()
+    rp = app.activeRelPath()
+    res = fixAllInBuffer(buf, app.diagnosticsForFile(rp))
+    app.layout.quickFixOpen = false; app.layout.quickFixSelectedIdx = 0
+    if !res.applied { app.statusMessage = res.summary; return 0 }
+    app.markActiveTabDirty()
+    fixedSet = Map<str, bool>()
+    for i in range(len(res.fixedRules)) { fixedSet.set(res.fixedRules[i], true) }
+    kept: List<LspDiagnostic> = []
+    for i in range(len(app.lsp.diagnostics)) {
+        d = app.lsp.diagnostics[i]
+        if isSameDiagFile(d.filePath, rp, app.workspace.rootDir) && fixedSet.has(d.code) { continue }
+        kept.push(d)
+    }
+    app.lsp.diagnostics = kept
+    app.statusMessage = res.summary
+    return res.fixCount
+}
+
+func applyQuickFixAtImpl(app: UpStudioApp, idx: int) -> bool {
+    fixes = activeQuickFixesImpl(app)
+    if idx < 0 || idx >= len(fixes) { return false }
+    fix = fixes[idx]
+    if fix.id == "qf.fixAll" { return fixAllActiveBufferImpl(app) > 0 }
+    buf = app.activeBuffer()
+    ok = applyQuickFix(buf, fix)
+    app.layout.quickFixOpen = false; app.layout.quickFixSelectedIdx = 0
+    if ok {
+        app.markActiveTabDirty()
+        rp = app.activeRelPath()
+        kept: List<LspDiagnostic> = []
+        for i in range(len(app.lsp.diagnostics)) {
+            d = app.lsp.diagnostics[i]
+            sameLoc = d.line == fix.line && isSameDiagFile(d.filePath, rp, app.workspace.rootDir)
+            if sameLoc && (d.code == fix.ruleCode || fix.editKind == "deleteLine") { continue }
+            kept.push(d)
+        }
+        app.lsp.diagnostics = kept
+        app.statusMessage = "Applied Quick Fix: " + fix.title
+    }
+    return ok
+}
+
+func jumpToDiagnosticImpl(app: UpStudioApp, idx: int) -> bool {
+    probs = app.filteredProblems()
+    if idx < 0 || idx >= len(probs) { return false }
+    d = probs[idx]
+    if d.filePath != "" && !isSameDiagFile(d.filePath, app.activeRelPath(), app.workspace.rootDir) {
+        _ = app.openFile(d.filePath)
+    }
+    buf = app.activeBuffer()
+    ln = clamp(d.line, 1, max(1, buf.lineCount()))
+    col = max(1, d.col)
+    buf.setCursor(ln, col)
+    app.editorScrollLine = max(0, ln - 6)
+    app.layout.problemsActiveIdx = idx
+    lineDiags = app.diagnosticsForLine(app.activeRelPath(), ln)
+    matchedLineIdx = 0
+    for li in range(len(lineDiags)) {
+        ld = lineDiags[li]
+        if ld.code == d.code && ld.message == d.message && ld.col == d.col {
+            matchedLineIdx = li
+            break
+        }
+    }
+    app.layout.activeLineDiagIdx = matchedLineIdx
+    app.statusMessage = "[" + str(idx + 1) + "/" + str(len(probs)) + "] " + path.base(d.filePath) + ":" + str(ln) + ":" + str(col) + " [" + d.code + "]"
+    return true
+}
+
+func stepDiagnosticImpl(app: UpStudioApp, delta: int) -> bool {
+    probs = app.filteredProblems()
+    n = len(probs)
+    if n == 0 {
+        app.statusMessage = "No problems to navigate"
+        return false
+    }
+    step = 1
+    if delta < 0 { step = -1 }
+    nextIdx = 0
+    curIdx = app.layout.problemsActiveIdx
+    if curIdx >= 0 && curIdx < n {
+        nextIdx = (curIdx + step + n) % n
+    } else {
+        rp = app.activeRelPath()
+        curLn = app.activeBuffer().cursorLine
+        found = -1
+        if step > 0 {
+            for i in range(n) {
+                if isSameDiagFile(probs[i].filePath, rp, app.workspace.rootDir) && probs[i].line > curLn {
+                    found = i; break
+                }
+            }
+            if found < 0 { found = 0 }
+        } else {
+            idx = n - 1
+            while idx >= 0 {
+                if isSameDiagFile(probs[idx].filePath, rp, app.workspace.rootDir) && probs[idx].line < curLn {
+                    found = idx; break
+                }
+                idx -= 1
+            }
+            if found < 0 { found = n - 1 }
+        }
+        nextIdx = found
+    }
+    return jumpToDiagnosticImpl(app, nextIdx)
+}
+
+func handleNavAndLspPeek(app: UpStudioApp, actionId: str) -> str {
+    if actionId == "nav.gotoLine" {
+        app.layout.openNavPopup("gotoLine")
+        app.statusMessage = "Go to Line (line[:col])"
+        return "nav=gotoLine"
+    }
+    if actionId == "nav.fileSymbols" {
+        app.layout.openNavPopup("fileSymbols")
+        app.statusMessage = "Go to Symbol in File"
+        return "nav=fileSymbols"
+    }
+    if actionId == "nav.workspaceSymbols" {
+        app.layout.openNavPopup("workspaceSymbols")
+        app.statusMessage = "Go to Symbol in Workspace"
+        return "nav=workspaceSymbols"
+    }
+    if actionId == "nav.recentFiles" {
+        app.layout.openNavPopup("recentFiles")
+        app.statusMessage = "Recent Files (" + str(len(app.recentFiles)) + ")"
+        return "nav=recentFiles"
+    }
+    if actionId.startsWith("nav.jumpFileLine:") {
+        spec = actionId.readN(17, len(actionId) - 17).toStr()
+        cPos = spec.lastIndexOf(":")
+        if cPos > 0 {
+            rp = spec.readN(0, cPos).toStr()
+            ln = max(1, spec.readN(cPos + 1, len(spec) - cPos - 1).toStr().toInt())
+            if rp != "" && rp != app.activeRelPath() { _ = app.openFile(rp) }
+            app.activeBuffer().setCursor(ln, 1)
+            app.editorScrollLine = max(0, ln - 5)
+            app.layout.closeNavPopup()
+            app.statusMessage = "Jumped to " + rp + ":" + str(ln)
+            return app.statusMessage
+        }
+        return "nav.jump=invalid"
+    }
+    if actionId == "lsp.peekReferences" || actionId == "lsp.peekImplementations" {
+        sym = extractWordAtCursorImpl(app)
+        kind = "references"
+        if actionId == "lsp.peekImplementations" { kind = "implementations" }
+        locs: List<LspLocation> = []
+        if sym != "" {
+            refs = app.indexer.findReferences(app.workspace, sym, 64)
+            for i in range(len(refs)) {
+                r = refs[i]
+                locs.push(LspLocation("file://" + path.join(app.workspace.rootDir, r.relPath), r.relPath, r.line, r.col, r.col + len(sym), r.preview))
+            }
+        }
+        cnt = app.lsp.openPeekLocations(kind, sym, locs)
+        app.statusMessage = "Peek " + kind + " for " + sym + ": " + str(cnt)
+        return "lsp.peek=" + str(cnt)
+    }
+    if actionId == "lsp.peekNext" || actionId == "lsp.peekPrev" {
+        delta = 1
+        if actionId == "lsp.peekPrev" { delta = -1 }
+        locOpt = app.lsp.peek.step(delta)
+        if !isNil(locOpt) {
+            loc = expect(locOpt, "loc")
+            _ = app.jumpToSource(loc.relPath, loc.line)
+            return "lsp.peek=" + loc.relPath + ":" + str(loc.line)
+        }
+        return "lsp.peek=none"
+    }
+    if actionId == "lsp.peekClose" {
+        app.lsp.peek.close()
+        return "lsp.peek=closed"
+    }
+    if actionId == "lsp.signatureHelp" {
+        buf = app.activeBuffer()
+        sh = app.lsp.signatureHelpFor(buf.text(), buf.cursorLine, buf.cursorCol)
+        lbl = sh.activeLabel()
+        app.statusMessage = "Signature: " + lbl
+        return "lsp.sig=" + lbl
+    }
+    return ""
+}
+
+func handlePaletteAndGoActions(app: UpStudioApp, actionId: str) -> str {
+    if actionId == "go.definition" {
+        sym = extractWordAtCursorImpl(app)
+        if sym != "" {
+            defs = app.indexer.findDefinition(sym)
+            if len(defs) > 0 {
+                d = defs[0]
+                _ = app.jumpToSource(d.relPath, d.line)
+                app.focusTarget = "editor"
+                app.statusMessage = "Definition: " + d.name + " (" + d.relPath + ":" + str(d.line) + ")"
+                return "def=" + d.relPath + ":" + str(d.line)
+            }
+        }
+        app.statusMessage = "Definition not found: " + sym
+        return "def=none"
+    }
+    if actionId == "go.references" {
+        sym = extractWordAtCursorImpl(app)
+        if sym != "" {
+            refs = app.indexer.findReferences(app.workspace, sym, 64)
+            app.wsSearch.query = sym; app.wsSearch.wholeWord = true; app.wsSearch.useRegex = false
+            app.layout.setDockPanel("left", "search")
+            _ = app.runWorkspaceSearch()
+            app.statusMessage = "References for " + sym + ": " + str(len(refs))
+            return "refs=" + str(len(refs))
+        }
+        app.statusMessage = "No symbol at cursor"
+        return "refs=0"
+    }
+    if actionId == "go.symbol" {
+        app.layout.setDockPanel("left", "outline")
+        app.statusMessage = "Go to Symbol (" + str(len(app.indexer.symbols)) + " indexed)"
+        return "go=symbol"
+    }
+    if actionId == "go.line" {
+        app.layout.paletteOpen = true; app.paletteQuery = ":"
+        app.statusMessage = "Go to Line (:<number>)"
+        return "go=line"
+    }
+    if actionId == "go.nextTab" {
+        if len(app.layout.tabs) > 1 { app.layout.activeTabIdx = (app.layout.activeTabIdx + 1) % len(app.layout.tabs) }
+        return "tab=" + str(app.layout.activeTabIdx)
+    }
+    if actionId == "go.prevTab" {
+        if len(app.layout.tabs) > 1 { app.layout.activeTabIdx = (app.layout.activeTabIdx - 1 + len(app.layout.tabs)) % len(app.layout.tabs) }
+        return "tab=" + str(app.layout.activeTabIdx)
+    }
+    if actionId == "palette.toggle" {
+        if app.layout.paletteOpen { app.layout.paletteOpen = false }
+        else { app.paletteQuery = ""; app.layout.openPaletteMode("all") }
+        return "palette=" + str(app.layout.paletteOpen)
+    }
+    if actionId == "palette.openEverywhere" {
+        app.paletteQuery = ""; app.layout.openPaletteMode("all")
+        app.statusMessage = "Search Everywhere (Shift+Shift)"
+        return "palette=all"
+    }
+    if actionId == "palette.openActions" {
+        app.paletteQuery = ""; app.layout.openPaletteMode("actions")
+        app.statusMessage = "Find Action"
+        return "palette=actions"
+    }
+    if actionId.startsWith("palette.mode:") {
+        app.layout.openPaletteMode(actionId.readN(13, len(actionId) - 13).toStr())
+        return "palette=" + app.layout.paletteMode
+    }
+    if actionId.startsWith("palette.openFile:") {
+        rp = actionId.readN(17, len(actionId) - 17).toStr()
+        app.layout.paletteOpen = false; _ = app.openFile(rp); app.focusTarget = "editor"
+        return "opened:" + rp
+    }
+    if actionId.startsWith("palette.jumpSym:") {
+        spec = actionId.readN(16, len(actionId) - 16).toStr()
+        app.layout.paletteOpen = false
+        sep = spec.lastIndexOf(":")
+        if sep > 0 {
+            rp = spec.readN(0, sep).toStr()
+            ln = spec.readN(sep + 1, len(spec) - sep - 1).toStr().toInt()
+            if rp != "" && rp != app.activeRelPath() { _ = app.openFile(rp) }
+            if ln > 0 { app.activeBuffer().setCursor(ln, 1); app.editorScrollLine = max(0, ln - 5) }
+            app.focusTarget = "editor"; app.statusMessage = "Jumped to " + rp + ":" + str(ln)
+        }
+        return "jump:" + spec
+    }
+    return ""
+}
+
+func handleProblemsAndBuildCheck(app: UpStudioApp, actionId: str) -> str {
+    if actionId == "edit.quickFix" {
+        fixes = activeQuickFixesImpl(app)
+        if len(fixes) > 0 {
+            app.layout.quickFixOpen = !app.layout.quickFixOpen; app.layout.quickFixSelectedIdx = 0
+            app.layout.paletteOpen = false; app.layout.settingsOpen = false; app.layout.completionOpen = false
+            app.statusMessage = "Quick Fix: " + str(len(fixes)) + " action(s) available"
+        } else {
+            app.layout.quickFixOpen = false; app.layout.setDockPanel("bottom", "problems")
+            app.statusMessage = "Quick Fix: no code actions at line " + str(app.activeBuffer().cursorLine)
+        }
+        return app.statusMessage
+    }
+    if actionId == "edit.fixAll" { return "edit.fixAll=" + str(fixAllActiveBufferImpl(app)) }
+    if actionId == "quickfix.close" { app.layout.quickFixOpen = false; return "quickfix=closed" }
+    if actionId.startsWith("quickfix.apply:") {
+        idx = actionId.readN(15, len(actionId) - 15).toStr().toInt()
+        return "quickfix.apply=" + str(applyQuickFixAtImpl(app, idx))
+    }
+    if actionId == "problems.next" { return "problems.next=" + str(stepDiagnosticImpl(app, 1)) }
+    if actionId == "problems.prev" { return "problems.prev=" + str(stepDiagnosticImpl(app, -1)) }
+    if actionId == "problems.lineDiag.next" { return "problems.lineDiag=" + str(app.stepActiveLineDiag(1)) }
+    if actionId == "problems.lineDiag.prev" { return "problems.lineDiag=" + str(app.stepActiveLineDiag(-1)) }
+    if actionId == "problems.search.focus" {
+        app.layout.setDockPanel("bottom", "problems"); app.layout.problemsSearchFocused = true
+        app.agentComposer.focused = false; app.profiler.filterFocused = false
+        app.wsSearch.focusedField = ""; app.git.focusedInput = ""
+        app.statusMessage = "Filter problems by message, code, or file…"
+        return "problems.search=focused"
+    }
+    if actionId == "problems.search.clear" {
+        app.layout.problemsSearchQuery = ""; app.layout.problemsActiveIdx = -1
+        app.statusMessage = "Cleared problems filter"
+        return "problems.search=cleared"
+    }
+    if actionId == "problems.group.toggle" {
+        app.layout.problemsGroupByFile = !app.layout.problemsGroupByFile
+        app.layout.setDockPanel("bottom", "problems")
+        return "problems.group=" + str(app.layout.problemsGroupByFile)
+    }
+    if actionId.startsWith("problems.filter:") {
+        flt = actionId.readN(16, len(actionId) - 16).toStr()
+        if flt == "all" || flt == "error" || flt == "warning" || flt == "info" || flt == "lint" {
+            app.layout.problemsFilter = flt; app.layout.problemsActiveIdx = -1; app.problemsScroll = 0
+            app.layout.setDockPanel("bottom", "problems")
+        }
+        return "problems.filter=" + app.layout.problemsFilter
+    }
+    if actionId.startsWith("problems.jump:") {
+        idx = actionId.readN(14, len(actionId) - 14).toStr().toInt()
+        return "problems.jump=" + str(jumpToDiagnosticImpl(app, idx))
+    }
+    if actionId.startsWith("problems.fix:") {
+        idx = actionId.readN(13, len(actionId) - 13).toStr().toInt()
+        if jumpToDiagnosticImpl(app, idx) {
+            fixes = activeQuickFixesImpl(app)
+            if len(fixes) > 0 {
+                app.layout.quickFixOpen = true; app.layout.quickFixSelectedIdx = 0
+                app.statusMessage = "Quick Fix ready (" + str(len(fixes)) + " action(s))"
+                return "problems.fix=popover"
+            }
+        }
+        return "problems.fix=none"
+    }
+    if actionId == "build.check" {
+        rp = app.activeRelPath()
+        if file.exists(path.join(app.workspace.rootDir, rp)) {
+            tChk = time.nowMs()
+            cnt = runDiagnosticsForFileImpl(app, rp, true, true)
+            app.profiler.recordEvent("build", "Check", rp + " (" + str(cnt) + " issues)", float(max(1, time.nowMs() - tChk)))
+            app.layout.setDockPanel("bottom", "problems")
+            app.terminals.appendActiveLine("$ " + app.settings.upBin + " check & lint " + rp + " -> ok=" + str(cnt == 0) + " (" + str(cnt) + " issue(s))")
+            app.statusMessage = "Check ok=" + str(cnt == 0) + " (" + str(cnt) + " issue(s))"
+            return app.statusMessage
+        }
+        return "no file"
+    }
+    if actionId == "build.lint" {
+        tLnt = time.nowMs()
+        cnt = lintWorkspaceImpl(app)
+        app.profiler.recordEvent("build", "Lint", str(cnt) + " issue(s)", float(max(1, time.nowMs() - tLnt)))
+        return "lint=" + str(cnt)
+    }
+    if actionId == "build.lintBuffer" {
+        tLnt = time.nowMs()
+        cnt = lintDirtyBufferImpl(app)
+        app.profiler.recordEvent("build", "LintBuf", str(cnt) + " issue(s)", float(max(1, time.nowMs() - tLnt)))
+        app.layout.setDockPanel("bottom", "problems")
+        return "lintBuffer=" + str(cnt)
+    }
+    return ""
+}
+
+func dispatchNavAction(app: UpStudioApp, actionId: str) -> str {
+    r1 = handleNavAndLspPeek(app, actionId)
+    if r1 != "" { return r1 }
+    r2 = handlePaletteAndGoActions(app, actionId)
+    if r2 != "" { return r2 }
+    return handleProblemsAndBuildCheck(app, actionId)
+}

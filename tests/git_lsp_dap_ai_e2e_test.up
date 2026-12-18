@@ -1,0 +1,423 @@
+# upstudio/tests/git_lsp_dap_ai_e2e_test.up - Real Git E2E (gutter/hunk revert/3-way merge/blame), Live LSP/DAP JSON-RPC & Multi-file Rename Rollback, AI Patch Proposal Checkpoints
+
+import os
+import file
+import path
+import json
+import process
+import GitClient, shQuote from core.git_client
+import detectMergeConflicts, resolveMergeConflict, resolveAllMergeConflicts, parseGutterChanges from core.git_merge_gutter
+import LspClient, LspTextEdit, applyLspTextEdits from toolchain.lsp_client
+import LspLocation, parseLocationsResult, parseSignatureHelpResult, signatureHelpLocal, applyLspRenameWithRollback, rollbackLspRename from toolchain.lsp_extensions
+import DebugController from toolchain.debugger
+import AgentPatchProposal from upstudio_agent.patch_proposal
+import UpStudioApp from ide.studio_app
+import buildIdeScene from ide.ide_scene
+
+func mkE2eTmp(tag: str) -> str {
+    d = path.join(file.tempDir(), "upstudio_e2e_" + tag + "_" + str(os.pid()))
+    if file.exists(d) {
+        _ = process.capture("rm -rf " + shQuote(d))
+    }
+    file.mkdirAll(d)
+    return d
+}
+
+test "Real temp Git repo E2E: gutter markers, hunk stage & hunk revert, 3-way merge conflict resolution & inline blame" {
+    repo = mkE2eTmp("git")
+    file.mkdirAll(path.join(repo, "src"))
+    file.writeAll(path.join(repo, "upkg.toml"), "[package]\nname = \"gite2e\"\nversion = \"0.1.0\"\n")
+
+    gc = GitClient(repo)
+    _ = gc.runGit("init -b main")
+    _ = gc.runGit("config user.email \"dev@uplang.dev\"")
+    _ = gc.runGit("config user.name \"UpStudio Dev\"")
+
+    baseLines: List<str> = []
+    for i in range(1, 21) { baseLines.push("line_" + str(i) + " = " + str(i)) }
+    file.writeAll(path.join(repo, "src/app.up"), baseLines.join("\n") + "\n")
+    _ = gc.runGit("add -A")
+    assertTrue(gc.commit("initial baseline"))
+
+    # Edit TWO separated regions (hunk 0 near line 2 modified, hunk 1 near line 18 pure addition)
+    modLines: List<str> = []
+    for i in range(1, 21) {
+        if i == 2 { modLines.push("line_2 = 200") }
+        else if i == 18 { modLines.push("line_18 = 18"); modLines.push("added_line_18b = 999") }
+        else { modLines.push("line_" + str(i) + " = " + str(i)) }
+    }
+    file.writeAll(path.join(repo, "src/app.up"), modLines.join("\n") + "\n")
+
+    # 1. Inline Gutter Change Markers (added / modified / deleted)
+    gMap = gc.loadGutterChanges("src/app.up")
+    assertGe(len(gMap), 2)
+    assertEq(gc.gutterKindForLine("src/app.up", 2), "modified")
+    assertEq(gc.gutterKindForLine("src/app.up", 19), "added")
+    assertEq(gc.gutterKindForLine("other.up", 2), "")
+    # Pure parser edge check for deleted hunk
+    delMap = parseGutterChanges("@@ -5,2 +4,0 @@\n-old1\n-old2\n")
+    assertEq(delMap.get(4), "deleted")
+
+    # 2. Side-by-Side Diff + Hunk 0 Stage + Hunk 1 Revert on working tree
+    rowCount = gc.loadSideBySideDiff("src/app.up", false)
+    assertGt(rowCount, 4)
+    assertTrue(gc.stageHunk("src/app.up", 0))
+    stagedDiff = gc.runGit("diff --cached -- src/app.up")
+    assertTrue(stagedDiff.contains("line_2 = 200"))
+    assertFalse(stagedDiff.contains("added_line_18b"))
+    # Remaining unstaged hunk is now index 0 -> revert ONLY that hunk on disk!
+    assertTrue(gc.revertHunk("src/app.up", 0))
+    diskAfterRevert = file.readAll(path.join(repo, "src/app.up"))
+    assertTrue(diskAfterRevert.contains("line_2 = 200"))       # staged hunk preserved
+    assertFalse(diskAfterRevert.contains("added_line_18b"))    # reverted hunk gone!
+    assertTrue(diskAfterRevert.contains("line_19 = 19"))       # untouched line intact!
+    assertTrue(gc.commit("keep hunk 0"))
+
+    # 3. Git Blame inline annotations
+    blameCnt = gc.loadBlame("src/app.up")
+    assertGe(blameCnt, 18)
+    ann2 = gc.blameForLine("src/app.up", 2)
+    assertTrue(ann2.contains("UpStudio Dev"))
+    assertEq(gc.blameForLine("other.up", 2), "")
+
+    # 4. Real Git 3-Way Merge Conflict creation & inline resolution (Current / Incoming / Both / Base)
+    assertTrue(gc.createBranch("feature-x"))
+    file.writeAll(path.join(repo, "src/conflict.up"), "val = \"incoming_branch\"\n")
+    _ = gc.runGit("add src/conflict.up")
+    assertTrue(gc.commit("feature change"))
+    assertTrue(gc.switchBranch("main"))
+    file.writeAll(path.join(repo, "src/conflict.up"), "val = \"current_main\"\n")
+    _ = gc.runGit("add src/conflict.up")
+    assertTrue(gc.commit("main change"))
+    _ = gc.runGit("merge feature-x")
+
+    confRaw = file.readAll(path.join(repo, "src/conflict.up"))
+    assertTrue(confRaw.contains("<<<<<<<"))
+    assertTrue(confRaw.contains("======="))
+    assertTrue(confRaw.contains(">>>>>>>"))
+    blocks = gc.conflictBlocksForContent(confRaw)
+    assertEq(len(blocks), 1)
+    assertFalse(blocks[0].hasBase())
+    assertTrue(resolveMergeConflict(confRaw, 0, "current").contains("current_main"))
+    assertFalse(resolveMergeConflict(confRaw, 0, "current").contains("incoming_branch"))
+    assertTrue(resolveMergeConflict(confRaw, 0, "incoming").contains("incoming_branch"))
+    assertFalse(resolveMergeConflict(confRaw, 0, "incoming").contains("current_main"))
+    bothRes = resolveMergeConflict(confRaw, 0, "both")
+    assertTrue(bothRes.contains("current_main"))
+    assertTrue(bothRes.contains("incoming_branch"))
+
+    # 3-way diff3 conflict with ||||||| base section
+    diff3 = "top\n<<<<<<< HEAD\ncurVal\n||||||| base\nbaseVal\n=======\nincVal\n>>>>>>> feat\nbottom"
+    b3 = detectMergeConflicts(diff3)
+    assertEq(len(b3), 1)
+    assertTrue(b3[0].hasBase())
+    assertEq(resolveMergeConflict(diff3, 0, "base"), "top\nbaseVal\nbottom")
+    assertEq(resolveAllMergeConflicts(diff3 + "\n" + diff3, "incoming"), "top\nincVal\nbottom\ntop\nincVal\nbottom")
+
+    # Resolve inside UpStudioApp via IDE actions + verify scene renders conflict pills & gutter bars
+    app = UpStudioApp(repo, "uplight-dark", "gemini-4.0-neon")
+    assertTrue(app.openFile("src/conflict.up"))
+    sc = buildIdeScene(app, 1440, 900)
+    hasAcceptCur = false
+    for i in range(len(sc.hits)) {
+        if sc.hits[i].arg == "git.conflict.current:0" { hasAcceptCur = true }
+    }
+    assertTrue(hasAcceptCur)
+    assertEq(app.runAction("git.conflict.both:0"), "git.conflict=both")
+    assertFalse(app.activeBuffer().text().contains("<<<<<<<"))
+    assertTrue(app.activeBuffer().text().contains("current_main"))
+    assertTrue(app.activeBuffer().text().contains("incoming_branch"))
+    assertTrue(app.runAction("git.gutterRefresh").startsWith("git.gutter="))
+    assertTrue(app.openFile("src/app.up"))
+    assertEq(app.runAction("git.gutterRefresh"), "git.gutter=0")
+}
+
+test "Live LSP JSON-RPC roundtrip, Workspace Symbols, Peek References/Implementations, Signature Help & Multi-File Rename Atomic Rollback" {
+    dir = mkE2eTmp("lsp")
+    file.mkdirAll(path.join(dir, "src"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"lspe2e\"\nversion = \"0.1.0\"\n")
+    fpA = path.join(dir, "src/math.up")
+    fpB = path.join(dir, "src/main.up")
+    srcA = "const SCALE = 10\n\nfunc computeScore(base: int, bonus: int, factor: int) -> int {\n    res = (base + bonus) * factor\n    return res\n}\n"
+    srcB = "import computeScore from math\n\nfunc main() {\n    out = computeScore(1, 2, 3)\n    print(str(out))\n}\n"
+    file.writeAll(fpA, srcA)
+    file.writeAll(fpB, srcB)
+
+    # 1. Live up lsp JSON-RPC roundtrip (v0.4.2)
+    client = LspClient("up lsp")
+    sum = client.probeV030Capabilities(dir, fpA, srcA, "compute", 2, 6, "calcScore")
+    assertTrue(sum.ok)
+    assertEq(sum.serverName, "up-lsp")
+    assertTrue(client.capabilities.rename)
+    assertTrue(client.capabilities.inlayHint)
+    assertTrue(client.capabilities.workspaceSymbol)
+    assertGe(sum.semanticTokenCount, 12)
+    assertGe(sum.inlayHintCount, 1)
+    assertGe(sum.workspaceSymbolCount, 1)
+
+    # 2. Request builders & parsers for Implementation & Signature Help
+    implReq = client.buildImplementationReq("file://" + fpA, 2, 6)
+    assertTrue(implReq.contains("textDocument/implementation"))
+    sigReq = client.buildSignatureHelpReq("file://" + fpB, 3, 25)
+    assertTrue(sigReq.contains("textDocument/signatureHelp"))
+
+    locJson = json.parse("[{\"uri\":\"file://" + fpB + "\",\"range\":{\"start\":{\"line\":3,\"character\":10},\"end\":{\"line\":3,\"character\":22}}}]")
+    locs = parseLocationsResult(locJson, dir)
+    assertEq(len(locs), 1)
+    assertEq(locs[0].relPath, "src/main.up")
+    assertEq(locs[0].line, 4)
+    assertTrue(locs[0].preview.contains("computeScore"))
+
+    sigJson = json.parse("{\"activeSignature\":0,\"activeParameter\":1,\"signatures\":[{\"label\":\"func computeScore(base: int, bonus: int, factor: int) -> int\",\"documentation\":{\"value\":\"Score calc\"},\"parameters\":[{\"label\":\"base: int\"},{\"label\":\"bonus: int\"},{\"label\":\"factor: int\"}]}]}")
+    shParsed = parseSignatureHelpResult(sigJson)
+    assertEq(shParsed.activeParameter, 1)
+    assertEq(len(shParsed.signatures), 1)
+    assertEq(len(shParsed.signatures[0].parameters), 3)
+    assertTrue(shParsed.activeLabel().contains("computeScore"))
+
+    # Local signature help detects activeParameter 0, 1, 2
+    locSrc = srcA + "\nfunc demo() { _ = computeScore(1, 2, 3) }\n"
+    sh0 = signatureHelpLocal(locSrc, 8, 33)
+    assertEq(sh0.activeParameter, 0)
+    sh1 = signatureHelpLocal(locSrc, 8, 36)
+    assertEq(sh1.activeParameter, 1)
+    sh2 = signatureHelpLocal(locSrc, 8, 39)
+    assertEq(sh2.activeParameter, 2)
+    assertTrue(sh2.activeLabel().contains("computeScore"))
+
+    # 3. Peek References/Implementations state + IDE nav actions
+    cntPeek = client.openPeekLocations("references", "computeScore", locs)
+    assertEq(cntPeek, 1)
+    assertTrue(client.peek.open)
+    assertFalse(isNil(client.peek.current()))
+    assertFalse(isNil(client.peek.step(1)))
+    client.peek.close()
+    assertFalse(client.peek.open)
+
+    # 4. Multi-file Rename Preview + Conflict Guard + Apply + Atomic SHA-256 Rollback
+    edits = [
+        LspTextEdit("file://" + fpA, 2, 5, 2, 17, "calcScore"),
+        LspTextEdit("file://" + fpB, 0, 7, 0, 19, "calcScore"),
+        LspTextEdit("file://" + fpB, 3, 10, 3, 22, "calcScore")
+    ]
+    # Reserved keyword conflict must block apply
+    badPrev = client.buildMultiFileRenamePreview(dir, "computeScore", "return", edits)
+    assertFalse(badPrev.canApply())
+    assertGt(badPrev.conflictCount, 0)
+    assertTrue(isNil(applyLspRenameWithRollback(dir, badPrev)))
+
+    # Valid preview -> check diff lines -> apply -> verify both files -> rollback -> verify exact originals
+    okPrev = client.buildMultiFileRenamePreview(dir, "computeScore", "calcScore", edits)
+    assertTrue(okPrev.canApply())
+    assertEq(len(okPrev.files), 2)
+    assertEq(okPrev.totalEdits, 3)
+    assertGt(len(okPrev.files[0].diffLines), 0)
+    assertGt(len(okPrev.files[1].diffLines), 0)
+
+    # Concurrent disk modification tamper guard aborts before modifying any file
+    tamperPrev = client.buildMultiFileRenamePreview(dir, "computeScore", "calcScore", edits)
+    file.writeAll(fpA, srcA + "# concurrent edit\n")
+    assertTrue(isNil(applyLspRenameWithRollback(dir, tamperPrev)))
+    assertEq(file.readAll(fpB), srcB) # fpB completely untouched!
+    file.writeAll(fpA, srcA) # restore
+
+    # Clean apply & atomic rollback
+    backupOpt = applyLspRenameWithRollback(dir, okPrev)
+    assertFalse(isNil(backupOpt))
+    assertTrue(file.readAll(fpA).contains("func calcScore("))
+    assertTrue(file.readAll(fpB).contains("import calcScore from math"))
+    assertTrue(file.readAll(fpB).contains("calcScore(1, 2, 3)"))
+    restored = rollbackLspRename(dir, expect(backupOpt, "backup"))
+    assertEq(restored, 2)
+    assertEq(file.readAll(fpA), srcA)
+    assertEq(file.readAll(fpB), srcB)
+
+    # IDE actions wiring (Cmd+T workspaceSymbols, peek, signatureHelp)
+    app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
+    assertTrue(app.openFile("src/main.up"))
+    app.activeBuffer().setCursor(4, 15)
+    assertEq(app.runAction("nav.workspaceSymbols"), "nav=workspaceSymbols")
+    assertTrue(app.runAction("lsp.peekReferences").startsWith("lsp.peek="))
+    assertTrue(app.runAction("lsp.peekImplementations").startsWith("lsp.peek="))
+    assertTrue(app.runAction("lsp.peekNext").startsWith("lsp.peek="))
+    assertTrue(app.runAction("lsp.peekPrev").startsWith("lsp.peek="))
+    assertEq(app.runAction("lsp.peekClose"), "lsp.peek=closed")
+}
+
+test "Live DAP JSON-RPC roundtrip, Conditional BP, Hit Count, Logpoint, Watch Eval & Frame-Switch Local Refresh" {
+    dir = mkE2eTmp("dap")
+    fp = path.join(dir, "dap_e2e.up")
+    src = "func calc(a: int, b: int) -> int {\n    sum = a + b\n    return sum\n}\n\nfunc main() {\n    out = calc(15, 27)\n    print(str(out))\n}\n"
+    file.writeAll(fp, src)
+
+    dbg = DebugController("native")
+    dbg.seedLivePause("src/ide/studio_app.up", 42)
+
+    # 1. Conditional breakpoint + Hit count + Logpoint DAP payload serialization
+    bpCond = dbg.addConditionalBreakpoint(fp, 2, "startupUs > 8000", ">= 2")
+    bpLog = dbg.addLogpoint(fp, 3, "sum={startupUs} steps={stepCount}")
+    dapBpReq = dbg.buildDapSetBreakpointsFullReq(fp, [bpCond, bpLog])
+    assertTrue(dapBpReq.contains("setBreakpoints"))
+    assertTrue(dapBpReq.contains("\"condition\":\"startupUs > 8000\""))
+    assertTrue(dapBpReq.contains("\"hitCondition\":\">= 2\""))
+    assertTrue(dapBpReq.contains("\"logMessage\":\"sum={startupUs} steps={stepCount}\""))
+
+    # 2. Hit count + condition gating + logpoint non-stopping emission
+    assertEq(dbg.evaluateBreakpointHit(bpCond.id), "skipped") # hit 1 < 2
+    assertEq(dbg.evaluateBreakpointHit(bpCond.id), "paused")  # hit 2 >= 2 & startupUs > 8000
+    assertEq(dbg.evaluateBreakpointHit(bpLog.id), "logged")   # logs without pausing
+    lastLog = dbg.consoleEntries[len(dbg.consoleEntries) - 1]
+    assertEq(lastLog.kind, "logpoint")
+    assertTrue(lastLog.output.contains("8240"))
+
+    # Invalid condition expression records error without crashing
+    bpBad = dbg.addConditionalBreakpoint(fp, 4, "1 + \"unterminated", "")
+    assertEq(dbg.evaluateBreakpointHit(bpBad.id), "skipped")
+    assertTrue(bpBad.lastConditionError != "")
+
+    # 3. Stack Frame Switching automatically refreshes locals, inline hints & watch values
+    dbg.addWatch("fileCount")
+    assertTrue(dbg.selectFrame(0))
+    assertEq(dbg.frames[0].funcName, "UpStudioApp.init")
+    # Frame 0 has startupUs, NOT fileCount
+    assertTrue(dbg.liveLocals.join(" ").contains("startupUs"))
+    assertTrue(dbg.selectFrame(1))
+    assertEq(dbg.frames[1].funcName, "ProjectIndexer.rebuildIndex")
+    # Frame 1 has fileCount = 48 -> watch auto-evaluates!
+    assertTrue(dbg.liveLocals.join(" ").contains("fileCount"))
+    foundFcWatch = false
+    for wi in range(len(dbg.watchItems)) {
+        if dbg.watchItems[wi].expr == "fileCount" && dbg.watchItems[wi].value == "48" { foundFcWatch = true }
+    }
+    assertTrue(foundFcWatch)
+    assertTrue(dbg.selectFrame(2))
+    assertEq(dbg.frames[2].funcName, "main")
+    assertTrue(dbg.liveLocals.join(" ").contains("exitCode"))
+    assertFalse(dbg.selectFrame(99))
+
+    # 4. Live `up debug --dap` JSON-RPC session roundtrip
+    liveDbg = DebugController("native")
+    res = liveDbg.runLiveDapSession(fp, 3, "sum")
+    assertTrue(res.ok)
+    assertEq(res.verifiedBreakpoints, 1)
+    assertEq(res.stoppedReason, "breakpoint")
+    assertEq(res.evalResult, "42")
+    assertGe(res.frameCount, 2)
+    assertGe(res.localCount, 3)
+    assertEq(res.exitedCode, 0)
+    assertTrue(res.terminated)
+}
+
+test "AI Composer Multi-File Diff Proposal: Per-Hunk/Per-File Accept/Reject, Partial Apply & Checkpoint Rollback" {
+    dir = mkE2eTmp("ai_prop")
+    file.mkdirAll(path.join(dir, "src"))
+    file.writeAll(path.join(dir, "upkg.toml"), "[package]\nname = \"aiprop\"\nversion = \"0.1.0\"\n")
+
+    mathOrig = "func add(a: int, b: int) -> int {\n    return a + b\n}\n\nfunc pad1() -> int { return 1 }\nfunc pad2() -> int { return 2 }\n\nfunc mul(a: int, b: int) -> int {\n    return a * b\n}\n"
+    mathNext = "func add(a: int, b: int) -> int {\n    return a + b + 1\n}\n\nfunc pad1() -> int { return 1 }\nfunc pad2() -> int { return 2 }\n\nfunc mul(a: int, b: int) -> int {\n    return a * b * 2\n}\n"
+    utilOrig = "func tag() -> str { return \"v1\" }\n"
+    utilNext = "func tag() -> str { return \"v2\" }\n"
+    newModText = "func createdByAi() -> int { return 777 }\n"
+
+    file.writeAll(path.join(dir, "src/math.up"), mathOrig)
+    file.writeAll(path.join(dir, "src/util.up"), utilOrig)
+
+    prop = AgentPatchProposal("Optimize math & add helper module")
+    fp0 = prop.addFileProposal("src/math.up", mathOrig, mathNext, true)
+    fp1 = prop.addFileProposal("src/util.up", utilOrig, utilNext, true)
+    fp2 = prop.addFileProposal("src/new_mod.up", "", newModText, false)
+
+    assertEq(len(prop.files), 3)
+    assertEq(len(fp0.hunks), 2) # two independent hunks in src/math.up!
+    assertEq(len(fp1.hunks), 1)
+    assertEq(len(fp2.hunks), 1)
+    assertEq(prop.pendingHunkCount(), 4)
+    assertTrue(fp0.formatDiff().contains("[pending]"))
+
+    # Accept ONLY hunk 0 of src/math.up, reject hunk 1 -> status == "partial"
+    assertTrue(prop.acceptHunk(0, 0))
+    assertTrue(prop.rejectHunk(0, 1))
+    assertEq(fp0.status, "partial")
+    assertEq(fp0.acceptedHunkCount(), 1)
+    mat0 = fp0.materializeText()
+    assertTrue(mat0.contains("return a + b + 1"))
+    assertTrue(mat0.contains("return a * b\n"))
+    assertFalse(mat0.contains("return a * b * 2"))
+
+    # Reject src/util.up, accept new file src/new_mod.up
+    assertTrue(prop.rejectFile(1))
+    assertEq(fp1.status, "rejected")
+    assertTrue(prop.acceptFile(2))
+    assertEq(fp2.status, "accepted")
+    assertEq(prop.pendingHunkCount(), 0)
+
+    # Wire into UpStudioApp and apply/rollback via Command Router actions!
+    app = UpStudioApp(dir, "uplight-dark", "gemini-4.0-neon")
+    assertTrue(app.openFile("src/math.up"))
+    app.agentComposer.activeProposal = prop
+    applyRes = app.runAction("agent.proposal.apply")
+    assertTrue(applyRes.startsWith("proposal.apply=cp_"))
+    assertEq(prop.appliedFileCount, 2)
+
+    # Verify disk state after partial apply
+    assertTrue(file.readAll(path.join(dir, "src/math.up")).contains("return a + b + 1"))
+    assertFalse(file.readAll(path.join(dir, "src/math.up")).contains("return a * b * 2"))
+    assertEq(file.readAll(path.join(dir, "src/util.up")), utilOrig) # rejected file untouched!
+    assertTrue(file.exists(path.join(dir, "src/new_mod.up")))
+    assertEq(file.readAll(path.join(dir, "src/new_mod.up")), newModText)
+
+    # Rollback checkpoint restores math.up byte-for-byte AND removes newly created src/new_mod.up!
+    rbRes = app.runAction("agent.proposal.rollback")
+    assertEq(rbRes, "proposal.rollback=2")
+    assertEq(file.readAll(path.join(dir, "src/math.up")), mathOrig)
+    assertEq(file.readAll(path.join(dir, "src/util.up")), utilOrig)
+    assertFalse(file.exists(path.join(dir, "src/new_mod.up")))
+
+    # Also test acceptAll / rejectAll + Sticky Scroll scene rendering + Command Router coverage
+    assertEq(app.runAction("agent.proposal.acceptAll"), "proposal.accepted=3")
+    assertEq(app.runAction("agent.proposal.rejectAll"), "proposal.rejected=3")
+    assertEq(app.runAction("agent.proposal.acceptFile:0"), "proposal.acceptFile=true")
+    assertEq(app.runAction("agent.proposal.rejectFile:0"), "proposal.rejectFile=true")
+    assertEq(app.runAction("agent.proposal.acceptFile:99"), "proposal.acceptFile=false")
+    assertEq(app.runAction("agent.proposal.rejectFile:99"), "proposal.rejectFile=false")
+    assertFalse(prop.acceptHunk(99, 0))
+    assertFalse(prop.rejectHunk(0, 99))
+    assertEq(prop.rollbackCheckpoint("nonexistent"), 0)
+
+    # Exercise modular Command Router actions across edit / nav / git / debug / workspace
+    assertEq(app.runAction("editor.stickyScroll.toggle"), "stickyScroll=false")
+    assertEq(app.runAction("editor.stickyScroll.toggle"), "stickyScroll=true")
+    assertEq(app.runAction("editor.autoCloseBrackets.toggle"), "autoCloseBrackets=false")
+    assertEq(app.runAction("editor.autoCloseBrackets.toggle"), "autoCloseBrackets=true")
+    assertTrue(app.runAction("edit.foldLevel:1").startsWith("foldLevel="))
+    assertTrue(app.runAction("edit.unfoldAll").startsWith("unfolded="))
+    assertTrue(app.runAction("edit.skipNextOccurrence").startsWith("skipOccurrence="))
+    assertTrue(app.runAction("edit.trimTrailingWhitespace").startsWith("trimWhitespace="))
+    assertTrue(app.runAction("lsp.signatureHelp").startsWith("lsp.sig="))
+    assertEq(app.runAction("git.conflict.current:0"), "git.conflict=none")
+    assertEq(app.runAction("git.conflict.incoming:0"), "git.conflict=none")
+    assertEq(app.runAction("git.conflict.resolveAll:current"), "git.conflictAll=none")
+    assertEq(app.runAction("git.revertHunk:99"), "git.revertHunk=false")
+    assertEq(app.runAction("unknown.action.xyz"), "noop:unknown.action.xyz")
+
+    # Resolve conflict actions in virtual buffer (current, incoming, resolveAll)
+    _ = app.openVirtualBuffer("src/vconf.up", "vconf.up", "a\n<<<<<<< HEAD\noldV\n=======\nnewV\n>>>>>>> b\nz\n")
+    assertEq(app.runAction("git.conflict.current:0"), "git.conflict=current")
+    assertTrue(app.activeBuffer().text().contains("oldV"))
+    assertFalse(app.activeBuffer().text().contains("newV"))
+    _ = app.activeBuffer().replaceAllText("a\n<<<<<<< HEAD\noldV\n=======\nnewV\n>>>>>>> b\nz\n")
+    assertEq(app.runAction("git.conflict.incoming:0"), "git.conflict=incoming")
+    assertTrue(app.activeBuffer().text().contains("newV"))
+    assertFalse(app.activeBuffer().text().contains("oldV"))
+    _ = app.activeBuffer().replaceAllText("<<<<<<< H\nx1\n=======\ny1\n>>>>>>> B\n<<<<<<< H\nx2\n=======\ny2\n>>>>>>> B\n")
+    assertEq(app.runAction("git.conflict.resolveAll:both"), "git.conflictAll=both")
+    assertFalse(app.activeBuffer().text().contains("<<<<<<<"))
+    assertTrue(app.activeBuffer().text().contains("x1"))
+    assertTrue(app.activeBuffer().text().contains("y2"))
+
+    # Sticky Scroll + Git gutter rendering in scene
+    assertTrue(app.openFile("src/math.up"))
+    app.editorScrollLine = 2
+    scSticky = buildIdeScene(app, 1440, 900)
+    assertGt(len(scSticky.cmds), 30)
+}

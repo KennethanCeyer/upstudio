@@ -1,0 +1,110 @@
+# upstudio/src/ide/ui_tokens.up - Single source of truth for IDE layout metrics, spacing, radii, typography & color tokens
+
+const UI_WIN_MIN_W: int = 640
+const UI_WIN_MIN_H: int = 420
+const UI_WIN_DEFAULT_W: int = 1360
+const UI_WIN_DEFAULT_H: int = 860
+
+const UI_TITLEBAR_H: int = 48
+const UI_MENUBAR_H: int = 24
+const UI_STATUSBAR_H: int = 28
+const UI_STATUSBAR_HIDDEN_H: int = 8
+const UI_RAIL_X: int = 8
+const UI_RAIL_W: int = 44
+const UI_DOCK_GAP: int = 8
+const UI_LEFT_DOCK_MIN_W: int = 160
+const UI_LEFT_DOCK_MAX_W: int = 460
+const UI_RIGHT_DOCK_MIN_W: int = 240
+const UI_RIGHT_DOCK_MAX_W: int = 520
+const UI_BOTTOM_DOCK_MIN_H: int = 120
+const UI_BOTTOM_DOCK_MAX_H: int = 420
+
+const UI_RADIUS_XS: float = 4.0
+const UI_RADIUS_SM: float = 6.0
+const UI_RADIUS_MD: float = 10.0
+const UI_RADIUS_LG: float = 12.0
+
+const UI_FONT_TITLE_PT: float = 13.5
+const UI_FONT_BODY_PT: float = 12.5
+const UI_FONT_SM_PT: float = 11.5
+const UI_FONT_CAPTION_PT: float = 10.5
+
+const UI_PALETTE_MAX_W: int = 600
+const UI_PALETTE_ROW_H: int = 28
+const UI_STICKY_ROW_H: int = 20
+
+func uiStatusBarHeight(showStatusBar: bool) -> int {
+    if showStatusBar { return UI_STATUSBAR_H }
+    return UI_STATUSBAR_HIDDEN_H
+}
+
+func uiTopChromeHeight(showMenuBar: bool) -> int {
+    if showMenuBar { return UI_TITLEBAR_H + UI_MENUBAR_H }
+    return UI_TITLEBAR_H
+}
+
+func uiLeftDockOriginX() -> int {
+    return UI_RAIL_X + UI_RAIL_W + UI_DOCK_GAP
+}
+
+func uiClampLeftDockW(rawW: int, winW: int) -> int {
+    return clamp(rawW, UI_LEFT_DOCK_MIN_W, min(UI_LEFT_DOCK_MAX_W, winW - 420))
+}
+
+func uiClampRightDockW(rawW: int, winW: int) -> int {
+    return clamp(rawW, UI_RIGHT_DOCK_MIN_W, min(UI_RIGHT_DOCK_MAX_W, winW - 460))
+}
+
+func uiClampBottomDockH(rawH: int, winH: int) -> int {
+    return clamp(rawH, UI_BOTTOM_DOCK_MIN_H, min(UI_BOTTOM_DOCK_MAX_H, winH - 220))
+}
+
+# Bracket pair colorization palette (WCAG AA contrast in both dark and light modes)
+func uiBracketColorHex(depth: int, isDark: bool) -> int {
+    d = depth % 6
+    if isDark {
+        if d == 0 { return 0x6EB8FF }
+        if d == 1 { return 0xF0CF7E }
+        if d == 2 { return 0xC89CFF }
+        if d == 3 { return 0x7BE5C2 }
+        if d == 4 { return 0xF7A6BE }
+        return 0x7FE5F2
+    }
+    if d == 0 { return 0x1864CF }
+    if d == 1 { return 0x9A5D06 }
+    if d == 2 { return 0x7B3FA0 }
+    if d == 3 { return 0x0A7568 }
+    if d == 4 { return 0xAE3762 }
+    return 0x07718A
+}
+
+func uiGutterChangeColor(kind: str, isDark: bool) -> int {
+    if kind == "added" {
+        if isDark { return 0x82E5B4 }
+        return 0x1E753E
+    }
+    if kind == "modified" {
+        if isDark { return 0x6EB8FF }
+        return 0x1864CF
+    }
+    if kind == "deleted" {
+        if isDark { return 0xE57373 }
+        return 0xC62828
+    }
+    return 0x888888
+}
+
+# Exact normalized `up` wing logo silhouette coordinates (from repos/up/docs/logo.svg viewBox 0 0 160 112)
+func uiUpLogoPointsX() -> List<float> {
+    return [
+        80.0, 69.5, 73.8, 69.9, 50.8, 19.5, 2.8, 24.5, 48.1, 71.1,
+        79.0, 86.0, 88.9, 111.9, 135.5, 157.2, 140.5, 109.2, 90.1, 86.2, 90.5
+    ]
+}
+
+func uiUpLogoPointsY() -> List<float> {
+    return [
+        110.2, 102.3, 85.3, 70.5, 77.6, 54.0, 1.8, 28.2, 41.6, 56.2,
+        42.8, 46.8, 56.2, 41.6, 28.2, 1.8, 54.0, 77.6, 70.5, 85.3, 102.3
+    ]
+}

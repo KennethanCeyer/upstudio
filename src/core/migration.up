@@ -6,7 +6,7 @@ import json
 import path
 import time
 import Workspace from core.workspace
-import FileEdit, RefactorConflict, RefactorPlan, replaceIdentCodeAware, codeContainsIdent, strLexGreater from core.refactor
+import FileEdit, RefactorConflict, RefactorPlan, astReplaceIdentCodeAware, codeContainsIdent, strLexGreater from core.refactor_ast
 
 class MigrationRule {
     id: str
@@ -213,7 +213,7 @@ func applyMigrationRuleToLine(line: str, rule: MigrationRule) -> str {
     if tr == "" || tr.startsWith("#") || tr.startsWith("//") { return line }
     if rule.fromPattern == "" || !line.contains(rule.fromPattern) { return line }
     if rule.kind == "replaceSymbol" {
-        return replaceIdentCodeAware(line, rule.fromPattern, rule.toPattern)
+        return astReplaceIdentCodeAware(line, rule.fromPattern, rule.toPattern)
     }
     if rule.kind == "replaceImport" {
         if tr == rule.fromPattern {

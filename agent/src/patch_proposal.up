@@ -1,0 +1,288 @@
+# upstudio/agent/src/patch_proposal.up - Multi-file AI diff proposals with per-file/per-hunk Accept/Reject & checkpoint rollback
+
+import file
+import path
+import time
+import WorkspaceSnapshot from snapshot
+
+class AgentHunkProposal {
+    index: int
+    oldStart: int
+    oldEnd: int
+    oldLines: List<str>
+    newLines: List<str>
+    status: str
+
+    func init(index: int, oldStart: int, oldEnd: int, oldLines: List<str>, newLines: List<str>) {
+        this.index = index
+        this.oldStart = oldStart
+        this.oldEnd = oldEnd
+        this.oldLines = oldLines
+        this.newLines = newLines
+        this.status = "pending"
+    }
+
+    func summaryHeader() -> str {
+        return "@@ -" + str(this.oldStart + 1) + "," + str(len(this.oldLines)) + " +" + str(this.oldStart + 1) + "," + str(len(this.newLines)) + " @@ [" + this.status + "]"
+    }
+}
+
+class AgentFileProposal {
+    relPath: str
+    existedBefore: bool
+    beforeText: str
+    afterText: str
+    hunks: List<AgentHunkProposal>
+    status: str
+
+    func init(relPath: str, existedBefore: bool, beforeText: str, afterText: str, hunks: List<AgentHunkProposal>) {
+        this.relPath = relPath
+        this.existedBefore = existedBefore
+        this.beforeText = beforeText
+        this.afterText = afterText
+        this.hunks = hunks
+        this.status = "pending"
+    }
+
+    func syncStatus() -> nil {
+        if len(this.hunks) == 0 {
+            this.status = "pending"
+            return
+        }
+        acc = 0
+        rej = 0
+        for i in range(len(this.hunks)) {
+            st = this.hunks[i].status
+            if st == "accepted" { acc += 1 }
+            else if st == "rejected" { rej += 1 }
+        }
+        if acc == len(this.hunks) { this.status = "accepted" }
+        else if rej == len(this.hunks) { this.status = "rejected" }
+        else if acc > 0 || rej > 0 { this.status = "partial" }
+        else { this.status = "pending" }
+    }
+
+    func acceptedHunkCount() -> int {
+        c = 0
+        for i in range(len(this.hunks)) {
+            if this.hunks[i].status == "accepted" { c += 1 }
+        }
+        return c
+    }
+
+    func materializeText() -> str {
+        if !this.existedBefore {
+            if this.acceptedHunkCount() > 0 { return this.afterText }
+            return ""
+        }
+        if len(this.hunks) == 0 { return this.beforeText }
+        lines = this.beforeText.split("\n")
+        # Apply accepted hunks in reverse oldStart order so indices remain valid
+        hi = len(this.hunks) - 1
+        while hi >= 0 {
+            hk = this.hunks[hi]
+            if hk.status == "accepted" {
+                rebuilt: List<str> = []
+                for k in range(clamp(hk.oldStart, 0, len(lines))) {
+                    rebuilt.push(lines[k])
+                }
+                for k in range(len(hk.newLines)) {
+                    rebuilt.push(hk.newLines[k])
+                }
+                for k in range(clamp(hk.oldEnd, 0, len(lines)), len(lines)) {
+                    rebuilt.push(lines[k])
+                }
+                lines = rebuilt
+            }
+            hi -= 1
+        }
+        return lines.join("\n")
+    }
+
+    func formatDiff() -> str {
+        sb = StrBuf()
+        sb.append("--- a/" + this.relPath + "\n+++ b/" + this.relPath + "\n")
+        for i in range(len(this.hunks)) {
+            hk = this.hunks[i]
+            sb.append(hk.summaryHeader() + "\n")
+            for k in range(len(hk.oldLines)) { sb.append("-" + hk.oldLines[k] + "\n") }
+            for k in range(len(hk.newLines)) { sb.append("+" + hk.newLines[k] + "\n") }
+        }
+        return sb.str()
+    }
+}
+
+# Compute discrete contiguous hunks between beforeText and afterText using lookahead resync
+func computeProposalHunks(beforeText: str, afterText: str, existedBefore: bool) -> List<AgentHunkProposal> {
+    out: List<AgentHunkProposal> = []
+    if beforeText == afterText { return out }
+    if !existedBefore {
+        aLines = afterText.split("\n")
+        out.push(AgentHunkProposal(0, 0, 0, [], aLines))
+        return out
+    }
+    bLines = beforeText.split("\n")
+    aLines = afterText.split("\n")
+    nb = len(bLines)
+    na = len(aLines)
+    ib = 0
+    ia = 0
+    while ib < nb || ia < na {
+        if ib < nb && ia < na && bLines[ib] == aLines[ia] {
+            ib += 1
+            ia += 1
+            continue
+        }
+        startB = ib
+        startA = ia
+        # Resync on next matching pair within lookahead window
+        found = false
+        bestB = nb
+        bestA = na
+        limB = min(nb, ib + 40)
+        limA = min(na, ia + 40)
+        for dist in range(1, 80) {
+            if found { break }
+            for db in range(0, dist + 1) {
+                da = dist - db
+                cb = ib + db
+                ca = ia + da
+                if cb < limB && ca < limA && bLines[cb] == aLines[ca] {
+                    bestB = cb
+                    bestA = ca
+                    found = true
+                    break
+                }
+            }
+        }
+        oldChunk: List<str> = []
+        newChunk: List<str> = []
+        for k in range(startB, bestB) { oldChunk.push(bLines[k]) }
+        for k in range(startA, bestA) { newChunk.push(aLines[k]) }
+        out.push(AgentHunkProposal(len(out), startB, bestB, oldChunk, newChunk))
+        ib = bestB
+        ia = bestA
+    }
+    return out
+}
+
+class AgentPatchProposal {
+    id: str
+    title: str
+    files: List<AgentFileProposal>
+    checkpoints: Map<str, WorkspaceSnapshot>
+    checkpointOrder: List<str>
+    lastCheckpointId: str
+    appliedFileCount: int
+
+    func init(title: str) {
+        this.id = "prop_" + str(time.nowMs())
+        this.title = title
+        this.files = []
+        this.checkpoints = Map<str, WorkspaceSnapshot>()
+        this.checkpointOrder = []
+        this.lastCheckpointId = ""
+        this.appliedFileCount = 0
+    }
+
+    func addFileProposal(relPath: str, beforeText: str, afterText: str, existedBefore: bool) -> AgentFileProposal {
+        hunks = computeProposalHunks(beforeText, afterText, existedBefore)
+        fp = AgentFileProposal(relPath, existedBefore, beforeText, afterText, hunks)
+        this.files.push(fp)
+        return fp
+    }
+
+    func acceptHunk(fileIdx: int, hunkIdx: int) -> bool {
+        if fileIdx < 0 || fileIdx >= len(this.files) { return false }
+        fp = this.files[fileIdx]
+        if hunkIdx < 0 || hunkIdx >= len(fp.hunks) { return false }
+        fp.hunks[hunkIdx].status = "accepted"
+        fp.syncStatus()
+        return true
+    }
+
+    func rejectHunk(fileIdx: int, hunkIdx: int) -> bool {
+        if fileIdx < 0 || fileIdx >= len(this.files) { return false }
+        fp = this.files[fileIdx]
+        if hunkIdx < 0 || hunkIdx >= len(fp.hunks) { return false }
+        fp.hunks[hunkIdx].status = "rejected"
+        fp.syncStatus()
+        return true
+    }
+
+    func acceptFile(fileIdx: int) -> bool {
+        if fileIdx < 0 || fileIdx >= len(this.files) { return false }
+        fp = this.files[fileIdx]
+        for i in range(len(fp.hunks)) { fp.hunks[i].status = "accepted" }
+        fp.syncStatus()
+        return true
+    }
+
+    func rejectFile(fileIdx: int) -> bool {
+        if fileIdx < 0 || fileIdx >= len(this.files) { return false }
+        fp = this.files[fileIdx]
+        for i in range(len(fp.hunks)) { fp.hunks[i].status = "rejected" }
+        fp.syncStatus()
+        return true
+    }
+
+    func acceptAll() -> int {
+        count = 0
+        for i in range(len(this.files)) {
+            if this.acceptFile(i) { count += 1 }
+        }
+        return count
+    }
+
+    func rejectAll() -> int {
+        count = 0
+        for i in range(len(this.files)) {
+            if this.rejectFile(i) { count += 1 }
+        }
+        return count
+    }
+
+    func pendingHunkCount() -> int {
+        c = 0
+        for i in range(len(this.files)) {
+            fp = this.files[i]
+            for h in range(len(fp.hunks)) {
+                if fp.hunks[h].status == "pending" { c += 1 }
+            }
+        }
+        return c
+    }
+
+    func applyAccepted(rootDir: str) -> str {
+        snap = WorkspaceSnapshot()
+        applied = 0
+        for i in range(len(this.files)) {
+            fp = this.files[i]
+            if fp.acceptedHunkCount() == 0 { continue }
+            full = path.join(rootDir, fp.relPath)
+            snap.captureBeforeEdit(full)
+            parent = path.dir(full)
+            if parent != "" && !file.exists(parent) {
+                file.mkdirAll(parent)
+            }
+            outText = fp.materializeText()
+            file.writeAll(full, outText)
+            applied += 1
+        }
+        if applied == 0 { return "" }
+        cpId = "cp_" + str(len(this.checkpointOrder) + 1) + "_" + str(time.nowMs())
+        this.checkpoints.set(cpId, snap)
+        this.checkpointOrder.push(cpId)
+        this.lastCheckpointId = cpId
+        this.appliedFileCount = applied
+        return cpId
+    }
+
+    func rollbackCheckpoint(cpId: str) -> int {
+        target = cpId
+        if target == "" { target = this.lastCheckpointId }
+        if target == "" || !this.checkpoints.has(target) { return 0 }
+        snap = this.checkpoints.get(target)
+        return snap.revertAll()
+    }
+}

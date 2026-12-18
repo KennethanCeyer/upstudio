@@ -1,0 +1,878 @@
+# upstudio/src/ide/scene_input.up - Modular keyboard input routing (all handlers <= 105 lines)
+
+import utf8PopLastChar from upkit.native.term_state
+import UpStudioApp from ide.studio_app
+import cycleOpenMenu, stepMenuSelection, executeSelectedMenuItem from ide.menu_bar
+import formatCapturedKeyChord from ide.settings_ui
+import stepContextMenuSelection, executeSelectedContextMenuItem from ide.context_menu
+import refactorPopupEntries from ide.refactor_ui
+import handleNavPopupKey from ide.nav_ui
+import buildPaletteMatchesImpl, buildPaletteResultsImpl from ide.scene_modals
+
+func keyBool(ok: bool) -> int {
+    if ok { return 1 }
+    return 0
+}
+
+func handleTopModalKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, altMod: bool, ctrlMod: bool, shiftMod: bool) -> int {
+    lowKey = keyName.toLower()
+    # 3-Choice Unsaved Changes confirmation modal (Save / Don't Save / Cancel)
+    if app.unsavedPrompt.open {
+        if keyName == "Escape" {
+            _ = app.resolveUnsavedPrompt("cancel")
+            return 1
+        }
+        if keyName == "Tab" || keyName == "Right" {
+            _ = app.unsavedPrompt.cycleButton(1)
+            return 1
+        }
+        if keyName == "Left" {
+            _ = app.unsavedPrompt.cycleButton(-1)
+            return 1
+        }
+        if keyName == "Return" {
+            btn = app.unsavedPrompt.selectedButton
+            if btn == 0 { _ = app.resolveUnsavedPrompt("save") }
+            else if btn == 1 { _ = app.resolveUnsavedPrompt("discard") }
+            else { _ = app.resolveUnsavedPrompt("cancel") }
+            return 1
+        }
+        lowCh = ch.toLower()
+        if lowCh == "s" {
+            _ = app.resolveUnsavedPrompt("save")
+            return 1
+        }
+        if lowCh == "d" {
+            _ = app.resolveUnsavedPrompt("discard")
+            return 1
+        }
+        return 1
+    }
+    # Settings modal live key-chord capture, inline text editing & live search
+    if app.layout.settingsOpen {
+        if app.layout.settingsCaptureKeybindId != "" {
+            if keyName == "Escape" {
+                app.layout.settingsCaptureKeybindId = ""
+                app.statusMessage = "Cancelled shortcut capture"
+                return 1
+            }
+            chord = formatCapturedKeyChord(keyName, ch, cmdMod, altMod, ctrlMod, shiftMod)
+            if chord != "" {
+                aid = app.layout.settingsCaptureKeybindId
+                _ = app.settings.setKeybinding(aid, chord)
+                app.layout.settingsCaptureKeybindId = ""
+                app.statusMessage = "Bound " + aid + " -> " + chord
+                return 1
+            }
+            return 0
+        }
+        if app.layout.settingsEditingField != "" {
+            if keyName == "Escape" {
+                app.layout.settingsEditingField = ""
+                app.layout.settingsEditDraft = ""
+                return 1
+            }
+            if keyName == "Return" {
+                _ = app.commitSettingsFieldEdit()
+                return 1
+            }
+            if keyName == "BackSpace" {
+                if len(app.layout.settingsEditDraft) > 0 {
+                    app.layout.settingsEditDraft = utf8PopLastChar(app.layout.settingsEditDraft)
+                }
+                return 1
+            }
+            if ch != "" && !cmdMod && !ctrlMod {
+                app.layout.settingsEditDraft = app.layout.settingsEditDraft + ch
+                return 1
+            }
+            return 0
+        }
+        if app.layout.settingsSearchFocused {
+            if keyName == "Escape" {
+                if app.layout.settingsSearchQuery != "" {
+                    app.layout.settingsSearchQuery = ""
+                } else {
+                    app.layout.settingsSearchFocused = false
+                }
+                return 1
+            }
+            if keyName == "BackSpace" {
+                if len(app.layout.settingsSearchQuery) > 0 {
+                    app.layout.settingsSearchQuery = utf8PopLastChar(app.layout.settingsSearchQuery)
+                }
+                return 1
+            }
+            if ch != "" && !cmdMod && !ctrlMod {
+                app.layout.settingsSearchQuery = app.layout.settingsSearchQuery + ch
+                return 1
+            }
+        }
+        if app.layout.settingsCategory == "keybindings" && app.layout.settingsSearchQuery.trim() == "" && !cmdMod && !ctrlMod {
+            if keyName == "Down" {
+                app.layout.settingsKeybindScroll += 1
+                return 1
+            }
+            if keyName == "Up" {
+                app.layout.settingsKeybindScroll = max(0, app.layout.settingsKeybindScroll - 1)
+                return 1
+            }
+        }
+    }
+    # Open right-click Context Menu keyboard navigation (Up/Down/Enter/Escape)
+    if app.layout.contextMenuOpen {
+        if keyName == "Escape" {
+            app.layout.closeContextMenu()
+            return 1
+        }
+        if keyName == "Down" {
+            return keyBool(stepContextMenuSelection(app, 1))
+        }
+        if keyName == "Up" {
+            return keyBool(stepContextMenuSelection(app, -1))
+        }
+        if keyName == "Return" {
+            return keyBool(executeSelectedContextMenuItem(app))
+        }
+    }
+    lowKey = keyName.toLower()
+    return -1
+}
+
+func handlePopupAndRefactorKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, altMod: bool, ctrlMod: bool, shiftMod: bool) -> int {
+    lowKey = keyName.toLower()
+    # Direct terminal Ctrl+L clear when terminal has keyboard focus
+    if ctrlMod && !shiftMod && lowKey == "l" && app.focusTarget == "terminal" && app.layout.bottomDockOpen && app.layout.bottomDockPanel == "terminal" && !app.layout.paletteOpen && !app.layout.settingsOpen && !app.agentComposer.focused {
+        app.terminals.activeTab().clear()
+        app.statusMessage = "Terminal cleared"
+        return 1
+    }
+    # Refactor This triggers: Ctrl+T and Cmd+Shift+R
+    if (ctrlMod && !cmdMod && lowKey == "t") || (cmdMod && shiftMod && lowKey == "r") {
+        app.runAction("refactor.popup")
+        return 1
+    }
+    if keyName == "F2" {
+        app.runAction("refactor.rename")
+        return 1
+    }
+    # Fast Navigation Popups (Go to Line / File Symbols / Workspace Symbols / Recent Files)
+    if app.layout.navPopupOpen {
+        return keyBool(handleNavPopupKey(app, keyName, ch))
+    }
+    # Refactor This popup navigation
+    if app.layout.refactorPopupOpen {
+        entries = refactorPopupEntries()
+        if keyName == "Escape" {
+            app.layout.refactorPopupOpen = false
+            return 1
+        }
+        if keyName == "Down" && len(entries) > 0 {
+            app.layout.refactorSelectedIdx = (app.layout.refactorSelectedIdx + 1) % len(entries)
+            return 1
+        }
+        if keyName == "Up" && len(entries) > 0 {
+            app.layout.refactorSelectedIdx = (app.layout.refactorSelectedIdx - 1 + len(entries)) % len(entries)
+            return 1
+        }
+        if keyName == "Return" && len(entries) > 0 {
+            idx = clamp(app.layout.refactorSelectedIdx, 0, len(entries) - 1)
+            app.runAction(entries[idx].actionId)
+            return 1
+        }
+        if len(ch) == 1 && ch.byteAt(0) >= 49 && ch.byteAt(0) <= 57 {
+            idx = ch.byteAt(0) - 49
+            if idx < len(entries) {
+                app.runAction(entries[idx].actionId)
+                return 1
+            }
+        }
+        return 0
+    }
+    # Refactor / Migration Diff Preview modal input & scrollable viewport
+    if app.layout.refactorPreviewOpen {
+        if keyName == "Escape" {
+            app.layout.refactorPreviewOpen = false
+            app.pendingForceRollbackId = ""
+            app.checkpointWarningMsg = ""
+            return 1
+        }
+        if keyName == "Return" {
+            app.runAction("refactor.apply")
+            return 1
+        }
+        if keyName == "Down" {
+            _ = app.scrollRefactorDiff(1)
+            return 1
+        }
+        if keyName == "Up" {
+            _ = app.scrollRefactorDiff(-1)
+            return 1
+        }
+        if keyName == "PageDown" || keyName == "Page_Down" {
+            _ = app.scrollRefactorDiff(4)
+            return 1
+        }
+        if keyName == "PageUp" || keyName == "Page_Up" {
+            _ = app.scrollRefactorDiff(-4)
+            return 1
+        }
+        if keyName == "Tab" && app.refactorMode == "changeSignature" {
+            app.changeSigEditingReturn = !app.changeSigEditingReturn
+            return 1
+        }
+        if keyName == "BackSpace" && app.refactorMode != "migration" && app.refactorMode != "optimizeImports" {
+            if app.refactorMode == "changeSignature" && app.changeSigEditingReturn {
+                if len(app.changeSigReturnType) > 0 {
+                    app.changeSigReturnType = utf8PopLastChar(app.changeSigReturnType)
+                    _ = app.refreshActiveRefactorPlan()
+                }
+            } else if len(app.refactorInputDraft) > 0 {
+                app.refactorInputDraft = utf8PopLastChar(app.refactorInputDraft)
+                _ = app.refreshActiveRefactorPlan()
+            }
+            return 1
+        }
+        if ch != "" && app.refactorMode != "migration" && app.refactorMode != "optimizeImports" {
+            if app.refactorMode == "changeSignature" && app.changeSigEditingReturn {
+                app.changeSigReturnType = app.changeSigReturnType + ch
+            } else {
+                app.refactorInputDraft = app.refactorInputDraft + ch
+            }
+            _ = app.refreshActiveRefactorPlan()
+            return 1
+        }
+        return 0
+    }
+    return -1
+}
+
+func handleInlineDraftKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, altMod: bool, ctrlMod: bool, shiftMod: bool) -> int {
+    # Inline breakpoint condition / hit-count / logpoint editor mode
+    if app.debugger.editingBpId >= 0 {
+        if keyName == "Escape" {
+            app.debugger.cancelBreakpointEditor()
+            return 1
+        }
+        if keyName == "Return" {
+            return keyBool(app.debugger.commitBreakpointEditor())
+        }
+        if keyName == "Tab" {
+            if app.debugger.editBpField == "condition" { app.debugger.editBpField = "hit" }
+            else if app.debugger.editBpField == "hit" { app.debugger.editBpField = "log" }
+            else { app.debugger.editBpField = "condition" }
+            return 1
+        }
+        if keyName == "BackSpace" {
+            if app.debugger.editBpField == "condition" && len(app.debugger.editCondDraft) > 0 {
+                app.debugger.editCondDraft = utf8PopLastChar(app.debugger.editCondDraft)
+            } else if app.debugger.editBpField == "hit" && len(app.debugger.editHitDraft) > 0 {
+                app.debugger.editHitDraft = utf8PopLastChar(app.debugger.editHitDraft)
+            } else if app.debugger.editBpField == "log" && len(app.debugger.editLogDraft) > 0 {
+                app.debugger.editLogDraft = utf8PopLastChar(app.debugger.editLogDraft)
+            }
+            return 1
+        }
+        if ch != "" {
+            if app.debugger.editBpField == "condition" { app.debugger.editCondDraft = app.debugger.editCondDraft + ch }
+            else if app.debugger.editBpField == "hit" { app.debugger.editHitDraft = app.debugger.editHitDraft + ch }
+            else { app.debugger.editLogDraft = app.debugger.editLogDraft + ch }
+            return 1
+        }
+        return 0
+    }
+    # Inline live variable Set-Value edit mode
+    if app.debugger.editingVarId != "" {
+        if keyName == "Escape" {
+            app.debugger.cancelEditVariable()
+            return 1
+        }
+        if keyName == "Return" {
+            _ = app.runAction("debug.varEditCommit")
+            return 1
+        }
+        if keyName == "BackSpace" {
+            if len(app.debugger.editVarDraft) > 0 {
+                app.debugger.editVarDraft = utf8PopLastChar(app.debugger.editVarDraft)
+            }
+            return 1
+        }
+        if ch != "" && !cmdMod && !ctrlMod {
+            app.debugger.editVarDraft = app.debugger.editVarDraft + ch
+            return 1
+        }
+        return 0
+    }
+    # Inline + Watch / Edit Watch input mode
+    if app.debugger.editingWatchIdx != -2 {
+        if keyName == "Escape" {
+            app.debugger.cancelWatchEdit()
+            return 1
+        }
+        if keyName == "Return" {
+            _ = app.runAction("debug.watchCommit")
+            return 1
+        }
+        if keyName == "BackSpace" {
+            if len(app.debugger.watchDraft) > 0 {
+                app.debugger.watchDraft = utf8PopLastChar(app.debugger.watchDraft)
+            }
+            return 1
+        }
+        if ch != "" && !cmdMod && !ctrlMod {
+            app.debugger.watchDraft = app.debugger.watchDraft + ch
+            return 1
+        }
+        return 0
+    }
+    # Inline terminal tab rename mode
+    if app.terminals.renamingTabIdx >= 0 {
+        if keyName == "Escape" {
+            app.terminals.cancelRename()
+            return 1
+        }
+        if keyName == "Return" {
+            _ = app.terminals.renameTab(app.terminals.renamingTabIdx, app.terminals.renameDraft)
+            return 1
+        }
+        if keyName == "BackSpace" {
+            if len(app.terminals.renameDraft) > 0 {
+                app.terminals.renameDraft = utf8PopLastChar(app.terminals.renameDraft)
+            }
+            return 1
+        }
+        if ch != "" {
+            app.terminals.renameDraft = app.terminals.renameDraft + ch
+            return 1
+        }
+        return 0
+    }
+    return -1
+}
+
+func handleQuickFixKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, altMod: bool, ctrlMod: bool, shiftMod: bool) -> int {
+    # Quick Fix triggers: Alt+Enter, Cmd+., and Cmd+Shift+. (Fix All)
+    if altMod && keyName == "Return" {
+        app.runAction("edit.quickFix")
+        return 1
+    }
+    if altMod && shiftMod && keyName.toLower() == "f" {
+        app.runAction("format.active")
+        return 1
+    }
+    if altMod && !cmdMod && !ctrlMod && !shiftMod && keyName.toLower() == "c" {
+        app.runAction("color.picker.toggle")
+        return 1
+    }
+    if cmdMod && shiftMod && (keyName == "." || ch == "." || ch == ">") {
+        app.runAction("edit.fixAll")
+        return 1
+    }
+    if cmdMod && (keyName == "." || ch == ".") {
+        app.runAction("edit.quickFix")
+        return 1
+    }
+    if app.layout.quickFixOpen {
+        fixes = app.activeQuickFixes()
+        if keyName == "Escape" {
+            app.layout.quickFixOpen = false
+            return 1
+        }
+        if keyName == "Down" && len(fixes) > 0 {
+            app.layout.quickFixSelectedIdx = (app.layout.quickFixSelectedIdx + 1) % len(fixes)
+            return 1
+        }
+        if keyName == "Up" && len(fixes) > 0 {
+            app.layout.quickFixSelectedIdx = (app.layout.quickFixSelectedIdx - 1 + len(fixes)) % len(fixes)
+            return 1
+        }
+        if keyName == "Return" && len(fixes) > 0 {
+            return keyBool(app.applyQuickFixAt(app.layout.quickFixSelectedIdx))
+        }
+        if len(ch) == 1 && ch.byteAt(0) >= 49 && ch.byteAt(0) <= 57 {
+            idx = ch.byteAt(0) - 49
+            if idx < len(fixes) {
+                return keyBool(app.applyQuickFixAt(idx))
+            }
+        }
+    }
+    return -1
+}
+
+func handleCmdAndFunctionKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, altMod: bool, ctrlMod: bool, shiftMod: bool) -> int {
+    lowKey = keyName.toLower()
+    if cmdMod {
+        low = keyName.toLower()
+        if app.layout.rightDockOpen && app.agentComposer.focused {
+            if low == "v" {
+                if app.lastClipboardText != "" {
+                    return keyBool(app.agentInsertText(app.lastClipboardText))
+                }
+                return 1
+            }
+            if low == "c" {
+                app.copyToClipboard(app.agentPromptInput)
+                return 1
+            }
+            if low == "x" {
+                app.copyToClipboard(app.agentPromptInput)
+                app.agentPromptInput = ""
+                app.agentComposer.cursor = 0
+                return 1
+            }
+            if keyName == "BackSpace" {
+                app.agentPromptInput = ""
+                app.agentComposer.cursor = 0
+                return 1
+            }
+        }
+        if altMod && keyName == "Up" { app.runAction("edit.addCursorAbove"); return 1 }
+        if altMod && keyName == "Down" { app.runAction("edit.addCursorBelow"); return 1 }
+        if shiftMod && low == "a" { app.runAction("palette.openActions"); return 1 }
+        if shiftMod && low == "l" { app.runAction("edit.selectAllOccurrences"); return 1 }
+        if shiftMod && low == "o" { app.runAction("nav.fileSymbols"); return 1 }
+        if shiftMod && low == "t" { app.runAction("theme.toggle"); return 1 }
+        if shiftMod && low == "v" { app.runAction("viewer.markdownMode"); return 1 }
+        if low == "h" && !shiftMod && !altMod { app.runAction("find.replaceToggle"); return 1 }
+        if low == "c" && !shiftMod && !altMod { app.runAction("edit.copy"); return 1 }
+        if low == "x" && !shiftMod && !altMod { app.runAction("edit.cut"); return 1 }
+        if low == "v" && !shiftMod && !altMod { app.runAction("edit.paste"); return 1 }
+        if low == "a" && !shiftMod && !altMod { app.runAction("selection.selectAll"); return 1 }
+        if low == "d" { app.runAction("edit.selectNextOccurrence"); return 1 }
+        if low == "g" { app.runAction("nav.gotoLine"); return 1 }
+        if low == "t" { app.runAction("nav.workspaceSymbols"); return 1 }
+        if low == "e" { app.runAction("nav.recentFiles"); return 1 }
+        customAct = app.settings.actionForCmdKeyWithShift(low, shiftMod)
+        if customAct != "" {
+            app.runAction(customAct)
+            return 1
+        }
+        if low == "k" { app.runAction("palette.toggle"); return 1 }
+        if low == "f" { app.runAction("find.toggle"); return 1 }
+        if low == "," { app.runAction("settings.toggle"); return 1 }
+        if low == "m" { app.runAction("minimap.toggle"); return 1 }
+        if low == "s" { app.runAction("file.save"); return 1 }
+        if low == "n" { app.runAction("file.new"); return 1 }
+        if low == "w" { app.runAction("file.closeTab"); return 1 }
+        if low == "q" { app.runAction("file.quit"); return 1 }
+        if low == "z" {
+            if shiftMod { return keyBool(app.activeBuffer().redo()) }
+            return keyBool(app.activeBuffer().undo())
+        }
+        if low == "b" { app.runAction("dock.left"); return 1 }
+        if low == "j" { app.runAction("dock.bottom"); return 1 }
+        if low == "i" { app.runAction("dock.right"); return 1 }
+    }
+    if keyName == "F8" && !cmdMod && !altMod {
+        if shiftMod {
+            app.runAction("problems.prev")
+        } else {
+            app.runAction("problems.next")
+        }
+        return 1
+    }
+    if keyName == "F10" { app.runAction("debug.stepOver"); return 1 }
+    if keyName == "F11" { app.runAction("debug.stepInto"); return 1 }
+    if keyName == "F12" && !cmdMod && !altMod {
+        if shiftMod { app.runAction("go.references") }
+        else { app.runAction("go.definition") }
+        return 1
+    }
+    return -1
+}
+
+func handleEscapeAndMenuKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, altMod: bool, ctrlMod: bool, shiftMod: bool) -> int {
+    if keyName == "Escape" {
+        if app.agentComposer.focused {
+            app.agentComposer.focused = false
+            return 1
+        }
+        if app.focusTarget == "terminal" {
+            app.focusTarget = "editor"
+            app.statusMessage = "Editor focused"
+            return 1
+        }
+        if app.layout.problemsSearchFocused {
+            app.layout.problemsSearchFocused = false
+            return 1
+        }
+        if app.testExplorer.filterFocused {
+            if app.testExplorer.filterQuery != "" {
+                app.testExplorer.filterQuery = ""
+            } else {
+                app.testExplorer.filterFocused = false
+            }
+            return 1
+        }
+        if app.activeBuffer().hasMultiCursor() {
+            app.activeBuffer().clearExtraCursors()
+            app.statusMessage = "Single cursor"
+            return 1
+        }
+        if app.wsSearch.focusedField != "" || app.git.focusedInput != "" {
+            app.wsSearch.focusedField = ""
+            app.git.focusedInput = ""
+            return 1
+        }
+        if app.colorPicker.open {
+            app.colorPicker.close()
+            return 1
+        }
+        if app.layout.paletteOpen || app.layout.navPopupOpen || app.layout.findBarOpen || app.layout.settingsOpen || app.layout.completionOpen || app.layout.quickFixOpen || app.layout.openMenuId != "" || app.layout.contextMenuOpen || app.terminals.profileMenuOpen || !isNil(app.debugger.activeDataTip) {
+            app.layout.paletteOpen = false
+            app.layout.closeNavPopup()
+            app.layout.findBarOpen = false
+            app.layout.settingsOpen = false
+            app.layout.settingsSearchFocused = false
+            app.layout.settingsEditingField = ""
+            app.layout.settingsCaptureKeybindId = ""
+            app.layout.completionOpen = false
+            app.layout.quickFixOpen = false
+            app.layout.openMenuId = ""
+            app.layout.openMenuSelectedIdx = -1
+            app.layout.closeContextMenu()
+            app.terminals.profileMenuOpen = false
+            app.debugger.activeDataTip = nil
+            return 1
+        }
+    }
+    if app.layout.openMenuId != "" {
+        if keyName == "Right" { return keyBool(cycleOpenMenu(app, 1)) }
+        if keyName == "Left" { return keyBool(cycleOpenMenu(app, -1)) }
+        if keyName == "Down" { return keyBool(stepMenuSelection(app, 1)) }
+        if keyName == "Up" { return keyBool(stepMenuSelection(app, -1)) }
+        if keyName == "Return" { return keyBool(executeSelectedMenuItem(app)) }
+    }
+    return -1
+}
+
+func handlePaletteAndFindKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, altMod: bool, ctrlMod: bool, shiftMod: bool) -> int {
+    # Command Palette input & keyboard navigation (Search Everywhere / Find Action)
+    if app.layout.paletteOpen && !cmdMod && !ctrlMod {
+        if keyName == "Tab" {
+            m = app.layout.paletteMode
+            if m == "all" { app.layout.paletteMode = "actions" }
+            else if m == "actions" { app.layout.paletteMode = "files" }
+            else if m == "files" { app.layout.paletteMode = "symbols" }
+            else { app.layout.paletteMode = "all" }
+            app.layout.paletteSelectedIdx = 0
+            app.layout.paletteScroll = 0
+            return 1
+        }
+        cmds = buildPaletteResultsImpl(app)
+        pStart = clamp(app.layout.paletteScroll, 0, max(0, len(cmds) - 10))
+        visCount = min(max(0, len(cmds) - pStart), 10)
+        if keyName == "Down" {
+            if visCount > 0 {
+                app.layout.paletteSelectedIdx = (app.layout.paletteSelectedIdx + 1) % visCount
+            }
+            return 1
+        }
+        if keyName == "Up" {
+            if visCount > 0 {
+                app.layout.paletteSelectedIdx = (app.layout.paletteSelectedIdx - 1 + visCount) % visCount
+            }
+            return 1
+        }
+        if keyName == "Return" {
+            app.layout.paletteOpen = false
+            if visCount > 0 {
+                selIdx = clamp(app.layout.paletteSelectedIdx, 0, visCount - 1)
+                app.layout.paletteSelectedIdx = 0
+                chosenId = cmds[pStart + selIdx].id
+                app.paletteMgr.recordRecent(chosenId)
+                app.runAction(chosenId)
+            }
+            return 1
+        }
+        if keyName == "BackSpace" {
+            if len(app.paletteQuery) > 0 {
+                app.paletteQuery = utf8PopLastChar(app.paletteQuery)
+                app.layout.paletteSelectedIdx = 0
+                app.layout.paletteScroll = 0
+            }
+            return 1
+        }
+        if ch != "" {
+            app.paletteQuery = app.paletteQuery + ch
+            app.layout.paletteSelectedIdx = 0
+            app.layout.paletteScroll = 0
+            return 1
+        }
+    }
+    # Inline Find & Replace Bar input & navigation (Tab switches field, Enter finds/replaces)
+    if app.layout.findBarOpen && !cmdMod && !ctrlMod && !app.layout.settingsOpen && !app.layout.quickFixOpen {
+        if keyName == "Tab" && app.layout.findReplaceOpen {
+            if app.layout.findFocusedField == "replace" { app.layout.findFocusedField = "find" }
+            else { app.layout.findFocusedField = "replace" }
+            return 1
+        }
+        if keyName == "Return" {
+            if app.layout.findReplaceOpen && app.layout.findFocusedField == "replace" {
+                _ = app.replaceCurrentFindMatch()
+                return 1
+            }
+            if shiftMod { _ = app.jumpToFindMatch(-1) }
+            else { _ = app.jumpToFindMatch(1) }
+            return 1
+        }
+        if keyName == "BackSpace" {
+            if app.layout.findReplaceOpen && app.layout.findFocusedField == "replace" {
+                if len(app.layout.findReplaceQuery) > 0 {
+                    app.layout.findReplaceQuery = utf8PopLastChar(app.layout.findReplaceQuery)
+                }
+            } else if len(app.layout.findQuery) > 0 {
+                app.layout.findQuery = utf8PopLastChar(app.layout.findQuery)
+            }
+            return 1
+        }
+        if ch != "" {
+            if app.layout.findReplaceOpen && app.layout.findFocusedField == "replace" {
+                app.layout.findReplaceQuery = app.layout.findReplaceQuery + ch
+            } else {
+                app.layout.findQuery = app.layout.findQuery + ch
+            }
+            return 1
+        }
+    }
+    return -1
+}
+
+func handleWsSearchAndGitKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, altMod: bool, ctrlMod: bool, shiftMod: bool) -> int {
+    # Focused Workspace Find & Replace input
+    if app.layout.leftDockOpen && app.layout.leftDockPanel == "search" && app.wsSearch.focusedField != "" {
+        if keyName == "Return" {
+            app.runAction("wsSearch.run")
+            return 1
+        }
+        if keyName == "BackSpace" {
+            if app.wsSearch.focusedField == "query" && len(app.wsSearch.query) > 0 {
+                app.wsSearch.query = utf8PopLastChar(app.wsSearch.query)
+            } else if app.wsSearch.focusedField == "replace" && len(app.wsSearch.replaceWith) > 0 {
+                app.wsSearch.replaceWith = utf8PopLastChar(app.wsSearch.replaceWith)
+            }
+            return 1
+        }
+        if ch != "" {
+            if app.wsSearch.focusedField == "query" { app.wsSearch.query = app.wsSearch.query + ch }
+            else { app.wsSearch.replaceWith = app.wsSearch.replaceWith + ch }
+            return 1
+        }
+    }
+    # Focused Git Commit / New Branch input
+    if app.layout.leftDockOpen && app.layout.leftDockPanel == "git" && app.git.focusedInput != "" {
+        if keyName == "Return" {
+            if app.git.focusedInput == "commit" { app.runAction("git.commit") }
+            else { app.runAction("git.branchCreate") }
+            return 1
+        }
+        if keyName == "BackSpace" {
+            if app.git.focusedInput == "commit" && len(app.git.commitMessageDraft) > 0 {
+                app.git.commitMessageDraft = utf8PopLastChar(app.git.commitMessageDraft)
+            } else if app.git.focusedInput == "branch" && len(app.git.newBranchDraft) > 0 {
+                app.git.newBranchDraft = utf8PopLastChar(app.git.newBranchDraft)
+            }
+            return 1
+        }
+        if ch != "" {
+            if app.git.focusedInput == "commit" { app.git.commitMessageDraft = app.git.commitMessageDraft + ch }
+            else { app.git.newBranchDraft = app.git.newBranchDraft + ch }
+            return 1
+        }
+    }
+    if app.layout.bottomDockOpen && app.layout.bottomDockPanel == "profile" && app.profiler.filterFocused && !app.layout.paletteOpen && !app.layout.settingsOpen {
+        if keyName == "Escape" || keyName == "Return" {
+            app.profiler.filterFocused = false
+            return 1
+        }
+        if keyName == "BackSpace" {
+            if len(app.profiler.flameFilter) > 0 {
+                app.profiler.flameFilter = utf8PopLastChar(app.profiler.flameFilter)
+            }
+            return 1
+        }
+        if ch != "" {
+            app.profiler.flameFilter = app.profiler.flameFilter + ch
+            return 1
+        }
+    }
+    # Focused Test Explorer filter input
+    if app.layout.leftDockOpen && app.layout.leftDockPanel == "tests" && app.testExplorer.filterFocused && !app.layout.paletteOpen && !app.layout.settingsOpen {
+        if keyName == "Return" {
+            app.testExplorer.filterFocused = false
+            return 1
+        }
+        if keyName == "BackSpace" {
+            if len(app.testExplorer.filterQuery) > 0 {
+                app.testExplorer.filterQuery = utf8PopLastChar(app.testExplorer.filterQuery)
+            }
+            return 1
+        }
+        if ch != "" && !cmdMod && !ctrlMod {
+            app.testExplorer.filterQuery = app.testExplorer.filterQuery + ch
+            return 1
+        }
+    }
+    # Focused Problems Dock search filter input
+    if app.layout.bottomDockOpen && app.layout.bottomDockPanel == "problems" && app.layout.problemsSearchFocused && !app.layout.paletteOpen && !app.layout.settingsOpen {
+        if keyName == "Return" {
+            app.layout.problemsSearchFocused = false
+            if len(app.filteredProblems()) > 0 {
+                _ = app.jumpToDiagnostic(0)
+            }
+            return 1
+        }
+        if keyName == "BackSpace" {
+            if len(app.layout.problemsSearchQuery) > 0 {
+                app.layout.problemsSearchQuery = utf8PopLastChar(app.layout.problemsSearchQuery)
+                app.layout.problemsActiveIdx = -1
+            }
+            return 1
+        }
+        if ch != "" && !cmdMod && !ctrlMod {
+            app.layout.problemsSearchQuery = app.layout.problemsSearchQuery + ch
+            app.layout.problemsActiveIdx = -1
+            return 1
+        }
+    }
+    return -1
+}
+
+func handleAgentDebugAndTermKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, altMod: bool, ctrlMod: bool, shiftMod: bool) -> int {
+    # Focused AI Agent Composer input (typing, BackSpace, Delete, arrows, Home/End, Enter to send, Shift+Enter newline)
+    if app.layout.rightDockOpen && app.agentComposer.focused && !app.layout.paletteOpen && !app.layout.settingsOpen && !app.layout.findBarOpen && !app.layout.quickFixOpen {
+        if keyName == "Return" {
+            if shiftMod {
+                return keyBool(app.agentInsertText("\n"))
+            }
+            _ = app.runAction("agent.send")
+            return 1
+        }
+        if keyName == "BackSpace" { return keyBool(app.agentBackspace()) }
+        if keyName == "Delete" { return keyBool(app.agentDeleteForward()) }
+        if keyName == "Left" { return keyBool(app.agentMoveCursor("left")) }
+        if keyName == "Right" { return keyBool(app.agentMoveCursor("right")) }
+        if keyName == "Up" { return keyBool(app.agentMoveCursor("up")) }
+        if keyName == "Down" { return keyBool(app.agentMoveCursor("down")) }
+        if keyName == "Home" { return keyBool(app.agentMoveCursor("home")) }
+        if keyName == "End" { return keyBool(app.agentMoveCursor("end")) }
+        if ch != "" && !cmdMod && !ctrlMod {
+            return keyBool(app.agentInsertText(ch))
+        }
+    }
+    if app.layout.bottomDockOpen && app.layout.bottomDockPanel == "debug" && app.debugger.activeSubTab == "console" && !app.layout.paletteOpen && !app.layout.settingsOpen && !app.layout.findBarOpen && !app.layout.quickFixOpen {
+        if keyName == "Up" {
+            return keyBool(app.debugger.consoleHistoryPrev())
+        }
+        if keyName == "Down" {
+            return keyBool(app.debugger.consoleHistoryNext())
+        }
+        if keyName == "Return" {
+            app.runAction("debug.evalInput")
+            return 1
+        }
+        if keyName == "BackSpace" {
+            if len(app.debugger.consoleInput) > 0 {
+                app.debugger.consoleInput = utf8PopLastChar(app.debugger.consoleInput)
+            }
+            return 1
+        }
+        if ch != "" {
+            app.debugger.consoleInput = app.debugger.consoleInput + ch
+            return 1
+        }
+    }
+    # Direct Terminal keyboard focus (typing, history Up/Down, scrollback PageUp/PageDown, BackSpace, Enter live exec)
+    if app.focusTarget == "terminal" && app.layout.bottomDockOpen && app.layout.bottomDockPanel == "terminal" && !app.layout.paletteOpen && !app.layout.settingsOpen && !app.layout.findBarOpen && !app.layout.quickFixOpen {
+        t = app.terminals.activeTab()
+        if keyName == "Up" {
+            _ = t.historyPrev()
+            return 1
+        }
+        if keyName == "Down" {
+            _ = t.historyNext()
+            return 1
+        }
+        if keyName == "PageUp" {
+            _ = t.scrollUp(5)
+            return 1
+        }
+        if keyName == "PageDown" {
+            _ = t.scrollDown(5)
+            return 1
+        }
+        if keyName == "BackSpace" {
+            if len(t.inputBuf) > 0 {
+                t.inputBuf = utf8PopLastChar(t.inputBuf)
+            }
+            return 1
+        }
+        if keyName == "Return" {
+            cmd = t.inputBuf.trim()
+            if cmd != "" {
+                _ = app.terminals.runCommandInActive(cmd, true)
+                app.statusMessage = "Terminal ran: " + cmd
+            }
+            return 1
+        }
+        if ch != "" && !cmdMod && !ctrlMod {
+            t.inputBuf = t.inputBuf + ch
+            t.scrollToBottom()
+            return 1
+        }
+    }
+    return -1
+}
+
+func handleEditorBufferKeys(app: UpStudioApp, keyName: str, ch: str, shiftMod: bool) -> bool {
+    buf = app.activeBuffer()
+    if app.activeViewerKind() == "diff" {
+        if keyName == "Up" { _ = app.git.scrollDiff(-1); return true }
+        if keyName == "Down" { _ = app.git.scrollDiff(1); return true }
+        if keyName == "PageUp" || keyName == "Page_Up" { _ = app.git.scrollDiff(-8); return true }
+        if keyName == "PageDown" || keyName == "Page_Down" { _ = app.git.scrollDiff(8); return true }
+    }
+    buf = app.activeBuffer()
+    if keyName == "Up" { buf.moveCursor(-1, 0, shiftMod); app.layout.activeLineDiagIdx = 0; app.colorPicker.anchorX = 0; app.colorPicker.anchorY = 0; _ = app.syncAutoColorPicker(); return true }
+    if keyName == "Down" { buf.moveCursor(1, 0, shiftMod); app.layout.activeLineDiagIdx = 0; app.colorPicker.anchorX = 0; app.colorPicker.anchorY = 0; _ = app.syncAutoColorPicker(); return true }
+    if keyName == "Left" { buf.moveCursor(0, -1, shiftMod); app.colorPicker.anchorX = 0; app.colorPicker.anchorY = 0; _ = app.syncAutoColorPicker(); return true }
+    if keyName == "Right" { buf.moveCursor(0, 1, shiftMod); app.colorPicker.anchorX = 0; app.colorPicker.anchorY = 0; _ = app.syncAutoColorPicker(); return true }
+    if keyName == "Home" { app.moveEditorHome(shiftMod); return true }
+    if keyName == "End" { app.moveEditorEnd(shiftMod); return true }
+    if keyName == "PageUp" || keyName == "Page_Up" { app.moveEditorPage(-16, shiftMod); return true }
+    if keyName == "PageDown" || keyName == "Page_Down" { app.moveEditorPage(16, shiftMod); return true }
+    if keyName == "Return" { return buf.insertNewlineWithIndent() }
+    if keyName == "BackSpace" { return buf.backspace() }
+    if keyName == "Delete" { return buf.deleteForward() }
+    if keyName == "Tab" { return buf.insertText(app.settings.tabString()) }
+    if ch != "" {
+        ok = buf.insertText(ch)
+        if ok && app.layout.activeTabIdx >= 0 && app.layout.activeTabIdx < len(app.layout.tabs) {
+            app.layout.tabs[app.layout.activeTabIdx].dirty = true
+        }
+        return ok
+    }
+    return false
+}
+
+func handleIdeKeyFullImpl(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, altMod: bool, ctrlMod: bool, shiftMod: bool) -> bool {
+    r0 = handleTopModalKeys(app, keyName, ch, cmdMod, altMod, ctrlMod, shiftMod)
+    if r0 >= 0 { return r0 == 1 }
+    r1 = handlePopupAndRefactorKeys(app, keyName, ch, cmdMod, altMod, ctrlMod, shiftMod)
+    if r1 >= 0 { return r1 == 1 }
+    r2 = handleInlineDraftKeys(app, keyName, ch, cmdMod, altMod, ctrlMod, shiftMod)
+    if r2 >= 0 { return r2 == 1 }
+    r3 = handleQuickFixKeys(app, keyName, ch, cmdMod, altMod, ctrlMod, shiftMod)
+    if r3 >= 0 { return r3 == 1 }
+    r4 = handleCmdAndFunctionKeys(app, keyName, ch, cmdMod, altMod, ctrlMod, shiftMod)
+    if r4 >= 0 { return r4 == 1 }
+    r5 = handleEscapeAndMenuKeys(app, keyName, ch, cmdMod, altMod, ctrlMod, shiftMod)
+    if r5 >= 0 { return r5 == 1 }
+    r6 = handlePaletteAndFindKeys(app, keyName, ch, cmdMod, altMod, ctrlMod, shiftMod)
+    if r6 >= 0 { return r6 == 1 }
+    r7 = handleWsSearchAndGitKeys(app, keyName, ch, cmdMod, altMod, ctrlMod, shiftMod)
+    if r7 >= 0 { return r7 == 1 }
+    r8 = handleAgentDebugAndTermKeys(app, keyName, ch, cmdMod, altMod, ctrlMod, shiftMod)
+    if r8 >= 0 { return r8 == 1 }
+    return handleEditorBufferKeys(app, keyName, ch, shiftMod)
+}

@@ -1,0 +1,634 @@
+# upstudio/src/ide/actions_edit.up - Editor, Multi-Cursor, Folding, Find/Replace, Color, Format, Refactor & IME router
+
+import path
+import TextBuffer from core.buffer
+import RefactorPlan from core.refactor_ast
+import planExtractVariable, planExtractFunction, planInlineVariable, planInlineFunctionOpt, planOptimizeImports, optimizeImportsSource, applyBufferRefactorPlan from core.refactor
+import ParamSpec, parseParamSpecs, formatParamSpecs, parseFunctionSignature, planSafeRename, planChangeSignatureWithReturn, planInlineFunctionWorkspace, planMoveFile, planMoveSymbol from core.refactor_ws
+import initMigrationsTemplate, previewMigrationRecipe from core.migration
+import findSpansInLine from core.ws_search
+import findColorAtCursor, findColorsInLine, formatColorValue, adjustColorChannel from core.color_tools
+import replaceAllBufferMatches from ide.editor_tabs_mgr
+import UpStudioApp from ide.studio_app
+
+func replaceCurrentFindMatchImpl(app: UpStudioApp) -> bool {
+    q = app.layout.findQuery
+    if q == "" { return false }
+    buf = app.activeBuffer()
+    rep = app.layout.findReplaceQuery
+    ln = buf.cursorLine
+    raw = buf.lineAt(ln)
+    spans = findSpansInLine(raw, q, app.layout.findCaseSensitive, false, app.layout.findRegex)
+    if len(spans) == 0 {
+        if !app.jumpToFindMatch(1) { return false }
+        ln = buf.cursorLine
+        raw = buf.lineAt(ln)
+        spans = findSpansInLine(raw, q, app.layout.findCaseSensitive, false, app.layout.findRegex)
+        if len(spans) == 0 { return false }
+    }
+    c0 = max(0, min(buf.cursorCol, buf.selAnchorCol) - 1)
+    chosen = spans[0]
+    for i in range(len(spans)) {
+        if spans[i].start >= c0 { chosen = spans[i]; break }
+    }
+    buf.setSelection(ln, chosen.start + 1, ln, chosen.end + 1)
+    _ = buf.insertText(rep)
+    app.markActiveTabDirty()
+    app.statusMessage = "Replaced match on Ln " + str(ln)
+    _ = app.jumpToFindMatch(1)
+    return true
+}
+
+func replaceAllInActiveBufferImpl(app: UpStudioApp) -> int {
+    q = app.layout.findQuery
+    if q == "" { return 0 }
+    buf = app.activeBuffer()
+    total = replaceAllBufferMatches(buf, q, app.layout.findReplaceQuery, app.layout.findCaseSensitive, app.layout.findRegex)
+    if total > 0 {
+        app.markActiveTabDirty()
+        app.statusMessage = "Replaced " + str(total) + " match(es) in " + path.base(app.activeRelPath())
+    } else {
+        app.statusMessage = "Replace All: 0 matches for \"" + q + "\""
+    }
+    return total
+}
+
+func syncAutoColorPickerImpl(app: UpStudioApp) -> bool {
+    if !app.settings.colorPickerAuto { return false }
+    vk = app.activeViewerKind()
+    if vk != "code" && vk != "markdown" && vk != "json" {
+        if app.colorPicker.open { app.colorPicker.close(); return true }
+        return false
+    }
+    buf = app.activeBuffer()
+    ln = buf.cursorLine
+    mOpt = findColorAtCursor(buf.lineAt(ln), ln, buf.cursorCol)
+    if !isNil(mOpt) {
+        m = expect(mOpt, "colorMatch")
+        changed = !app.colorPicker.open || app.colorPicker.lineNo != m.lineNo || app.colorPicker.startCol != m.startCol || app.colorPicker.rgb != m.rgb
+        app.colorPicker.openForMatch(m, app.colorPicker.anchorX, app.colorPicker.anchorY)
+        return changed
+    }
+    if app.colorPicker.open { app.colorPicker.close(); return true }
+    return false
+}
+
+func openColorPickerAtCursorImpl(app: UpStudioApp) -> bool {
+    buf = app.activeBuffer()
+    ln = buf.cursorLine
+    lineTxt = buf.lineAt(ln)
+    mOpt = findColorAtCursor(lineTxt, ln, buf.cursorCol)
+    if !isNil(mOpt) {
+        app.colorPicker.openForMatch(expect(mOpt, "cm"), 0, 0)
+        app.statusMessage = "Color picker: " + app.colorPicker.rawText
+        return true
+    }
+    ms = findColorsInLine(lineTxt, ln)
+    if len(ms) > 0 {
+        app.colorPicker.openForMatch(ms[0], 0, 0)
+        app.statusMessage = "Color picker: " + app.colorPicker.rawText
+        return true
+    }
+    app.statusMessage = "No color literal on Ln " + str(ln)
+    return false
+}
+
+func applyColorPickerRgbImpl(app: UpStudioApp, newRgb: int) -> bool {
+    if !app.colorPicker.open || app.colorPicker.lineNo < 1 { return false }
+    buf = app.activeBuffer()
+    ln = app.colorPicker.lineNo
+    if ln > buf.lineCount() { return false }
+    lineTxt = buf.lineAt(ln)
+    sCol = app.colorPicker.startCol; eCol = app.colorPicker.endCol
+    if sCol < 0 || eCol > len(lineTxt) || eCol <= sCol { return false }
+    formatted = formatColorValue(newRgb, app.colorPicker.formatKind)
+    buf.setSelection(ln, sCol + 1, ln, eCol + 1)
+    _ = buf.insertText(formatted)
+    app.colorPicker.rgb = newRgb; app.colorPicker.rawText = formatted; app.colorPicker.endCol = sCol + len(formatted)
+    app.markActiveTabDirty()
+    app.statusMessage = "Color updated -> " + formatted
+    return true
+}
+
+func formatActiveDocumentImpl(app: UpStudioApp) -> str {
+    buf = app.activeBuffer()
+    lang = app.activeLanguage()
+    vk = app.activeViewerKind()
+    if lang == "up" || lang == "upx" {
+        resp = app.modules.invoke("builtin.up-fmt", "format", buf.text(), "")
+        if resp.ok {
+            if resp.output != buf.text() { _ = buf.replaceAllText(resp.output); app.markActiveTabDirty() }
+            app.statusMessage = "Formatted (" + str(resp.elapsedUs) + "us)"
+            return app.statusMessage
+        }
+    } else if lang == "json" || vk == "json" {
+        resp = app.modules.invoke("builtin.json-schema", "format", buf.text(), "")
+        if resp.ok {
+            if resp.output != buf.text() { _ = buf.replaceAllText(resp.output); app.markActiveTabDirty() }
+            app.statusMessage = "Formatted JSON (" + str(resp.elapsedUs) + "us)"
+            return app.statusMessage
+        }
+        app.statusMessage = "JSON format failed: " + resp.error
+        return app.statusMessage
+    }
+    app.statusMessage = "No formatter for " + lang
+    return app.statusMessage
+}
+
+func sortAndOrganizeImportsNowImpl(app: UpStudioApp) -> bool {
+    if app.activeLanguage() != "up" {
+        app.statusMessage = "Sort Imports: only .up files supported"
+        return false
+    }
+    buf = app.activeBuffer()
+    before = buf.text()
+    after = optimizeImportsSource(before)
+    if after == before {
+        app.statusMessage = "Imports already sorted & clean"
+        return false
+    }
+    _ = buf.replaceAllText(after)
+    app.markActiveTabDirty()
+    app.statusMessage = "Sorted & organized imports"
+    return true
+}
+
+func refreshActiveRefactorPlanImpl(app: UpStudioApp) -> RefactorPlan? {
+    buf = app.activeBuffer()
+    mode = app.refactorMode
+    if mode == "extractVar" { p = planExtractVariable(buf, "", app.refactorInputDraft, false, true); app.activeRefactorPlan = p; return p }
+    if mode == "extractConst" { p = planExtractVariable(buf, "", app.refactorInputDraft, true, true); app.activeRefactorPlan = p; return p }
+    if mode == "extractFunc" { p = planExtractFunction(buf, 0, 0, app.refactorInputDraft, false); app.activeRefactorPlan = p; return p }
+    if mode == "extractMethod" { p = planExtractFunction(buf, 0, 0, app.refactorInputDraft, true); app.activeRefactorPlan = p; return p }
+    if mode == "inlineVar" { p = planInlineVariable(buf, buf.cursorLine, app.refactorInputDraft); app.activeRefactorPlan = p; return p }
+    if mode == "inlineFunc" {
+        wsPlan = planInlineFunctionWorkspace(app.workspace, app.indexer, app.refactorInputDraft, app.refactorInlineKeepDecl)
+        if wsPlan.valid && wsPlan.filesAffected > 1 { app.activeRefactorPlan = wsPlan; return wsPlan }
+        p = planInlineFunctionOpt(buf, app.refactorInputDraft, app.refactorInlineKeepDecl); app.activeRefactorPlan = p; return p
+    }
+    if mode == "optimizeImports" { p = planOptimizeImports(buf); app.activeRefactorPlan = p; return p }
+    if mode == "safeRename" {
+        oldNm = app.refactorTargetDraft
+        if oldNm == "" { oldNm = buf.wordAtCursor() }
+        p = planSafeRename(app.workspace, app.indexer, oldNm, app.refactorInputDraft); app.activeRefactorPlan = p; return p
+    }
+    if mode == "changeSignature" {
+        fnNm = app.refactorTargetDraft
+        if fnNm == "" { fnNm = buf.wordAtCursor() }
+        specs = parseParamSpecs(app.refactorInputDraft)
+        app.changeSigParams = specs
+        if app.changeSigSelectedIdx >= len(specs) { app.changeSigSelectedIdx = max(0, len(specs) - 1) }
+        p = planChangeSignatureWithReturn(app.workspace, app.indexer, fnNm, specs, app.changeSigReturnType); app.activeRefactorPlan = p; return p
+    }
+    if mode == "moveFile" {
+        srcRel = app.refactorTargetDraft
+        if srcRel == "" { srcRel = app.activeRelPath() }
+        p = planMoveFile(app.workspace, srcRel, app.refactorInputDraft); app.activeRefactorPlan = p; return p
+    }
+    if mode == "moveSymbol" {
+        symNm = app.refactorTargetDraft
+        if symNm == "" { symNm = buf.wordAtCursor() }
+        p = planMoveSymbol(app.workspace, app.indexer, symNm, app.activeRelPath(), app.refactorInputDraft); app.activeRefactorPlan = p; return p
+    }
+    if mode == "migration" {
+        recOpt = app.migrations.findRecipe(app.activeMigrationRecipeId)
+        if isNil(recOpt) && len(app.migrations.recipes) > 0 {
+            recOpt = app.migrations.recipes[0]; app.activeMigrationRecipeId = app.migrations.recipes[0].id
+        }
+        if !isNil(recOpt) { p = previewMigrationRecipe(app.workspace, expect(recOpt, "recipe")); app.activeRefactorPlan = p; return p }
+    }
+    return nil
+}
+
+func openRefactorPreviewImpl(app: UpStudioApp, mode: str, inputDraft: str, targetDraft: str) -> str {
+    app.refactorMode = mode; app.refactorInputDraft = inputDraft; app.refactorTargetDraft = targetDraft
+    app.refactorDiffScroll = 0; app.changeSigEditingReturn = false
+    app.pendingForceRollbackId = ""; app.checkpointWarningMsg = ""
+    if mode == "changeSignature" {
+        fnNm = targetDraft
+        if fnNm == "" { fnNm = app.activeBuffer().wordAtCursor() }
+        sig = parseFunctionSignature(app.workspace, app.indexer, fnNm)
+        if sig.found {
+            app.changeSigParams = sig.params; app.changeSigReturnType = sig.returnType
+            if inputDraft == "" { app.refactorInputDraft = formatParamSpecs(sig.params) }
+        } else {
+            app.changeSigParams = parseParamSpecs(inputDraft); app.changeSigReturnType = ""
+        }
+        app.changeSigSelectedIdx = 0
+    }
+    if mode == "migration" { _ = app.migrations.loadAllCheckpoints(app.workspace.rootDir) }
+    app.layout.refactorPopupOpen = false; app.layout.paletteOpen = false
+    app.layout.settingsOpen = false; app.layout.quickFixOpen = false
+    app.layout.refactorPreviewOpen = true
+    planOpt = refreshActiveRefactorPlanImpl(app)
+    if !isNil(planOpt) {
+        p = expect(planOpt, "plan")
+        app.statusMessage = p.summary
+        return "refactor.preview=" + mode + ":" + str(len(p.edits))
+    }
+    return "refactor.preview=" + mode + ":0"
+}
+
+func applyActiveRefactorPlanImpl(app: UpStudioApp) -> str {
+    if isNil(app.activeRefactorPlan) { return "refactor.apply=none" }
+    plan = expect(app.activeRefactorPlan, "plan")
+    if !plan.valid {
+        app.statusMessage = "Refactor blocked: " + str(plan.errorCount()) + " conflict(s)"
+        return "refactor.apply=blocked"
+    }
+    if len(plan.edits) > 0 && plan.includedEditCount() == 0 && plan.moveFromPath == "" {
+        app.statusMessage = "No edits selected to apply."
+        return "refactor.apply=empty"
+    }
+    if plan.kind == "extractVar" || plan.kind == "extractConst" || plan.kind == "extractFunc" || plan.kind == "extractMethod" || plan.kind == "inlineVar" || plan.kind == "inlineFunc" || plan.kind == "optimizeImports" {
+        buf = app.activeBuffer()
+        if applyBufferRefactorPlan(buf, plan) {
+            app.markActiveTabDirty()
+            app.layout.refactorPreviewOpen = false
+            app.statusMessage = "Applied " + plan.summary + " (Cmd+Z to Undo)"
+            return "refactor.apply=ok:" + plan.kind
+        }
+        return "refactor.apply=failed"
+    }
+    recId = plan.kind
+    if plan.kind == "migration" { recId = app.activeMigrationRecipeId }
+    res = app.migrations.applyWorkspacePlan(app.workspace, plan, recId, false)
+    if res.ok {
+        _ = app.reloadOpenBuffersFromDisk()
+        app.indexer.rebuildIndex(app.workspace)
+        app.layout.refactorPreviewOpen = false
+        app.statusMessage = res.message
+        return "refactor.apply=ok:" + res.checkpointId
+    }
+    app.statusMessage = res.message
+    return "refactor.apply=failed"
+}
+
+func rollbackCheckpointByIdImpl(app: UpStudioApp, cpId: str, forceOnTamper: bool) -> str {
+    res = app.migrations.rollbackCheckpointSafe(app.workspace, cpId, forceOnTamper)
+    if res.ok {
+        app.pendingForceRollbackId = ""; app.checkpointWarningMsg = ""
+        _ = app.reloadOpenBuffersFromDisk()
+        app.indexer.rebuildIndex(app.workspace)
+        app.statusMessage = res.message
+        return "refactor.rollback=ok:" + res.checkpointId
+    }
+    if res.tamperDetected {
+        app.pendingForceRollbackId = res.checkpointId; app.checkpointWarningMsg = res.message
+        app.statusMessage = res.message
+        return "refactor.rollback=tampered:" + res.checkpointId
+    }
+    app.statusMessage = res.message
+    return "refactor.rollback=none"
+}
+
+func handleEditClipboardAndLines(app: UpStudioApp, actionId: str) -> str {
+    buf = app.activeBuffer()
+    if actionId == "edit.undo" { ok = buf.undo(); app.statusMessage = "Undo (" + str(ok) + ")"; return "undo=" + str(ok) }
+    if actionId == "edit.redo" { ok = buf.redo(); app.statusMessage = "Redo (" + str(ok) + ")"; return "redo=" + str(ok) }
+    if actionId == "edit.copy" {
+        txt = buf.copyMultiCursor()
+        app.copyToClipboard(txt)
+        app.statusMessage = "Copied (" + str(len(txt)) + " bytes)"
+        return "copy=" + str(len(txt))
+    }
+    if actionId == "edit.cut" {
+        txt = buf.selectedText()
+        if txt != "" { app.copyToClipboard(txt); _ = buf.replacePrimarySelection("") }
+        else { txt = buf.lineAt(buf.cursorLine); app.copyToClipboard(txt); _ = buf.deleteLine(buf.cursorLine) }
+        app.markActiveTabDirty()
+        app.statusMessage = "Cut (" + str(len(txt)) + " bytes)"
+        return "cut=" + str(len(txt))
+    }
+    if actionId == "edit.paste" {
+        if app.lastClipboardText != "" {
+            _ = buf.pasteMultiCursor(app.lastClipboardText)
+            app.markActiveTabDirty()
+        }
+        app.statusMessage = "Pasted (" + str(len(app.lastClipboardText)) + " bytes)"
+        return "paste=" + str(len(app.lastClipboardText))
+    }
+    if actionId == "edit.duplicateLine" { ok = buf.duplicateLine(buf.cursorLine); app.statusMessage = "Duplicated line " + str(buf.cursorLine); return "duplicate=" + str(ok) }
+    if actionId == "edit.toggleComment" { ok = buf.toggleLineComment(buf.cursorLine, "#"); app.statusMessage = "Toggled comment line " + str(buf.cursorLine); return "comment=" + str(ok) }
+    if actionId == "edit.trimTrailingWhitespace" {
+        cnt = buf.trimTrailingWhitespace()
+        if cnt > 0 { app.markActiveTabDirty() }
+        app.statusMessage = "Trimmed trailing whitespace on " + str(cnt) + " line(s)"
+        return "trimWhitespace=" + str(cnt)
+    }
+    if actionId == "selection.selectAll" {
+        lastLn = buf.lineCount()
+        buf.setSelection(1, 1, lastLn, len(buf.lineAt(lastLn)) + 1)
+        app.statusMessage = "Selected all (" + str(lastLn) + " lines)"
+        return "selectAll=" + str(lastLn)
+    }
+    if actionId == "selection.moveLineUp" { return "moveUp=" + str(buf.moveLineUp(buf.cursorLine)) }
+    if actionId == "selection.moveLineDown" { return "moveDown=" + str(buf.moveLineDown(buf.cursorLine)) }
+    if actionId == "selection.indent" { return "indent=" + str(buf.indentLine(buf.cursorLine, app.settings.tabSize)) }
+    if actionId == "selection.outdent" { return "outdent=" + str(buf.outdentLine(buf.cursorLine, app.settings.tabSize)) }
+    return ""
+}
+
+func handleEditMultiCursorAndFold(app: UpStudioApp, actionId: str) -> str {
+    buf = app.activeBuffer()
+    if actionId == "edit.selectNextOccurrence" {
+        ok = buf.selectNextOccurrence(); app.statusMessage = "Cursors: " + str(buf.cursorCount())
+        return "multiCursor=" + str(ok) + " count=" + str(buf.cursorCount())
+    }
+    if actionId == "edit.skipNextOccurrence" {
+        ok = buf.skipNextOccurrence(); app.statusMessage = "Skipped occurrence (cursors: " + str(buf.cursorCount()) + ")"
+        return "skipOccurrence=" + str(ok)
+    }
+    if actionId == "edit.addCursorAbove" {
+        ok = buf.addCursorAbove(); app.statusMessage = "Cursors: " + str(buf.cursorCount())
+        return "addCursorAbove=" + str(ok) + " count=" + str(buf.cursorCount())
+    }
+    if actionId == "edit.addCursorBelow" {
+        ok = buf.addCursorBelow(); app.statusMessage = "Cursors: " + str(buf.cursorCount())
+        return "addCursorBelow=" + str(ok) + " count=" + str(buf.cursorCount())
+    }
+    if actionId == "edit.selectAllOccurrences" {
+        cnt = buf.selectAllOccurrences(); app.statusMessage = "Selected " + str(cnt) + " occurrence(s)"
+        return "selectAllOccurrences=" + str(cnt)
+    }
+    if actionId == "edit.clearExtraCursors" {
+        buf.clearExtraCursors(); app.statusMessage = "Single cursor"; return "cursors=1"
+    }
+    if actionId == "edit.foldAll" {
+        n = buf.foldAll(); app.statusMessage = "Folded " + str(n) + " regions"; return "folded=" + str(n)
+    }
+    if actionId == "edit.unfoldAll" {
+        n = buf.unfoldAll(); app.statusMessage = "Unfolded " + str(n) + " regions"; return "unfolded=" + str(n)
+    }
+    if actionId.startsWith("edit.toggleFold:") {
+        ln = actionId.readN(16, len(actionId) - 16).toStr().toInt()
+        return "toggleFold=" + str(buf.toggleFoldAt(ln))
+    }
+    if actionId.startsWith("edit.foldLevel:") {
+        lvl = actionId.readN(15, len(actionId) - 15).toStr().toInt()
+        return "foldLevel=" + str(buf.foldLevel(lvl))
+    }
+    if actionId == "editor.stickyScroll.toggle" {
+        app.stickyScrollEnabled = !app.stickyScrollEnabled
+        app.statusMessage = "Sticky Scroll: " + str(app.stickyScrollEnabled)
+        return "stickyScroll=" + str(app.stickyScrollEnabled)
+    }
+    if actionId == "editor.autoCloseBrackets.toggle" {
+        app.autoCloseBrackets = !app.autoCloseBrackets
+        app.statusMessage = "Auto-Close Brackets: " + str(app.autoCloseBrackets)
+        return "autoCloseBrackets=" + str(app.autoCloseBrackets)
+    }
+    return ""
+}
+
+func handleFindColorAndFormat(app: UpStudioApp, actionId: str) -> str {
+    if actionId == "find.toggle" {
+        app.layout.findBarOpen = !app.layout.findBarOpen
+        if app.layout.findBarOpen { app.layout.findFocusedField = "find" }
+        return "find=" + str(app.layout.findBarOpen)
+    }
+    if actionId == "find.replaceToggle" {
+        if !app.layout.findBarOpen {
+            app.layout.findBarOpen = true; app.layout.findReplaceOpen = true; app.layout.findFocusedField = "replace"
+        } else {
+            app.layout.findReplaceOpen = !app.layout.findReplaceOpen
+            if app.layout.findReplaceOpen { app.layout.findFocusedField = "replace" } else { app.layout.findFocusedField = "find" }
+        }
+        return "findReplace=" + str(app.layout.findReplaceOpen)
+    }
+    if actionId == "find.focus:find" { app.layout.findBarOpen = true; app.layout.findFocusedField = "find"; return "find.focus=find" }
+    if actionId == "find.focus:replace" { app.layout.findBarOpen = true; app.layout.findReplaceOpen = true; app.layout.findFocusedField = "replace"; return "find.focus=replace" }
+    if actionId == "find.replaceOne" { return "find.replaceOne=" + str(replaceCurrentFindMatchImpl(app)) }
+    if actionId == "find.replaceAll" { return "find.replaceAll=" + str(replaceAllInActiveBufferImpl(app)) }
+    if actionId == "find.next" { return "find.next=" + str(app.jumpToFindMatch(1)) }
+    if actionId == "find.prev" { return "find.prev=" + str(app.jumpToFindMatch(-1)) }
+    if actionId == "find.case" { app.layout.findCaseSensitive = !app.layout.findCaseSensitive; return "case=" + str(app.layout.findCaseSensitive) }
+    if actionId == "find.regex" { app.layout.findRegex = !app.layout.findRegex; return "regex=" + str(app.layout.findRegex) }
+    if actionId == "viewer.markdownMode" {
+        if app.markdownViewMode == "split" { app.markdownViewMode = "preview" }
+        else if app.markdownViewMode == "preview" { app.markdownViewMode = "source" }
+        else { app.markdownViewMode = "split" }
+        app.statusMessage = "Markdown view: " + app.markdownViewMode
+        return "markdownMode=" + app.markdownViewMode
+    }
+    if actionId.startsWith("viewer.markdownMode:") {
+        mode = actionId.readN(20, len(actionId) - 20).toStr()
+        if mode == "split" || mode == "preview" || mode == "source" {
+            app.markdownViewMode = mode; app.statusMessage = "Markdown view: " + mode
+            return "markdownMode=" + mode
+        }
+    }
+    if actionId == "color.picker.toggle" {
+        if app.colorPicker.open { app.colorPicker.close(); return "colorPicker=false" }
+        return "colorPicker=" + str(openColorPickerAtCursorImpl(app))
+    }
+    if actionId == "color.picker.close" { app.colorPicker.close(); return "colorPicker=false" }
+    if actionId.startsWith("color.pick:") {
+        return "color.pick=" + str(applyColorPickerRgbImpl(app, actionId.readN(11, len(actionId) - 11).toStr().toInt()))
+    }
+    if actionId.startsWith("color.adjust:") {
+        spec = actionId.readN(13, len(actionId) - 13).toStr()
+        dr = 0; dg = 0; db = 0
+        if spec == "r+" { dr = 16 } else if spec == "r-" { dr = -16 }
+        else if spec == "g+" { dg = 16 } else if spec == "g-" { dg = -16 }
+        else if spec == "b+" { db = 16 } else if spec == "b-" { db = -16 }
+        else if spec == "light" { dr = 20; dg = 20; db = 20 } else if spec == "dark" { dr = -20; dg = -20; db = -20 }
+        return "color.adjust=" + str(applyColorPickerRgbImpl(app, adjustColorChannel(app.colorPicker.rgb, dr, dg, db)))
+    }
+    if actionId == "format.active" { return formatActiveDocumentImpl(app) }
+    return ""
+}
+
+func handleRefactorChangeSigOps(app: UpStudioApp, actionId: str) -> str {
+    if actionId.startsWith("refactor.cs.select:") {
+        idx = actionId.readN(19, len(actionId) - 19).toStr().toInt()
+        if len(app.changeSigParams) > 0 { app.changeSigSelectedIdx = clamp(idx, 0, len(app.changeSigParams) - 1) }
+        return "refactor.cs.select=" + str(app.changeSigSelectedIdx)
+    }
+    if actionId == "refactor.cs.add" {
+        app.changeSigParams.push(ParamSpec("", "arg" + str(len(app.changeSigParams) + 1), "int", "0"))
+        app.changeSigSelectedIdx = len(app.changeSigParams) - 1
+        app.refactorInputDraft = formatParamSpecs(app.changeSigParams)
+        _ = refreshActiveRefactorPlanImpl(app)
+        return "refactor.cs.add=" + str(len(app.changeSigParams))
+    }
+    if actionId == "refactor.cs.remove" {
+        n = len(app.changeSigParams)
+        if n > 0 {
+            remIdx = clamp(app.changeSigSelectedIdx, 0, n - 1)
+            nextList: List<ParamSpec> = []
+            for i in range(n) {
+                if i != remIdx {
+                    sp = app.changeSigParams[i]
+                    nextList.push(ParamSpec(sp.oldName, sp.newName, sp.typeName, sp.defaultVal))
+                }
+            }
+            app.changeSigParams = nextList
+            app.changeSigSelectedIdx = max(0, min(remIdx, len(app.changeSigParams) - 1))
+            app.refactorInputDraft = formatParamSpecs(app.changeSigParams)
+            _ = refreshActiveRefactorPlanImpl(app)
+        }
+        return "refactor.cs.remove=" + str(len(app.changeSigParams))
+    }
+    if actionId == "refactor.cs.up" || actionId == "refactor.cs.down" {
+        idx = app.changeSigSelectedIdx; n = len(app.changeSigParams)
+        swapB = idx - 1
+        if actionId == "refactor.cs.down" { swapB = idx + 1 }
+        if idx >= 0 && idx < n && swapB >= 0 && swapB < n {
+            nextList: List<ParamSpec> = []
+            for i in range(n) {
+                srcIdx = i
+                if i == idx { srcIdx = swapB } else if i == swapB { srcIdx = idx }
+                sp = app.changeSigParams[srcIdx]
+                nextList.push(ParamSpec(sp.oldName, sp.newName, sp.typeName, sp.defaultVal))
+            }
+            app.changeSigParams = nextList; app.changeSigSelectedIdx = swapB
+            app.refactorInputDraft = formatParamSpecs(app.changeSigParams)
+            _ = refreshActiveRefactorPlanImpl(app)
+        }
+        return actionId + "=" + str(app.changeSigSelectedIdx)
+    }
+    if actionId == "refactor.cs.focusRet" { app.changeSigEditingReturn = true; return "refactor.cs.focus=return" }
+    if actionId == "refactor.cs.focusParams" { app.changeSigEditingReturn = false; return "refactor.cs.focus=params" }
+    return ""
+}
+
+func handleRefactorPrimaryOps(app: UpStudioApp, actionId: str) -> str {
+    if actionId == "refactor.popup" {
+        app.layout.refactorPopupOpen = !app.layout.refactorPopupOpen; app.layout.refactorSelectedIdx = 0
+        app.layout.paletteOpen = false; app.layout.settingsOpen = false; app.layout.quickFixOpen = false
+        app.statusMessage = "Refactor This (Ctrl+T / Cmd+Shift+R)"
+        return "refactor.popup=" + str(app.layout.refactorPopupOpen)
+    }
+    if actionId == "refactor.close" {
+        app.layout.refactorPopupOpen = false; app.layout.refactorPreviewOpen = false
+        app.pendingForceRollbackId = ""; app.checkpointWarningMsg = ""
+        return "refactor.close=ok"
+    }
+    if actionId == "refactor.rename" { w = app.activeBuffer().wordAtCursor(); if w == "" { w = "symbol" }; return openRefactorPreviewImpl(app, "safeRename", w + "Renamed", w) }
+    if actionId == "refactor.extractVar" { return openRefactorPreviewImpl(app, "extractVar", "extracted", "") }
+    if actionId == "refactor.extractConst" { return openRefactorPreviewImpl(app, "extractConst", "EXTRACTED_CONST", "") }
+    if actionId == "refactor.extractFunc" { return openRefactorPreviewImpl(app, "extractFunc", "extractedHelper", "") }
+    if actionId == "refactor.extractMethod" { return openRefactorPreviewImpl(app, "extractMethod", "extractedMethod", "") }
+    if actionId == "refactor.inlineVar" { return openRefactorPreviewImpl(app, "inlineVar", app.activeBuffer().wordAtCursor(), "") }
+    if actionId == "refactor.inlineFunc" { return openRefactorPreviewImpl(app, "inlineFunc", app.activeBuffer().wordAtCursor(), "") }
+    if actionId == "refactor.toggleKeepDecl" {
+        app.refactorInlineKeepDecl = !app.refactorInlineKeepDecl; _ = refreshActiveRefactorPlanImpl(app)
+        return "refactor.keepDecl=" + str(app.refactorInlineKeepDecl)
+    }
+    if actionId == "refactor.changeSig" { w = app.activeBuffer().wordAtCursor(); if w == "" { w = "main" }; return openRefactorPreviewImpl(app, "changeSignature", "", w) }
+    if actionId == "refactor.moveFile" { cur = app.activeRelPath(); return openRefactorPreviewImpl(app, "moveFile", cur.replace(".up", "_moved.up"), cur) }
+    if actionId == "refactor.moveSymbol" { return openRefactorPreviewImpl(app, "moveSymbol", "src/core/moved.up", app.activeBuffer().wordAtCursor()) }
+    if actionId == "refactor.sortImports" { return "refactor.sortImports=" + str(sortAndOrganizeImportsNowImpl(app)) }
+    if actionId == "refactor.optimizeImports" {
+        buf = app.activeBuffer(); plan = planOptimizeImports(buf); app.activeRefactorPlan = plan
+        if len(plan.edits) > 0 { _ = applyBufferRefactorPlan(buf, plan); app.markActiveTabDirty() }
+        app.statusMessage = plan.summary; return "refactor=optimizeImports"
+    }
+    if actionId.startsWith("refactor.diffScroll:") { return "refactor.diffScroll=" + str(app.scrollRefactorDiff(actionId.readN(20, len(actionId) - 20).toStr().toInt())) }
+    if actionId.startsWith("refactor.toggleEdit:") {
+        idx = actionId.readN(20, len(actionId) - 20).toStr().toInt()
+        if !isNil(app.activeRefactorPlan) { return "refactor.edit=" + str(idx) + ":" + str(expect(app.activeRefactorPlan, "plan").toggleEditIncluded(idx)) }
+        return "refactor.edit=none"
+    }
+    if actionId == "refactor.toggleAllEdits" {
+        if !isNil(app.activeRefactorPlan) {
+            p = expect(app.activeRefactorPlan, "plan"); nv = !p.allEditsIncluded(); p.setAllEditsIncluded(nv)
+            return "refactor.allEdits=" + str(nv)
+        }
+        return "refactor.allEdits=none"
+    }
+    if actionId == "refactor.migrate" {
+        app.migrations.reloadRecipes(app.workspace.rootDir); _ = app.migrations.loadAllCheckpoints(app.workspace.rootDir)
+        app.migrationTab = "preview"; return openRefactorPreviewImpl(app, "migration", "", "")
+    }
+    if actionId.startsWith("refactor.migrateRecipe:") {
+        app.activeMigrationRecipeId = actionId.readN(23, len(actionId) - 23).toStr(); app.migrationTab = "preview"
+        return openRefactorPreviewImpl(app, "migration", "", "")
+    }
+    if actionId == "refactor.migTab:preview" { app.migrationTab = "preview"; app.refactorDiffScroll = 0; return "refactor.migTab=preview" }
+    if actionId == "refactor.migTab:history" {
+        _ = app.migrations.loadAllCheckpoints(app.workspace.rootDir); app.migrationTab = "history"; app.refactorDiffScroll = 0
+        return "refactor.migTab=history:" + str(len(app.migrations.checkpoints))
+    }
+    if actionId == "refactor.initMigrations" {
+        _ = initMigrationsTemplate(app.workspace.rootDir); nRec = app.migrations.reloadRecipes(app.workspace.rootDir)
+        app.workspace.refresh(); _ = app.openFile(".upstudio/migrations.json")
+        app.statusMessage = "Initialized .upstudio/migrations.json (" + str(nRec) + " recipe(s))"
+        if app.layout.refactorPreviewOpen && app.refactorMode == "migration" { _ = refreshActiveRefactorPlanImpl(app) }
+        return "refactor.initMigrations=ok:" + str(nRec)
+    }
+    if actionId == "refactor.refreshPreview" { _ = refreshActiveRefactorPlanImpl(app); return "refactor.refresh=ok" }
+    if actionId == "refactor.apply" { return applyActiveRefactorPlanImpl(app) }
+    if actionId == "refactor.rollback" { return rollbackCheckpointByIdImpl(app, app.migrations.lastCheckpointId, false) }
+    if actionId.startsWith("refactor.rollbackId:") { return rollbackCheckpointByIdImpl(app, actionId.readN(20, len(actionId) - 20).toStr(), false) }
+    if actionId.startsWith("refactor.forceRollback:") { return rollbackCheckpointByIdImpl(app, actionId.readN(23, len(actionId) - 23).toStr(), true) }
+    return ""
+}
+
+func routeImeCommitImpl(app: UpStudioApp, committed: str) -> bool {
+    if committed == "" { return false }
+    target = app.activeImeTarget()
+    if target == "none" { return false }
+    if target == "navPopup" { app.layout.navPopupQuery = app.layout.navPopupQuery + committed; app.layout.navSelectedIdx = 0; return true }
+    if target == "palette" { app.paletteQuery = app.paletteQuery + committed; app.layout.paletteSelectedIdx = 0; return true }
+    if target == "refactorPreview" {
+        if app.refactorMode == "changeSignature" && app.changeSigEditingReturn { app.changeSigReturnType = app.changeSigReturnType + committed }
+        else { app.refactorInputDraft = app.refactorInputDraft + committed }
+        _ = refreshActiveRefactorPlanImpl(app); return true
+    }
+    if target == "bpEditor" {
+        if app.debugger.editBpField == "condition" { app.debugger.editCondDraft = app.debugger.editCondDraft + committed }
+        else if app.debugger.editBpField == "hit" { app.debugger.editHitDraft = app.debugger.editHitDraft + committed }
+        else { app.debugger.editLogDraft = app.debugger.editLogDraft + committed }
+        return true
+    }
+    if target == "debugVarEdit" { app.debugger.editVarDraft = app.debugger.editVarDraft + committed; return true }
+    if target == "debugWatchEdit" { app.debugger.watchDraft = app.debugger.watchDraft + committed; return true }
+    if target == "termRename" { app.terminals.renameDraft = app.terminals.renameDraft + committed; return true }
+    if target == "settingsField" { app.layout.settingsEditDraft = app.layout.settingsEditDraft + committed; return true }
+    if target == "settingsSearch" { app.layout.settingsSearchQuery = app.layout.settingsSearchQuery + committed; return true }
+    if target == "findBar" {
+        if app.layout.findReplaceOpen && app.layout.findFocusedField == "replace" { app.layout.findReplaceQuery = app.layout.findReplaceQuery + committed }
+        else { app.layout.findQuery = app.layout.findQuery + committed }
+        return true
+    }
+    if target == "wsSearch" {
+        if app.wsSearch.focusedField == "query" { app.wsSearch.query = app.wsSearch.query + committed }
+        else { app.wsSearch.replaceWith = app.wsSearch.replaceWith + committed }
+        return true
+    }
+    if target == "gitInput" {
+        if app.git.focusedInput == "commit" { app.git.commitMessageDraft = app.git.commitMessageDraft + committed }
+        else { app.git.newBranchDraft = app.git.newBranchDraft + committed }
+        return true
+    }
+    if target == "testsFilter" { app.testExplorer.filterQuery = app.testExplorer.filterQuery + committed; return true }
+    if target == "profilerFilter" { app.profiler.flameFilter = app.profiler.flameFilter + committed; return true }
+    if target == "problemsSearch" { app.layout.problemsSearchQuery = app.layout.problemsSearchQuery + committed; app.layout.problemsActiveIdx = -1; return true }
+    if target == "agentComposer" { return app.agentInsertText(committed) }
+    if target == "debugConsole" { app.debugger.consoleInput = app.debugger.consoleInput + committed; return true }
+    if target == "terminalInput" {
+        t = app.terminals.activeTab(); t.inputBuf = t.inputBuf + committed; t.scrollToBottom(); return true
+    }
+    ok = app.activeBuffer().insertText(committed)
+    if ok { app.markActiveTabDirty() }
+    return ok
+}
+
+func dispatchEditAction(app: UpStudioApp, actionId: str) -> str {
+    r1 = handleEditClipboardAndLines(app, actionId)
+    if r1 != "" { return r1 }
+    r2 = handleEditMultiCursorAndFold(app, actionId)
+    if r2 != "" { return r2 }
+    r3 = handleFindColorAndFormat(app, actionId)
+    if r3 != "" { return r3 }
+    if actionId.startsWith("refactor.cs.") {
+        r4 = handleRefactorChangeSigOps(app, actionId)
+        if r4 != "" { return r4 }
+    }
+    if actionId.startsWith("refactor.") {
+        return handleRefactorPrimaryOps(app, actionId)
+    }
+    return ""
+}

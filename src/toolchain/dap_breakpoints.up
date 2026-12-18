@@ -1,0 +1,266 @@
+# upstudio/src/toolchain/dap_breakpoints.up - Breakpoint, Watch, Console, DataTip models & JSON persistence/evaluation
+
+import file
+import json
+import path
+import VariableNode, evalDebugExpr, evalHitCondition, validateHitCondition, formatLogpoint from toolchain.debug_eval
+
+func breakpointsFilePath(rootDir: str) -> str {
+    if rootDir.trim() == "" { return "" }
+    return path.join(path.join(rootDir, ".upstudio"), "breakpoints.json")
+}
+
+class Breakpoint {
+    id: int
+    kind: str
+    filePath: str
+    line: int
+    funcName: str
+    exceptionFilter: str
+    condition: str
+    hitCondition: str
+    logMessage: str
+    enabled: bool
+    hitCount: int
+    lastConditionError: str
+
+    func init(id: int, filePath: str, line: int, funcName: str, condition: str) {
+        this.id = id
+        if funcName != "" { this.kind = "function" } else { this.kind = "line" }
+        this.filePath = filePath
+        this.line = line
+        this.funcName = funcName
+        this.exceptionFilter = ""
+        this.condition = condition
+        this.hitCondition = ""
+        this.logMessage = ""
+        this.enabled = true
+        this.hitCount = 0
+        this.lastConditionError = ""
+    }
+
+    func isConditional() -> bool {
+        return this.condition.trim() != "" || this.hitCondition.trim() != ""
+    }
+
+    func isLogpoint() -> bool {
+        return this.logMessage.trim() != "" || this.kind == "logpoint"
+    }
+
+    func isFunction() -> bool {
+        return this.kind == "function" || this.funcName != ""
+    }
+
+    func isException() -> bool {
+        return this.kind == "exception" || this.exceptionFilter != ""
+    }
+
+    func badgeKind() -> str {
+        if !this.enabled { return "disabled" }
+        if this.isLogpoint() { return "logpoint" }
+        if this.isException() { return "exception" }
+        if this.isFunction() { return "function" }
+        if this.isConditional() { return "conditional" }
+        return "normal"
+    }
+
+    func toSpec() -> str {
+        base = this.funcName
+        if this.isException() {
+            base = "exception:" + this.exceptionFilter
+        } else if base == "" {
+            base = this.filePath + ":" + str(this.line)
+        }
+        if this.logMessage != "" { base = base + " log \"" + this.logMessage + "\"" }
+        if this.condition != "" { base = base + " if " + this.condition }
+        if this.hitCondition != "" { base = base + " hit " + this.hitCondition }
+        return base
+    }
+}
+
+class WatchItem {
+    expr: str
+    value: str
+    typeName: str
+    ok: bool
+    changed: bool
+
+    func init(expr: str) {
+        this.expr = expr
+        this.value = "<pending>"
+        this.typeName = ""
+        this.ok = true
+        this.changed = false
+    }
+}
+
+class ConsoleEntry {
+    kind: str
+    expr: str
+    output: str
+
+    func init(kind: str, expr: str, output: str) {
+        this.kind = kind
+        this.expr = expr
+        this.output = output
+    }
+}
+
+class DataTipInfo {
+    expr: str
+    typeName: str
+    value: str
+    memoryTag: str
+    summary: str
+    line: int
+    col: int
+
+    func init(expr: str, typeName: str, value: str, memoryTag: str, summary: str, line: int, col: int) {
+        this.expr = expr
+        this.typeName = typeName
+        this.value = value
+        this.memoryTag = memoryTag
+        this.summary = summary
+        this.line = line
+        this.col = col
+    }
+}
+
+class LoadedBreakpointsData {
+    breakpoints: List<Breakpoint>
+    watches: List<str>
+    nextBpId: int
+
+    func init() {
+        this.breakpoints = []
+        this.watches = []
+        this.nextBpId = 1
+    }
+}
+
+func serializeBreakpointsAndWatches(breakpoints: List<Breakpoint>, watchItems: List<WatchItem>) -> str {
+    bpArr = json.array()
+    for i in range(len(breakpoints)) {
+        bp = breakpoints[i]
+        o = json.object()
+            .setInt("id", bp.id)
+            .setStr("kind", bp.kind)
+            .setStr("filePath", bp.filePath)
+            .setInt("line", bp.line)
+            .setStr("funcName", bp.funcName)
+            .setStr("exceptionFilter", bp.exceptionFilter)
+            .setStr("condition", bp.condition)
+            .setStr("hitCondition", bp.hitCondition)
+            .setStr("logMessage", bp.logMessage)
+            .setBool("enabled", bp.enabled)
+        bpArr.push(o)
+    }
+    wArr = json.array()
+    for i in range(len(watchItems)) {
+        wArr.pushStr(watchItems[i].expr)
+    }
+    root = json.object()
+        .setStr("version", "0.2.0")
+        .set("breakpoints", bpArr)
+        .set("watches", wArr)
+    return root.stringify() + "\n"
+}
+
+func loadBreakpointsAndWatches(rootDir: str, startNextId: int) -> LoadedBreakpointsData? {
+    fp = breakpointsFilePath(rootDir)
+    if fp == "" || !file.exists(fp) { return nil }
+    obj = json.parse(file.readAll(fp))
+    if obj.kind() != "object" { return nil }
+    data = LoadedBreakpointsData()
+    data.nextBpId = max(1, startNextId)
+    if obj.has("breakpoints") && obj.get("breakpoints").kind() == "array" {
+        arr = obj.get("breakpoints")
+        for i in range(arr.len()) {
+            it = arr.at(i)
+            if it.kind() != "object" { continue }
+            bid = data.nextBpId
+            if it.has("id") && int(it.get("id").asInt()) > 0 { bid = int(it.get("id").asInt()) }
+            if bid >= data.nextBpId { data.nextBpId = bid + 1 }
+            fpVal = ""
+            if it.has("filePath") { fpVal = it.get("filePath").asStr() }
+            lnVal = 0
+            if it.has("line") { lnVal = int(it.get("line").asInt()) }
+            fnVal = ""
+            if it.has("funcName") { fnVal = it.get("funcName").asStr() }
+            condVal = ""
+            if it.has("condition") { condVal = it.get("condition").asStr() }
+            bp = Breakpoint(bid, fpVal, lnVal, fnVal, condVal)
+            if it.has("kind") && it.get("kind").asStr() != "" { bp.kind = it.get("kind").asStr() }
+            if it.has("exceptionFilter") { bp.exceptionFilter = it.get("exceptionFilter").asStr() }
+            if it.has("hitCondition") { bp.hitCondition = it.get("hitCondition").asStr() }
+            if it.has("logMessage") { bp.logMessage = it.get("logMessage").asStr() }
+            if it.has("enabled") { bp.enabled = it.get("enabled").asBool() }
+            data.breakpoints.push(bp)
+        }
+    }
+    if obj.has("watches") && obj.get("watches").kind() == "array" {
+        wArr = obj.get("watches")
+        for i in range(wArr.len()) {
+            ex = wArr.at(i).asStr().trim()
+            if ex != "" { data.watches.push(ex) }
+        }
+    }
+    return data
+}
+
+func validateBreakpointExprs(cond: str, hitCond: str, vars: List<VariableNode>) -> str {
+    if hitCond.trim() != "" {
+        hErr = validateHitCondition(hitCond)
+        if hErr != "" { return hErr }
+    }
+    if cond.trim() != "" {
+        cv = evalDebugExpr(cond, vars)
+        if !cv.ok() { return cv.strVal }
+    }
+    return ""
+}
+
+func evaluateWatchItemsForVars(watchItems: List<WatchItem>, vars: List<VariableNode>) -> nil {
+    for i in range(len(watchItems)) {
+        w = watchItems[i]
+        prevVal = w.value
+        if len(vars) == 0 {
+            w.value = "<pending>"
+            w.typeName = ""
+            w.ok = true
+            w.changed = false
+            continue
+        }
+        ev = evalDebugExpr(w.expr, vars)
+        w.ok = ev.ok()
+        w.value = ev.display()
+        w.typeName = ev.kind
+        w.changed = prevVal != "<pending>" && prevVal != w.value
+    }
+}
+
+func resolveBreakpointOutcome(bp: Breakpoint, vars: List<VariableNode>) -> str {
+    if !bp.enabled { return "disabled" }
+    bp.hitCount += 1
+    bp.lastConditionError = ""
+    if bp.condition.trim() != "" {
+        cv = evalDebugExpr(bp.condition, vars)
+        if !cv.ok() {
+            bp.lastConditionError = cv.strVal
+            return "cond-error:" + cv.strVal
+        }
+        if !cv.truthy() { return "skipped" }
+    }
+    if bp.hitCondition.trim() != "" {
+        hErr = validateHitCondition(bp.hitCondition)
+        if hErr != "" {
+            bp.lastConditionError = hErr
+            return "hit-error:" + hErr
+        }
+        if !evalHitCondition(bp.hitCondition, bp.hitCount) { return "skipped" }
+    }
+    if bp.logMessage.trim() != "" {
+        return "logged:" + formatLogpoint(bp.logMessage, vars)
+    }
+    return "paused"
+}

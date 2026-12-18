@@ -1,0 +1,116 @@
+# upstudio/src/ide/actions_git.up - Git Source Control, Hunk Revert, 3-Way Merge Conflicts, Blame & Test Explorer router
+
+import file
+import path
+import TextBuffer from core.buffer
+import resolveMergeConflict, resolveAllMergeConflicts from core.git_merge_gutter
+import UpStudioApp from ide.studio_app
+import dispatchGitPanelAction, dispatchTestExplorerAction from ide.git_test_ops
+
+func handleGitConflictAndHunkActions(app: UpStudioApp, actionId: str) -> str {
+    if actionId == "git.gutterRefresh" {
+        rp = app.activeRelPath()
+        m = app.git.loadGutterChanges(rp)
+        app.statusMessage = "Git gutter markers: " + str(len(m))
+        return "git.gutter=" + str(len(m))
+    }
+    if actionId.startsWith("git.revertHunk:") {
+        idx = actionId.readN(15, len(actionId) - 15).toStr().toInt()
+        rp = app.git.diffRelPath
+        if rp == "" { rp = app.activeRelPath() }
+        ok = app.git.revertHunk(rp, idx)
+        if ok {
+            full = path.join(app.workspace.rootDir, rp)
+            if file.exists(full) {
+                app.buffers.set(rp, TextBuffer(full, file.tryReadAll(full)))
+            }
+            _ = app.git.loadSideBySideDiff(rp, false)
+            app.statusMessage = "Reverted hunk #" + str(idx) + " in " + rp
+        }
+        return "git.revertHunk=" + str(ok)
+    }
+    if actionId.startsWith("git.conflict.current:") || actionId.startsWith("git.conflict.incoming:") || actionId.startsWith("git.conflict.both:") {
+        mode = "both"
+        cIdx = 0
+        if actionId.startsWith("git.conflict.current:") {
+            mode = "current"
+            cIdx = actionId.readN(21, len(actionId) - 21).toStr().toInt()
+        } else if actionId.startsWith("git.conflict.incoming:") {
+            mode = "incoming"
+            cIdx = actionId.readN(22, len(actionId) - 22).toStr().toInt()
+        } else {
+            cIdx = actionId.readN(18, len(actionId) - 18).toStr().toInt()
+        }
+        buf = app.activeBuffer()
+        before = buf.text()
+        after = resolveMergeConflict(before, cIdx, mode)
+        if after != before {
+            _ = buf.replaceAllText(after)
+            app.markActiveTabDirty()
+            app.statusMessage = "Resolved merge conflict #" + str(cIdx) + " (" + mode + ")"
+            return "git.conflict=" + mode
+        }
+        return "git.conflict=none"
+    }
+    if actionId.startsWith("git.conflict.resolveAll:") {
+        mode = actionId.readN(24, len(actionId) - 24).toStr()
+        buf = app.activeBuffer()
+        before = buf.text()
+        after = resolveAllMergeConflicts(before, mode)
+        if after != before {
+            _ = buf.replaceAllText(after)
+            app.markActiveTabDirty()
+            app.statusMessage = "Resolved all merge conflicts (" + mode + ")"
+            return "git.conflictAll=" + mode
+        }
+        return "git.conflictAll=none"
+    }
+    return ""
+}
+
+func handleGitPanelOps(app: UpStudioApp, actionId: str) -> str {
+    gOut = dispatchGitPanelAction(actionId, app.git, app.workspace, app.indexer, app.layout, app.buffers, app.activeRelPath(), app.gitBlameVisible)
+    if !gOut.handled { return "" }
+    if gOut.toggleBlame { app.gitBlameVisible = !app.gitBlameVisible }
+    if gOut.statusMessage != "" { app.statusMessage = gOut.statusMessage }
+    if gOut.openDiffPath != "" {
+        ok = app.openDiffTab(gOut.openDiffPath, gOut.openDiffStaged)
+        if gOut.openDiffStaged { return "git.stagedDiff=" + str(ok) }
+        return "git.diff=" + str(ok)
+    }
+    if gOut.openCommitHash != "" {
+        ok = app.openCommitDiffTab(gOut.openCommitHash)
+        return "git.commitDiff=" + str(ok)
+    }
+    return gOut.result
+}
+
+func handleTestExplorerOps(app: UpStudioApp, actionId: str) -> str {
+    tOut = dispatchTestExplorerAction(actionId, app.testExplorer, app.workspace, app.builder, app.layout, app.activeRelPath(), app.activeBuffer().text())
+    if !tOut.handled { return "" }
+    if tOut.clearOtherFocus {
+        app.wsSearch.focusedField = ""
+        app.git.focusedInput = ""
+        app.agentComposer.focused = false
+        app.layout.problemsSearchFocused = false
+    }
+    if tOut.openFilePath != "" {
+        _ = app.openFile(tOut.openFilePath)
+        app.activeBuffer().setCursor(max(1, tOut.openFileLine), 1)
+        app.editorScrollLine = max(0, tOut.openFileLine - 4)
+    }
+    if tOut.statusMessage != "" { app.statusMessage = tOut.statusMessage }
+    return tOut.result
+}
+
+func dispatchGitAction(app: UpStudioApp, actionId: str) -> str {
+    if actionId.startsWith("git.") {
+        res = handleGitConflictAndHunkActions(app, actionId)
+        if res != "" { return res }
+        return handleGitPanelOps(app, actionId)
+    }
+    if actionId.startsWith("tests.") {
+        return handleTestExplorerOps(app, actionId)
+    }
+    return ""
+}

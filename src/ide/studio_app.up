@@ -1,4 +1,4 @@
-# upstudio/src/ide/studio_app.up - Unified UpStudio IDE controller integrating indexer, toolchain, viewers, modules, UpLight themes & agent
+# upstudio/src/ide/studio_app.up - Unified UpStudio IDE controller & modular Command Router facade
 
 import file
 import path
@@ -7,18 +7,18 @@ import platformCurrentOs from upkit.platform.platform
 import Workspace, workspaceFolderName from core.workspace
 import TextBuffer from core.buffer
 import ProjectIndexer, GitFileStatus, GutterDiffMark from core.indexer
-import RefactorPlan, planExtractVariable, planExtractFunction, planInlineVariable, planInlineFunctionOpt, planOptimizeImports, optimizeImportsSource, applyBufferRefactorPlan from core.refactor
-import ParamSpec, parseParamSpecs, formatParamSpecs, parseFunctionSignature, planSafeRename, planChangeSignatureWithReturn, planInlineFunctionWorkspace, planMoveFile, planMoveSymbol from core.refactor_ws
-import MigrationManager, previewMigrationRecipe, initMigrationsTemplate from core.migration
-import WorkspaceSearchState, searchWorkspace, replaceAllWorkspace, findSpansInLine, applyLineSpansReplace from core.ws_search
-import ColorPickerState, ColorMatch, findColorsInLine, findColorAtCursor, formatColorValue, adjustColorChannel from core.color_tools
+import RefactorPlan from core.refactor_ast
+import ParamSpec from core.refactor_ws
+import MigrationManager from core.migration
+import WorkspaceSearchState, searchWorkspace from core.ws_search
+import ColorPickerState from core.color_tools
 import GitClient from core.git_client
-import WorkspaceSessionState, SavedBreakpoint, saveSessionToWorkspace, loadSessionFromWorkspace from core.session
+import WorkspaceSessionState, saveSessionToWorkspace from core.session
 import StudioSettings, defaultUserSettingsPath from core.settings
 import detectLanguageId from core.syntax
 import detectViewerKind, inspectImageFile, inspectJsonText, parseCsvTable from core.viewer
-import LspClient, LspDiagnostic, buildDiagsToLsp, mergeDiagnostics, isSameDiagFile, normalizeDiagPath from toolchain.lsp_client
-import QuickFixAction, FixAllResult, quickFixesForBuffer, planFixAllInBuffer, fixAllInBuffer, applyQuickFix from toolchain.quickfix
+import LspClient, LspDiagnostic from toolchain.lsp_client
+import QuickFixAction from toolchain.quickfix
 import DebugController from toolchain.debugger
 import ProfilerController from toolchain.profiler
 import BuildController from toolchain.builder
@@ -31,15 +31,17 @@ import IdeLayout from ide.layout
 import renderIdeDocument, auditDesignCompliance from ide.renderer
 import SshRemoteManager from remote.ssh_remote
 import AgentHarness from upstudio_agent.harness
-import AgentComposerState, composerInsertText, composerBackspace, composerDeleteForward, composerMoveVertical, utf8StepLeft, utf8StepRight, compactAgentLine, startBackgroundAgentJob, pollBackgroundAgentJob from ide.agent_composer
+import AgentComposerState, composerInsertText, composerBackspace, composerDeleteForward, composerMoveVertical, utf8StepLeft, utf8StepRight from ide.agent_composer
 import CommandPaletteManager from ide.palette_mgr
-import ProblemFileGroup, groupProblemsByFile, summarizeDiagnostics, filterDiagnosticsList, diagnosticsInFile, diagnosticsOnLine, computeSteppedDiagnosticIdx from ide.diagnostics_mgr
-import UnsavedPromptState, ExternalDiskChangeReport, computeContentDigest, isBinaryFilePathCheck, collectDirtyTabsForClose, detectExternalDiskChanges, countBufferFindMatches, locateNextFindMatch, replaceAllBufferMatches from ide.editor_tabs_mgr
+import ProblemFileGroup, groupProblemsByFile, summarizeDiagnostics, filterDiagnosticsList, diagnosticsInFile, diagnosticsOnLine from ide.diagnostics_mgr
+import UnsavedPromptState, ExternalDiskChangeReport, isBinaryFilePathCheck, countBufferFindMatches, locateNextFindMatch from ide.editor_tabs_mgr
 import recordRecentItem, clampScrollOffset from ide.workspace_ops
-import dispatchProfilerAction, dispatchDebuggerAction from ide.debug_profile_ops
-import dispatchGitPanelAction, dispatchTestExplorerAction from ide.git_test_ops
-import dispatchTerminalAction from ide.terminal_explorer_ops
-import buildWorkspaceSessionSnapshot, applySessionDockLayout, applySessionBreakpoints from ide.session_ops
+import buildWorkspaceSessionSnapshot from ide.session_ops
+import dispatchEditAction, replaceCurrentFindMatchImpl, replaceAllInActiveBufferImpl, syncAutoColorPickerImpl, openColorPickerAtCursorImpl, applyColorPickerRgbImpl, formatActiveDocumentImpl, sortAndOrganizeImportsNowImpl, refreshActiveRefactorPlanImpl, openRefactorPreviewImpl, applyActiveRefactorPlanImpl, rollbackCheckpointByIdImpl, routeImeCommitImpl from ide.actions_edit
+import dispatchNavAction, lintDirtyBufferImpl, runDiagnosticsForFileImpl, lintWorkspaceImpl, activeQuickFixesImpl, fixAllActiveBufferImpl, applyQuickFixAtImpl, jumpToDiagnosticImpl, stepDiagnosticImpl from ide.actions_nav
+import dispatchGitAction from ide.actions_git
+import dispatchDebugAction, syncProfilerSourcesImpl, extractWordAtCursorImpl, inspectDataTipAtCursorImpl, handleProfileActionImpl, handleDebugActionImpl from ide.actions_debug
+import dispatchWorkspaceAction, openFileWithLintImpl, saveActiveBufferImpl, saveAllBuffersImpl, saveTabByRelPathImpl, executeTabCloseActionUncheckedImpl, requestCloseWithUnsavedCheckImpl, resolveUnsavedPromptImpl, restoreWorkspaceSessionImpl, checkExternalFileChangesImpl, scrollActiveLeftDockImpl, executeAgentHarnessTurnImpl, runAgentSlashCommandImpl, submitAgentPromptImpl, pollAgentJobImpl from ide.actions_workspace
 
 class AgentTranscriptItem {
     role: str
@@ -85,6 +87,8 @@ class UpStudioApp {
     hoverX: int
     hoverY: int
     markdownViewMode: str
+    stickyScrollEnabled: bool
+    autoCloseBrackets: bool
     colorPicker: ColorPickerState
     paletteQuery: str
     agentProfile: str
@@ -149,87 +153,55 @@ class UpStudioApp {
         this.remote = SshRemoteManager(workspaceDir)
         this.agent = AgentHarness(workspaceDir, model, "auto")
         this.platformName = platformCurrentOs()
-        this.editorScrollLine = 0
-        this.explorerScroll = 0
-        this.leftSearchScroll = 0
-        this.leftGitScroll = 0
-        this.leftDebugScroll = 0
-        this.leftTestsScroll = 0
-        this.leftOutlineScroll = 0
-        this.leftRemoteScroll = 0
-        this.leftModulesScroll = 0
-        this.agentScrollOffset = 0
-        this.problemsScroll = 0
-        this.viewerScroll = 0
-        this.hoverX = 0
-        this.hoverY = 0
+        this.editorScrollLine = 0; this.explorerScroll = 0
+        this.leftSearchScroll = 0; this.leftGitScroll = 0
+        this.leftDebugScroll = 0; this.leftTestsScroll = 0
+        this.leftOutlineScroll = 0; this.leftRemoteScroll = 0
+        this.leftModulesScroll = 0; this.agentScrollOffset = 0
+        this.problemsScroll = 0; this.viewerScroll = 0
+        this.hoverX = 0; this.hoverY = 0
         this.markdownViewMode = "split"
+        this.stickyScrollEnabled = true
+        this.autoCloseBrackets = true
         this.colorPicker = ColorPickerState()
-        this.paletteQuery = ""
-        this.agentProfile = "build"
-        this.agentPromptInput = ""
-        this.agentComposer = AgentComposerState()
-        this.agentTranscript = []
-        this.terminals = TerminalManager(workspaceDir)
-        this.statusMessage = "Ready"
-        this.focusTarget = "editor"
-        this.lastClipboardText = ""
-        this.clipboardDirty = false
-        this.revealedExplorerPath = ""
-        this.activeGutterDiffs = []
-        this.splitSecondaryPath = ""
-        this.untitledCounter = 0
+        this.paletteQuery = ""; this.agentProfile = "build"
+        this.agentPromptInput = ""; this.agentComposer = AgentComposerState()
+        this.agentTranscript = []; this.terminals = TerminalManager(workspaceDir)
+        this.statusMessage = "Ready"; this.focusTarget = "editor"
+        this.lastClipboardText = ""; this.clipboardDirty = false
+        this.revealedExplorerPath = ""; this.activeGutterDiffs = []
+        this.splitSecondaryPath = ""; this.untitledCounter = 0
         this.migrations = MigrationManager(workspaceDir)
-        this.activeRefactorPlan = nil
-        this.refactorMode = ""
-        this.refactorInputDraft = ""
-        this.refactorTargetDraft = ""
-        this.refactorDiffScroll = 0
-        this.refactorInlineKeepDecl = false
-        this.changeSigParams = []
-        this.changeSigReturnType = ""
-        this.changeSigSelectedIdx = 0
-        this.changeSigEditingReturn = false
-        this.activeMigrationRecipeId = "up-03-stdlib-camel"
-        this.migrationTab = "preview"
-        this.pendingForceRollbackId = ""
-        this.checkpointWarningMsg = ""
-        this.git = GitClient(workspaceDir)
-        this.gitBlameVisible = false
-        this.wsSearch = WorkspaceSearchState()
-        this.testExplorer = TestExplorerController()
-        this.recentFiles = []
-        this.imeComposing = false
-        this.imePreedit = ""
-        this.imeCaretX = 120.0
-        this.imeCaretY = 140.0
-        this.imeCaretH = 18.0
-        this.lastShiftTapMs = 0
-        this.shiftTapArmed = false
-        this.paletteMgr = CommandPaletteManager()
-        this.unsavedPrompt = UnsavedPromptState()
-        this.knownDiskHashes = Map<str, str>()
-        this.recentProjectDirs = []
-        if workspaceDir != "" {
-            this.recentProjectDirs.push(workspaceDir)
-        }
+        this.activeRefactorPlan = nil; this.refactorMode = ""
+        this.refactorInputDraft = ""; this.refactorTargetDraft = ""
+        this.refactorDiffScroll = 0; this.refactorInlineKeepDecl = false
+        this.changeSigParams = []; this.changeSigReturnType = ""
+        this.changeSigSelectedIdx = 0; this.changeSigEditingReturn = false
+        this.activeMigrationRecipeId = "up-03-stdlib-camel"; this.migrationTab = "preview"
+        this.pendingForceRollbackId = ""; this.checkpointWarningMsg = ""
+        this.git = GitClient(workspaceDir); this.gitBlameVisible = false
+        this.wsSearch = WorkspaceSearchState(); this.testExplorer = TestExplorerController()
+        this.recentFiles = []; this.imeComposing = false; this.imePreedit = ""
+        this.imeCaretX = 120.0; this.imeCaretY = 140.0; this.imeCaretH = 18.0
+        this.lastShiftTapMs = 0; this.shiftTapArmed = false
+        this.paletteMgr = CommandPaletteManager(); this.unsavedPrompt = UnsavedPromptState()
+        this.knownDiskHashes = Map<str, str>(); this.recentProjectDirs = []
+        if workspaceDir != "" { this.recentProjectDirs.push(workspaceDir) }
 
-        # Load layered persistent settings (user ~/.config/upstudio/settings.json + workspace .upstudio/settings.json)
         this.settings.loadLayered(defaultUserSettingsPath(), workspaceDir)
         if !this.settings.loadedUser && !this.settings.loadedWorkspace {
             this.settings.themeId = this.theme.id
             if model != "" { this.settings.agentModel = model }
         }
         this.applySettingsToLiveState()
-
         this.loadBundledExtensions(workspaceDir)
-        this.debugger.loadLaunchConfigs(workspaceDir)
-        this.indexer.rebuildSymbols(this.workspace)
-        this.git.refreshStatus()
+        _ = this.debugger.loadLaunchConfigs(workspaceDir)
+        _ = this.indexer.rebuildSymbols(this.workspace)
+        _ = this.git.refreshStatus()
         this.syncIndexerGitChanges()
-        this.git.refreshBranches()
-        this.git.refreshLog(12)
-        this.testExplorer.discoverAll(this.workspace, this.builder)
+        _ = this.git.refreshBranches()
+        _ = this.git.refreshLog(12)
+        _ = this.testExplorer.discoverAll(this.workspace, this.builder)
         this.syncProfilerSources()
         this.seedDefaultWorkspaceState()
         _ = this.restoreWorkspaceSession()
@@ -238,9 +210,7 @@ class UpStudioApp {
         this.startupUs = max(1, time.nowUs() - t0)
     }
 
-    func nativePlatform() -> str {
-        return this.platformName
-    }
+    func nativePlatform() -> str { return this.platformName }
 
     func syncIndexerGitChanges() -> nil {
         this.indexer.gitChanges.clear()
@@ -250,18 +220,7 @@ class UpStudioApp {
         }
     }
 
-    func syncProfilerSources() -> nil {
-        fMap = Map<str, str>()
-        lMap = Map<str, int>()
-        for i in range(len(this.indexer.symbols)) {
-            sym = this.indexer.symbols[i]
-            if !fMap.has(sym.name) {
-                fMap.set(sym.name, sym.relPath)
-                lMap.set(sym.name, sym.line)
-            }
-        }
-        this.profiler.resolveNodeSources(fMap, lMap)
-    }
+    func syncProfilerSources() -> nil { syncProfilerSourcesImpl(this) }
 
     func jumpToSource(filePath: str, line: int) -> bool {
         if filePath == "" { return false }
@@ -333,10 +292,8 @@ class UpStudioApp {
         loaded = 0
         for i in range(len(names)) {
             d = path.join(extRoot, names[i])
-            if file.exists(path.join(d, "extension.json")) {
-                if this.extensions.installFromDir(d) {
-                    loaded += 1
-                }
+            if file.exists(path.join(d, "extension.json")) && this.extensions.installFromDir(d) {
+                loaded += 1
             }
         }
         return loaded
@@ -345,7 +302,7 @@ class UpStudioApp {
     func setThemeId(id: str) -> str {
         this.theme = themeById(id)
         this.settings.themeId = this.theme.id
-        this.statusMessage = "Theme: " + this.theme.name
+        this.statusMessage = "Theme -> " + this.theme.name
         return this.theme.id
     }
 
@@ -360,35 +317,15 @@ class UpStudioApp {
         return this.theme.mode
     }
 
-    func recordRecentFile(relPath: str) -> nil {
-        if relPath == "" || relPath.startsWith("diff:") { return }
-        next: List<str> = [relPath]
-        for i in range(len(this.recentFiles)) {
-            if this.recentFiles[i] != relPath && len(next) < 20 {
-                next.push(this.recentFiles[i])
-            }
-        }
-        this.recentFiles = next
-    }
-
-    func isBinaryFilePath(fp: str) -> bool {
-        low = fp.toLower()
-        return low.endsWith(".exe") || low.endsWith(".dll") || low.endsWith(".pdb") || low.endsWith(".obj") || low.endsWith(".o") || low.endsWith(".a") || low.endsWith(".so") || low.endsWith(".dylib") || low.endsWith(".zip") || low.endsWith(".tar") || low.endsWith(".gz") || low.endsWith(".msi") || low.endsWith(".dmg") || low.endsWith(".wasm") || low.endsWith(".bin") || low.endsWith(".pdf")
-    }
-
-    func onShiftKeyDown() -> nil {
-        this.shiftTapArmed = true
-    }
-
-    func cancelShiftTap() -> nil {
-        this.shiftTapArmed = false
-        this.lastShiftTapMs = 0
-    }
+    func recordRecentFile(relPath: str) -> nil { this.recentFiles = recordRecentItem(this.recentFiles, relPath, 24) }
+    func isBinaryFilePath(fp: str) -> bool { return isBinaryFilePathCheck(fp) }
+    func onShiftKeyDown() -> nil { this.shiftTapArmed = true }
+    func cancelShiftTap() -> nil { this.shiftTapArmed = false }
 
     func onShiftKeyUp(nowMs: int) -> bool {
         if !this.shiftTapArmed { return false }
         this.shiftTapArmed = false
-        if this.lastShiftTapMs > 0 && nowMs >= this.lastShiftTapMs && (nowMs - this.lastShiftTapMs) <= 420 {
+        if this.lastShiftTapMs > 0 && nowMs - this.lastShiftTapMs >= 0 && nowMs - this.lastShiftTapMs <= 420 {
             this.lastShiftTapMs = 0
             _ = this.runAction("palette.openEverywhere")
             return true
@@ -397,77 +334,14 @@ class UpStudioApp {
         return false
     }
 
-    func openFile(relPath: str) -> bool {
-        return this.openFileWithLint(relPath, true)
-    }
-
-    func openFileWithLint(relPath: str, allowLint: bool) -> bool {
-        full = relPath
-        isAbs = relPath.startsWith("/") || (len(relPath) >= 2 && relPath.byteAt(1) == 58)
-        if !isAbs {
-            full = path.join(this.workspace.rootDir, relPath)
-        }
-        if !file.exists(full) { return false }
-        lang = detectLanguageId(full)
-        viewer = detectViewerKind(full)
-        if viewer != "image" && this.isBinaryFilePath(full) {
-            bName = path.base(full)
-            placeholder = "# Binary file preview unavailable: " + bName + "\n# Path: " + full + "\n# UpStudio skipped loading raw binary bytes to keep the editor responsive.\n"
-            this.buffers.set(relPath, TextBuffer(full, placeholder))
-            this.layout.openTab("tab_" + relPath, bName, relPath, "text", "code")
-            this.editorScrollLine = 0
-            this.viewerScroll = 0
-            this.colorPicker.close()
-            this.statusMessage = "Skipped binary file: " + bName
-            return true
-        }
-        content = file.tryReadAll(full)
-        if viewer != "image" {
-            scanN = min(len(content), 512)
-            hasNul = false
-            for bi in range(scanN) {
-                if content.byteAt(bi) == 0 {
-                    hasNul = true
-                    break
-                }
-            }
-            if hasNul || len(content) > 2097152 {
-                bName = path.base(full)
-                reason = "binary content"
-                if !hasNul { reason = "file size > 2 MB (" + str(len(content) / 1024) + " KB)" }
-                content = "# Large/binary file skipped (" + reason + "): " + bName + "\n# Path: " + full + "\n"
-                lang = "text"
-                viewer = "code"
-            }
-        }
-        this.buffers.set(relPath, TextBuffer(full, content))
-        this.knownDiskHashes.set(relPath, computeContentDigest(content))
-        this.layout.openTab("tab_" + relPath, path.base(full), relPath, lang, viewer)
-        this.recordRecentFile(relPath)
-        this.editorScrollLine = 0
-        this.viewerScroll = 0
-        this.colorPicker.close()
-        this.activeGutterDiffs = this.indexer.gitDiffMarksForFile(this.workspace.rootDir, relPath)
-        if this.gitBlameVisible {
-            _ = this.git.loadBlame(relPath)
-        }
-        this.extensions.dispatchHook("onOpen", relPath)
-        if allowLint && lang == "up" && this.settings.lintOnOpen {
-            this.runDiagnosticsForFile(relPath, false, true)
-        }
-        this.statusMessage = "Opened " + relPath
-        return true
-    }
+    func openFile(relPath: str) -> bool { return openFileWithLintImpl(this, relPath, true) }
+    func openFileWithLint(relPath: str, allowLint: bool) -> bool { return openFileWithLintImpl(this, relPath, allowLint) }
 
     func openDiffTab(relPath: str, staged: bool) -> bool {
         if relPath == "" { return false }
         _ = this.git.loadSideBySideDiff(relPath, staged)
-        tabKey = "diff:" + relPath
-        title = path.base(relPath) + " (Diff)"
-        if staged {
-            tabKey = "diff:staged:" + relPath
-            title = path.base(relPath) + " (Staged)"
-        }
+        tabKey = "diff:" + relPath; title = path.base(relPath) + " (Diff)"
+        if staged { tabKey = "diff:staged:" + relPath; title = path.base(relPath) + " (Staged)" }
         this.buffers.set(tabKey, TextBuffer(tabKey, ""))
         this.layout.openTab("tab_" + tabKey, title, tabKey, "diff", "diff")
         this.statusMessage = "Diff " + relPath + " (" + str(len(this.git.diffRows)) + " rows)"
@@ -481,9 +355,8 @@ class UpStudioApp {
         shortH = h
         if len(shortH) > 7 { shortH = shortH.readN(0, 7).toStr() }
         tabKey = "diff:commit:" + shortH
-        title = "Commit " + shortH + " (Diff)"
         this.buffers.set(tabKey, TextBuffer(tabKey, ""))
-        this.layout.openTab("tab_" + tabKey, title, tabKey, "diff", "diff")
+        this.layout.openTab("tab_" + tabKey, "Commit " + shortH + " (Diff)", tabKey, "diff", "diff")
         this.statusMessage = "Commit diff " + shortH + " (" + str(len(this.git.diffRows)) + " rows)"
         return true
     }
@@ -494,314 +367,50 @@ class UpStudioApp {
 
     func saveWorkspaceSession() -> bool {
         ok = saveSessionToWorkspace(this.workspace.rootDir, this.buildSessionState())
-        if ok {
-            _ = this.debugger.saveBreakpointsState(this.workspace.rootDir)
-            this.statusMessage = "Session saved (.upstudio/session.json)"
-        }
+        if ok { _ = this.debugger.saveBreakpointsState(this.workspace.rootDir); this.statusMessage = "Session saved (.upstudio/session.json)" }
         return ok
     }
 
     func autoSaveSessionIfEnabled() -> bool {
-        if this.workspace.rootDir == "" { return false }
-        if !file.exists(path.join(this.workspace.rootDir, ".upstudio")) { return false }
+        if this.workspace.rootDir == "" || !file.exists(path.join(this.workspace.rootDir, ".upstudio")) { return false }
         return saveSessionToWorkspace(this.workspace.rootDir, this.buildSessionState())
     }
 
-    func restoreWorkspaceSession() -> bool {
-        stOpt = loadSessionFromWorkspace(this.workspace.rootDir)
-        if isNil(stOpt) { return false }
-        st = expect(stOpt, "session")
-        applySessionDockLayout(this.layout, st)
-        if len(st.recentFiles) > 0 {
-            this.recentFiles = st.recentFiles
-        }
-        if len(st.openTabPaths) > 0 {
-            this.layout.tabs.clear()
-            this.layout.activeTabIdx = -1
-            for i in range(len(st.openTabPaths)) {
-                _ = this.openFile(st.openTabPaths[i])
-            }
-            for p in range(len(st.pinnedTabPaths)) {
-                for ti in range(len(this.layout.tabs)) {
-                    if this.layout.tabs[ti].relPath == st.pinnedTabPaths[p] && !this.layout.tabs[ti].pinned {
-                        this.layout.togglePinTab(ti)
-                        break
-                    }
-                }
-            }
-            if st.activeTabPath != "" {
-                for ti in range(len(this.layout.tabs)) {
-                    if this.layout.tabs[ti].relPath == st.activeTabPath {
-                        this.layout.activeTabIdx = ti
-                        break
-                    }
-                }
-            }
-        }
-        applySessionBreakpoints(this.debugger, st)
-        this.statusMessage = "Session restored (" + str(len(this.layout.tabs)) + " tabs)"
-        return true
-    }
+    func restoreWorkspaceSession() -> bool { return restoreWorkspaceSessionImpl(this) }
 
-    func diagnosticsForFile(relPath: str) -> List<LspDiagnostic> {
-        return diagnosticsInFile(this.lsp.diagnostics, relPath, this.workspace.rootDir)
-    }
-
-    func diagnosticsForLine(relPath: str, lineNo: int) -> List<LspDiagnostic> {
-        return diagnosticsOnLine(this.lsp.diagnostics, relPath, lineNo, this.workspace.rootDir)
-    }
-
-    func errorCount() -> int {
-        return summarizeDiagnostics(this.lsp.diagnostics).errors
-    }
-
-    func warningCount() -> int {
-        return summarizeDiagnostics(this.lsp.diagnostics).warnings
-    }
-
-    func infoCount() -> int {
-        return summarizeDiagnostics(this.lsp.diagnostics).infos
-    }
-
-    func lintCount() -> int {
-        return summarizeDiagnostics(this.lsp.diagnostics).lints
-    }
-
-    func filteredProblems() -> List<LspDiagnostic> {
-        return filterDiagnosticsList(this.lsp.diagnostics, this.layout.problemsFilter, this.layout.problemsSearchQuery)
-    }
-
-    func problemFileGroups() -> List<ProblemFileGroup> {
-        return groupProblemsByFile(this.filteredProblems())
-    }
-
-    func lintDirtyBuffer() -> int {
-        buf = this.activeBuffer()
-        rp = this.activeRelPath()
-        if rp == "" { rp = buf.filePath }
-        normTarget = normalizeDiagPath(rp, this.workspace.rootDir)
-        res = this.builder.lintBufferContent(this.settings.lintBin, normTarget, buf.text())
-        lntDiags = buildDiagsToLsp(res.diagnostics, this.workspace.rootDir)
-        this.lsp.diagnostics = mergeDiagnostics(this.lsp.diagnostics, lntDiags, "lint", normTarget, this.workspace.rootDir)
-        cnt = len(this.diagnosticsForFile(normTarget))
-        this.statusMessage = "Live lint " + path.base(normTarget) + ": " + str(cnt) + " issue(s) (" + str(res.elapsedMs) + "ms)"
-        return cnt
-    }
-
-    func runDiagnosticsForFile(relPath: str, runCheck: bool, runLint: bool) -> int {
-        full = relPath
-        isAbs = relPath.startsWith("/") || (len(relPath) >= 2 && relPath.byteAt(1) == 58)
-        if !isAbs {
-            full = path.join(this.workspace.rootDir, relPath)
-        }
-        if !file.exists(full) { return 0 }
-        normTarget = normalizeDiagPath(relPath, this.workspace.rootDir)
-        if runCheck {
-            chk = this.builder.checkFileWithBin(this.settings.upBin, relPath)
-            chkDiags = buildDiagsToLsp(chk.diagnostics, this.workspace.rootDir)
-            this.lsp.diagnostics = mergeDiagnostics(this.lsp.diagnostics, chkDiags, "check", normTarget, this.workspace.rootDir)
-        }
-        if runLint {
-            lnt = this.builder.lintPathsWithBin(this.settings.lintBin, relPath)
-            lntDiags = buildDiagsToLsp(lnt.diagnostics, this.workspace.rootDir)
-            this.lsp.diagnostics = mergeDiagnostics(this.lsp.diagnostics, lntDiags, "lint", normTarget, this.workspace.rootDir)
-        }
-        return len(this.diagnosticsForFile(normTarget))
-    }
-
-    func lintWorkspace() -> int {
-        target = "."
-        if file.exists(path.join(this.workspace.rootDir, "src")) {
-            target = "src"
-        }
-        res = this.builder.lintPathsWithBin(this.settings.lintBin, target)
-        lntDiags = buildDiagsToLsp(res.diagnostics, this.workspace.rootDir)
-        this.lsp.diagnostics = mergeDiagnostics(this.lsp.diagnostics, lntDiags, "lint", "", this.workspace.rootDir)
-        this.layout.setDockPanel("bottom", "problems")
-        this.terminals.appendActiveLine("$ " + this.settings.lintBin + " " + target + " -> " + str(len(lntDiags)) + " issue(s) (" + str(res.elapsedMs) + "ms)")
-        this.statusMessage = "Lint: " + str(len(lntDiags)) + " issue(s) (" + str(res.elapsedMs) + "ms)"
-        return len(lntDiags)
-    }
-
-    func activeQuickFixes() -> List<QuickFixAction> {
-        buf = this.activeBuffer()
-        rp = this.activeRelPath()
-        lineDiags = this.diagnosticsForLine(rp, buf.cursorLine)
-        fixes = quickFixesForBuffer(buf, buf.cursorLine, lineDiags)
-        fileDiags = this.diagnosticsForFile(rp)
-        plan = planFixAllInBuffer(buf, fileDiags)
-        if plan.applied && plan.fixCount > 0 {
-            fixes.push(QuickFixAction(
-                "qf.fixAll",
-                "Fix All auto-fixable problems in file (" + str(plan.fixCount) + ")",
-                "source",
-                "source/fix-all",
-                buf.cursorLine,
-                plan.summary,
-                "replaceAll",
-                plan.newText,
-                "",
-                ""
-            ))
-        }
-        return fixes
-    }
-
-    func fixAllActiveBuffer() -> int {
-        buf = this.activeBuffer()
-        rp = this.activeRelPath()
-        fileDiags = this.diagnosticsForFile(rp)
-        res = fixAllInBuffer(buf, fileDiags)
-        this.layout.quickFixOpen = false
-        this.layout.quickFixSelectedIdx = 0
-        if !res.applied {
-            this.statusMessage = res.summary
-            return 0
-        }
-        if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
-            this.layout.tabs[this.layout.activeTabIdx].dirty = true
-        }
-        fixedSet = Map<str, bool>()
-        for i in range(len(res.fixedRules)) {
-            fixedSet.set(res.fixedRules[i], true)
-        }
-        kept: List<LspDiagnostic> = []
-        for i in range(len(this.lsp.diagnostics)) {
-            d = this.lsp.diagnostics[i]
-            if isSameDiagFile(d.filePath, rp, this.workspace.rootDir) && fixedSet.has(d.code) {
-                continue
-            }
-            kept.push(d)
-        }
-        this.lsp.diagnostics = kept
-        this.statusMessage = res.summary
-        return res.fixCount
-    }
-
-    func applyQuickFixAt(idx: int) -> bool {
-        fixes = this.activeQuickFixes()
-        if idx < 0 || idx >= len(fixes) { return false }
-        fix = fixes[idx]
-        if fix.id == "qf.fixAll" {
-            return this.fixAllActiveBuffer() > 0
-        }
-        buf = this.activeBuffer()
-        ok = applyQuickFix(buf, fix)
-        this.layout.quickFixOpen = false
-        this.layout.quickFixSelectedIdx = 0
-        if ok {
-            if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
-                this.layout.tabs[this.layout.activeTabIdx].dirty = true
-            }
-            # Clear stale diagnostic for the fixed rule on that line
-            rp = this.activeRelPath()
-            kept: List<LspDiagnostic> = []
-            for i in range(len(this.lsp.diagnostics)) {
-                d = this.lsp.diagnostics[i]
-                sameLoc = d.line == fix.line && isSameDiagFile(d.filePath, rp, this.workspace.rootDir)
-                if sameLoc && (d.code == fix.ruleCode || fix.editKind == "deleteLine") {
-                    continue
-                }
-                kept.push(d)
-            }
-            this.lsp.diagnostics = kept
-            this.statusMessage = "Applied Quick Fix: " + fix.title
-        }
-        return ok
-    }
-
-    func jumpToDiagnostic(idx: int) -> bool {
-        probs = this.filteredProblems()
-        if idx < 0 || idx >= len(probs) { return false }
-        d = probs[idx]
-        if d.filePath != "" && !isSameDiagFile(d.filePath, this.activeRelPath(), this.workspace.rootDir) {
-            _ = this.openFile(d.filePath)
-        }
-        buf = this.activeBuffer()
-        ln = clamp(d.line, 1, max(1, buf.lineCount()))
-        col = max(1, d.col)
-        buf.setCursor(ln, col)
-        this.editorScrollLine = max(0, ln - 6)
-        this.layout.problemsActiveIdx = idx
-        lineDiags = this.diagnosticsForLine(this.activeRelPath(), ln)
-        matchedLineIdx = 0
-        for li in range(len(lineDiags)) {
-            ld = lineDiags[li]
-            if ld.code == d.code && ld.message == d.message && ld.col == d.col {
-                matchedLineIdx = li
-                break
-            }
-        }
-        this.layout.activeLineDiagIdx = matchedLineIdx
-        this.statusMessage = "[" + str(idx + 1) + "/" + str(len(probs)) + "] " + path.base(d.filePath) + ":" + str(ln) + ":" + str(col) + " [" + d.code + "]"
-        return true
-    }
-
-    func stepDiagnostic(delta: int) -> bool {
-        probs = this.filteredProblems()
-        n = len(probs)
-        if n == 0 {
-            this.statusMessage = "No problems to navigate"
-            return false
-        }
-        step = 1
-        if delta < 0 { step = -1 }
-        nextIdx = 0
-        curIdx = this.layout.problemsActiveIdx
-        if curIdx >= 0 && curIdx < n {
-            nextIdx = (curIdx + step + n) % n
-        } else {
-            # Pick nearest diagnostic relative to active file & cursor line
-            rp = this.activeRelPath()
-            curLn = this.activeBuffer().cursorLine
-            found = -1
-            if step > 0 {
-                for i in range(n) {
-                    if isSameDiagFile(probs[i].filePath, rp, this.workspace.rootDir) && probs[i].line > curLn {
-                        found = i
-                        break
-                    }
-                }
-                if found < 0 { found = 0 }
-            } else {
-                idx = n - 1
-                while idx >= 0 {
-                    if isSameDiagFile(probs[idx].filePath, rp, this.workspace.rootDir) && probs[idx].line < curLn {
-                        found = idx
-                        break
-                    }
-                    idx -= 1
-                }
-                if found < 0 { found = n - 1 }
-            }
-            nextIdx = found
-        }
-        return this.jumpToDiagnostic(nextIdx)
-    }
+    # Diagnostics & QuickFix facade (delegated to ide.actions_nav)
+    func diagnosticsForFile(relPath: str) -> List<LspDiagnostic> { return diagnosticsInFile(this.lsp.diagnostics, relPath, this.workspace.rootDir) }
+    func diagnosticsForLine(relPath: str, lineNo: int) -> List<LspDiagnostic> { return diagnosticsOnLine(this.lsp.diagnostics, relPath, lineNo, this.workspace.rootDir) }
+    func errorCount() -> int { return summarizeDiagnostics(this.lsp.diagnostics).errors }
+    func warningCount() -> int { return summarizeDiagnostics(this.lsp.diagnostics).warnings }
+    func infoCount() -> int { return summarizeDiagnostics(this.lsp.diagnostics).infos }
+    func lintCount() -> int { return summarizeDiagnostics(this.lsp.diagnostics).lints }
+    func filteredProblems() -> List<LspDiagnostic> { return filterDiagnosticsList(this.lsp.diagnostics, this.layout.problemsFilter, this.layout.problemsSearchQuery) }
+    func problemFileGroups() -> List<ProblemFileGroup> { return groupProblemsByFile(this.filteredProblems()) }
+    func lintDirtyBuffer() -> int { return lintDirtyBufferImpl(this) }
+    func runDiagnosticsForFile(relPath: str, runCheck: bool, runLint: bool) -> int { return runDiagnosticsForFileImpl(this, relPath, runCheck, runLint) }
+    func lintWorkspace() -> int { return lintWorkspaceImpl(this) }
+    func activeQuickFixes() -> List<QuickFixAction> { return activeQuickFixesImpl(this) }
+    func fixAllActiveBuffer() -> int { return fixAllActiveBufferImpl(this) }
+    func applyQuickFixAt(idx: int) -> bool { return applyQuickFixAtImpl(this, idx) }
+    func jumpToDiagnostic(idx: int) -> bool { return jumpToDiagnosticImpl(this, idx) }
+    func stepDiagnostic(delta: int) -> bool { return stepDiagnosticImpl(this, delta) }
 
     func stepActiveLineDiag(delta: int) -> int {
-        lineDiags = this.diagnosticsForLine(this.activeRelPath(), this.activeBuffer().cursorLine)
-        n = len(lineDiags)
-        if n <= 1 {
-            this.layout.activeLineDiagIdx = 0
-            return 0
-        }
-        step = 1
-        if delta < 0 { step = -1 }
-        cur = clamp(this.layout.activeLineDiagIdx, 0, n - 1)
-        nxt = (cur + step + n) % n
-        this.layout.activeLineDiagIdx = nxt
-        d = lineDiags[nxt]
-        this.statusMessage = "Line diagnostic [" + str(nxt + 1) + "/" + str(n) + "] [" + d.code + "] " + d.message
-        return nxt
+        diags = this.diagnosticsForLine(this.activeRelPath(), this.activeBuffer().cursorLine)
+        if len(diags) == 0 { this.layout.activeLineDiagIdx = 0; return 0 }
+        this.layout.activeLineDiagIdx = (this.layout.activeLineDiagIdx + delta + len(diags)) % len(diags)
+        d = diags[this.layout.activeLineDiagIdx]
+        this.statusMessage = "[" + d.code + "] " + d.message
+        return this.layout.activeLineDiagIdx
     }
 
+    # Buffers, Find, Color, Format & Scroll facade
     func openVirtualBuffer(relPath: str, title: str, content: str) -> int {
-        lang = detectLanguageId(relPath)
-        viewer = detectViewerKind(relPath)
+        lang = detectLanguageId(relPath); viewer = detectViewerKind(relPath)
         this.buffers.set(relPath, TextBuffer(relPath, content))
         idx = this.layout.openTab("tab_" + relPath, title, relPath, lang, viewer)
-        this.editorScrollLine = 0
+        this.editorScrollLine = 0; this.viewerScroll = 0; this.colorPicker.close()
         return idx
     }
 
@@ -815,24 +424,22 @@ class UpStudioApp {
     func activeBuffer() -> TextBuffer {
         if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
             rp = this.layout.tabs[this.layout.activeTabIdx].relPath
-            if this.buffers.has(rp) {
-                return this.buffers.get(rp)
-            }
+            if this.buffers.has(rp) { return this.buffers.get(rp) }
         }
         return TextBuffer("untitled.up", "# UpStudio ready\nfunc main() {\n    print(\"upstudio\")\n}\n")
     }
 
     func secondaryTabIdx() -> int {
-        if len(this.layout.tabs) <= 1 { return this.layout.activeTabIdx }
         if this.splitSecondaryPath != "" {
-            for i in range(len(this.layout.tabs)) {
-                if this.layout.tabs[i].relPath == this.splitSecondaryPath { return i }
-            }
+            for i in range(len(this.layout.tabs)) { if this.layout.tabs[i].relPath == this.splitSecondaryPath { return i } }
         }
-        return (this.layout.activeTabIdx + 1) % len(this.layout.tabs)
+        if len(this.layout.tabs) <= 1 { return -1 }
+        if this.layout.activeTabIdx == 0 { return 1 }
+        return 0
     }
 
     func secondaryBuffer() -> TextBuffer {
+        if this.splitSecondaryPath != "" && this.buffers.has(this.splitSecondaryPath) { return this.buffers.get(this.splitSecondaryPath) }
         idx = this.secondaryTabIdx()
         if idx >= 0 && idx < len(this.layout.tabs) {
             rp = this.layout.tabs[idx].relPath
@@ -842,40 +449,33 @@ class UpStudioApp {
     }
 
     func secondaryViewerKind() -> str {
+        if this.splitSecondaryPath != "" { return detectViewerKind(this.splitSecondaryPath) }
         idx = this.secondaryTabIdx()
-        if idx >= 0 && idx < len(this.layout.tabs) {
-            return this.layout.tabs[idx].viewerKind
-        }
+        if idx >= 0 && idx < len(this.layout.tabs) { return this.layout.tabs[idx].viewerKind }
         return "code"
     }
 
     func secondaryLanguage() -> str {
+        if this.splitSecondaryPath != "" { return detectLanguageId(this.splitSecondaryPath) }
         idx = this.secondaryTabIdx()
-        if idx >= 0 && idx < len(this.layout.tabs) {
-            return this.layout.tabs[idx].langId
-        }
+        if idx >= 0 && idx < len(this.layout.tabs) { return this.layout.tabs[idx].langId }
         return "up"
     }
 
     func secondaryTitle() -> str {
+        if this.splitSecondaryPath != "" { return path.base(this.splitSecondaryPath) }
         idx = this.secondaryTabIdx()
-        if idx >= 0 && idx < len(this.layout.tabs) {
-            return this.layout.tabs[idx].title
-        }
+        if idx >= 0 && idx < len(this.layout.tabs) { return this.layout.tabs[idx].title }
         return "untitled.up"
     }
 
     func activeLanguage() -> str {
-        if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
-            return this.layout.tabs[this.layout.activeTabIdx].langId
-        }
+        if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) { return this.layout.tabs[this.layout.activeTabIdx].langId }
         return "up"
     }
 
     func activeViewerKind() -> str {
-        if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
-            return this.layout.tabs[this.layout.activeTabIdx].viewerKind
-        }
+        if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) { return this.layout.tabs[this.layout.activeTabIdx].viewerKind }
         return "code"
     }
 
@@ -885,20 +485,11 @@ class UpStudioApp {
 
     func jumpToFindMatch(delta: int) -> bool {
         q = this.layout.findQuery
-        if q == "" {
-            this.statusMessage = "Find: empty query"
-            return false
-        }
+        if q == "" { this.statusMessage = "Find: empty query"; return false }
         buf = this.activeBuffer()
         hit = locateNextFindMatch(buf, q, this.layout.findCaseSensitive, delta)
-        if len(hit) < 4 {
-            this.statusMessage = "Find: 0 matches for \"" + q + "\""
-            return false
-        }
-        tLine = hit[0]
-        tCol = hit[1]
-        chosen = hit[2]
-        total = hit[3]
+        if len(hit) < 4 { this.statusMessage = "Find: 0 matches for \"" + q + "\""; return false }
+        tLine = hit[0]; tCol = hit[1]; chosen = hit[2]; total = hit[3]
         buf.setSelection(tLine, tCol, tLine, tCol + len(q))
         this.editorScrollLine = max(0, tLine - 5)
         this.statusMessage = "Find [" + str(chosen + 1) + "/" + str(total) + "] " + q
@@ -911,235 +502,18 @@ class UpStudioApp {
         }
     }
 
-    func replaceCurrentFindMatch() -> bool {
-        q = this.layout.findQuery
-        if q == "" { return false }
-        buf = this.activeBuffer()
-        rep = this.layout.findReplaceQuery
-        ln = buf.cursorLine
-        raw = buf.lineAt(ln)
-        spans = findSpansInLine(raw, q, this.layout.findCaseSensitive, false, this.layout.findRegex)
-        if len(spans) == 0 {
-            if !this.jumpToFindMatch(1) { return false }
-            ln = buf.cursorLine
-            raw = buf.lineAt(ln)
-            spans = findSpansInLine(raw, q, this.layout.findCaseSensitive, false, this.layout.findRegex)
-            if len(spans) == 0 { return false }
-        }
-        c0 = max(0, min(buf.cursorCol, buf.selAnchorCol) - 1)
-        chosen = spans[0]
-        for i in range(len(spans)) {
-            if spans[i].start >= c0 {
-                chosen = spans[i]
-                break
-            }
-        }
-        buf.setSelection(ln, chosen.start + 1, ln, chosen.end + 1)
-        buf.insertText(rep)
-        this.markActiveTabDirty()
-        this.statusMessage = "Replaced match on Ln " + str(ln)
-        _ = this.jumpToFindMatch(1)
-        return true
-    }
-
-    func replaceAllInActiveBuffer() -> int {
-        q = this.layout.findQuery
-        if q == "" { return 0 }
-        buf = this.activeBuffer()
-        total = replaceAllBufferMatches(buf, q, this.layout.findReplaceQuery, this.layout.findCaseSensitive, this.layout.findRegex)
-        if total > 0 {
-            this.markActiveTabDirty()
-            this.statusMessage = "Replaced " + str(total) + " match(es) in " + path.base(this.activeRelPath())
-        } else {
-            this.statusMessage = "Replace All: 0 matches for \"" + q + "\""
-        }
-        return total
-    }
-
-    func syncAutoColorPicker() -> bool {
-        if !this.settings.colorPickerAuto { return false }
-        vk = this.activeViewerKind()
-        if vk != "code" && vk != "markdown" && vk != "json" {
-            if this.colorPicker.open {
-                this.colorPicker.close()
-                return true
-            }
-            return false
-        }
-        buf = this.activeBuffer()
-        ln = buf.cursorLine
-        mOpt = findColorAtCursor(buf.lineAt(ln), ln, buf.cursorCol)
-        if !isNil(mOpt) {
-            m = expect(mOpt, "colorMatch")
-            changed = !this.colorPicker.open || this.colorPicker.lineNo != m.lineNo || this.colorPicker.startCol != m.startCol || this.colorPicker.rgb != m.rgb
-            this.colorPicker.openForMatch(m, this.colorPicker.anchorX, this.colorPicker.anchorY)
-            return changed
-        }
-        if this.colorPicker.open {
-            this.colorPicker.close()
-            return true
-        }
-        return false
-    }
-
-    func openColorPickerAtCursor() -> bool {
-        buf = this.activeBuffer()
-        ln = buf.cursorLine
-        lineTxt = buf.lineAt(ln)
-        mOpt = findColorAtCursor(lineTxt, ln, buf.cursorCol)
-        if !isNil(mOpt) {
-            this.colorPicker.openForMatch(expect(mOpt, "cm"), 0, 0)
-            this.statusMessage = "Color picker: " + this.colorPicker.rawText
-            return true
-        }
-        ms = findColorsInLine(lineTxt, ln)
-        if len(ms) > 0 {
-            this.colorPicker.openForMatch(ms[0], 0, 0)
-            this.statusMessage = "Color picker: " + this.colorPicker.rawText
-            return true
-        }
-        this.statusMessage = "No color literal on Ln " + str(ln)
-        return false
-    }
-
-    func applyColorPickerRgb(newRgb: int) -> bool {
-        if !this.colorPicker.open || this.colorPicker.lineNo < 1 { return false }
-        buf = this.activeBuffer()
-        ln = this.colorPicker.lineNo
-        if ln > buf.lineCount() { return false }
-        lineTxt = buf.lineAt(ln)
-        sCol = this.colorPicker.startCol
-        eCol = this.colorPicker.endCol
-        if sCol < 0 || eCol > len(lineTxt) || eCol <= sCol { return false }
-        formatted = formatColorValue(newRgb, this.colorPicker.formatKind)
-        buf.setSelection(ln, sCol + 1, ln, eCol + 1)
-        buf.insertText(formatted)
-        this.colorPicker.rgb = newRgb
-        this.colorPicker.rawText = formatted
-        this.colorPicker.endCol = sCol + len(formatted)
-        this.markActiveTabDirty()
-        this.statusMessage = "Color updated -> " + formatted
-        return true
-    }
-
-    func formatActiveDocument() -> str {
-        buf = this.activeBuffer()
-        lang = this.activeLanguage()
-        vk = this.activeViewerKind()
-        if lang == "up" || lang == "upx" {
-            resp = this.modules.invoke("builtin.up-fmt", "format", buf.text(), "")
-            if resp.ok {
-                if resp.output != buf.text() {
-                    _ = buf.replaceAllText(resp.output)
-                    this.markActiveTabDirty()
-                }
-                this.statusMessage = "Formatted (" + str(resp.elapsedUs) + "us)"
-                return this.statusMessage
-            }
-        } else if lang == "json" || vk == "json" {
-            resp = this.modules.invoke("builtin.json-schema", "format", buf.text(), "")
-            if resp.ok {
-                if resp.output != buf.text() {
-                    _ = buf.replaceAllText(resp.output)
-                    this.markActiveTabDirty()
-                }
-                this.statusMessage = "Formatted JSON (" + str(resp.elapsedUs) + "us)"
-                return this.statusMessage
-            }
-            this.statusMessage = "JSON format failed: " + resp.error
-            return this.statusMessage
-        }
-        this.statusMessage = "No formatter for " + lang
-        return this.statusMessage
-    }
-
-    func sortAndOrganizeImportsNow() -> bool {
-        if this.activeLanguage() != "up" {
-            this.statusMessage = "Sort Imports: only .up files supported"
-            return false
-        }
-        buf = this.activeBuffer()
-        before = buf.text()
-        after = optimizeImportsSource(before)
-        if after == before {
-            this.statusMessage = "Imports already sorted & clean"
-            return false
-        }
-        _ = buf.replaceAllText(after)
-        this.markActiveTabDirty()
-        this.statusMessage = "Sorted & organized imports"
-        return true
-    }
-
-    func scrollActiveLeftDock(step: int) -> bool {
-        p = this.layout.leftDockPanel
-        if p == "project" {
-            maxS = max(0, len(this.workspace.files) - 1)
-            next = clamp(this.explorerScroll + step, 0, maxS)
-            if next == this.explorerScroll { return false }
-            this.explorerScroll = next
-            return true
-        }
-        if p == "search" {
-            maxS = max(0, len(this.wsSearch.matches) - 1)
-            next = clamp(this.leftSearchScroll + step, 0, maxS)
-            if next == this.leftSearchScroll { return false }
-            this.leftSearchScroll = next
-            return true
-        }
-        if p == "git" {
-            totalG = len(this.git.stagedEntries()) + len(this.git.unstagedEntries()) + len(this.git.branches) + len(this.git.commits)
-            maxS = max(0, totalG - 1)
-            next = clamp(this.leftGitScroll + step, 0, maxS)
-            if next == this.leftGitScroll { return false }
-            this.leftGitScroll = next
-            return true
-        }
-        if p == "debug" {
-            maxS = max(0, len(this.debugger.breakpoints) + len(this.debugger.watchItems) - 1)
-            next = clamp(this.leftDebugScroll + step, 0, maxS)
-            if next == this.leftDebugScroll { return false }
-            this.leftDebugScroll = next
-            return true
-        }
-        if p == "tests" {
-            totalT = len(this.testExplorer.tests) + len(this.testExplorer.groupedTests())
-            maxS = max(0, totalT - 1)
-            next = clamp(this.leftTestsScroll + step, 0, maxS)
-            if next == this.leftTestsScroll { return false }
-            this.leftTestsScroll = next
-            return true
-        }
-        if p == "outline" {
-            syms = this.indexer.fileOutline(this.activeRelPath())
-            if len(syms) == 0 { syms = this.indexer.searchSymbols("", 200) }
-            maxS = max(0, len(syms) - 1)
-            next = clamp(this.leftOutlineScroll + step, 0, maxS)
-            if next == this.leftOutlineScroll { return false }
-            this.leftOutlineScroll = next
-            return true
-        }
-        if p == "remote" {
-            maxS = max(0, len(this.remote.hosts) + len(this.remote.forwardedPorts) - 1)
-            next = clamp(this.leftRemoteScroll + step, 0, maxS)
-            if next == this.leftRemoteScroll { return false }
-            this.leftRemoteScroll = next
-            return true
-        }
-        if p == "modules" {
-            maxS = max(0, len(this.modules.listIds()) - 1)
-            next = clamp(this.leftModulesScroll + step, 0, maxS)
-            if next == this.leftModulesScroll { return false }
-            this.leftModulesScroll = next
-            return true
-        }
-        return false
-    }
+    func replaceCurrentFindMatch() -> bool { return replaceCurrentFindMatchImpl(this) }
+    func replaceAllInActiveBuffer() -> int { return replaceAllInActiveBufferImpl(this) }
+    func syncAutoColorPicker() -> bool { return syncAutoColorPickerImpl(this) }
+    func openColorPickerAtCursor() -> bool { return openColorPickerAtCursorImpl(this) }
+    func applyColorPickerRgb(newRgb: int) -> bool { return applyColorPickerRgbImpl(this, newRgb) }
+    func formatActiveDocument() -> str { return formatActiveDocumentImpl(this) }
+    func sortAndOrganizeImportsNow() -> bool { return sortAndOrganizeImportsNowImpl(this) }
+    func scrollActiveLeftDock(step: int) -> bool { return scrollActiveLeftDockImpl(this, step) }
 
     func scrollAgentTranscript(step: int) -> bool {
-        # agentScrollOffset = 0 means pinned to bottom (newest messages); > 0 means scrolled up into history
-        maxOff = max(0, len(this.agentTranscript) - 1)
-        next = clamp(this.agentScrollOffset - step, 0, maxOff)
+        maxS = max(0, len(this.agentTranscript) * 5)
+        next = clamp(this.agentScrollOffset - step, 0, maxS)
         if next == this.agentScrollOffset { return false }
         this.agentScrollOffset = next
         return true
@@ -1153,33 +527,24 @@ class UpStudioApp {
             return true
         }
         if bp == "problems" {
-            probs = this.filteredProblems()
-            maxS = max(0, len(probs) - 1)
-            next = clamp(this.problemsScroll + step, 0, maxS)
-            if next == this.problemsScroll { return false }
-            this.problemsScroll = next
-            return true
+            nx = clamp(this.problemsScroll + step, 0, max(0, len(this.filteredProblems()) - 1))
+            if nx == this.problemsScroll { return false }
+            this.problemsScroll = nx; return true
         }
         return false
     }
 
     func scrollEditorOrViewer(step: int) -> bool {
         vk = this.activeViewerKind()
-        if vk == "diff" {
-            _ = this.git.scrollDiff(step)
-            return true
-        }
+        if vk == "diff" { _ = this.git.scrollDiff(step); return true }
         if vk == "csv" || vk == "json" || (vk == "markdown" && this.markdownViewMode == "preview") {
-            maxV = max(0, this.activeBuffer().lineCount() + 20)
-            nextV = clamp(this.viewerScroll + step, 0, maxV)
-            if nextV == this.viewerScroll { return false }
-            this.viewerScroll = nextV
-            return true
+            nx = clampScrollOffset(this.viewerScroll, step, max(0, this.activeBuffer().lineCount() + 20))
+            if nx == this.viewerScroll { return false }
+            this.viewerScroll = nx; return true
         }
-        nextE = clamp(this.editorScrollLine + step, 0, max(0, this.activeBuffer().lineCount() - 1))
-        if nextE == this.editorScrollLine { return false }
-        this.editorScrollLine = nextE
-        return true
+        nx = clampScrollOffset(this.editorScrollLine, step, max(0, this.activeBuffer().lineCount() - 1))
+        if nx == this.editorScrollLine { return false }
+        this.editorScrollLine = nx; return true
     }
 
     func runTestAtLine(lineNo: int) -> str {
@@ -1197,757 +562,57 @@ class UpStudioApp {
     }
 
     func moveEditorHome(keepSelection: bool) -> nil {
-        buf = this.activeBuffer()
-        lnText = buf.lineAt(buf.cursorLine)
-        firstNonWs = 1
-        while firstNonWs <= len(lnText) {
-            b = lnText.byteAt(firstNonWs - 1)
-            if b == 32 || b == 9 { firstNonWs += 1 } else { break }
-        }
-        if firstNonWs > len(lnText) { firstNonWs = 1 }
-        targetCol = firstNonWs
-        if buf.cursorCol == firstNonWs { targetCol = 1 }
-        buf.moveCursor(0, targetCol - buf.cursorCol, keepSelection)
+        buf = this.activeBuffer(); ln = buf.lineAt(buf.cursorLine); firstNonWs = 0
+        while firstNonWs < len(ln) && (ln.byteAt(firstNonWs) == 32 || ln.byteAt(firstNonWs) == 9) { firstNonWs += 1 }
+        targetCol = firstNonWs + 1
+        if buf.cursorCol == targetCol { targetCol = 1 }
+        if keepSelection {
+            aL = buf.selAnchorLine; aC = buf.selAnchorCol
+            if aL <= 0 { aL = buf.cursorLine; aC = buf.cursorCol }
+            buf.setSelection(aL, aC, buf.cursorLine, targetCol)
+        } else { buf.clearSelection(); buf.setCursor(buf.cursorLine, targetCol) }
     }
 
     func moveEditorEnd(keepSelection: bool) -> nil {
-        buf = this.activeBuffer()
-        targetCol = len(buf.lineAt(buf.cursorLine)) + 1
-        buf.moveCursor(0, targetCol - buf.cursorCol, keepSelection)
+        buf = this.activeBuffer(); targetCol = len(buf.lineAt(buf.cursorLine)) + 1
+        if keepSelection {
+            aL = buf.selAnchorLine; aC = buf.selAnchorCol
+            if aL <= 0 { aL = buf.cursorLine; aC = buf.cursorCol }
+            buf.setSelection(aL, aC, buf.cursorLine, targetCol)
+        } else { buf.clearSelection(); buf.setCursor(buf.cursorLine, targetCol) }
     }
 
     func moveEditorPage(deltaLines: int, keepSelection: bool) -> nil {
-        buf = this.activeBuffer()
-        buf.moveCursor(deltaLines, 0, keepSelection)
+        buf = this.activeBuffer(); buf.moveCursor(deltaLines, 0, keepSelection)
         this.editorScrollLine = clamp(this.editorScrollLine + deltaLines, 0, max(0, buf.lineCount() - 1))
     }
 
     func createUntitledBuffer() -> str {
         this.untitledCounter += 1
         name = "untitled_" + str(this.untitledCounter) + ".up"
-        this.openVirtualBuffer(name, name, "# " + name + "\nfunc main() {\n    print(\"ready\")\n}\n")
-        this.statusMessage = "Created " + name
-        return name
+        _ = this.openVirtualBuffer(name, name, "# " + name + "\nfunc main() {\n    print(\"ready\")\n}\n")
+        this.statusMessage = "Created " + name; return name
     }
 
-    func saveActiveBuffer() -> bool {
-        buf = this.activeBuffer()
-        if this.settings.organizeImportsOnSave && this.activeLanguage() == "up" {
-            org = optimizeImportsSource(buf.text())
-            if org != buf.text() {
-                _ = buf.replaceAllText(org)
-            }
-        }
-        if this.settings.formatOnSave {
-            lang = this.activeLanguage()
-            if lang == "up" || lang == "upx" {
-                resp = this.modules.invoke("builtin.up-fmt", "format", buf.text(), "")
-                if resp.ok && resp.output != buf.text() {
-                    _ = buf.replaceAllText(resp.output)
-                }
-            } else if lang == "json" {
-                resp = this.modules.invoke("builtin.json-schema", "format", buf.text(), "")
-                if resp.ok && resp.output != buf.text() {
-                    _ = buf.replaceAllText(resp.output)
-                }
-            }
-        }
-        ok = buf.saveToDisk()
-        if ok && this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
-            this.layout.tabs[this.layout.activeTabIdx].dirty = false
-            this.knownDiskHashes.set(this.layout.tabs[this.layout.activeTabIdx].relPath, computeContentDigest(buf.text()))
-            this.extensions.dispatchHook("onSave", buf.filePath)
-            if this.settings.lintOnSave && this.activeLanguage() == "up" {
-                cnt = this.runDiagnosticsForFile(this.activeRelPath(), true, true)
-                this.statusMessage = "Saved & linted " + path.base(buf.filePath) + " (" + str(cnt) + " issue(s))"
-            } else {
-                this.statusMessage = "Saved " + path.base(buf.filePath)
-            }
-        }
-        return ok
-    }
-
-    func saveAllBuffers() -> int {
-        saved = 0
-        for i in range(len(this.layout.tabs)) {
-            rp = this.layout.tabs[i].relPath
-            if this.buffers.has(rp) {
-                b = this.buffers.get(rp)
-                isAbs = b.filePath.startsWith("/") || (len(b.filePath) >= 2 && b.filePath.byteAt(1) == 58)
-                if b.filePath != "" && isAbs {
-                    if b.saveToDisk() {
-                        this.layout.tabs[i].dirty = false
-                        this.knownDiskHashes.set(rp, computeContentDigest(b.text()))
-                        saved += 1
-                    }
-                }
-            }
-        }
-        this.statusMessage = "Saved " + str(saved) + " file(s)"
-        return saved
-    }
-
-    func saveTabByRelPath(relPath: str) -> bool {
-        if !this.buffers.has(relPath) { return false }
-        b = this.buffers.get(relPath)
-        targetPath = b.filePath
-        isAbs = targetPath.startsWith("/") || (len(targetPath) >= 2 && targetPath.byteAt(1) == 58)
-        if !isAbs {
-            targetPath = path.join(this.workspace.rootDir, relPath)
-            b.filePath = targetPath
-        }
-        if b.saveToDisk() {
-            for i in range(len(this.layout.tabs)) {
-                if this.layout.tabs[i].relPath == relPath {
-                    this.layout.tabs[i].dirty = false
-                }
-            }
-            this.knownDiskHashes.set(relPath, computeContentDigest(b.text()))
-            return true
-        }
-        return false
-    }
-
-    func executeTabCloseActionUnchecked(action: str, targetIdx: int) -> str {
-        if action == "closeTab" {
-            ok = this.layout.closeTab(targetIdx)
-            if ok { _ = this.autoSaveSessionIfEnabled() }
-            this.statusMessage = "Closed tab (" + str(ok) + ")"
-            return "closeTab=" + str(ok)
-        }
-        if action == "closeOthers" {
-            cnt = this.layout.closeOtherTabs(targetIdx)
-            if cnt > 0 { _ = this.autoSaveSessionIfEnabled() }
-            this.statusMessage = "Closed " + str(cnt) + " other tab(s)"
-            return "tab.closeOthers=" + str(cnt)
-        }
-        if action == "closeRight" {
-            cnt = this.layout.closeTabsToRight(targetIdx)
-            if cnt > 0 { _ = this.autoSaveSessionIfEnabled() }
-            this.statusMessage = "Closed " + str(cnt) + " tab(s) to right"
-            return "tab.closeRight=" + str(cnt)
-        }
-        if action == "closeLeft" {
-            cnt = this.layout.closeTabsToLeft(targetIdx)
-            if cnt > 0 { _ = this.autoSaveSessionIfEnabled() }
-            this.statusMessage = "Closed " + str(cnt) + " tab(s) to left"
-            return "tab.closeLeft=" + str(cnt)
-        }
-        if action == "closeAll" {
-            cnt = this.layout.closeAllTabs()
-            if cnt > 0 { _ = this.autoSaveSessionIfEnabled() }
-            this.statusMessage = "Closed " + str(cnt) + " tab(s)"
-            return "tab.closeAll=" + str(cnt)
-        }
-        if action == "quitApp" {
-            _ = this.autoSaveSessionIfEnabled()
-            this.unsavedPrompt.shouldQuitApp = true
-            this.statusMessage = "Closing UpStudio"
-            return "quit=ready"
-        }
-        return "noop"
-    }
-
-    func requestCloseWithUnsavedCheck(action: str, targetIdx: int) -> str {
-        dirtyTabs = collectDirtyTabsForClose(this.layout.tabs, action, targetIdx)
-        if len(dirtyTabs) > 0 {
-            this.unsavedPrompt.openForDirtyTabs(action, targetIdx, dirtyTabs)
-            this.layout.openMenuId = ""
-            this.layout.closeContextMenu()
-            this.statusMessage = "Unsaved changes (" + str(len(dirtyTabs)) + " file(s)) — Save, Don't Save, or Cancel"
-            return "unsavedPrompt=open"
-        }
-        return this.executeTabCloseActionUnchecked(action, targetIdx)
-    }
-
-    func resolveUnsavedPrompt(choice: str) -> str {
-        if !this.unsavedPrompt.open { return "unsavedPrompt=closed" }
-        act = this.unsavedPrompt.pendingAction
-        tIdx = this.unsavedPrompt.targetTabIdx
-        dirtyPaths = this.unsavedPrompt.dirtyRelPaths
-        if choice == "cancel" {
-            this.unsavedPrompt.close()
-            this.statusMessage = "Cancelled close — kept unsaved edits"
-            return "unsavedPrompt=cancelled"
-        }
-        if choice == "save" {
-            for i in range(len(dirtyPaths)) {
-                _ = this.saveTabByRelPath(dirtyPaths[i])
-            }
-        } else if choice == "discard" {
-            for i in range(len(dirtyPaths)) {
-                for ti in range(len(this.layout.tabs)) {
-                    if this.layout.tabs[ti].relPath == dirtyPaths[i] {
-                        this.layout.tabs[ti].dirty = false
-                    }
-                }
-            }
-        }
-        this.unsavedPrompt.close()
-        return this.executeTabCloseActionUnchecked(act, tIdx)
-    }
-
-    func checkExternalFileChanges() -> ExternalDiskChangeReport {
-        rep = detectExternalDiskChanges(this.workspace.rootDir, this.buffers, this.layout.tabs, this.knownDiskHashes)
-        # Auto-reload clean externally changed files
-        for i in range(len(rep.changedPaths)) {
-            rp = rep.changedPaths[i]
-            full = path.join(this.workspace.rootDir, rp)
-            if file.exists(full) {
-                diskText = file.tryReadAll(full)
-                this.buffers.set(rp, TextBuffer(full, diskText))
-                this.knownDiskHashes.set(rp, computeContentDigest(diskText))
-            }
-        }
-        if len(rep.conflictingDirtyPaths) > 0 {
-            this.statusMessage = "External disk change conflict in " + str(len(rep.conflictingDirtyPaths)) + " dirty file(s)"
-        } else if len(rep.deletedPaths) > 0 {
-            this.statusMessage = "Externally deleted file(s): " + str(len(rep.deletedPaths))
-        } else if len(rep.changedPaths) > 0 {
-            this.statusMessage = "Reloaded " + str(len(rep.changedPaths)) + " externally modified file(s)"
-        }
-        return rep
-    }
+    func saveActiveBuffer() -> bool { return saveActiveBufferImpl(this) }
+    func saveAllBuffers() -> int { return saveAllBuffersImpl(this) }
+    func saveTabByRelPath(relPath: str) -> bool { return saveTabByRelPathImpl(this, relPath) }
+    func executeTabCloseActionUnchecked(action: str, targetIdx: int) -> str { return executeTabCloseActionUncheckedImpl(this, action, targetIdx) }
+    func requestCloseWithUnsavedCheck(action: str, targetIdx: int) -> str { return requestCloseWithUnsavedCheckImpl(this, action, targetIdx) }
+    func resolveUnsavedPrompt(choice: str) -> str { return resolveUnsavedPromptImpl(this, choice) }
+    func checkExternalFileChanges() -> ExternalDiskChangeReport { return checkExternalFileChangesImpl(this) }
 
     func openWorkspaceDirectory(dirPath: str) -> bool {
         clean = dirPath.trim()
         if clean == "" || !file.exists(clean) { return false }
-        this.workspace = Workspace(clean)
-        this.indexer.rebuildSymbols(this.workspace)
-        this.git = GitClient(clean)
-        this.git.refreshStatus()
-        this.syncIndexerGitChanges()
+        this.workspace = Workspace(clean); _ = this.indexer.rebuildSymbols(this.workspace)
+        this.git = GitClient(clean); _ = this.git.refreshStatus(); this.syncIndexerGitChanges()
         this.recentProjectDirs = recordRecentItem(this.recentProjectDirs, clean, 8)
         this.statusMessage = "Opened workspace: " + workspaceFolderName(this.workspace.rootDir)
         return true
     }
 
-    func copyToClipboard(text: str) -> nil {
-        this.lastClipboardText = text
-        this.clipboardDirty = true
-    }
-
-    func runMenuOrEditAction(actionId: str) -> str {
-        if actionId.startsWith("menu.toggle:") {
-            mid = actionId.readN(12, len(actionId) - 12).toStr()
-            if this.layout.openMenuId == mid {
-                this.layout.openMenuId = ""
-                this.layout.openMenuSelectedIdx = -1
-            } else {
-                this.layout.openMenuId = mid
-                this.layout.openMenuSelectedIdx = 0
-                this.layout.paletteOpen = false
-                this.layout.settingsOpen = false
-            }
-            return "menu=" + this.layout.openMenuId
-        }
-        if actionId == "menu.close" {
-            this.layout.openMenuId = ""
-            this.layout.openMenuSelectedIdx = -1
-            return "menu="
-        }
-        if actionId == "file.new" {
-            return "new=" + this.createUntitledBuffer()
-        }
-        if actionId == "file.open" || actionId == "file.find" {
-            this.layout.paletteOpen = true
-            this.layout.settingsOpen = false
-            this.layout.openMenuId = ""
-            this.paletteQuery = ""
-            this.statusMessage = "Open file (Cmd+P)"
-            return "open=palette"
-        }
-        if actionId == "file.save" {
-            ok = this.saveActiveBuffer()
-            return "save=" + str(ok)
-        }
-        if actionId == "file.saveAll" {
-            cnt = this.saveAllBuffers()
-            return "saveAll=" + str(cnt)
-        }
-        if actionId == "file.closeTab" {
-            if this.layout.activeTabIdx >= 0 {
-                return this.requestCloseWithUnsavedCheck("closeTab", this.layout.activeTabIdx)
-            }
-            return "closeTab=false"
-        }
-        if actionId == "file.quit" {
-            return this.requestCloseWithUnsavedCheck("quitApp", -1)
-        }
-        if actionId == "unsaved.save" {
-            return this.resolveUnsavedPrompt("save")
-        }
-        if actionId == "unsaved.discard" {
-            return this.resolveUnsavedPrompt("discard")
-        }
-        if actionId == "unsaved.cancel" {
-            return this.resolveUnsavedPrompt("cancel")
-        }
-        if actionId.startsWith("workspace.openRecent:") {
-            dirP = actionId.readN(21, len(actionId) - 21).toStr()
-            ok = this.openWorkspaceDirectory(dirP)
-            return "workspace.open=" + str(ok)
-        }
-        if actionId == "edit.undo" {
-            ok = this.activeBuffer().undo()
-            this.statusMessage = "Undo (" + str(ok) + ")"
-            return "undo=" + str(ok)
-        }
-        if actionId == "edit.redo" {
-            ok = this.activeBuffer().redo()
-            this.statusMessage = "Redo (" + str(ok) + ")"
-            return "redo=" + str(ok)
-        }
-        if actionId == "edit.copy" {
-            buf = this.activeBuffer()
-            txt = buf.selectedText()
-            if txt == "" {
-                txt = buf.lineAt(buf.cursorLine)
-            }
-            this.copyToClipboard(txt)
-            this.statusMessage = "Copied (" + str(len(txt)) + " bytes)"
-            return "copy=" + str(len(txt))
-        }
-        if actionId == "edit.cut" {
-            buf = this.activeBuffer()
-            txt = buf.selectedText()
-            if txt != "" {
-                this.copyToClipboard(txt)
-                _ = buf.replacePrimarySelection("")
-            } else {
-                txt = buf.lineAt(buf.cursorLine)
-                this.copyToClipboard(txt)
-                _ = buf.deleteLine(buf.cursorLine)
-            }
-            if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
-                this.layout.tabs[this.layout.activeTabIdx].dirty = true
-            }
-            this.statusMessage = "Cut (" + str(len(txt)) + " bytes)"
-            return "cut=" + str(len(txt))
-        }
-        if actionId == "edit.paste" {
-            buf = this.activeBuffer()
-            if this.lastClipboardText != "" {
-                _ = buf.insertText(this.lastClipboardText)
-                if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
-                    this.layout.tabs[this.layout.activeTabIdx].dirty = true
-                }
-            }
-            this.statusMessage = "Pasted (" + str(len(this.lastClipboardText)) + " bytes)"
-            return "paste=" + str(len(this.lastClipboardText))
-        }
-        if actionId == "go.definition" {
-            sym = this.extractWordAtCursor()
-            if sym != "" {
-                defs = this.indexer.findDefinition(sym)
-                if len(defs) > 0 {
-                    d = defs[0]
-                    _ = this.jumpToSource(d.relPath, d.line)
-                    this.focusTarget = "editor"
-                    this.statusMessage = "Definition: " + d.name + " (" + d.relPath + ":" + str(d.line) + ")"
-                    return "def=" + d.relPath + ":" + str(d.line)
-                }
-            }
-            this.statusMessage = "Definition not found: " + sym
-            return "def=none"
-        }
-        if actionId == "go.references" {
-            sym = this.extractWordAtCursor()
-            if sym != "" {
-                refs = this.indexer.findReferences(this.workspace, sym, 64)
-                this.wsSearch.query = sym
-                this.wsSearch.wholeWord = true
-                this.wsSearch.useRegex = false
-                this.layout.setDockPanel("left", "search")
-                _ = this.runWorkspaceSearch()
-                this.statusMessage = "References for " + sym + ": " + str(len(refs))
-                return "refs=" + str(len(refs))
-            }
-            this.statusMessage = "No symbol at cursor"
-            return "refs=0"
-        }
-        if actionId == "edit.duplicateLine" {
-            buf = this.activeBuffer()
-            ok = buf.duplicateLine(buf.cursorLine)
-            this.statusMessage = "Duplicated line " + str(buf.cursorLine)
-            return "duplicate=" + str(ok)
-        }
-        if actionId == "edit.toggleComment" {
-            buf = this.activeBuffer()
-            ok = buf.toggleLineComment(buf.cursorLine, "#")
-            this.statusMessage = "Toggled comment line " + str(buf.cursorLine)
-            return "comment=" + str(ok)
-        }
-        if actionId == "edit.quickFix" {
-            fixes = this.activeQuickFixes()
-            if len(fixes) > 0 {
-                this.layout.quickFixOpen = !this.layout.quickFixOpen
-                this.layout.quickFixSelectedIdx = 0
-                this.layout.paletteOpen = false
-                this.layout.settingsOpen = false
-                this.layout.completionOpen = false
-                this.statusMessage = "Quick Fix: " + str(len(fixes)) + " action(s) available"
-            } else {
-                this.layout.quickFixOpen = false
-                this.layout.setDockPanel("bottom", "problems")
-                this.statusMessage = "Quick Fix: no code actions at line " + str(this.activeBuffer().cursorLine)
-            }
-            return this.statusMessage
-        }
-        if actionId == "edit.fixAll" {
-            cnt = this.fixAllActiveBuffer()
-            return "edit.fixAll=" + str(cnt)
-        }
-        if actionId == "quickfix.close" {
-            this.layout.quickFixOpen = false
-            return "quickfix=closed"
-        }
-        if actionId.startsWith("quickfix.apply:") {
-            idx = actionId.readN(15, len(actionId) - 15).toStr().toInt()
-            ok = this.applyQuickFixAt(idx)
-            return "quickfix.apply=" + str(ok)
-        }
-        if actionId == "problems.next" {
-            ok = this.stepDiagnostic(1)
-            return "problems.next=" + str(ok)
-        }
-        if actionId == "problems.prev" {
-            ok = this.stepDiagnostic(-1)
-            return "problems.prev=" + str(ok)
-        }
-        if actionId == "problems.lineDiag.next" {
-            idx = this.stepActiveLineDiag(1)
-            return "problems.lineDiag=" + str(idx)
-        }
-        if actionId == "problems.lineDiag.prev" {
-            idx = this.stepActiveLineDiag(-1)
-            return "problems.lineDiag=" + str(idx)
-        }
-        if actionId == "problems.search.focus" {
-            this.layout.setDockPanel("bottom", "problems")
-            this.layout.problemsSearchFocused = true
-            this.agentComposer.focused = false
-            this.profiler.filterFocused = false
-            this.wsSearch.focusedField = ""
-            this.git.focusedInput = ""
-            this.statusMessage = "Filter problems by message, code, or file…"
-            return "problems.search=focused"
-        }
-        if actionId == "problems.search.clear" {
-            this.layout.problemsSearchQuery = ""
-            this.layout.problemsActiveIdx = -1
-            this.statusMessage = "Cleared problems filter"
-            return "problems.search=cleared"
-        }
-        if actionId == "problems.group.toggle" {
-            this.layout.problemsGroupByFile = !this.layout.problemsGroupByFile
-            this.layout.setDockPanel("bottom", "problems")
-            return "problems.group=" + str(this.layout.problemsGroupByFile)
-        }
-        if actionId.startsWith("problems.filter:") {
-            flt = actionId.readN(16, len(actionId) - 16).toStr()
-            if flt == "all" || flt == "error" || flt == "warning" || flt == "info" || flt == "lint" {
-                this.layout.problemsFilter = flt
-                this.layout.problemsActiveIdx = -1
-                this.problemsScroll = 0
-                this.layout.setDockPanel("bottom", "problems")
-            }
-            return "problems.filter=" + this.layout.problemsFilter
-        }
-        if actionId.startsWith("problems.jump:") {
-            idx = actionId.readN(14, len(actionId) - 14).toStr().toInt()
-            ok = this.jumpToDiagnostic(idx)
-            return "problems.jump=" + str(ok)
-        }
-        if actionId.startsWith("problems.fix:") {
-            idx = actionId.readN(13, len(actionId) - 13).toStr().toInt()
-            if this.jumpToDiagnostic(idx) {
-                fixes = this.activeQuickFixes()
-                if len(fixes) > 0 {
-                    this.layout.quickFixOpen = true
-                    this.layout.quickFixSelectedIdx = 0
-                    this.statusMessage = "Quick Fix ready (" + str(len(fixes)) + " action(s))"
-                    return "problems.fix=popover"
-                }
-            }
-            return "problems.fix=none"
-        }
-        if actionId == "selection.selectAll" {
-            buf = this.activeBuffer()
-            lastLn = buf.lineCount()
-            lastCol = len(buf.lineAt(lastLn)) + 1
-            buf.setSelection(1, 1, lastLn, lastCol)
-            this.statusMessage = "Selected all (" + str(lastLn) + " lines)"
-            return "selectAll=" + str(lastLn)
-        }
-        if actionId == "selection.moveLineUp" {
-            buf = this.activeBuffer()
-            ok = buf.moveLineUp(buf.cursorLine)
-            return "moveUp=" + str(ok)
-        }
-        if actionId == "selection.moveLineDown" {
-            buf = this.activeBuffer()
-            ok = buf.moveLineDown(buf.cursorLine)
-            return "moveDown=" + str(ok)
-        }
-        if actionId == "selection.indent" {
-            buf = this.activeBuffer()
-            ok = buf.indentLine(buf.cursorLine, this.settings.tabSize)
-            return "indent=" + str(ok)
-        }
-        if actionId == "selection.outdent" {
-            buf = this.activeBuffer()
-            ok = buf.outdentLine(buf.cursorLine, this.settings.tabSize)
-            return "outdent=" + str(ok)
-        }
-        if actionId == "go.symbol" {
-            this.layout.setDockPanel("left", "outline")
-            this.statusMessage = "Go to Symbol (" + str(len(this.indexer.symbols)) + " indexed)"
-            return "go=symbol"
-        }
-        if actionId == "go.line" {
-            this.layout.paletteOpen = true
-            this.paletteQuery = ":"
-            this.statusMessage = "Go to Line (:<number>)"
-            return "go=line"
-        }
-        if actionId == "go.nextTab" {
-            if len(this.layout.tabs) > 1 {
-                this.layout.activeTabIdx = (this.layout.activeTabIdx + 1) % len(this.layout.tabs)
-            }
-            return "tab=" + str(this.layout.activeTabIdx)
-        }
-        if actionId == "go.prevTab" {
-            if len(this.layout.tabs) > 1 {
-                this.layout.activeTabIdx = (this.layout.activeTabIdx - 1 + len(this.layout.tabs)) % len(this.layout.tabs)
-            }
-            return "tab=" + str(this.layout.activeTabIdx)
-        }
-        if actionId == "help.shortcuts" {
-            this.layout.settingsOpen = true
-            this.layout.settingsCategory = "keybindings"
-            this.layout.paletteOpen = false
-            this.layout.openMenuId = ""
-            this.statusMessage = "Keyboard Shortcuts"
-            return "help=shortcuts"
-        }
-        if actionId == "help.about" {
-            this.statusMessage = "UpStudio 0.2.0 · " + this.theme.name + " · " + this.nativePlatform()
-            return this.statusMessage
-        }
-        return ""
-    }
-
-    func runTabAndTerminalAction(actionId: str) -> str {
-        # Active-tab shortcuts from Command Palette
-        if actionId == "tab.closeOthersActive" {
-            return this.runTabAndTerminalAction("tab.closeOthers:" + str(this.layout.activeTabIdx))
-        }
-        if actionId == "tab.closeRightActive" {
-            return this.runTabAndTerminalAction("tab.closeRight:" + str(this.layout.activeTabIdx))
-        }
-        if actionId == "tab.closeLeftActive" {
-            return this.runTabAndTerminalAction("tab.closeLeft:" + str(this.layout.activeTabIdx))
-        }
-        if actionId == "tab.togglePinActive" {
-            return this.runTabAndTerminalAction("tab.togglePin:" + str(this.layout.activeTabIdx))
-        }
-        if actionId == "tab.moveLeftActive" {
-            return this.runTabAndTerminalAction("tab.moveLeft:" + str(this.layout.activeTabIdx))
-        }
-        if actionId == "tab.moveRightActive" {
-            return this.runTabAndTerminalAction("tab.moveRight:" + str(this.layout.activeTabIdx))
-        }
-        if actionId == "tab.closeUnmodified" {
-            return this.runTabAndTerminalAction("tab.closeUnmodified:0")
-        }
-        if actionId == "tab.closeAll" {
-            return this.runTabAndTerminalAction("tab.closeAll:0")
-        }
-
-        # Editor tab context menu actions
-        if actionId.startsWith("tab.close:") {
-            idx = actionId.readN(10, len(actionId) - 10).toStr().toInt()
-            res = this.requestCloseWithUnsavedCheck("closeTab", idx)
-            if res == "unsavedPrompt=open" { return res }
-            return "tab.close=" + str(res == "closeTab=true")
-        }
-        if actionId.startsWith("tab.closeOthers:") {
-            idx = actionId.readN(16, len(actionId) - 16).toStr().toInt()
-            return this.requestCloseWithUnsavedCheck("closeOthers", idx)
-        }
-        if actionId.startsWith("tab.closeRight:") {
-            idx = actionId.readN(15, len(actionId) - 15).toStr().toInt()
-            return this.requestCloseWithUnsavedCheck("closeRight", idx)
-        }
-        if actionId.startsWith("tab.closeLeft:") {
-            idx = actionId.readN(14, len(actionId) - 14).toStr().toInt()
-            return this.requestCloseWithUnsavedCheck("closeLeft", idx)
-        }
-        if actionId.startsWith("tab.closeUnmodified:") {
-            cnt = this.layout.closeUnmodifiedTabs()
-            if cnt > 0 { _ = this.autoSaveSessionIfEnabled() }
-            this.statusMessage = "Closed " + str(cnt) + " unmodified tab(s)"
-            return "tab.closeUnmodified=" + str(cnt)
-        }
-        if actionId.startsWith("tab.closeAll:") {
-            return this.requestCloseWithUnsavedCheck("closeAll", 0)
-        }
-        if actionId.startsWith("tab.togglePin:") {
-            idx = actionId.readN(14, len(actionId) - 14).toStr().toInt()
-            ok = this.layout.togglePinTab(idx)
-            if ok { _ = this.autoSaveSessionIfEnabled() }
-            this.statusMessage = "Toggled tab pin"
-            return "tab.togglePin=" + str(ok)
-        }
-        if actionId.startsWith("tab.moveLeft:") {
-            idx = actionId.readN(13, len(actionId) - 13).toStr().toInt()
-            ok = this.layout.moveTabLeft(idx)
-            this.statusMessage = "Moved tab left (" + str(ok) + ")"
-            return "tab.moveLeft=" + str(ok)
-        }
-        if actionId.startsWith("tab.moveRight:") {
-            idx = actionId.readN(14, len(actionId) - 14).toStr().toInt()
-            ok = this.layout.moveTabRight(idx)
-            this.statusMessage = "Moved tab right (" + str(ok) + ")"
-            return "tab.moveRight=" + str(ok)
-        }
-        if actionId.startsWith("tab.splitRight:") {
-            idx = actionId.readN(15, len(actionId) - 15).toStr().toInt()
-            if idx >= 0 && idx < len(this.layout.tabs) {
-                this.splitSecondaryPath = this.layout.tabs[idx].relPath
-                this.layout.splitMode = "vertical"
-                this.statusMessage = "Split right: " + this.layout.tabs[idx].title
-                return "tab.splitRight=" + this.splitSecondaryPath
-            }
-            return "tab.splitRight=none"
-        }
-        if actionId.startsWith("tab.copyPath:") {
-            idx = actionId.readN(13, len(actionId) - 13).toStr().toInt()
-            if idx >= 0 && idx < len(this.layout.tabs) {
-                rp = this.layout.tabs[idx].relPath
-                full = rp
-                if !rp.startsWith("/") && !(len(rp) >= 2 && rp.byteAt(1) == 58) { full = path.join(this.workspace.rootDir, rp) }
-                this.copyToClipboard(full)
-                this.statusMessage = "Copied path: " + full
-                return "tab.copyPath=" + full
-            }
-            return "tab.copyPath=none"
-        }
-        if actionId.startsWith("tab.copyRelPath:") {
-            idx = actionId.readN(16, len(actionId) - 16).toStr().toInt()
-            if idx >= 0 && idx < len(this.layout.tabs) {
-                rp = this.layout.tabs[idx].relPath
-                this.copyToClipboard(rp)
-                this.statusMessage = "Copied relative path: " + rp
-                return "tab.copyRelPath=" + rp
-            }
-            return "tab.copyRelPath=none"
-        }
-        if actionId.startsWith("tab.revealExplorer:") {
-            idx = actionId.readN(19, len(actionId) - 19).toStr().toInt()
-            if idx >= 0 && idx < len(this.layout.tabs) {
-                rp = this.layout.tabs[idx].relPath
-                this.revealedExplorerPath = rp
-                this.layout.setDockPanel("left", "project")
-                this.statusMessage = "Revealed in Explorer: " + rp
-                return "tab.revealExplorer=" + rp
-            }
-            return "tab.revealExplorer=none"
-        }
-
-        # Project Explorer right-click actions
-        if actionId.startsWith("explorer.open:") {
-            rp = actionId.readN(14, len(actionId) - 14).toStr()
-            ok = this.openFile(rp)
-            this.focusTarget = "editor"
-            return "explorer.open=" + str(ok)
-        }
-        if actionId.startsWith("explorer.openSide:") {
-            rp = actionId.readN(18, len(actionId) - 18).toStr()
-            if !this.buffers.has(rp) {
-                full = path.join(this.workspace.rootDir, rp)
-                if file.exists(full) {
-                    this.buffers.set(rp, TextBuffer(full, file.tryReadAll(full)))
-                }
-            }
-            this.splitSecondaryPath = rp
-            this.layout.splitMode = "vertical"
-            this.focusTarget = "editor"
-            this.statusMessage = "Opened to the side: " + rp
-            return "explorer.openSide=" + rp
-        }
-        if actionId.startsWith("explorer.newFile:") {
-            rp = actionId.readN(17, len(actionId) - 17).toStr()
-            dir = path.dir(rp)
-            this.untitledCounter += 1
-            baseName = "untitled_" + str(this.untitledCounter) + ".up"
-            newRp = baseName
-            if dir != "" && dir != "." { newRp = dir + "/" + baseName }
-            this.openVirtualBuffer(newRp, baseName, "# " + newRp + "\nfunc main() {\n    print(\"ready\")\n}\n")
-            this.focusTarget = "editor"
-            this.statusMessage = "New file: " + newRp
-            return "explorer.newFile=" + newRp
-        }
-        if actionId.startsWith("explorer.rename:") {
-            rp = actionId.readN(16, len(actionId) - 16).toStr()
-            _ = this.openFile(rp)
-            this.focusTarget = "editor"
-            _ = this.openRefactorPreview("moveFile", rp, "")
-            return "explorer.rename=" + rp
-        }
-        if actionId.startsWith("explorer.copyPath:") {
-            rp = actionId.readN(18, len(actionId) - 18).toStr()
-            full = rp
-            if !rp.startsWith("/") && !(len(rp) >= 2 && rp.byteAt(1) == 58) { full = path.join(this.workspace.rootDir, rp) }
-            this.copyToClipboard(full)
-            this.statusMessage = "Copied path: " + full
-            return "explorer.copyPath=" + full
-        }
-        if actionId.startsWith("explorer.copyRelPath:") {
-            rp = actionId.readN(21, len(actionId) - 21).toStr()
-            this.copyToClipboard(rp)
-            this.statusMessage = "Copied relative path: " + rp
-            return "explorer.copyRelPath=" + rp
-        }
-        if actionId.startsWith("explorer.openTerminal:") {
-            rp = actionId.readN(22, len(actionId) - 22).toStr()
-            full = rp
-            if !rp.startsWith("/") && !(len(rp) >= 2 && rp.byteAt(1) == 58) { full = path.join(this.workspace.rootDir, rp) }
-            targetDir = this.workspace.rootDir
-            candDir = path.dir(full)
-            if candDir != "" && file.exists(candDir) {
-                targetDir = candDir
-            }
-            this.layout.setDockPanel("bottom", "terminal")
-            idx = this.terminals.newTab(this.terminals.defaultProfile, path.base(targetDir), targetDir)
-            this.terminals.tabs[idx].appendLine("$ cd " + targetDir)
-            this.focusTarget = "terminal"
-            this.agentComposer.focused = false
-            this.statusMessage = "Opened terminal in " + targetDir
-            return "explorer.openTerminal=" + targetDir
-        }
-
-        # Multi-tab Terminal actions (delegated to ide.terminal_explorer_ops)
-        if actionId.startsWith("terminal.") || actionId.startsWith("termTab.") {
-            tOut = dispatchTerminalAction(actionId, this.terminals, this.layout, this.workspace, this.settings)
-            if tOut.handled {
-                if tOut.focusTerminal {
-                    this.focusTarget = "terminal"
-                    this.agentComposer.focused = false
-                }
-                if tOut.clearOtherInputs {
-                    this.layout.problemsSearchFocused = false
-                    this.wsSearch.focusedField = ""
-                    this.git.focusedInput = ""
-                    this.profiler.filterFocused = false
-                }
-                if tOut.statusMessage != "" { this.statusMessage = tOut.statusMessage }
-                return tOut.result
-            }
-        }
-        return ""
-    }
+    func copyToClipboard(text: str) -> nil { this.lastClipboardText = text; this.clipboardDirty = true }
 
     func reloadOpenBuffersFromDisk() -> int {
         reloaded = 0
@@ -1955,9 +620,7 @@ class UpStudioApp {
             rp = this.layout.tabs[i].relPath
             full = path.join(this.workspace.rootDir, rp)
             if file.exists(full) {
-                diskText = file.tryReadAll(full)
-                this.buffers.set(rp, TextBuffer(full, diskText))
-                this.knownDiskHashes.set(rp, computeContentDigest(diskText))
+                this.buffers.set(rp, TextBuffer(full, file.tryReadAll(full)))
                 this.layout.tabs[i].dirty = false
                 reloaded += 1
             }
@@ -1967,672 +630,26 @@ class UpStudioApp {
 
     func scrollRefactorDiff(delta: int) -> int {
         total = 0
-        if this.refactorMode == "migration" && this.migrationTab == "history" {
-            total = len(this.migrations.checkpoints)
-        } else if !isNil(this.activeRefactorPlan) {
-            total = len(expect(this.activeRefactorPlan, "plan").edits)
-        }
-        maxOff = max(0, total - 1)
-        this.refactorDiffScroll = clamp(this.refactorDiffScroll + delta, 0, maxOff)
+        if !isNil(this.activeRefactorPlan) { total = len(expect(this.activeRefactorPlan, "plan").edits) }
+        this.refactorDiffScroll = clamp(this.refactorDiffScroll + delta, 0, max(0, total - 1))
         return this.refactorDiffScroll
     }
 
-    func refreshActiveRefactorPlan() -> RefactorPlan? {
-        buf = this.activeBuffer()
-        mode = this.refactorMode
-        if mode == "extractVar" {
-            p = planExtractVariable(buf, "", this.refactorInputDraft, false, true)
-            this.activeRefactorPlan = p
-            return p
-        }
-        if mode == "extractConst" {
-            p = planExtractVariable(buf, "", this.refactorInputDraft, true, true)
-            this.activeRefactorPlan = p
-            return p
-        }
-        if mode == "extractFunc" {
-            p = planExtractFunction(buf, 0, 0, this.refactorInputDraft, false)
-            this.activeRefactorPlan = p
-            return p
-        }
-        if mode == "extractMethod" {
-            p = planExtractFunction(buf, 0, 0, this.refactorInputDraft, true)
-            this.activeRefactorPlan = p
-            return p
-        }
-        if mode == "inlineVar" {
-            p = planInlineVariable(buf, buf.cursorLine, this.refactorInputDraft)
-            this.activeRefactorPlan = p
-            return p
-        }
-        if mode == "inlineFunc" {
-            wsPlan = planInlineFunctionWorkspace(this.workspace, this.indexer, this.refactorInputDraft, this.refactorInlineKeepDecl)
-            if wsPlan.valid && wsPlan.filesAffected > 1 {
-                this.activeRefactorPlan = wsPlan
-                return wsPlan
-            }
-            p = planInlineFunctionOpt(buf, this.refactorInputDraft, this.refactorInlineKeepDecl)
-            this.activeRefactorPlan = p
-            return p
-        }
-        if mode == "optimizeImports" {
-            p = planOptimizeImports(buf)
-            this.activeRefactorPlan = p
-            return p
-        }
-        if mode == "safeRename" {
-            oldNm = this.refactorTargetDraft
-            if oldNm == "" { oldNm = buf.wordAtCursor() }
-            p = planSafeRename(this.workspace, this.indexer, oldNm, this.refactorInputDraft)
-            this.activeRefactorPlan = p
-            return p
-        }
-        if mode == "changeSignature" {
-            fnNm = this.refactorTargetDraft
-            if fnNm == "" { fnNm = buf.wordAtCursor() }
-            specs = parseParamSpecs(this.refactorInputDraft)
-            this.changeSigParams = specs
-            if this.changeSigSelectedIdx >= len(specs) {
-                this.changeSigSelectedIdx = max(0, len(specs) - 1)
-            }
-            p = planChangeSignatureWithReturn(this.workspace, this.indexer, fnNm, specs, this.changeSigReturnType)
-            this.activeRefactorPlan = p
-            return p
-        }
-        if mode == "moveFile" {
-            srcRel = this.refactorTargetDraft
-            if srcRel == "" { srcRel = this.activeRelPath() }
-            p = planMoveFile(this.workspace, srcRel, this.refactorInputDraft)
-            this.activeRefactorPlan = p
-            return p
-        }
-        if mode == "moveSymbol" {
-            symNm = this.refactorTargetDraft
-            if symNm == "" { symNm = buf.wordAtCursor() }
-            p = planMoveSymbol(this.workspace, this.indexer, symNm, this.activeRelPath(), this.refactorInputDraft)
-            this.activeRefactorPlan = p
-            return p
-        }
-        if mode == "migration" {
-            recOpt = this.migrations.findRecipe(this.activeMigrationRecipeId)
-            if isNil(recOpt) && len(this.migrations.recipes) > 0 {
-                recOpt = this.migrations.recipes[0]
-                this.activeMigrationRecipeId = this.migrations.recipes[0].id
-            }
-            if !isNil(recOpt) {
-                p = previewMigrationRecipe(this.workspace, expect(recOpt, "recipe"))
-                this.activeRefactorPlan = p
-                return p
-            }
-        }
-        return nil
-    }
-
-    func openRefactorPreview(mode: str, inputDraft: str, targetDraft: str) -> str {
-        this.refactorMode = mode
-        this.refactorInputDraft = inputDraft
-        this.refactorTargetDraft = targetDraft
-        this.refactorDiffScroll = 0
-        this.changeSigEditingReturn = false
-        this.pendingForceRollbackId = ""
-        this.checkpointWarningMsg = ""
-        if mode == "changeSignature" {
-            fnNm = targetDraft
-            if fnNm == "" { fnNm = this.activeBuffer().wordAtCursor() }
-            sig = parseFunctionSignature(this.workspace, this.indexer, fnNm)
-            if sig.found {
-                this.changeSigParams = sig.params
-                this.changeSigReturnType = sig.returnType
-                if inputDraft == "" {
-                    this.refactorInputDraft = formatParamSpecs(sig.params)
-                }
-            } else {
-                this.changeSigParams = parseParamSpecs(inputDraft)
-                this.changeSigReturnType = ""
-            }
-            this.changeSigSelectedIdx = 0
-        }
-        if mode == "migration" {
-            _ = this.migrations.loadAllCheckpoints(this.workspace.rootDir)
-        }
-        this.layout.refactorPopupOpen = false
-        this.layout.paletteOpen = false
-        this.layout.settingsOpen = false
-        this.layout.quickFixOpen = false
-        this.layout.refactorPreviewOpen = true
-        planOpt = this.refreshActiveRefactorPlan()
-        if !isNil(planOpt) {
-            p = expect(planOpt, "plan")
-            this.statusMessage = p.summary
-            return "refactor.preview=" + mode + ":" + str(len(p.edits))
-        }
-        return "refactor.preview=" + mode + ":0"
-    }
-
-    func applyActiveRefactorPlan() -> str {
-        if isNil(this.activeRefactorPlan) {
-            return "refactor.apply=none"
-        }
-        plan = expect(this.activeRefactorPlan, "plan")
-        if !plan.valid {
-            this.statusMessage = "Refactor blocked: " + str(plan.errorCount()) + " conflict(s)"
-            return "refactor.apply=blocked"
-        }
-        if len(plan.edits) > 0 && plan.includedEditCount() == 0 && plan.moveFromPath == "" {
-            this.statusMessage = "No edits selected to apply."
-            return "refactor.apply=empty"
-        }
-        # Buffer-level refactorings use single-step TextBuffer Undo
-        if plan.kind == "extractVar" || plan.kind == "extractConst" || plan.kind == "extractFunc" || plan.kind == "extractMethod" || plan.kind == "inlineVar" || plan.kind == "inlineFunc" || plan.kind == "optimizeImports" {
-            buf = this.activeBuffer()
-            ok = applyBufferRefactorPlan(buf, plan)
-            if ok {
-                if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
-                    this.layout.tabs[this.layout.activeTabIdx].dirty = true
-                }
-                this.layout.refactorPreviewOpen = false
-                this.statusMessage = "Applied " + plan.summary + " (Cmd+Z to Undo)"
-                return "refactor.apply=ok:" + plan.kind
-            }
-            return "refactor.apply=failed"
-        }
-        # Workspace-level refactorings & migrations use atomic SHA-256 checkpointing
-        recId = plan.kind
-        if plan.kind == "migration" { recId = this.activeMigrationRecipeId }
-        res = this.migrations.applyWorkspacePlan(this.workspace, plan, recId, false)
-        if res.ok {
-            this.reloadOpenBuffersFromDisk()
-            this.indexer.rebuildIndex(this.workspace)
-            this.layout.refactorPreviewOpen = false
-            this.statusMessage = res.message
-            return "refactor.apply=ok:" + res.checkpointId
-        }
-        this.statusMessage = res.message
-        return "refactor.apply=failed"
-    }
-
-    func rollbackCheckpointById(cpId: str, forceOnTamper: bool) -> str {
-        res = this.migrations.rollbackCheckpointSafe(this.workspace, cpId, forceOnTamper)
-        if res.ok {
-            this.pendingForceRollbackId = ""
-            this.checkpointWarningMsg = ""
-            this.reloadOpenBuffersFromDisk()
-            this.indexer.rebuildIndex(this.workspace)
-            this.statusMessage = res.message
-            return "refactor.rollback=ok:" + res.checkpointId
-        }
-        if res.tamperDetected {
-            this.pendingForceRollbackId = res.checkpointId
-            this.checkpointWarningMsg = res.message
-            this.statusMessage = res.message
-            return "refactor.rollback=tampered:" + res.checkpointId
-        }
-        this.statusMessage = res.message
-        return "refactor.rollback=none"
-    }
-
-    func rollbackLastRefactor() -> str {
-        return this.rollbackCheckpointById(this.migrations.lastCheckpointId, false)
-    }
-
-    func runRefactorAction(actionId: str) -> str {
-        if actionId == "refactor.popup" {
-            this.layout.refactorPopupOpen = !this.layout.refactorPopupOpen
-            this.layout.refactorSelectedIdx = 0
-            this.layout.paletteOpen = false
-            this.layout.settingsOpen = false
-            this.layout.quickFixOpen = false
-            this.statusMessage = "Refactor This (Ctrl+T / Cmd+Shift+R)"
-            return "refactor.popup=" + str(this.layout.refactorPopupOpen)
-        }
-        if actionId == "refactor.close" {
-            this.layout.refactorPopupOpen = false
-            this.layout.refactorPreviewOpen = false
-            this.pendingForceRollbackId = ""
-            this.checkpointWarningMsg = ""
-            return "refactor.close=ok"
-        }
-        if actionId == "refactor.rename" {
-            w = this.activeBuffer().wordAtCursor()
-            if w == "" { w = "symbol" }
-            return this.openRefactorPreview("safeRename", w + "Renamed", w)
-        }
-        if actionId == "refactor.extractVar" {
-            return this.openRefactorPreview("extractVar", "extracted", "")
-        }
-        if actionId == "refactor.extractConst" {
-            return this.openRefactorPreview("extractConst", "EXTRACTED_CONST", "")
-        }
-        if actionId == "refactor.extractFunc" {
-            return this.openRefactorPreview("extractFunc", "extractedHelper", "")
-        }
-        if actionId == "refactor.extractMethod" {
-            return this.openRefactorPreview("extractMethod", "extractedMethod", "")
-        }
-        if actionId == "refactor.inlineVar" {
-            w = this.activeBuffer().wordAtCursor()
-            return this.openRefactorPreview("inlineVar", w, "")
-        }
-        if actionId == "refactor.inlineFunc" {
-            w = this.activeBuffer().wordAtCursor()
-            return this.openRefactorPreview("inlineFunc", w, "")
-        }
-        if actionId == "refactor.toggleKeepDecl" {
-            this.refactorInlineKeepDecl = !this.refactorInlineKeepDecl
-            _ = this.refreshActiveRefactorPlan()
-            return "refactor.keepDecl=" + str(this.refactorInlineKeepDecl)
-        }
-        if actionId == "refactor.changeSig" {
-            w = this.activeBuffer().wordAtCursor()
-            if w == "" { w = "main" }
-            return this.openRefactorPreview("changeSignature", "", w)
-        }
-        if actionId.startsWith("refactor.cs.select:") {
-            idx = actionId.readN(19, len(actionId) - 19).toStr().toInt()
-            if len(this.changeSigParams) > 0 {
-                this.changeSigSelectedIdx = clamp(idx, 0, len(this.changeSigParams) - 1)
-            }
-            return "refactor.cs.select=" + str(this.changeSigSelectedIdx)
-        }
-        if actionId == "refactor.cs.add" {
-            nextNum = len(this.changeSigParams) + 1
-            this.changeSigParams.push(ParamSpec("", "arg" + str(nextNum), "int", "0"))
-            this.changeSigSelectedIdx = len(this.changeSigParams) - 1
-            this.refactorInputDraft = formatParamSpecs(this.changeSigParams)
-            _ = this.refreshActiveRefactorPlan()
-            return "refactor.cs.add=" + str(len(this.changeSigParams))
-        }
-        if actionId == "refactor.cs.remove" {
-            n = len(this.changeSigParams)
-            if n > 0 {
-                remIdx = clamp(this.changeSigSelectedIdx, 0, n - 1)
-                nextList: List<ParamSpec> = []
-                for i in range(n) {
-                    if i != remIdx {
-                        sp = this.changeSigParams[i]
-                        nextList.push(ParamSpec(sp.oldName, sp.newName, sp.typeName, sp.defaultVal))
-                    }
-                }
-                this.changeSigParams = nextList
-                this.changeSigSelectedIdx = max(0, min(remIdx, len(this.changeSigParams) - 1))
-                this.refactorInputDraft = formatParamSpecs(this.changeSigParams)
-                _ = this.refreshActiveRefactorPlan()
-            }
-            return "refactor.cs.remove=" + str(len(this.changeSigParams))
-        }
-        if actionId == "refactor.cs.up" {
-            idx = this.changeSigSelectedIdx
-            n = len(this.changeSigParams)
-            if idx > 0 && idx < n {
-                nextList: List<ParamSpec> = []
-                for i in range(n) {
-                    srcIdx = i
-                    if i == idx - 1 { srcIdx = idx }
-                    else if i == idx { srcIdx = idx - 1 }
-                    sp = this.changeSigParams[srcIdx]
-                    nextList.push(ParamSpec(sp.oldName, sp.newName, sp.typeName, sp.defaultVal))
-                }
-                this.changeSigParams = nextList
-                this.changeSigSelectedIdx = idx - 1
-                this.refactorInputDraft = formatParamSpecs(this.changeSigParams)
-                _ = this.refreshActiveRefactorPlan()
-            }
-            return "refactor.cs.up=" + str(this.changeSigSelectedIdx)
-        }
-        if actionId == "refactor.cs.down" {
-            idx = this.changeSigSelectedIdx
-            n = len(this.changeSigParams)
-            if idx >= 0 && idx + 1 < n {
-                nextList: List<ParamSpec> = []
-                for i in range(n) {
-                    srcIdx = i
-                    if i == idx { srcIdx = idx + 1 }
-                    else if i == idx + 1 { srcIdx = idx }
-                    sp = this.changeSigParams[srcIdx]
-                    nextList.push(ParamSpec(sp.oldName, sp.newName, sp.typeName, sp.defaultVal))
-                }
-                this.changeSigParams = nextList
-                this.changeSigSelectedIdx = idx + 1
-                this.refactorInputDraft = formatParamSpecs(this.changeSigParams)
-                _ = this.refreshActiveRefactorPlan()
-            }
-            return "refactor.cs.down=" + str(this.changeSigSelectedIdx)
-        }
-        if actionId == "refactor.cs.focusRet" {
-            this.changeSigEditingReturn = true
-            return "refactor.cs.focus=return"
-        }
-        if actionId == "refactor.cs.focusParams" {
-            this.changeSigEditingReturn = false
-            return "refactor.cs.focus=params"
-        }
-        if actionId.startsWith("refactor.diffScroll:") {
-            delta = actionId.readN(20, len(actionId) - 20).toStr().toInt()
-            off = this.scrollRefactorDiff(delta)
-            return "refactor.diffScroll=" + str(off)
-        }
-        if actionId.startsWith("refactor.toggleEdit:") {
-            idx = actionId.readN(20, len(actionId) - 20).toStr().toInt()
-            if !isNil(this.activeRefactorPlan) {
-                p = expect(this.activeRefactorPlan, "plan")
-                inc = p.toggleEditIncluded(idx)
-                return "refactor.edit=" + str(idx) + ":" + str(inc)
-            }
-            return "refactor.edit=none"
-        }
-        if actionId == "refactor.toggleAllEdits" {
-            if !isNil(this.activeRefactorPlan) {
-                p = expect(this.activeRefactorPlan, "plan")
-                nextVal = !p.allEditsIncluded()
-                p.setAllEditsIncluded(nextVal)
-                return "refactor.allEdits=" + str(nextVal)
-            }
-            return "refactor.allEdits=none"
-        }
-        if actionId == "refactor.moveFile" {
-            cur = this.activeRelPath()
-            dst = cur.replace(".up", "_moved.up")
-            return this.openRefactorPreview("moveFile", dst, cur)
-        }
-        if actionId == "refactor.moveSymbol" {
-            w = this.activeBuffer().wordAtCursor()
-            return this.openRefactorPreview("moveSymbol", "src/core/moved.up", w)
-        }
-        if actionId == "refactor.sortImports" {
-            ok = this.sortAndOrganizeImportsNow()
-            return "refactor.sortImports=" + str(ok)
-        }
-        if actionId == "refactor.optimizeImports" {
-            buf = this.activeBuffer()
-            plan = planOptimizeImports(buf)
-            this.activeRefactorPlan = plan
-            if len(plan.edits) > 0 {
-                _ = applyBufferRefactorPlan(buf, plan)
-                if this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
-                    this.layout.tabs[this.layout.activeTabIdx].dirty = true
-                }
-            }
-            this.statusMessage = plan.summary
-            return "refactor=optimizeImports"
-        }
-        if actionId == "refactor.migrate" {
-            this.migrations.reloadRecipes(this.workspace.rootDir)
-            _ = this.migrations.loadAllCheckpoints(this.workspace.rootDir)
-            this.migrationTab = "preview"
-            return this.openRefactorPreview("migration", "", "")
-        }
-        if actionId.startsWith("refactor.migrateRecipe:") {
-            rid = actionId.readN(23, len(actionId) - 23).toStr()
-            this.activeMigrationRecipeId = rid
-            this.migrationTab = "preview"
-            return this.openRefactorPreview("migration", "", "")
-        }
-        if actionId == "refactor.migTab:preview" {
-            this.migrationTab = "preview"
-            this.refactorDiffScroll = 0
-            return "refactor.migTab=preview"
-        }
-        if actionId == "refactor.migTab:history" {
-            _ = this.migrations.loadAllCheckpoints(this.workspace.rootDir)
-            this.migrationTab = "history"
-            this.refactorDiffScroll = 0
-            return "refactor.migTab=history:" + str(len(this.migrations.checkpoints))
-        }
-        if actionId == "refactor.initMigrations" {
-            _ = initMigrationsTemplate(this.workspace.rootDir)
-            nRec = this.migrations.reloadRecipes(this.workspace.rootDir)
-            this.workspace.refresh()
-            _ = this.openFile(".upstudio/migrations.json")
-            this.statusMessage = "Initialized .upstudio/migrations.json (" + str(nRec) + " recipe(s))"
-            if this.layout.refactorPreviewOpen && this.refactorMode == "migration" {
-                _ = this.refreshActiveRefactorPlan()
-            }
-            return "refactor.initMigrations=ok:" + str(nRec)
-        }
-        if actionId == "refactor.refreshPreview" {
-            _ = this.refreshActiveRefactorPlan()
-            return "refactor.refresh=ok"
-        }
-        if actionId == "refactor.apply" {
-            return this.applyActiveRefactorPlan()
-        }
-        if actionId == "refactor.rollback" {
-            return this.rollbackLastRefactor()
-        }
-        if actionId.startsWith("refactor.rollbackId:") {
-            cpId = actionId.readN(20, len(actionId) - 20).toStr()
-            return this.rollbackCheckpointById(cpId, false)
-        }
-        if actionId.startsWith("refactor.forceRollback:") {
-            cpId = actionId.readN(23, len(actionId) - 23).toStr()
-            return this.rollbackCheckpointById(cpId, true)
-        }
-        return ""
-    }
+    func refreshActiveRefactorPlan() -> RefactorPlan? { return refreshActiveRefactorPlanImpl(this) }
+    func openRefactorPreview(mode: str, inputDraft: str, targetDraft: str) -> str { return openRefactorPreviewImpl(this, mode, inputDraft, targetDraft) }
+    func applyActiveRefactorPlan() -> str { return applyActiveRefactorPlanImpl(this) }
+    func rollbackCheckpointById(cpId: str, forceOnTamper: bool) -> str { return rollbackCheckpointByIdImpl(this, cpId, forceOnTamper) }
+    func rollbackLastRefactor() -> str { return rollbackCheckpointByIdImpl(this, this.migrations.lastCheckpointId, false) }
 
     func runWorkspaceSearch() -> int {
         this.wsSearch.matches = searchWorkspace(
-            this.workspace,
-            this.wsSearch.query,
-            this.wsSearch.replaceWith,
-            this.wsSearch.caseSensitive,
-            this.wsSearch.wholeWord,
-            this.wsSearch.useRegex,
-            150
+            this.workspace, this.wsSearch.query, this.wsSearch.replaceWith,
+            this.wsSearch.caseSensitive, this.wsSearch.wholeWord, this.wsSearch.useRegex, 150
         )
         seen = Map<str, bool>()
-        for i in range(len(this.wsSearch.matches)) {
-            seen.set(this.wsSearch.matches[i].relPath, true)
-        }
+        for i in range(len(this.wsSearch.matches)) { seen.set(this.wsSearch.matches[i].relPath, true) }
         this.wsSearch.filesMatched = len(seen.keys())
         return len(this.wsSearch.matches)
-    }
-
-    func runM8Action(actionId: str) -> str {
-        # Multi-Cursor & Interactive Code Folding
-        if actionId == "edit.selectNextOccurrence" {
-            buf = this.activeBuffer()
-            ok = buf.selectNextOccurrence()
-            this.statusMessage = "Cursors: " + str(buf.cursorCount())
-            return "multiCursor=" + str(ok) + " count=" + str(buf.cursorCount())
-        }
-        if actionId == "edit.addCursorAbove" {
-            buf = this.activeBuffer()
-            ok = buf.addCursorAbove()
-            this.statusMessage = "Cursors: " + str(buf.cursorCount())
-            return "addCursorAbove=" + str(ok) + " count=" + str(buf.cursorCount())
-        }
-        if actionId == "edit.addCursorBelow" {
-            buf = this.activeBuffer()
-            ok = buf.addCursorBelow()
-            this.statusMessage = "Cursors: " + str(buf.cursorCount())
-            return "addCursorBelow=" + str(ok) + " count=" + str(buf.cursorCount())
-        }
-        if actionId == "edit.selectAllOccurrences" {
-            buf = this.activeBuffer()
-            cnt = buf.selectAllOccurrences()
-            this.statusMessage = "Selected " + str(cnt) + " occurrence(s)"
-            return "selectAllOccurrences=" + str(cnt)
-        }
-        if actionId == "edit.clearExtraCursors" {
-            this.activeBuffer().clearExtraCursors()
-            this.statusMessage = "Single cursor"
-            return "cursors=1"
-        }
-        if actionId == "edit.foldAll" {
-            n = this.activeBuffer().foldAll()
-            this.statusMessage = "Folded " + str(n) + " regions"
-            return "folded=" + str(n)
-        }
-        if actionId == "edit.unfoldAll" {
-            n = this.activeBuffer().unfoldAll()
-            this.statusMessage = "Unfolded " + str(n) + " regions"
-            return "unfolded=" + str(n)
-        }
-        if actionId.startsWith("edit.toggleFold:") {
-            ln = actionId.readN(16, len(actionId) - 16).toStr().toInt()
-            ok = this.activeBuffer().toggleFoldAt(ln)
-            return "toggleFold=" + str(ok)
-        }
-
-        # Fast Navigation Popups (Cmd+G, Cmd+Shift+O, Cmd+T, Cmd+E)
-        if actionId == "nav.gotoLine" {
-            this.layout.openNavPopup("gotoLine")
-            this.statusMessage = "Go to Line (line[:col])"
-            return "nav=gotoLine"
-        }
-        if actionId == "nav.fileSymbols" {
-            this.layout.openNavPopup("fileSymbols")
-            this.statusMessage = "Go to Symbol in File"
-            return "nav=fileSymbols"
-        }
-        if actionId == "nav.workspaceSymbols" {
-            this.layout.openNavPopup("workspaceSymbols")
-            this.statusMessage = "Go to Symbol in Workspace"
-            return "nav=workspaceSymbols"
-        }
-        if actionId == "nav.recentFiles" {
-            this.layout.openNavPopup("recentFiles")
-            this.statusMessage = "Recent Files (" + str(len(this.recentFiles)) + ")"
-            return "nav=recentFiles"
-        }
-        if actionId.startsWith("nav.jumpFileLine:") {
-            spec = actionId.readN(17, len(actionId) - 17).toStr()
-            cPos = spec.lastIndexOf(":")
-            if cPos > 0 {
-                rp = spec.readN(0, cPos).toStr()
-                ln = max(1, spec.readN(cPos + 1, len(spec) - cPos - 1).toStr().toInt())
-                if rp != "" && rp != this.activeRelPath() {
-                    _ = this.openFile(rp)
-                }
-                this.activeBuffer().setCursor(ln, 1)
-                this.editorScrollLine = max(0, ln - 5)
-                this.layout.closeNavPopup()
-                this.statusMessage = "Jumped to " + rp + ":" + str(ln)
-                return this.statusMessage
-            }
-            return "nav.jump=invalid"
-        }
-
-        # Workspace Find & Replace
-        if actionId == "wsSearch.run" {
-            cnt = this.runWorkspaceSearch()
-            this.statusMessage = "Workspace search: " + str(cnt) + " matches in " + str(this.wsSearch.filesMatched) + " files"
-            return "wsSearch=" + str(cnt)
-        }
-        if actionId == "wsSearch.toggleCase" {
-            this.wsSearch.caseSensitive = !this.wsSearch.caseSensitive
-            _ = this.runWorkspaceSearch()
-            return "wsCase=" + str(this.wsSearch.caseSensitive)
-        }
-        if actionId == "wsSearch.toggleWholeWord" {
-            this.wsSearch.wholeWord = !this.wsSearch.wholeWord
-            _ = this.runWorkspaceSearch()
-            return "wsWord=" + str(this.wsSearch.wholeWord)
-        }
-        if actionId == "wsSearch.toggleRegex" {
-            this.wsSearch.useRegex = !this.wsSearch.useRegex
-            _ = this.runWorkspaceSearch()
-            return "wsRegex=" + str(this.wsSearch.useRegex)
-        }
-        if actionId == "wsSearch.resetFilters" {
-            this.wsSearch.caseSensitive = false
-            this.wsSearch.wholeWord = false
-            this.wsSearch.useRegex = false
-            _ = this.runWorkspaceSearch()
-            this.statusMessage = "Reset workspace search filters"
-            return "wsSearch.resetFilters=true"
-        }
-        if actionId == "wsSearch.clear" {
-            this.wsSearch.query = ""
-            this.wsSearch.caseSensitive = false
-            this.wsSearch.wholeWord = false
-            this.wsSearch.useRegex = false
-            _ = this.runWorkspaceSearch()
-            this.statusMessage = "Cleared workspace search"
-            return "wsSearch.clear=true"
-        }
-        if actionId.startsWith("wsSearch.focus:") {
-            fld = actionId.readN(15, len(actionId) - 15).toStr()
-            this.wsSearch.focusedField = fld
-            this.layout.setDockPanel("left", "search")
-            return "wsFocus=" + fld
-        }
-        if actionId == "wsSearch.replaceAll" {
-            rep = replaceAllWorkspace(
-                this.workspace,
-                this.wsSearch.query,
-                this.wsSearch.replaceWith,
-                this.wsSearch.caseSensitive,
-                this.wsSearch.wholeWord,
-                this.wsSearch.useRegex
-            )
-            this.wsSearch.lastReplaceCount = rep
-            if rep > 0 {
-                # Reload open buffers from disk so editor reflects replacements
-                for ti in range(len(this.layout.tabs)) {
-                    rp = this.layout.tabs[ti].relPath
-                    full = path.join(this.workspace.rootDir, rp)
-                    if file.exists(full) {
-                        this.buffers.set(rp, TextBuffer(full, file.tryReadAll(full)))
-                        this.layout.tabs[ti].dirty = false
-                    }
-                }
-            }
-            _ = this.runWorkspaceSearch()
-            this.statusMessage = "Replaced " + str(rep) + " occurrences across workspace"
-            return "wsReplaced=" + str(rep)
-        }
-
-        # Full Git Source Control (delegated to ide.git_test_ops)
-        if actionId.startsWith("git.") {
-            gOut = dispatchGitPanelAction(actionId, this.git, this.workspace, this.indexer, this.layout, this.buffers, this.activeRelPath(), this.gitBlameVisible)
-            if gOut.handled {
-                if gOut.toggleBlame { this.gitBlameVisible = !this.gitBlameVisible }
-                if gOut.statusMessage != "" { this.statusMessage = gOut.statusMessage }
-                if gOut.openDiffPath != "" {
-                    ok = this.openDiffTab(gOut.openDiffPath, gOut.openDiffStaged)
-                    if gOut.openDiffStaged { return "git.stagedDiff=" + str(ok) }
-                    return "git.diff=" + str(ok)
-                }
-                if gOut.openCommitHash != "" {
-                    ok = this.openCommitDiffTab(gOut.openCommitHash)
-                    return "git.commitDiff=" + str(ok)
-                }
-                return gOut.result
-            }
-        }
-
-        # Test Explorer & Coverage Overlay (delegated to ide.git_test_ops)
-        if actionId.startsWith("tests.") {
-            tOut = dispatchTestExplorerAction(actionId, this.testExplorer, this.workspace, this.builder, this.layout, this.activeRelPath(), this.activeBuffer().text())
-            if tOut.handled {
-                if tOut.clearOtherFocus {
-                    this.wsSearch.focusedField = ""
-                    this.git.focusedInput = ""
-                    this.agentComposer.focused = false
-                    this.layout.problemsSearchFocused = false
-                }
-                if tOut.openFilePath != "" {
-                    _ = this.openFile(tOut.openFilePath)
-                    this.activeBuffer().setCursor(max(1, tOut.openFileLine), 1)
-                    this.editorScrollLine = max(0, tOut.openFileLine - 4)
-                }
-                if tOut.statusMessage != "" { this.statusMessage = tOut.statusMessage }
-                return tOut.result
-            }
-        }
-
-        # Workspace Session Persistence
-        if actionId == "session.save" {
-            ok = this.saveWorkspaceSession()
-            return "session.save=" + str(ok)
-        }
-        if actionId == "session.restore" {
-            ok = this.restoreWorkspaceSession()
-            return "session.restore=" + str(ok)
-        }
-        return ""
     }
 
     func settingFieldCurrentValue(fieldKey: str) -> str {
@@ -2645,513 +662,50 @@ class UpStudioApp {
     }
 
     func commitSettingsFieldEdit() -> str {
-        fld = this.layout.settingsEditingField
-        draft = this.layout.settingsEditDraft.trim()
-        this.layout.settingsEditingField = ""
-        this.layout.settingsEditDraft = ""
+        fld = this.layout.settingsEditingField; draft = this.layout.settingsEditDraft.trim()
+        this.layout.settingsEditingField = ""; this.layout.settingsEditDraft = ""
         if fld == "" || draft == "" { return "settings.field=empty" }
         res = this.settings.applyAction("settings.set:" + fld + "=" + draft)
-        if res != "" {
-            this.applySettingsToLiveState()
-            this.statusMessage = "Updated " + res
-            return res
-        }
+        if res != "" { this.applySettingsToLiveState(); this.statusMessage = "Updated " + res; return res }
         return "settings.field=noop"
     }
 
     func openSettingsJsonInEditor() -> bool {
         _ = this.saveCurrentSettings()
         relOrPath = ".upstudio/settings.json"
-        if this.layout.settingsScope == "user" {
-            relOrPath = this.settings.userConfigPath
-        }
-        this.layout.settingsOpen = false
-        this.layout.settingsSearchFocused = false
-        this.layout.settingsEditingField = ""
-        this.layout.settingsCaptureKeybindId = ""
+        if this.layout.settingsScope == "user" { relOrPath = this.settings.userConfigPath }
+        this.layout.settingsOpen = false; this.layout.settingsSearchFocused = false
+        this.layout.settingsEditingField = ""; this.layout.settingsCaptureKeybindId = ""
         ok = this.openFile(relOrPath)
-        if ok {
-            this.statusMessage = "Opened " + relOrPath
-        }
+        if ok { this.statusMessage = "Opened " + relOrPath }
         return ok
     }
 
+    # === Unified Command Router (dispatches across 5 cohesive domain action modules) ===
     func runAction(actionId: str) -> str {
         if actionId != "" && !actionId.startsWith("menu.toggle:") {
-            this.layout.openMenuId = ""
-            this.layout.openMenuSelectedIdx = -1
+            this.layout.openMenuId = ""; this.layout.openMenuSelectedIdx = -1
         }
         this.layout.closeContextMenu()
-        menuRes = this.runMenuOrEditAction(actionId)
-        if menuRes != "" { return menuRes }
-        tabTermRes = this.runTabAndTerminalAction(actionId)
-        if tabTermRes != "" { return tabTermRes }
-        refRes = this.runRefactorAction(actionId)
-        if refRes != "" { return refRes }
-        m8Res = this.runM8Action(actionId)
-        if m8Res != "" { return m8Res }
-
-        if actionId == "settings.toggle" {
-            this.layout.settingsOpen = !this.layout.settingsOpen
-            this.layout.paletteOpen = false
-            this.layout.settingsSearchFocused = false
-            this.layout.settingsEditingField = ""
-            this.layout.settingsCaptureKeybindId = ""
-            return "settings=" + str(this.layout.settingsOpen)
-        }
-        if actionId == "settings.search.focus" {
-            this.layout.settingsOpen = true
-            this.layout.settingsSearchFocused = true
-            this.layout.settingsEditingField = ""
-            this.layout.settingsCaptureKeybindId = ""
-            return "settings.search=focused"
-        }
-        if actionId == "settings.search.clear" {
-            this.layout.settingsSearchQuery = ""
-            this.layout.settingsSearchFocused = true
-            return "settings.search=cleared"
-        }
-        if actionId.startsWith("settings.field.edit:") {
-            fld = actionId.readN(20, len(actionId) - 20).toStr()
-            this.layout.settingsEditingField = fld
-            this.layout.settingsEditDraft = this.settingFieldCurrentValue(fld)
-            this.layout.settingsSearchFocused = false
-            this.layout.settingsCaptureKeybindId = ""
-            this.statusMessage = "Editing " + fld + " (Enter to save, Esc to cancel)"
-            return "settings.field.edit=" + fld
-        }
-        if actionId == "settings.field.commit" {
-            return this.commitSettingsFieldEdit()
-        }
-        if actionId == "settings.field.cancel" {
-            this.layout.settingsEditingField = ""
-            this.layout.settingsEditDraft = ""
-            return "settings.field=cancelled"
-        }
-        if actionId.startsWith("settings.keybind.scroll:") {
-            delta = actionId.readN(24, len(actionId) - 24).toStr().toInt()
-            this.layout.settingsKeybindScroll = max(0, this.layout.settingsKeybindScroll + delta)
-            return "settings.keybind.scroll=" + str(this.layout.settingsKeybindScroll)
-        }
-        if actionId.startsWith("settings.keybind.capture:") {
-            aid = actionId.readN(25, len(actionId) - 25).toStr()
-            if this.layout.settingsCaptureKeybindId == aid {
-                this.layout.settingsCaptureKeybindId = ""
-                return "settings.keybind.capture=off"
-            }
-            this.layout.settingsCaptureKeybindId = aid
-            this.layout.settingsSearchFocused = false
-            this.layout.settingsEditingField = ""
-            this.statusMessage = "Press key chord for " + aid + " (Esc to cancel)"
-            return "settings.keybind.capture=" + aid
-        }
-        if actionId == "settings.keybind.cancelCapture" {
-            this.layout.settingsCaptureKeybindId = ""
-            return "settings.keybind.capture=off"
-        }
-        if actionId == "settings.openJson" {
-            ok = this.openSettingsJsonInEditor()
-            return "settings.openJson=" + str(ok)
-        }
-        if actionId.startsWith("settings.category:") {
-            this.layout.settingsCategory = actionId.readN(18, len(actionId) - 18).toStr()
-            this.layout.settingsOpen = true
-            this.layout.settingsSearchQuery = ""
-            this.layout.settingsSearchFocused = false
-            this.layout.settingsEditingField = ""
-            this.layout.settingsCaptureKeybindId = ""
-            return "category=" + this.layout.settingsCategory
-        }
-        if actionId.startsWith("settings.scope:") {
-            sc = actionId.readN(15, len(actionId) - 15).toStr()
-            if sc == "user" || sc == "workspace" {
-                this.layout.settingsScope = sc
-            }
-            return "scope=" + this.layout.settingsScope
-        }
-        if actionId == "settings.save" {
-            ok = this.saveCurrentSettings()
-            return "settings.save=" + str(ok)
-        }
-        if actionId == "settings.reload" {
-            w = this.reloadSettings()
-            return "settings.reload=" + str(w)
-        }
-        if actionId == "settings.reset" {
-            this.settings.resetToDefaults()
-            this.applySettingsToLiveState()
-            this.statusMessage = "Settings reset to defaults"
-            return "settings.reset=ok"
-        }
-        if actionId.startsWith("settings.") || actionId == "editor.wordWrap.toggle" {
-            sRes = this.settings.applyAction(actionId)
-            if sRes != "" {
-                this.applySettingsToLiveState()
-                this.statusMessage = "Updated " + sRes
-                return sRes
-            }
-        }
-        if actionId == "theme.toggle" {
-            return this.toggleTheme()
-        }
-        if actionId.startsWith("theme.set:") {
-            tid = actionId.readN(10, len(actionId) - 10).toStr()
-            return this.setThemeId(tid)
-        }
-        if actionId == "split.vertical" {
-            m = this.layout.toggleSplit()
-            this.statusMessage = "Split: " + m
-            return m
-        }
-        if actionId == "palette.toggle" {
-            if this.layout.paletteOpen {
-                this.layout.paletteOpen = false
-            } else {
-                this.paletteQuery = ""
-                this.layout.openPaletteMode("all")
-            }
-            return "palette=" + str(this.layout.paletteOpen)
-        }
-        if actionId == "palette.openEverywhere" {
-            this.paletteQuery = ""
-            this.layout.openPaletteMode("all")
-            this.statusMessage = "Search Everywhere (Shift+Shift)"
-            return "palette=all"
-        }
-        if actionId == "palette.openActions" {
-            this.paletteQuery = ""
-            this.layout.openPaletteMode("actions")
-            this.statusMessage = "Find Action"
-            return "palette=actions"
-        }
-        if actionId.startsWith("palette.mode:") {
-            m = actionId.readN(13, len(actionId) - 13).toStr()
-            this.layout.openPaletteMode(m)
-            return "palette=" + this.layout.paletteMode
-        }
-        if actionId.startsWith("palette.openFile:") {
-            rp = actionId.readN(17, len(actionId) - 17).toStr()
-            this.layout.paletteOpen = false
-            _ = this.openFile(rp)
-            this.focusTarget = "editor"
-            return "opened:" + rp
-        }
-        if actionId.startsWith("palette.jumpSym:") {
-            spec = actionId.readN(16, len(actionId) - 16).toStr()
-            this.layout.paletteOpen = false
-            sep = spec.lastIndexOf(":")
-            if sep > 0 {
-                rp = spec.readN(0, sep).toStr()
-                ln = spec.readN(sep + 1, len(spec) - sep - 1).toStr().toInt()
-                if rp != "" && rp != this.activeRelPath() {
-                    _ = this.openFile(rp)
-                }
-                if ln > 0 {
-                    this.activeBuffer().setCursor(ln, 1)
-                    this.editorScrollLine = max(0, ln - 5)
-                }
-                this.focusTarget = "editor"
-                this.statusMessage = "Jumped to " + rp + ":" + str(ln)
-            }
-            return "jump:" + spec
-        }
-        if actionId == "agent.scrollLatest" {
-            this.agentScrollOffset = 0
-            return "agent.scrollLatest"
-        }
-        if actionId == "find.toggle" {
-            this.layout.findBarOpen = !this.layout.findBarOpen
-            if this.layout.findBarOpen { this.layout.findFocusedField = "find" }
-            return "find=" + str(this.layout.findBarOpen)
-        }
-        if actionId == "find.replaceToggle" {
-            if !this.layout.findBarOpen {
-                this.layout.findBarOpen = true
-                this.layout.findReplaceOpen = true
-                this.layout.findFocusedField = "replace"
-            } else {
-                this.layout.findReplaceOpen = !this.layout.findReplaceOpen
-                if this.layout.findReplaceOpen { this.layout.findFocusedField = "replace" }
-                else { this.layout.findFocusedField = "find" }
-            }
-            return "findReplace=" + str(this.layout.findReplaceOpen)
-        }
-        if actionId == "find.focus:find" {
-            this.layout.findBarOpen = true
-            this.layout.findFocusedField = "find"
-            return "find.focus=find"
-        }
-        if actionId == "find.focus:replace" {
-            this.layout.findBarOpen = true
-            this.layout.findReplaceOpen = true
-            this.layout.findFocusedField = "replace"
-            return "find.focus=replace"
-        }
-        if actionId == "find.replaceOne" {
-            ok = this.replaceCurrentFindMatch()
-            return "find.replaceOne=" + str(ok)
-        }
-        if actionId == "find.replaceAll" {
-            cnt = this.replaceAllInActiveBuffer()
-            return "find.replaceAll=" + str(cnt)
-        }
-        if actionId == "viewer.markdownMode" {
-            if this.markdownViewMode == "split" { this.markdownViewMode = "preview" }
-            else if this.markdownViewMode == "preview" { this.markdownViewMode = "source" }
-            else { this.markdownViewMode = "split" }
-            this.statusMessage = "Markdown view: " + this.markdownViewMode
-            return "markdownMode=" + this.markdownViewMode
-        }
-        if actionId.startsWith("viewer.markdownMode:") {
-            mode = actionId.readN(20, len(actionId) - 20).toStr()
-            if mode == "split" || mode == "preview" || mode == "source" {
-                this.markdownViewMode = mode
-                this.statusMessage = "Markdown view: " + mode
-                return "markdownMode=" + mode
-            }
-        }
-        if actionId == "color.picker.toggle" {
-            if this.colorPicker.open {
-                this.colorPicker.close()
-                return "colorPicker=false"
-            }
-            ok = this.openColorPickerAtCursor()
-            return "colorPicker=" + str(ok)
-        }
-        if actionId == "color.picker.close" {
-            this.colorPicker.close()
-            return "colorPicker=false"
-        }
-        if actionId.startsWith("color.pick:") {
-            rgbVal = actionId.readN(11, len(actionId) - 11).toStr().toInt()
-            ok = this.applyColorPickerRgb(rgbVal)
-            return "color.pick=" + str(ok)
-        }
-        if actionId.startsWith("color.adjust:") {
-            spec = actionId.readN(13, len(actionId) - 13).toStr()
-            dr = 0
-            dg = 0
-            db = 0
-            if spec == "r+" { dr = 16 }
-            else if spec == "r-" { dr = -16 }
-            else if spec == "g+" { dg = 16 }
-            else if spec == "g-" { dg = -16 }
-            else if spec == "b+" { db = 16 }
-            else if spec == "b-" { db = -16 }
-            else if spec == "light" { dr = 20; dg = 20; db = 20 }
-            else if spec == "dark" { dr = -20; dg = -20; db = -20 }
-            nextRgb = adjustColorChannel(this.colorPicker.rgb, dr, dg, db)
-            ok = this.applyColorPickerRgb(nextRgb)
-            return "color.adjust=" + str(ok)
-        }
-        if actionId == "find.next" {
-            ok = this.jumpToFindMatch(1)
-            return "find.next=" + str(ok)
-        }
-        if actionId == "find.prev" {
-            ok = this.jumpToFindMatch(-1)
-            return "find.prev=" + str(ok)
-        }
-        if actionId == "find.case" {
-            this.layout.findCaseSensitive = !this.layout.findCaseSensitive
-            return "case=" + str(this.layout.findCaseSensitive)
-        }
-        if actionId == "find.regex" {
-            this.layout.findRegex = !this.layout.findRegex
-            return "regex=" + str(this.layout.findRegex)
-        }
-        if actionId == "completion.toggle" {
-            this.layout.completionOpen = !this.layout.completionOpen
-            return "completion=" + str(this.layout.completionOpen)
-        }
-        if actionId == "minimap.toggle" {
-            this.layout.minimapVisible = !this.layout.minimapVisible
-            this.settings.minimap = this.layout.minimapVisible
-            return "minimap=" + str(this.layout.minimapVisible)
-        }
-        if actionId == "guides.toggle" {
-            this.layout.indentGuidesVisible = !this.layout.indentGuidesVisible
-            this.settings.indentGuides = this.layout.indentGuidesVisible
-            return "guides=" + str(this.layout.indentGuidesVisible)
-        }
-        if actionId == "dock.left" {
-            this.layout.leftDockOpen = !this.layout.leftDockOpen
-            return "left=" + str(this.layout.leftDockOpen)
-        }
-        if actionId == "dock.bottom" {
-            this.layout.bottomDockOpen = !this.layout.bottomDockOpen
-            return "bottom=" + str(this.layout.bottomDockOpen)
-        }
-        if actionId == "dock.right" {
-            this.layout.rightDockOpen = !this.layout.rightDockOpen
-            if !this.layout.rightDockOpen {
-                this.agentComposer.focused = false
-            }
-            return "right=" + str(this.layout.rightDockOpen)
-        }
-        if actionId == "agent.focus" || actionId == "agent.composer.focus" {
-            return this.focusAgentComposer()
-        }
-        if actionId == "agent.send" {
-            return this.submitAgentPrompt()
-        }
-        if actionId == "agent.clear" {
-            this.agentTranscript.clear()
-            this.statusMessage = "Agent transcript cleared"
-            return "agent.cleared"
-        }
-        if actionId.startsWith("debug.") {
-            return this.handleDebugAction(actionId)
-        }
-        if actionId == "remote.panel" {
-            this.layout.setDockPanel("left", "remote")
-            this.statusMessage = "Remote SSH (" + str(len(this.remote.hosts)) + " hosts)"
-            return this.statusMessage
-        }
-        if actionId.startsWith("remote.connect:") {
-            alias = actionId.readN(15, len(actionId) - 15).toStr()
-            if this.remote.selectActiveHost(alias) {
-                this.statusMessage = "Connected SSH: " + alias
-                return this.statusMessage
-            }
-            return "unknown ssh host"
-        }
-        if actionId == "remote.disconnect" {
-            this.remote.disconnect()
-            this.statusMessage = "Switched to Local workspace"
-            return this.statusMessage
-        }
-        if actionId.startsWith("profile.") {
-            return this.handleProfileAction(actionId)
-        }
-        if actionId == "build.check" {
-            rp = this.activeRelPath()
-            if file.exists(path.join(this.workspace.rootDir, rp)) {
-                tChk = time.nowMs()
-                cnt = this.runDiagnosticsForFile(rp, true, true)
-                this.profiler.recordEvent("build", "Check", rp + " (" + str(cnt) + " issues)", float(max(1, time.nowMs() - tChk)))
-                this.layout.setDockPanel("bottom", "problems")
-                this.terminals.appendActiveLine("$ " + this.settings.upBin + " check & lint " + rp + " -> ok=" + str(cnt == 0) + " (" + str(cnt) + " issue(s))")
-                this.statusMessage = "Check ok=" + str(cnt == 0) + " (" + str(cnt) + " issue(s))"
-                return this.statusMessage
-            }
-            return "no file"
-        }
-        if actionId == "build.lint" {
-            tLnt = time.nowMs()
-            cnt = this.lintWorkspace()
-            this.profiler.recordEvent("build", "Lint", str(cnt) + " issue(s)", float(max(1, time.nowMs() - tLnt)))
-            return "lint=" + str(cnt)
-        }
-        if actionId == "build.lintBuffer" {
-            tLnt = time.nowMs()
-            cnt = this.lintDirtyBuffer()
-            this.profiler.recordEvent("build", "LintBuf", str(cnt) + " issue(s)", float(max(1, time.nowMs() - tLnt)))
-            this.layout.setDockPanel("bottom", "problems")
-            return "lintBuffer=" + str(cnt)
-        }
-        if actionId == "build.run" {
-            this.layout.setDockPanel("bottom", "terminal")
-            this.terminals.appendActiveLine("$ up build -O3 src/main.up")
-            this.profiler.recordEvent("build", "Build -O3", "src/main.up", 12.0)
-            this.statusMessage = "Build queued"
-            return this.statusMessage
-        }
-        if actionId == "format.active" {
-            return this.formatActiveDocument()
-        }
+        r1 = dispatchEditAction(this, actionId)
+        if r1 != "" { return r1 }
+        r2 = dispatchNavAction(this, actionId)
+        if r2 != "" { return r2 }
+        r3 = dispatchGitAction(this, actionId)
+        if r3 != "" { return r3 }
+        r4 = dispatchDebugAction(this, actionId)
+        if r4 != "" { return r4 }
+        r5 = dispatchWorkspaceAction(this, actionId)
+        if r5 != "" { return r5 }
         return "noop:" + actionId
     }
 
-    func handleProfileAction(actionId: str) -> str {
-        out = dispatchProfilerAction(actionId, this.profiler, this.layout, this.workspace, this.activeRelPath())
-        if out.syncProfiler { this.syncProfilerSources() }
-        if out.jumpFile != "" {
-            if this.jumpToSource(out.jumpFile, out.jumpLine) {
-                return this.statusMessage
-            }
-            return out.result
-        }
-        if out.statusMessage != "" { this.statusMessage = out.statusMessage }
-        return out.result
-    }
+    func handleProfileAction(actionId: str) -> str { return handleProfileActionImpl(this, actionId) }
+    func extractWordAtCursor() -> str { return extractWordAtCursorImpl(this) }
+    func inspectDataTipAtCursor() -> str { return inspectDataTipAtCursorImpl(this) }
+    func handleDebugAction(actionId: str) -> str { return handleDebugActionImpl(this, actionId) }
 
-    func extractWordAtCursor() -> str {
-        buf = this.activeBuffer()
-        ln = buf.lineAt(buf.cursorLine)
-        if ln == "" { return "" }
-        idx = clamp(buf.cursorCol - 1, 0, max(0, len(ln) - 1))
-        # Scan left/right across identifier + dot characters
-        start = idx
-        while start > 0 {
-            b = ln.byteAt(start - 1)
-            if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 46 {
-                start -= 1
-            } else { break }
-        }
-        end = idx
-        while end < len(ln) {
-            b = ln.byteAt(end)
-            if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 46 {
-                end += 1
-            } else { break }
-        }
-        if end <= start { return "" }
-        cand = ln.readN(start, end - start).toStr()
-        while cand.startsWith(".") { cand = cand.readN(1, len(cand) - 1).toStr() }
-        while cand.endsWith(".") { cand = cand.readN(0, len(cand) - 1).toStr() }
-        return cand
-    }
-
-    func inspectDataTipAtCursor() -> str {
-        buf = this.activeBuffer()
-        word = this.extractWordAtCursor()
-        if word != "" {
-            tip = this.debugger.resolveDataTip(word, buf.cursorLine, buf.cursorCol)
-            if !isNil(tip) {
-                t = expect(tip, "tip")
-                this.statusMessage = "DataTip: " + t.expr + " = " + t.value
-                return this.statusMessage
-            }
-        }
-        # Fallback: check if any local variable name appears on the current cursor line
-        lnText = buf.lineAt(buf.cursorLine)
-        locs = this.debugger.activeFrameLocals()
-        for i in range(len(locs)) {
-            if lnText.contains(locs[i].name) {
-                tip2 = this.debugger.resolveDataTip(locs[i].name, buf.cursorLine, buf.cursorCol)
-                if !isNil(tip2) {
-                    t2 = expect(tip2, "tip")
-                    this.statusMessage = "DataTip: " + t2.expr + " = " + t2.value
-                    return this.statusMessage
-                }
-            }
-        }
-        if len(locs) > 0 {
-            tip3 = this.debugger.resolveDataTip(locs[0].name, buf.cursorLine, buf.cursorCol)
-            if !isNil(tip3) {
-                t3 = expect(tip3, "tip")
-                this.statusMessage = "DataTip: " + t3.expr + " = " + t3.value
-                return this.statusMessage
-            }
-        }
-        this.debugger.activeDataTip = nil
-        return "datatip:none"
-    }
-
-    func handleDebugAction(actionId: str) -> str {
-        out = dispatchDebuggerAction(actionId, this.debugger, this.layout, this.workspace, this.activeRelPath(), this.activeBuffer())
-        if out.needDataTip {
-            return this.inspectDataTipAtCursor()
-        }
-        if out.jumpFile != "" {
-            _ = this.openFile(out.jumpFile)
-            this.activeBuffer().setCursor(max(1, out.jumpLine), 1)
-        }
-        if out.statusMessage != "" { this.statusMessage = out.statusMessage }
-        return out.result
-    }
-
+    # Agent Composer input & harness facade
     func focusAgentComposer() -> str {
         this.layout.rightDockOpen = true
         this.agentComposer.focused = true
@@ -3165,262 +719,58 @@ class UpStudioApp {
     }
 
     func agentInsertText(ins: str) -> bool {
-        res = composerInsertText(this.agentPromptInput, this.agentComposer.cursor, ins)
-        this.agentPromptInput = res.text
-        this.agentComposer.cursor = res.cursor
-        return true
+        ed = composerInsertText(this.agentPromptInput, this.agentComposer.cursor, ins)
+        this.agentPromptInput = ed.text; this.agentComposer.cursor = ed.cursor; return true
     }
 
     func agentBackspace() -> bool {
-        res = composerBackspace(this.agentPromptInput, this.agentComposer.cursor)
-        this.agentPromptInput = res.text
-        this.agentComposer.cursor = res.cursor
-        return true
+        ed = composerBackspace(this.agentPromptInput, this.agentComposer.cursor)
+        this.agentPromptInput = ed.text; this.agentComposer.cursor = ed.cursor; return true
     }
 
     func agentDeleteForward() -> bool {
-        res = composerDeleteForward(this.agentPromptInput, this.agentComposer.cursor)
-        this.agentPromptInput = res.text
-        this.agentComposer.cursor = res.cursor
-        return true
+        ed = composerDeleteForward(this.agentPromptInput, this.agentComposer.cursor)
+        this.agentPromptInput = ed.text; this.agentComposer.cursor = ed.cursor; return true
     }
 
     func agentMoveCursor(dir: str) -> bool {
-        if dir == "left" {
-            this.agentComposer.cursor = utf8StepLeft(this.agentPromptInput, this.agentComposer.cursor)
-            return true
-        }
-        if dir == "right" {
-            this.agentComposer.cursor = utf8StepRight(this.agentPromptInput, this.agentComposer.cursor)
-            return true
-        }
+        n = len(this.agentPromptInput); cur = clamp(this.agentComposer.cursor, 0, n)
+        if dir == "left" { this.agentComposer.cursor = utf8StepLeft(this.agentPromptInput, cur); return true }
+        if dir == "right" { this.agentComposer.cursor = utf8StepRight(this.agentPromptInput, cur); return true }
+        if dir == "up" { this.agentComposer.cursor = composerMoveVertical(this.agentPromptInput, cur, -1); return true }
+        if dir == "down" { this.agentComposer.cursor = composerMoveVertical(this.agentPromptInput, cur, 1); return true }
         if dir == "home" {
-            this.agentComposer.cursor = 0
-            return true
+            p = cur
+            while p > 0 && this.agentPromptInput.byteAt(p - 1) != 10 { p -= 1 }
+            this.agentComposer.cursor = p; return true
         }
         if dir == "end" {
-            this.agentComposer.cursor = len(this.agentPromptInput)
-            return true
-        }
-        if dir == "up" {
-            this.agentComposer.cursor = composerMoveVertical(this.agentPromptInput, this.agentComposer.cursor, -1)
-            return true
-        }
-        if dir == "down" {
-            this.agentComposer.cursor = composerMoveVertical(this.agentPromptInput, this.agentComposer.cursor, 1)
-            return true
+            p = cur
+            while p < n && this.agentPromptInput.byteAt(p) != 10 { p += 1 }
+            this.agentComposer.cursor = p; return true
         }
         return false
     }
 
     func removeTrailingThinkingItem() -> nil {
         n = len(this.agentTranscript)
-        if n > 0 && this.agentTranscript[n - 1].role == "thinking" {
-            this.agentTranscript.remove(n - 1)
-        }
+        if n > 0 && this.agentTranscript[n - 1].role == "thinking" { this.agentTranscript.remove(n - 1) }
     }
 
     func trimAgentTranscript() -> nil {
-        while len(this.agentTranscript) > 80 {
-            this.agentTranscript.remove(0)
-        }
+        while len(this.agentTranscript) > 40 { this.agentTranscript.remove(0) }
     }
 
-    func executeAgentHarnessTurn(enrichedPrompt: str) -> str {
-        prevMsgCount = 0
-        if this.agentComposer.sessionId != "" && this.agent.sessions.has(this.agentComposer.sessionId) {
-            prevMsgCount = len(this.agent.sessions.get(this.agentComposer.sessionId).messages)
-        }
-        res = this.agent.runPrompt(this.agentComposer.sessionId, this.agentProfile, enrichedPrompt)
-        if res.sessionId != "" {
-            this.agentComposer.sessionId = res.sessionId
-        }
-        this.removeTrailingThinkingItem()
-        if res.sessionId != "" && this.agent.sessions.has(res.sessionId) {
-            ses = this.agent.sessions.get(res.sessionId)
-            for i in range(prevMsgCount, len(ses.messages)) {
-                m = ses.messages[i]
-                if m.role == "tool" {
-                    tName = m.toolName
-                    if tName == "" { tName = "tool" }
-                    this.agentTranscript.push(AgentTranscriptItem("tool", tName, compactAgentLine(m.content, 60)))
-                }
-            }
-        }
-        mdl = this.agent.provider.model
-        if res.ok {
-            reply = res.finalText.trim()
-            if reply == "" { reply = "(completed with no text output)" }
-            this.agentTranscript.push(AgentTranscriptItem("assistant", mdl + " (" + this.agentProfile + ")", reply))
-            this.trimAgentTranscript()
-            this.statusMessage = "Agent completed (" + str(res.steps) + " step(s), " + str(res.toolExecutions) + " tool(s))"
-            return "agent.done"
-        }
-        errMsg = res.error
-        if errMsg == "" { errMsg = "Agent execution failed" }
-        this.agentTranscript.push(AgentTranscriptItem("assistant", mdl + " (" + this.agentProfile + ") · error", errMsg))
-        this.trimAgentTranscript()
-        this.statusMessage = "Agent error: " + compactAgentLine(errMsg, 64)
-        return "agent.error"
-    }
-
-    func runAgentSlashCommand(rawPrompt: str, activeFile: str) -> str {
-        low = rawPrompt.toLower()
-        if low == "/check" {
-            cnt = 0
-            if activeFile != "" && file.exists(path.join(this.workspace.rootDir, activeFile)) {
-                cnt = this.runDiagnosticsForFile(activeFile, true, true)
-            }
-            this.agentTranscript.push(AgentTranscriptItem("tool", "check · " + activeFile, str(cnt) + " diagnostic(s)"))
-            this.agentTranscript.push(AgentTranscriptItem("assistant", "Toolchain (" + this.agentProfile + ")", "Check finished for " + activeFile + ": " + str(cnt) + " issue(s)."))
-            this.statusMessage = "Agent /check: " + str(cnt) + " issue(s)"
-            return "agent.done"
-        }
-        if low == "/lint" {
-            cnt = this.lintWorkspace()
-            this.agentTranscript.push(AgentTranscriptItem("tool", "lint · workspace", str(cnt) + " issue(s)"))
-            this.agentTranscript.push(AgentTranscriptItem("assistant", "Toolchain (" + this.agentProfile + ")", "Workspace lint completed with " + str(cnt) + " issue(s)."))
-            this.statusMessage = "Agent /lint: " + str(cnt) + " issue(s)"
-            return "agent.done"
-        }
-        if low == "/symbols" || low.startsWith("/symbols ") {
-            q = ""
-            if len(rawPrompt) > 9 { q = rawPrompt.readN(9, len(rawPrompt) - 9).toStr().trim() }
-            syms = this.indexer.searchSymbols(q, 8)
-            names: List<str> = []
-            for i in range(len(syms)) { names.push(syms[i].name) }
-            summary = "No symbols matched"
-            if len(names) > 0 { summary = names.join(", ") }
-            this.agentTranscript.push(AgentTranscriptItem("tool", "indexer · symbols", str(len(syms)) + " match(es)"))
-            this.agentTranscript.push(AgentTranscriptItem("assistant", "Indexer (" + this.agentProfile + ")", summary))
-            this.statusMessage = "Agent /symbols: " + str(len(syms)) + " match(es)"
-            return "agent.done"
-        }
-        if low == "/git" {
-            this.git.refreshStatus()
-            nChg = len(this.git.entries)
-            this.agentTranscript.push(AgentTranscriptItem("tool", "git · status", str(nChg) + " change(s) on " + this.workspace.gitBranch))
-            this.agentTranscript.push(AgentTranscriptItem("assistant", "Git (" + this.agentProfile + ")", "Branch " + this.workspace.gitBranch + " has " + str(nChg) + " modified file(s)."))
-            this.statusMessage = "Agent /git: " + str(nChg) + " change(s)"
-            return "agent.done"
-        }
-        if low == "/debug" {
-            out = this.runAction("debug.start")
-            this.agentTranscript.push(AgentTranscriptItem("tool", "debug · udb", out))
-            this.agentTranscript.push(AgentTranscriptItem("assistant", "Debugger (" + this.agentProfile + ")", "Debugger session state: " + out))
-            return "agent.done"
-        }
-        if low == "/profile" {
-            out = this.runAction("profile.run")
-            this.agentTranscript.push(AgentTranscriptItem("tool", "profile · telemetry", out))
-            this.agentTranscript.push(AgentTranscriptItem("assistant", "Profiler (" + this.agentProfile + ")", "Live profiler active (" + str(this.profiler.latestCpuPct()) + "% CPU)."))
-            return "agent.done"
-        }
-        if low == "/refactor" {
-            out = this.runAction("refactor.popup")
-            this.agentTranscript.push(AgentTranscriptItem("tool", "refactor · popup", out))
-            this.agentTranscript.push(AgentTranscriptItem("assistant", "Refactor (" + this.agentProfile + ")", "Opened Refactor This menu for " + activeFile + "."))
-            return "agent.done"
-        }
-        return ""
-    }
-
-    func submitAgentPrompt() -> str {
-        rawPrompt = this.agentPromptInput.trim()
-        if rawPrompt == "" {
-            this.focusAgentComposer()
-            this.statusMessage = "Enter a prompt for Agent"
-            return "agent.empty"
-        }
-        if this.agentComposer.jobActive {
-            this.statusMessage = "Agent is already running..."
-            return "agent.busy"
-        }
-
-        this.agentPromptInput = ""
-        this.agentComposer.cursor = 0
-        this.agentScrollOffset = 0
-        this.layout.rightDockOpen = true
-        this.agentComposer.focused = true
-
-        if rawPrompt.toLower() == "/clear" {
-            this.agentTranscript.clear()
-            this.statusMessage = "Agent transcript cleared"
-            return "agent.cleared"
-        }
-
-        activeFile = this.activeRelPath()
-        userTitle = "Prompt"
-        if activeFile != "" { userTitle = "Prompt · @" + path.base(activeFile) }
-        this.agentTranscript.push(AgentTranscriptItem("user", userTitle, rawPrompt))
-
-        slashRes = this.runAgentSlashCommand(rawPrompt, activeFile)
-        if slashRes != "" {
-            this.trimAgentTranscript()
-            return slashRes
-        }
-
-        enriched = rawPrompt
-        if activeFile != "" && (rawPrompt.contains("@file") || rawPrompt.contains("@active")) {
-            enriched = rawPrompt + "\n\n[Active file: " + activeFile + "]"
-        }
-        mdl = this.agent.provider.model
-        this.agentTranscript.push(AgentTranscriptItem("thinking", mdl + " (" + this.agentProfile + ")", "Thinking..."))
-        this.trimAgentTranscript()
-
-        # Queued deterministic mock responses run immediately through AgentHarness
-        if this.agent.provider.mockCursor < len(this.agent.provider.mockResponses) {
-            return this.executeAgentHarnessTurn(enriched)
-        }
-
-        # Live desktop mode: run asynchronously in background subprocess so GUI stays 60fps responsive
-        selfExe = this.agentComposer.resolveExe()
-        if this.agentComposer.asyncEnabled && selfExe != "" {
-            if startBackgroundAgentJob(this.agentComposer, selfExe, this.workspace.rootDir, this.agentProfile, mdl, enriched) {
-                this.statusMessage = "Agent running (" + this.agentProfile + ")..."
-                return "agent.running"
-            }
-        }
-
-        return this.executeAgentHarnessTurn(enriched)
-    }
-
-    func pollAgentJob() -> bool {
-        resOpt = pollBackgroundAgentJob(this.agentComposer, 90000, this.agent.provider.model)
-        if isNil(resOpt) { return false }
-        res = expect(resOpt, "agentJobResult")
-        this.removeTrailingThinkingItem()
-        if res.sessionId != "" {
-            this.agentComposer.sessionId = res.sessionId
-        }
-        for i in range(len(res.tools)) {
-            t = res.tools[i]
-            this.agentTranscript.push(AgentTranscriptItem("tool", t.name, t.summary))
-        }
-        if res.ok {
-            reply = res.finalText.trim()
-            if reply == "" { reply = "(completed with no text output)" }
-            this.agentTranscript.push(AgentTranscriptItem("assistant", res.model + " (" + res.agentId + ")", reply))
-            this.statusMessage = "Agent completed (" + str(res.steps) + " step(s), " + str(res.toolExecutions) + " tool(s))"
-        } else {
-            errMsg = res.error
-            if errMsg == "" { errMsg = "Agent execution failed" }
-            this.agentTranscript.push(AgentTranscriptItem("assistant", res.model + " (" + res.agentId + ") · error", errMsg))
-            this.statusMessage = "Agent error: " + compactAgentLine(errMsg, 64)
-        }
-        this.trimAgentTranscript()
-        return true
-    }
+    func executeAgentHarnessTurn(enrichedPrompt: str) -> str { return executeAgentHarnessTurnImpl(this, enrichedPrompt) }
+    func runAgentSlashCommand(rawPrompt: str, activeFile: str) -> str { return runAgentSlashCommandImpl(this, rawPrompt, activeFile) }
+    func submitAgentPrompt() -> str { return submitAgentPromptImpl(this) }
+    func pollAgentJob() -> bool { return pollAgentJobImpl(this) }
 
     func inspectActiveViewer() -> str {
-        if this.layout.activeTabIdx < 0 || this.layout.activeTabIdx >= len(this.layout.tabs) {
-            return "code"
-        }
+        if this.layout.activeTabIdx < 0 || this.layout.activeTabIdx >= len(this.layout.tabs) { return "code" }
         t = this.layout.tabs[this.layout.activeTabIdx]
         buf = this.activeBuffer()
-        if t.viewerKind == "image" {
-            return inspectImageFile(buf.filePath).summary
-        }
+        if t.viewerKind == "image" { return inspectImageFile(buf.filePath).summary }
         if t.viewerKind == "json" {
             vr = inspectJsonText(buf.text())
             if !vr.valid { return "invalid json: " + vr.error }
@@ -3438,34 +788,14 @@ class UpStudioApp {
         lang = this.activeLanguage()
         agentSummary = "model=" + this.agent.provider.model + " profiles=" + str(len(this.agent.listProfileIds()))
         return renderIdeDocument(
-            this.theme,
-            this.layout,
-            this.workspace.manifest.name,
-            this.workspace.gitBranch,
-            buf,
-            lang,
-            this.debugger.breakpoints,
-            this.lsp.diagnostics,
-            agentSummary,
-            this.modules.count()
+            this.theme, this.layout, this.workspace.manifest.name, this.workspace.gitBranch,
+            buf, lang, this.debugger.breakpoints, this.lsp.diagnostics, agentSummary, this.modules.count()
         )
     }
 
-    func clearImeState() -> nil {
-        this.imeComposing = false
-        this.imePreedit = ""
-    }
-
-    func setImePreedit(preedit: str, composing: bool) -> nil {
-        this.imePreedit = preedit
-        this.imeComposing = composing || preedit != ""
-    }
-
-    func setImeCaret(x: float, y: float, h: float) -> nil {
-        this.imeCaretX = x
-        this.imeCaretY = y
-        this.imeCaretH = h
-    }
+    func clearImeState() -> nil { this.imeComposing = false; this.imePreedit = "" }
+    func setImePreedit(preedit: str, composing: bool) -> nil { this.imePreedit = preedit; this.imeComposing = composing || preedit != "" }
+    func setImeCaret(x: float, y: float, h: float) -> nil { this.imeCaretX = x; this.imeCaretY = y; this.imeCaretH = h }
 
     func activeImeTarget() -> str {
         if this.layout.navPopupOpen { return "navPopup" }
@@ -3489,155 +819,25 @@ class UpStudioApp {
             return "none"
         }
         if this.layout.findBarOpen { return "findBar" }
-        if this.layout.leftDockOpen && this.layout.leftDockPanel == "search" && this.wsSearch.focusedField != "" {
-            return "wsSearch"
-        }
-        if this.layout.leftDockOpen && this.layout.leftDockPanel == "git" && this.git.focusedInput != "" {
-            return "gitInput"
-        }
-        if this.layout.leftDockOpen && this.layout.leftDockPanel == "tests" && this.testExplorer.filterFocused {
-            return "testsFilter"
-        }
-        if this.layout.bottomDockOpen && this.layout.bottomDockPanel == "profile" && this.profiler.filterFocused {
-            return "profilerFilter"
-        }
-        if this.layout.bottomDockOpen && this.layout.bottomDockPanel == "problems" && this.layout.problemsSearchFocused {
-            return "problemsSearch"
-        }
-        if this.layout.rightDockOpen && this.agentComposer.focused {
-            return "agentComposer"
-        }
-        if this.layout.bottomDockOpen && this.layout.bottomDockPanel == "debug" && this.debugger.activeSubTab == "console" {
-            return "debugConsole"
-        }
-        if this.focusTarget == "terminal" && this.layout.bottomDockOpen && this.layout.bottomDockPanel == "terminal" {
-            return "terminalInput"
-        }
+        if this.layout.leftDockOpen && this.layout.leftDockPanel == "search" && this.wsSearch.focusedField != "" { return "wsSearch" }
+        if this.layout.leftDockOpen && this.layout.leftDockPanel == "git" && this.git.focusedInput != "" { return "gitInput" }
+        if this.layout.leftDockOpen && this.layout.leftDockPanel == "tests" && this.testExplorer.filterFocused { return "testsFilter" }
+        if this.layout.bottomDockOpen && this.layout.bottomDockPanel == "profile" && this.profiler.filterFocused { return "profilerFilter" }
+        if this.layout.bottomDockOpen && this.layout.bottomDockPanel == "problems" && this.layout.problemsSearchFocused { return "problemsSearch" }
+        if this.layout.rightDockOpen && this.agentComposer.focused { return "agentComposer" }
+        if this.layout.bottomDockOpen && this.layout.bottomDockPanel == "debug" && this.debugger.activeSubTab == "console" { return "debugConsole" }
+        if this.focusTarget == "terminal" && this.layout.bottomDockOpen && this.layout.bottomDockPanel == "terminal" { return "terminalInput" }
         return "editor"
     }
 
-    func routeImeCommit(committed: str) -> bool {
-        if committed == "" { return false }
-        target = this.activeImeTarget()
-        if target == "none" { return false }
-        if target == "navPopup" {
-            this.layout.navPopupQuery = this.layout.navPopupQuery + committed
-            this.layout.navSelectedIdx = 0
-            return true
-        }
-        if target == "palette" {
-            this.paletteQuery = this.paletteQuery + committed
-            this.layout.paletteSelectedIdx = 0
-            return true
-        }
-        if target == "refactorPreview" {
-            if this.refactorMode == "changeSignature" && this.changeSigEditingReturn {
-                this.changeSigReturnType = this.changeSigReturnType + committed
-            } else {
-                this.refactorInputDraft = this.refactorInputDraft + committed
-            }
-            _ = this.refreshActiveRefactorPlan()
-            return true
-        }
-        if target == "bpEditor" {
-            if this.debugger.editBpField == "condition" {
-                this.debugger.editCondDraft = this.debugger.editCondDraft + committed
-            } else if this.debugger.editBpField == "hit" {
-                this.debugger.editHitDraft = this.debugger.editHitDraft + committed
-            } else {
-                this.debugger.editLogDraft = this.debugger.editLogDraft + committed
-            }
-            return true
-        }
-        if target == "debugVarEdit" {
-            this.debugger.editVarDraft = this.debugger.editVarDraft + committed
-            return true
-        }
-        if target == "debugWatchEdit" {
-            this.debugger.watchDraft = this.debugger.watchDraft + committed
-            return true
-        }
-        if target == "termRename" {
-            this.terminals.renameDraft = this.terminals.renameDraft + committed
-            return true
-        }
-        if target == "settingsField" {
-            this.layout.settingsEditDraft = this.layout.settingsEditDraft + committed
-            return true
-        }
-        if target == "settingsSearch" {
-            this.layout.settingsSearchQuery = this.layout.settingsSearchQuery + committed
-            return true
-        }
-        if target == "findBar" {
-            if this.layout.findReplaceOpen && this.layout.findFocusedField == "replace" {
-                this.layout.findReplaceQuery = this.layout.findReplaceQuery + committed
-            } else {
-                this.layout.findQuery = this.layout.findQuery + committed
-            }
-            return true
-        }
-        if target == "wsSearch" {
-            if this.wsSearch.focusedField == "query" {
-                this.wsSearch.query = this.wsSearch.query + committed
-            } else {
-                this.wsSearch.replaceWith = this.wsSearch.replaceWith + committed
-            }
-            return true
-        }
-        if target == "gitInput" {
-            if this.git.focusedInput == "commit" {
-                this.git.commitMessageDraft = this.git.commitMessageDraft + committed
-            } else {
-                this.git.newBranchDraft = this.git.newBranchDraft + committed
-            }
-            return true
-        }
-        if target == "testsFilter" {
-            this.testExplorer.filterQuery = this.testExplorer.filterQuery + committed
-            return true
-        }
-        if target == "profilerFilter" {
-            this.profiler.flameFilter = this.profiler.flameFilter + committed
-            return true
-        }
-        if target == "problemsSearch" {
-            this.layout.problemsSearchQuery = this.layout.problemsSearchQuery + committed
-            this.layout.problemsActiveIdx = -1
-            return true
-        }
-        if target == "agentComposer" {
-            return this.agentInsertText(committed)
-        }
-        if target == "debugConsole" {
-            this.debugger.consoleInput = this.debugger.consoleInput + committed
-            return true
-        }
-        if target == "terminalInput" {
-            t = this.terminals.activeTab()
-            t.inputBuf = t.inputBuf + committed
-            t.scrollToBottom()
-            return true
-        }
-        buf = this.activeBuffer()
-        ok = buf.insertText(committed)
-        if ok && this.layout.activeTabIdx >= 0 && this.layout.activeTabIdx < len(this.layout.tabs) {
-            this.layout.tabs[this.layout.activeTabIdx].dirty = true
-        }
-        return ok
-    }
+    func routeImeCommit(committed: str) -> bool { return routeImeCommitImpl(this, committed) }
 
     func flushImeWithText(flushed: str) -> bool {
         wasComp = this.imeComposing || this.imePreedit != ""
         this.clearImeState()
-        if flushed != "" {
-            _ = this.routeImeCommit(flushed)
-            return true
-        }
+        if flushed != "" { _ = routeImeCommitImpl(this, flushed); return true }
         return wasComp
     }
 
-    func auditDesign() -> List<str> {
-        return auditDesignCompliance(this.renderHtml())
-    }
+    func auditDesign() -> List<str> { return auditDesignCompliance(this.renderHtml()) }
 }

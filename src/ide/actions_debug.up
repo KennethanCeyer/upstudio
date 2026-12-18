@@ -1,0 +1,108 @@
+# upstudio/src/ide/actions_debug.up - Debugger & Profiler command router decoupled from UpStudioApp
+
+import file
+import path
+import UpStudioApp from ide.studio_app
+import dispatchProfilerAction, dispatchDebuggerAction from ide.debug_profile_ops
+
+func syncProfilerSourcesImpl(app: UpStudioApp) -> nil {
+    fMap = Map<str, str>()
+    lMap = Map<str, int>()
+    for i in range(len(app.indexer.symbols)) {
+        sym = app.indexer.symbols[i]
+        if !fMap.has(sym.name) {
+            fMap.set(sym.name, sym.relPath)
+            lMap.set(sym.name, sym.line)
+        }
+    }
+    app.profiler.resolveNodeSources(fMap, lMap)
+}
+
+func extractWordAtCursorImpl(app: UpStudioApp) -> str {
+    buf = app.activeBuffer()
+    ln = buf.lineAt(buf.cursorLine)
+    if ln == "" { return "" }
+    idx = clamp(buf.cursorCol - 1, 0, max(0, len(ln) - 1))
+    start = idx
+    while start > 0 {
+        b = ln.byteAt(start - 1)
+        if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 46 {
+            start -= 1
+        } else { break }
+    }
+    end = idx
+    while end < len(ln) {
+        b = ln.byteAt(end)
+        if (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 95 || b == 46 {
+            end += 1
+        } else { break }
+    }
+    if end <= start { return "" }
+    cand = ln.readN(start, end - start).toStr()
+    while cand.startsWith(".") { cand = cand.readN(1, len(cand) - 1).toStr() }
+    while cand.endsWith(".") { cand = cand.readN(0, len(cand) - 1).toStr() }
+    return cand
+}
+
+func inspectDataTipAtCursorImpl(app: UpStudioApp) -> str {
+    buf = app.activeBuffer()
+    word = extractWordAtCursorImpl(app)
+    if word != "" {
+        tip = app.debugger.resolveDataTip(word, buf.cursorLine, buf.cursorCol)
+        if !isNil(tip) {
+            t = expect(tip, "tip")
+            app.statusMessage = "DataTip: " + t.expr + " = " + t.value
+            return app.statusMessage
+        }
+    }
+    lnText = buf.lineAt(buf.cursorLine)
+    locs = app.debugger.activeFrameLocals()
+    for i in range(len(locs)) {
+        if lnText.contains(locs[i].name) {
+            tip2 = app.debugger.resolveDataTip(locs[i].name, buf.cursorLine, buf.cursorCol)
+            if !isNil(tip2) {
+                t2 = expect(tip2, "tip")
+                app.statusMessage = "DataTip: " + t2.expr + " = " + t2.value
+                return app.statusMessage
+            }
+        }
+    }
+    if len(locs) > 0 {
+        tip3 = app.debugger.resolveDataTip(locs[0].name, buf.cursorLine, buf.cursorCol)
+        if !isNil(tip3) {
+            t3 = expect(tip3, "tip")
+            app.statusMessage = "DataTip: " + t3.expr + " = " + t3.value
+            return app.statusMessage
+        }
+    }
+    app.debugger.activeDataTip = nil
+    return "datatip:none"
+}
+
+func handleProfileActionImpl(app: UpStudioApp, actionId: str) -> str {
+    out = dispatchProfilerAction(actionId, app.profiler, app.layout, app.workspace, app.activeRelPath())
+    if out.syncProfiler { syncProfilerSourcesImpl(app) }
+    if out.jumpFile != "" {
+        if app.jumpToSource(out.jumpFile, out.jumpLine) { return app.statusMessage }
+        return out.result
+    }
+    if out.statusMessage != "" { app.statusMessage = out.statusMessage }
+    return out.result
+}
+
+func handleDebugActionImpl(app: UpStudioApp, actionId: str) -> str {
+    out = dispatchDebuggerAction(actionId, app.debugger, app.layout, app.workspace, app.activeRelPath(), app.activeBuffer())
+    if out.needDataTip { return inspectDataTipAtCursorImpl(app) }
+    if out.jumpFile != "" {
+        _ = app.openFile(out.jumpFile)
+        app.activeBuffer().setCursor(max(1, out.jumpLine), 1)
+    }
+    if out.statusMessage != "" { app.statusMessage = out.statusMessage }
+    return out.result
+}
+
+func dispatchDebugAction(app: UpStudioApp, actionId: str) -> str {
+    if actionId.startsWith("debug.") { return handleDebugActionImpl(app, actionId) }
+    if actionId.startsWith("profile.") { return handleProfileActionImpl(app, actionId) }
+    return ""
+}

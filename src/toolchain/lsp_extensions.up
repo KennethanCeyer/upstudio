@@ -1,0 +1,378 @@
+# upstudio/src/toolchain/lsp_extensions.up - LSP Peek References/Implementations, Signature Help & Multi-file Rename Preview with Atomic Rollback
+
+import file
+import path
+import json
+import crypto
+import time
+
+class LspLocation {
+    uri: str
+    relPath: str
+    line: int
+    col: int
+    endCol: int
+    preview: str
+
+    func init(uri: str, relPath: str, line: int, col: int, endCol: int, preview: str) {
+        this.uri = uri
+        this.relPath = relPath
+        this.line = line
+        this.col = col
+        this.endCol = endCol
+        this.preview = preview
+    }
+}
+
+class LspSignatureInfo {
+    label: str
+    documentation: str
+    parameters: List<str>
+
+    func init(label: str, documentation: str, parameters: List<str>) {
+        this.label = label
+        this.documentation = documentation
+        this.parameters = parameters
+    }
+}
+
+class LspSignatureHelp {
+    signatures: List<LspSignatureInfo>
+    activeSignature: int
+    activeParameter: int
+
+    func init() {
+        this.signatures = []
+        this.activeSignature = 0
+        this.activeParameter = 0
+    }
+
+    func activeLabel() -> str {
+        if len(this.signatures) == 0 { return "" }
+        idx = clamp(this.activeSignature, 0, len(this.signatures) - 1)
+        return this.signatures[idx].label
+    }
+}
+
+class LspPeekState {
+    open: bool
+    kind: str
+    symbolName: str
+    locations: List<LspLocation>
+    selectedIdx: int
+
+    func init() {
+        this.open = false
+        this.kind = "references"
+        this.symbolName = ""
+        this.locations = []
+        this.selectedIdx = 0
+    }
+
+    func openWith(kind: str, symbolName: str, locs: List<LspLocation>) -> nil {
+        this.open = len(locs) > 0
+        this.kind = kind
+        this.symbolName = symbolName
+        this.locations = locs
+        this.selectedIdx = 0
+    }
+
+    func step(delta: int) -> LspLocation? {
+        n = len(this.locations)
+        if n == 0 { return nil }
+        this.selectedIdx = (this.selectedIdx + delta + n) % n
+        return this.locations[this.selectedIdx]
+    }
+
+    func current() -> LspLocation? {
+        if len(this.locations) == 0 { return nil }
+        return this.locations[clamp(this.selectedIdx, 0, len(this.locations) - 1)]
+    }
+
+    func close() -> nil {
+        this.open = false
+        this.locations = []
+        this.selectedIdx = 0
+    }
+}
+
+class LspRenameFilePreview {
+    uri: str
+    relPath: str
+    beforeText: str
+    afterText: str
+    beforeHash: str
+    editCount: int
+    diffLines: List<str>
+    hasConflict: bool
+    conflictReason: str
+
+    func init(uri: str, relPath: str, beforeText: str, afterText: str, editCount: int) {
+        this.uri = uri
+        this.relPath = relPath
+        this.beforeText = beforeText
+        this.afterText = afterText
+        this.beforeHash = crypto.sha256(beforeText)
+        this.editCount = editCount
+        this.diffLines = []
+        this.hasConflict = false
+        this.conflictReason = ""
+    }
+}
+
+class LspRenamePreview {
+    symbolName: str
+    newName: str
+    files: List<LspRenameFilePreview>
+    totalEdits: int
+    conflictCount: int
+
+    func init(symbolName: str, newName: str) {
+        this.symbolName = symbolName
+        this.newName = newName
+        this.files = []
+        this.totalEdits = 0
+        this.conflictCount = 0
+    }
+
+    func canApply() -> bool {
+        return this.conflictCount == 0 && len(this.files) > 0 && this.totalEdits > 0
+    }
+}
+
+class LspRenameBackup {
+    id: str
+    fileOrder: List<str>
+    originals: Map<str, str>
+    hashes: Map<str, str>
+
+    func init(id: str) {
+        this.id = id
+        this.fileOrder = []
+        this.originals = Map<str, str>()
+        this.hashes = Map<str, str>()
+    }
+}
+
+func uriToRelPath(uri: str, rootDir: str) -> str {
+    p = uri
+    if p.startsWith("file://") {
+        p = p.readN(7, len(p) - 7).toStr()
+    }
+    p = p.replace("\\", "/")
+    root = rootDir.replace("\\", "/")
+    if root != "" && !root.endsWith("/") { root = root + "/" }
+    if root != "" && p.startsWith(root) {
+        return p.readN(len(root), len(p) - len(root)).toStr()
+    }
+    return p
+}
+
+func parseLocationsResult(res: Json, rootDir: str) -> List<LspLocation> {
+    out: List<LspLocation> = []
+    if res.kind() == "object" && res.has("uri") {
+        loc = parseSingleLocation(res, rootDir)
+        if loc.uri != "" { out.push(loc) }
+        return out
+    }
+    if res.kind() != "array" { return out }
+    for i in range(res.len()) {
+        loc = parseSingleLocation(res.at(i), rootDir)
+        if loc.uri != "" { out.push(loc) }
+    }
+    return out
+}
+
+func parseSingleLocation(it: Json, rootDir: str) -> LspLocation {
+    if it.kind() != "object" || !it.has("uri") {
+        return LspLocation("", "", 1, 1, 1, "")
+    }
+    u = it.get("uri").asStr()
+    rp = uriToRelPath(u, rootDir)
+    ln = 1
+    col = 1
+    eCol = 1
+    if it.has("range") && it.get("range").kind() == "object" {
+        rg = it.get("range")
+        if rg.has("start") {
+            ln = int(rg.get("start").get("line").asInt()) + 1
+            col = int(rg.get("start").get("character").asInt()) + 1
+        }
+        if rg.has("end") {
+            eCol = int(rg.get("end").get("character").asInt()) + 1
+        }
+    }
+    preview = ""
+    fullPath = u
+    if fullPath.startsWith("file://") { fullPath = fullPath.readN(7, len(fullPath) - 7).toStr() }
+    if fullPath != "" && file.exists(fullPath) {
+        raw = file.tryReadAll(fullPath)
+        if !isNil(raw) {
+            ls = expect(raw, "read").split("\n")
+            if ln >= 1 && ln <= len(ls) { preview = ls[ln - 1].trim() }
+        }
+    }
+    return LspLocation(u, rp, ln, col, eCol, preview)
+}
+
+func parseSignatureHelpResult(res: Json) -> LspSignatureHelp {
+    sh = LspSignatureHelp()
+    if res.kind() != "object" { return sh }
+    if res.has("activeSignature") { sh.activeSignature = int(res.get("activeSignature").asInt()) }
+    if res.has("activeParameter") { sh.activeParameter = int(res.get("activeParameter").asInt()) }
+    if !res.has("signatures") || res.get("signatures").kind() != "array" { return sh }
+    arr = res.get("signatures")
+    for i in range(arr.len()) {
+        it = arr.at(i)
+        if it.kind() != "object" || !it.has("label") { continue }
+        lbl = it.get("label").asStr()
+        doc = ""
+        if it.has("documentation") {
+            dv = it.get("documentation")
+            if dv.kind() == "string" { doc = dv.asStr() }
+            else if dv.kind() == "object" && dv.has("value") { doc = dv.get("value").asStr() }
+        }
+        ps: List<str> = []
+        if it.has("parameters") && it.get("parameters").kind() == "array" {
+            parr = it.get("parameters")
+            for pi in range(parr.len()) {
+                p = parr.at(pi)
+                if p.kind() == "object" && p.has("label") { ps.push(p.get("label").asStr()) }
+            }
+        }
+        sh.signatures.push(LspSignatureInfo(lbl, doc, ps))
+    }
+    return sh
+}
+
+# Local fallback signature help for `.up` files when inside `funcName(arg0, arg1`
+func signatureHelpLocal(source: str, lineOneBased: int, colOneBased: int) -> LspSignatureHelp {
+    sh = LspSignatureHelp()
+    lines = source.split("\n")
+    if lineOneBased < 1 || lineOneBased > len(lines) { return sh }
+    ln = lines[lineOneBased - 1]
+    pos = clamp(colOneBased - 1, 0, len(ln))
+    # Walk backwards to find active unclosed '(' and count top-level commas
+    depth = 0
+    commas = 0
+    openIdx = -1
+    i = pos - 1
+    while i >= 0 {
+        b = ln.byteAt(i)
+        if b == 41 { depth += 1 }
+        else if b == 40 {
+            if depth == 0 {
+                openIdx = i
+                break
+            }
+            depth -= 1
+        } else if b == 44 && depth == 0 {
+            commas += 1
+        }
+        i -= 1
+    }
+    if openIdx <= 0 { return sh }
+    # Extract identifier right before '('
+    endId = openIdx
+    startId = endId - 1
+    while startId >= 0 {
+        b = ln.byteAt(startId)
+        ok = (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95
+        if !ok { break }
+        startId -= 1
+    }
+    startId += 1
+    if startId >= endId { return sh }
+    fnName = ln.readN(startId, endId - startId).toStr()
+    needle = "func " + fnName + "("
+    for li in range(len(lines)) {
+        tr = lines[li].trim()
+        if tr.startsWith(needle) {
+            pOpen = tr.indexOf("(")
+            pClose = tr.indexOf(")")
+            params: List<str> = []
+            if pOpen >= 0 && pClose > pOpen + 1 {
+                rawP = tr.readN(pOpen + 1, pClose - pOpen - 1).toStr().split(",")
+                for pi in range(len(rawP)) {
+                    pt = rawP[pi].trim()
+                    if pt != "" { params.push(pt) }
+                }
+            }
+            sigLbl = tr
+            if sigLbl.endsWith("{") {
+                sigLbl = sigLbl.readN(0, len(sigLbl) - 1).toStr().trim()
+            }
+            sh.signatures.push(LspSignatureInfo(sigLbl, "Defined at line " + str(li + 1), params))
+            sh.activeSignature = 0
+            sh.activeParameter = commas
+            break
+        }
+    }
+    return sh
+}
+
+func buildPreviewDiffLines(beforeText: str, afterText: str) -> List<str> {
+    out: List<str> = []
+    bLines = beforeText.split("\n")
+    aLines = afterText.split("\n")
+    n = max(len(bLines), len(aLines))
+    for i in range(n) {
+        hasB = i < len(bLines)
+        hasA = i < len(aLines)
+        if hasB && hasA && bLines[i] == aLines[i] { continue }
+        if hasB { out.push("- L" + str(i + 1) + ": " + bLines[i]) }
+        if hasA { out.push("+ L" + str(i + 1) + ": " + aLines[i]) }
+    }
+    return out
+}
+
+func isRenameKeywordBlocked(name: str) -> bool {
+    if name == "" { return true }
+    kws = ["func", "class", "enum", "if", "else", "for", "while", "return", "import", "from", "nil", "true", "false"]
+    for i in range(len(kws)) {
+        if name == kws[i] { return true }
+    }
+    return false
+}
+
+func applyLspRenameWithRollback(rootDir: str, preview: LspRenamePreview) -> LspRenameBackup? {
+    if !preview.canApply() { return nil }
+    # Verify disk hashes match preview before writing anything
+    for i in range(len(preview.files)) {
+        fp = preview.files[i]
+        full = path.join(rootDir, fp.relPath)
+        if !file.exists(full) { return nil }
+        curText = file.readAll(full)
+        if crypto.sha256(curText) != fp.beforeHash {
+            fp.hasConflict = true
+            fp.conflictReason = "File modified on disk since preview"
+            preview.conflictCount += 1
+            return nil
+        }
+    }
+    backup = LspRenameBackup("lsp_rn_" + str(time.nowMs()))
+    for i in range(len(preview.files)) {
+        fp = preview.files[i]
+        backup.fileOrder.push(fp.relPath)
+        backup.originals.set(fp.relPath, fp.beforeText)
+        backup.hashes.set(fp.relPath, fp.beforeHash)
+    }
+    for i in range(len(preview.files)) {
+        fp = preview.files[i]
+        full = path.join(rootDir, fp.relPath)
+        file.writeAll(full, fp.afterText)
+    }
+    return backup
+}
+
+func rollbackLspRename(rootDir: str, backup: LspRenameBackup) -> int {
+    restored = 0
+    for i in range(len(backup.fileOrder)) {
+        rp = backup.fileOrder[i]
+        if !backup.originals.has(rp) { continue }
+        full = path.join(rootDir, rp)
+        file.writeAll(full, backup.originals.get(rp))
+        restored += 1
+    }
+    return restored
+}

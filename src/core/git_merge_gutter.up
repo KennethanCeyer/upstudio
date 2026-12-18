@@ -1,0 +1,173 @@
+# upstudio/src/core/git_merge_gutter.up - Git inline gutter change markers & 3-way merge conflict parser/resolver
+
+class MergeConflictBlock {
+    index: int
+    startLine: int
+    baseLine: int
+    sepLine: int
+    endLine: int
+    currentLabel: str
+    incomingLabel: str
+    currentLines: List<str>
+    baseLines: List<str>
+    incomingLines: List<str>
+
+    func init(index: int, startLine: int, baseLine: int, sepLine: int, endLine: int, currentLabel: str, incomingLabel: str) {
+        this.index = index
+        this.startLine = startLine
+        this.baseLine = baseLine
+        this.sepLine = sepLine
+        this.endLine = endLine
+        this.currentLabel = currentLabel
+        this.incomingLabel = incomingLabel
+        this.currentLines = []
+        this.baseLines = []
+        this.incomingLines = []
+    }
+
+    func hasBase() -> bool {
+        return this.baseLine > 0
+    }
+}
+
+func parseHunkCount(hdr: str, prefix: str) -> int {
+    pos = hdr.indexOf(prefix)
+    if pos < 0 { return 1 }
+    rest = hdr.readN(pos + len(prefix), len(hdr) - pos - len(prefix)).toStr()
+    i = 0
+    while i < len(rest) && rest.byteAt(i) >= 48 && rest.byteAt(i) <= 57 { i += 1 }
+    if i >= len(rest) || rest.byteAt(i) != 44 { return 1 }
+    j = i + 1
+    while j < len(rest) && rest.byteAt(j) >= 48 && rest.byteAt(j) <= 57 { j += 1 }
+    if j == i + 1 { return 1 }
+    return rest.readN(i + 1, j - i - 1).toStr().toInt()
+}
+
+func parseHunkStart(hdr: str, prefix: str) -> int {
+    pos = hdr.indexOf(prefix)
+    if pos < 0 { return 1 }
+    rest = hdr.readN(pos + len(prefix), len(hdr) - pos - len(prefix)).toStr()
+    end = 0
+    while end < len(rest) && rest.byteAt(end) >= 48 && rest.byteAt(end) <= 57 { end += 1 }
+    if end == 0 { return 1 }
+    return rest.readN(0, end).toStr().toInt()
+}
+
+# Parse `git diff -U0` output into lineNumber -> "added" | "modified" | "deleted"
+func parseGutterChanges(unifiedZeroDiff: str) -> Map<int, str> {
+    out = Map<int, str>()
+    if unifiedZeroDiff.trim() == "" { return out }
+    lines = unifiedZeroDiff.split("\n")
+    for i in range(len(lines)) {
+        ln = lines[i]
+        if !ln.startsWith("@@ ") { continue }
+        oldCount = parseHunkCount(ln, "-")
+        newStart = parseHunkStart(ln, "+")
+        newCount = parseHunkCount(ln, "+")
+        if newCount == 0 {
+            markerLine = max(1, newStart)
+            out.set(markerLine, "deleted")
+        } else if oldCount == 0 {
+            for k in range(newCount) {
+                out.set(newStart + k, "added")
+            }
+        } else {
+            for k in range(newCount) {
+                out.set(newStart + k, "modified")
+            }
+        }
+    }
+    return out
+}
+
+# Parse standard 2-way (<<<<<<< / ======= / >>>>>>>) and 3-way diff3 (<<<<<<< / ||||||| / ======= / >>>>>>>) conflict blocks
+func detectMergeConflicts(content: str) -> List<MergeConflictBlock> {
+    out: List<MergeConflictBlock> = []
+    if !content.contains("<<<<<<<") { return out }
+    lines = content.split("\n")
+    n = len(lines)
+    i = 0
+    while i < n {
+        if lines[i].startsWith("<<<<<<<") {
+            sLine = i + 1
+            curLbl = lines[i].readN(7, len(lines[i]) - 7).toStr().trim()
+            bLine = 0
+            sepLine = 0
+            eLine = 0
+            curLines: List<str> = []
+            baseLines: List<str> = []
+            incLines: List<str> = []
+            incLbl = ""
+            section = 0
+            j = i + 1
+            while j < n {
+                lj = lines[j]
+                if lj.startsWith("|||||||") && section == 0 {
+                    bLine = j + 1
+                    section = 1
+                } else if lj.startsWith("=======") && (section == 0 || section == 1) {
+                    sepLine = j + 1
+                    section = 2
+                } else if lj.startsWith(">>>>>>>") && section == 2 {
+                    eLine = j + 1
+                    incLbl = lj.readN(7, len(lj) - 7).toStr().trim()
+                    break
+                } else {
+                    if section == 0 { curLines.push(lj) }
+                    else if section == 1 { baseLines.push(lj) }
+                    else { incLines.push(lj) }
+                }
+                j += 1
+            }
+            if sepLine > 0 && eLine > sepLine {
+                blk = MergeConflictBlock(len(out), sLine, bLine, sepLine, eLine, curLbl, incLbl)
+                blk.currentLines = curLines
+                blk.baseLines = baseLines
+                blk.incomingLines = incLines
+                out.push(blk)
+                i = j + 1
+                continue
+            }
+        }
+        i += 1
+    }
+    return out
+}
+
+# Resolve conflictIdx using mode: "current", "incoming", "both", or "base"
+func resolveMergeConflict(content: str, conflictIdx: int, mode: str) -> str {
+    blocks = detectMergeConflicts(content)
+    if conflictIdx < 0 || conflictIdx >= len(blocks) { return content }
+    blk = blocks[conflictIdx]
+    lines = content.split("\n")
+    out: List<str> = []
+    for i in range(blk.startLine - 1) {
+        out.push(lines[i])
+    }
+    if mode == "current" {
+        for i in range(len(blk.currentLines)) { out.push(blk.currentLines[i]) }
+    } else if mode == "incoming" {
+        for i in range(len(blk.incomingLines)) { out.push(blk.incomingLines[i]) }
+    } else if mode == "base" && blk.hasBase() {
+        for i in range(len(blk.baseLines)) { out.push(blk.baseLines[i]) }
+    } else {
+        for i in range(len(blk.currentLines)) { out.push(blk.currentLines[i]) }
+        for i in range(len(blk.incomingLines)) { out.push(blk.incomingLines[i]) }
+    }
+    for i in range(blk.endLine, len(lines)) {
+        out.push(lines[i])
+    }
+    return out.join("\n")
+}
+
+func resolveAllMergeConflicts(content: str, mode: str) -> str {
+    cur = content
+    guard = 0
+    while guard < 200 {
+        blocks = detectMergeConflicts(cur)
+        if len(blocks) == 0 { break }
+        cur = resolveMergeConflict(cur, 0, mode)
+        guard += 1
+    }
+    return cur
+}

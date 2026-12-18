@@ -1,0 +1,228 @@
+# upstudio/src/ide/scene_modals.up - Command Palette & Unsaved Changes confirmation modal renderers
+
+import UpStudioApp from ide.studio_app
+import PaletteCommand from ide.layout
+import PaletteMatchEntry from ide.palette_mgr
+import IdePalette, IdeScene, truncateText, estimateTextWidthPx, paintImePreedit, paintScrollbar, formatShortcutForPlatform from ide.scene_types
+import UI_PALETTE_MAX_W, UI_PALETTE_ROW_H from ide.ui_tokens
+
+func buildPaletteMatchesImpl(app: UpStudioApp) -> List<PaletteMatchEntry> {
+    return app.paletteMgr.buildEverywhereMatches(
+        app.layout.paletteMode,
+        app.paletteQuery,
+        app.layout.commands,
+        app.workspace,
+        app.indexer,
+        app.remote
+    )
+}
+
+func buildPaletteResultsImpl(app: UpStudioApp) -> List<PaletteCommand> {
+    matches = buildPaletteMatchesImpl(app)
+    out: List<PaletteCommand> = []
+    for i in range(len(matches)) {
+        c = matches[i].cmd
+        out.push(PaletteCommand(c.id, c.label, c.shortcut, c.category))
+    }
+    return out
+}
+
+func paintHighlightedPaletteLabel(sc: IdeScene, pal: IdePalette, label: str, maxChars: int, positions: List<int>, x: float, y: float) -> nil {
+    shown = truncateText(label, maxChars)
+    if len(positions) == 0 {
+        sc.text(shown, x, y, pal.textPrimary, "uiSm")
+        return
+    }
+    # Build O(1) highlight mask for visible character indices
+    hitMap = Map<int, bool>()
+    for i in range(len(positions)) {
+        if positions[i] >= 0 && positions[i] < len(shown) {
+            hitMap.set(positions[i], true)
+        }
+    }
+    if len(hitMap) == 0 {
+        sc.text(shown, x, y, pal.textPrimary, "uiSm")
+        return
+    }
+    # Paint contiguous runs so matched glyphs stand out with bold + crisp underline indicator
+    curX = x
+    i = 0
+    n = len(shown)
+    while i < n {
+        isHit = hitMap.has(i)
+        j = i + 1
+        while j < n && hitMap.has(j) == isHit {
+            j += 1
+        }
+        seg = shown.readN(i, j - i).toStr()
+        segW = estimateTextWidthPx(seg, 6.8)
+        if isHit {
+            sc.roundRect(curX - 0.5, y - 1.0, segW + 1.0, 15.0, 3.0, pal.bgElevated, 0.92)
+            sc.text(seg, curX, y, pal.textPrimary, "uiBold")
+            sc.line(curX, y + 13.5, curX + segW, y + 13.5, pal.textPrimary, 1.2)
+        } else {
+            sc.text(seg, curX, y, pal.textSecondary, "uiSm")
+        }
+        curX += segW
+        i = j
+    }
+}
+
+func paintCommandPalette(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, h: int) -> nil {
+    if !app.layout.paletteOpen { return }
+    sc.fillRect(0.0, 0.0, float(w), float(h), 0x000000, 0.44)
+    mw = clamp(w / 2, 480, 640)
+    mh = 408
+    mx = (w - mw) / 2
+    my = 68
+    sc.popover(float(mx), float(my), float(mw), float(mh), 12.0, pal.bgSubtle, pal.borderFocus)
+    sc.addScrollRegion("palette", "palette", mx, my, mw, mh)
+    sc.pushClip(float(mx), float(my), float(mw), float(mh))
+
+    # Top Mode Tabs: All | Actions | Files | Symbols + right-aligned hint
+    pModes = ["all", "actions", "files", "symbols"]
+    pLabels = ["All", "Actions", "Files", "Symbols"]
+    tx = mx + 14
+    ty = my + 10
+    for i in range(len(pModes)) {
+        act = app.layout.paletteMode == pModes[i]
+        tw = len(pLabels[i]) * 7 + 18
+        if act {
+            sc.surface(float(tx), float(ty), float(tw), 22.0, 6.0, pal.bgActive)
+        }
+        fg = pal.textMuted
+        if act { fg = pal.textPrimary }
+        sc.text(pLabels[i], float(tx + 9), float(ty + 4), fg, "uiSm")
+        sc.addHit("action", "palette.mode:" + pModes[i], tx, ty, tw, 22)
+        tx += tw + 4
+    }
+    hintTxt = "Tab: switch · Shift×2"
+    if app.layout.paletteMode == "actions" {
+        hintTxt = formatShortcutForPlatform("Cmd+Shift+A", app.platformName) + " · Actions"
+    }
+    sc.text(hintTxt, float(mx + mw - len(hintTxt) * 7 - 16), float(ty + 5), pal.textMuted, "monoSm")
+
+    # Search input bar
+    inBoxY = my + 38
+    sc.surface(float(mx + 14), float(inBoxY), float(mw - 28), 34.0, 8.0, pal.bgCanvas)
+    sc.icon("search", float(mx + 24), float(inBoxY + 10), 14.0, pal.textMuted)
+    pre = ""
+    if app.imeComposing && app.imePreedit != "" && app.activeImeTarget() == "palette" {
+        pre = app.imePreedit
+    }
+    inX = float(mx + 46)
+    inY = float(inBoxY + 9)
+    ph = "Search everywhere: files, symbols, actions, SSH…"
+    if app.layout.paletteMode == "actions" { ph = "Find action by name, category, or shortcut…" }
+    else if app.layout.paletteMode == "files" { ph = "Go to file in workspace…" }
+    else if app.layout.paletteMode == "symbols" { ph = "Go to symbol in workspace…" }
+
+    if app.paletteQuery == "" && pre == "" {
+        sc.text(truncateText(ph, (mw - 76) / 7), inX, inY, pal.textMuted, "ui")
+        sc.line(inX, float(inBoxY + 8), inX, float(inBoxY + 25), pal.textPrimary, 1.5)
+        app.setImeCaret(inX, float(inBoxY + 8), 18.0)
+    } else {
+        shownQ = truncateText(app.paletteQuery, max(24, (mw - 84) / 7))
+        sc.text(shownQ, inX, inY, pal.textPrimary, "ui")
+        cx = inX + estimateTextWidthPx(shownQ, 7.0)
+        if pre != "" {
+            pw = paintImePreedit(sc, pre, cx, inY, 17.0, 7.0, pal.textPrimary, "ui")
+            app.setImeCaret(cx + pw, float(inBoxY + 8), 18.0)
+        } else {
+            sc.line(cx, float(inBoxY + 8), cx, float(inBoxY + 25), pal.textPrimary, 1.5)
+            app.setImeCaret(cx, float(inBoxY + 8), 18.0)
+        }
+    }
+
+    matches = buildPaletteMatchesImpl(app)
+    maxRows = 10
+    pStart = clamp(app.layout.paletteScroll, 0, max(0, len(matches) - maxRows))
+    visCount = min(max(0, len(matches) - pStart), maxRows)
+    selIdx = 0
+    if visCount > 0 {
+        selIdx = clamp(app.layout.paletteSelectedIdx, 0, visCount - 1)
+    }
+    ry = my + 82
+    if visCount == 0 {
+        sc.surface(float(mx + 14), float(ry), float(mw - 28), 72.0, 8.0, pal.bgCanvas)
+        sc.icon("search", float(mx + 26), float(ry + 16), 14.0, pal.textMuted)
+        sc.text("No matching results for \"" + truncateText(app.paletteQuery.trim(), 32) + "\"", float(mx + 48), float(ry + 14), pal.textPrimary, "uiSm")
+        sc.text("Try fuzzy initials (e.g. \"fmt\", \"dbg\"), press Tab to switch scope, or Esc to close.", float(mx + 48), float(ry + 38), pal.textMuted, "monoSm")
+    }
+    for i in range(visCount) {
+        entry = matches[pStart + i]
+        c = entry.cmd
+        if i == selIdx {
+            sc.surface(float(mx + 14), float(ry), float(mw - 32), 28.0, 7.0, pal.bgActive)
+        }
+        sc.text(truncateText(c.category, 10), float(mx + 24), float(ry + 7), pal.tokKeyword, "monoSm")
+        scFmt = formatShortcutForPlatform(c.shortcut, app.platformName)
+        recReserve = 0
+        if entry.isRecent { recReserve = 56 }
+        scReserve = 16 + recReserve
+        if scFmt != "" { scReserve = len(scFmt) * 7 + 26 + recReserve }
+        lblMax = max(14, (mw - 108 - scReserve) / 7)
+        paintHighlightedPaletteLabel(sc, pal, c.label, lblMax, entry.matchPositions, float(mx + 104), float(ry + 7))
+        rightX = mx + mw - 22
+        if scFmt != "" {
+            scW = len(scFmt) * 7
+            rightX -= scW
+            sc.text(scFmt, float(rightX), float(ry + 7), pal.textMuted, "monoSm")
+            rightX -= 8
+        }
+        if entry.isRecent {
+            recW = 48
+            rightX -= recW
+            sc.surface(float(rightX), float(ry + 5), float(recW), 18.0, 4.0, pal.bgElevated)
+            sc.text("Recent", float(rightX + 5), float(ry + 8), pal.textSecondary, "monoSm")
+        }
+        sc.addHit("paletteRun", c.id, mx + 14, ry, mw - 32, 28)
+        ry += 30
+    }
+    paintScrollbar(sc, pal, mx + mw - 10, my + 82, mh - 92, pStart, maxRows, len(matches))
+    sc.popClip()
+}
+
+func paintUnsavedChangesModal(sc: IdeScene, app: UpStudioApp, pal: IdePalette, w: int, h: int) -> nil {
+    if !app.unsavedPrompt.open { return }
+    sc.fillRect(0.0, 0.0, float(w), float(h), 0x000000, 0.52)
+    mw = clamp(w / 2, 420, 520)
+    mh = 186
+    mx = (w - mw) / 2
+    my = max(72, (h - mh) / 2 - 20)
+    sc.popover(float(mx), float(my), float(mw), float(mh), 10.0, pal.bgSubtle, pal.borderFocus)
+    sc.pushClip(float(mx), float(my), float(mw), float(mh))
+
+    sc.icon("warn", float(mx + 20), float(my + 22), 16.0, pal.warnYellow)
+    sc.text(truncateText(app.unsavedPrompt.headline(), max(28, (mw - 68) / 7)), float(mx + 44), float(my + 21), pal.textPrimary, "uiTitle")
+    sc.text(truncateText(app.unsavedPrompt.detailLine(), max(32, (mw - 68) / 7)), float(mx + 44), float(my + 48), pal.textSecondary, "uiSm")
+    sc.text("Keys: Enter / S = Save · D = Don't Save · Esc = Cancel · Tab = Switch", float(mx + 44), float(my + 74), pal.textMuted, "monoSm")
+    sc.line(float(mx + 16), float(my + 114), float(mx + mw - 16), float(my + 114), pal.borderHairline, 1.0)
+
+    btnLabels = ["Save", "Don't Save", "Cancel"]
+    btnActions = ["unsaved.save", "unsaved.discard", "unsaved.cancel"]
+    btnWidths = [96, 118, 92]
+    totalBtnW = 96 + 118 + 92 + 20
+    bx = mx + mw - totalBtnW - 20
+    by = my + 132
+    for i in range(3) {
+        bw = btnWidths[i]
+        sel = app.unsavedPrompt.selectedButton == i
+        bg = pal.bgElevated
+        fg = pal.textSecondary
+        if sel {
+            bg = pal.bgActive
+            fg = pal.textPrimary
+        }
+        sc.surface(float(bx), float(by), float(bw), 32.0, 6.0, bg)
+        if sel {
+            sc.strokeRoundRect(float(bx), float(by), float(bw), 32.0, 6.0, pal.borderFocus, 1.0)
+        }
+        lblX = bx + (bw - len(btnLabels[i]) * 7) / 2
+        sc.text(btnLabels[i], float(lblX), float(by + 9), fg, "uiSm")
+        sc.addHit("action", btnActions[i], bx, by, bw, 32)
+        bx += bw + 10
+    }
+    sc.popClip()
+}
+
