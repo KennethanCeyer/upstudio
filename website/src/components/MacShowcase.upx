@@ -204,16 +204,16 @@ func getStagePalette(isLight) {
 
 func drawEditorLspScene(ctx, w, h, t, pal, state, reduced) {
     const enter = state.enter
-    const edX = w * 0.242
-    const edY = h * 0.105
-    const edW = w * 0.442
-    const edH = h * 0.542
+    const edX = w * 0.216
+    const edY = h * 0.146
+    const edW = w * 0.486
+    const edH = h * 0.568
 
     // 1. Live minimap scroll thumb + overview ruler diagnostic ticks
-    const mmX = w * 0.688
-    const mmY = h * 0.112
+    const mmX = w * 0.707
+    const mmY = h * 0.148
     const mmW = w * 0.044
-    const mmH = h * 0.522
+    const mmH = h * 0.562
     const targetThumb = reduced ? 0.24 : (0.14 + (Math.sin(t * 0.72) * 0.5 + 0.5) * 0.42)
     state.scrollPos = reduced ? targetThumb : stepDampedProgress(state.scrollPos, targetThumb, 0.016, 5.5, 1.4)
 
@@ -303,10 +303,10 @@ func drawEditorLspScene(ctx, w, h, t, pal, state, reduced) {
 
 func drawDebuggerScene(ctx, w, h, t, pal, state, reduced) {
     const enter = state.enter
-    const edX = w * 0.242
-    const edY = h * 0.105
-    const edW = w * 0.492
-    const edH = h * 0.542
+    const edX = w * 0.216
+    const edY = h * 0.146
+    const edW = w * 0.535
+    const edH = h * 0.568
 
     // Step across 4 execution lines smoothly
     const stepIdx = reduced ? 1 : (Math.floor(t / 1.75) % 4)
@@ -379,10 +379,10 @@ func drawDebuggerScene(ctx, w, h, t, pal, state, reduced) {
     ctx.fillText(chipText, chipX + 8, activeY + lineH * 0.5)
 
     // Bottom Call Stack frame highlight + execution trace playhead
-    const dockX = w * 0.244
-    const dockY = h * 0.672
-    const dockW = w * 0.492
-    const dockH = h * 0.284
+    const dockX = w * 0.216
+    const dockY = h * 0.728
+    const dockW = w * 0.535
+    const dockH = h * 0.238
 
     // Synchronized Call Stack row highlight on left half of bottom dock
     const frameH = Math.max(14, dockH * 0.13)
@@ -503,11 +503,11 @@ func drawProfilerScene(ctx, w, h, t, pal, state, reduced) {
     state.panelOpen = reduced ? 1 : stepDampedProgress(state.panelOpen, targetOpen, 0.016, 9.0, 2.8)
     const open = state.panelOpen
 
-    const fullH = h * 0.435
+    const fullH = h * 0.445
     const curH = fullH * (0.35 + 0.65 * open)
-    const dockX = w * 0.242
-    const dockW = w * 0.496
-    const dockY = h * 0.962 - curH
+    const dockX = w * 0.216
+    const dockW = w * 0.535
+    const dockY = h * 0.968 - curH
 
     ctx.save()
     ctx.globalAlpha = clamp(open * 1.15, 0, 1)
@@ -617,10 +617,10 @@ func drawDualViewersScene(ctx, w, h, t, pal, state, reduced) {
     const targetSplit = reduced ? 0.50 : (0.50 + Math.sin(t * 0.65) * 0.025)
     state.splitRatio = reduced ? targetSplit : stepDampedProgress(state.splitRatio, targetSplit, 0.016, 7.5, 1.8)
 
-    const wsX = w * 0.242
-    const wsY = h * 0.102
-    const wsW = w * 0.496
-    const wsH = h * 0.548
+    const wsX = w * 0.216
+    const wsY = h * 0.144
+    const wsW = w * 0.535
+    const wsH = h * 0.574
     const divX = wsX + wsW * state.splitRatio
 
     ctx.save()
@@ -891,6 +891,7 @@ func drawPaletteScene(ctx, w, h, t, pal, state, reduced) {
 export func MacShowcase({ theme }) {
     const mode = theme === "light" ? "light" : "dark"
     const [activeIdx, setActiveIdx] = useState(0)
+    const [prevIdx, setPrevIdx] = useState(0)
     const [reducedMotion, setReducedMotion] = useState(false)
 
     const trackRef = useRef(null)
@@ -918,6 +919,13 @@ export func MacShowcase({ theme }) {
         splitRatio: 0.84,
         paletteRowY: 0
     })
+
+    const updateActiveIdx = (nextIdx) => {
+        if nextIdx === activeIdxRef.current { return }
+        setPrevIdx(activeIdxRef.current)
+        activeIdxRef.current = nextIdx
+        setActiveIdx(nextIdx)
+    }
 
     activeIdxRef.current = activeIdx
     themeRef.current = mode
@@ -960,7 +968,7 @@ export func MacShowcase({ theme }) {
                         const rawIdx = entry.target.getAttribute("data-chapter-idx")
                         const parsed = parseInt(rawIdx, 10)
                         if !isNaN(parsed) && parsed >= 0 && parsed < CHAPTERS.length {
-                            setActiveIdx(parsed)
+                            updateActiveIdx(parsed)
                         }
                     }
                 }
@@ -1180,7 +1188,7 @@ export func MacShowcase({ theme }) {
     }, [theme, reducedMotion, activeIdx])
 
     const selectChapter = (idx) => {
-        setActiveIdx(idx)
+        updateActiveIdx(idx)
         if typeof window === "undefined" { return }
 
         // Mobile horizontal snap sync
@@ -1219,7 +1227,7 @@ export func MacShowcase({ theme }) {
         if !mTrack || mTrack.clientWidth <= 0 { return }
         const idx = clamp(Math.round(mTrack.scrollLeft / mTrack.clientWidth), 0, CHAPTERS.length - 1)
         if idx !== activeIdxRef.current {
-            setActiveIdx(idx)
+            updateActiveIdx(idx)
         }
     }
 
@@ -1385,16 +1393,22 @@ export func MacShowcase({ theme }) {
                         </div>
 
                         <div className={isZoomOut ? "ide-workspace-surface is-overview" : "ide-workspace-surface"}>
-                            {CHAPTERS.map((ch, idx) => (
-                                <img
+                            {CHAPTERS.map((ch, idx) => {
+                                let layerCls = "ide-capture-layer"
+                                if idx === activeIdx {
+                                    layerCls = "ide-capture-layer is-active"
+                                } else if idx === prevIdx {
+                                    layerCls = "ide-capture-layer is-prev"
+                                }
+                                return <img
                                     key={ch.id}
                                     src={"/images/" + ch.fileBase + "_" + mode + ".webp"}
                                     alt={"UpStudio IDE: " + ch.title}
-                                    className={idx === activeIdx ? "ide-capture-layer is-active" : "ide-capture-layer"}
-                                    loading={idx === 0 ? "eager" : "lazy"}
+                                    className={layerCls}
+                                    loading="eager"
                                     decoding="async"
                                 />
-                            ))}
+                            })}
                         </div>
 
                         <canvas
