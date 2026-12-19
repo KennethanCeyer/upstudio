@@ -1,0 +1,207 @@
+export const REMOTE_VIEWERS_EXT_CHAPTERS = [
+    {
+        slug: "ssh-remote",
+        group: "Remote, Viewers & Extensibility",
+        title: "SSH Remote Development",
+        subtitle: "Auto-discover ~/.ssh/config hosts, probe remote up toolchains, manage .upstudio/remotes.json, and forward ports.",
+        description: "UpStudio connects to Linux and macOS build servers over standard OpenSSH (`BatchMode=yes`, `ProxyJump`, `IdentityFile`, `ForwardAgent`) — without installing heavyweight remote server daemons.",
+        sections: [
+            {
+                id: "ssh-mental-model",
+                heading: "Lightweight Native OpenSSH vs. Heavy Server Daemons",
+                paragraphs: [
+                    "Unlike VS Code Remote-SSH (which downloads and runs a 150+ MB Node.js remote server binary on every target machine), UpStudio drives your system's native `ssh` binary directly. That means instant connections to locked-down staging boxes, ARM64 SBCs, GPU training nodes, and corporate bastion jump hosts."
+                ],
+                steps: [
+                    {
+                        title: "Auto-discover existing ~/.ssh/config hosts",
+                        text: "On startup, `SshRemoteManager` parses `Host`, `HostName`, `User`, `Port`, `IdentityFile`, `ProxyJump`, and `ForwardAgent` blocks from `~/.ssh/config` (skipping wildcard `Host *` entries) and populates the Left Remote SSH rail."
+                    },
+                    {
+                        title: "Save team-friendly aliases in .upstudio/remotes.json",
+                        text: "Run `upstudio ssh dev@prod-up.internal:/srv/upstudio` to register a host + remote workspace directory without storing private keys or passphrases."
+                    },
+                    {
+                        title: "Probe toolchain & forward ports",
+                        text: "Click **Probe** (or run `upstudio --ssh-probe prod-up`) to verify OS/architecture, `up` version, and round-trip latency, then enable local port forwards for `:4321` (`up lsp` bridge) or `:3000` (dev preview)."
+                    }
+                ],
+                widget: {
+                    kind: "ide-capture",
+                    macDark: "/docs/mac_agent_dark.webp",
+                    macLight: "/docs/mac_agent_light.webp",
+                    winDark: "/docs/win_agent_dark.webp",
+                    winLight: "/docs/win_agent_light.webp",
+                    alt: "UpStudio Remote SSH panel connected to prod-up with forwarded ports and SSH terminal tab",
+                    caption: "Left Remote SSH panel listing configured hosts (prod-up, gpu-node), active status bar SSH pill, and live SSH terminal tab."
+                }
+            },
+            {
+                id: "ssh-cli-and-config",
+                heading: "CLI Commands, `~/.ssh/config` & `.upstudio/remotes.json`",
+                codeTitle: "Register, list, and probe SSH hosts from CLI",
+                codeLang: "bash",
+                code: "# Save a remote workspace profile and print an ~/.ssh/config snippet\nupstudio ssh dev@10.24.0.18:/srv/upstudio\n\n# Custom SSH port syntax\nupstudio ssh ssh://ml@10.24.0.42:2222/workspace/up\n\n# List all auto-discovered (~/.ssh/config) and workspace-saved hosts\nupstudio --ssh-list\n\n# Probe connectivity, OS, up compiler availability, and RTT latency\nupstudio --ssh-probe prod-up",
+                note: "Click the bottom-left `Local` / `SSH: <alias>` pill in the status bar at any time to switch hosts or disconnect back to your local workspace."
+            },
+            {
+                id: "ssh-config-schemas",
+                heading: "Example `.upstudio/remotes.json` & Port Forwarding",
+                codeTitle: ".upstudio/remotes.json (safe to commit to Git)",
+                codeLang: "json",
+                code: "{\n  \"version\": \"0.2.0\",\n  \"remotes\": [\n    {\n      \"alias\": \"prod-up\",\n      \"hostName\": \"10.24.0.18\",\n      \"user\": \"dev\",\n      \"port\": 22,\n      \"identityFile\": \"~/.ssh/id_ed25519\",\n      \"proxyJump\": \"bastion.internal\",\n      \"workspacePath\": \"/srv/upstudio\"\n    }\n  ]\n}"
+            },
+            {
+                id: "ssh-troubleshooting",
+                heading: "Common SSH Pitfalls & Fixes",
+                callout: {
+                    tone: "warning",
+                    title: "BatchMode=yes requires key-based auth",
+                    body: "UpStudio probes hosts with `ssh -o BatchMode=yes -o ConnectTimeout=5` so the IDE never hangs waiting for an interactive password prompt. Load your key into `ssh-agent` (`ssh-add ~/.ssh/id_ed25519`) and accept the host key once with `ssh dev@host true`."
+                },
+                bullets: [
+                    "**Permission denied (publickey):** Check `chmod 600 ~/.ssh/id_ed25519`, verify `IdentityFile` in `~/.ssh/config`, and run `ssh -v <alias>`.",
+                    "**Remote `up:missing`:** Install `up` v0.4.2 on the remote host (`curl -fsSL https://uplang.dev/install.sh | sh`) and ensure `~/.up/bin` is exported in non-interactive shells (`~/.profile` or `/etc/profile.d/`).",
+                    "**Port already in use (`ExitOnForwardFailure=yes`):** Change the local port in the Remote SSH panel (e.g., `13000 -> 127.0.0.1:3000`)."
+                ]
+            },
+            {
+                id: "related-ssh",
+                heading: "Related Guides",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["integrated-terminal", "settings-config", "troubleshooting", "agent-harness"]
+                }
+            }
+        ]
+    },
+    {
+        slug: "rich-viewers",
+        group: "Remote, Viewers & Extensibility",
+        title: "Rich Viewers (Markdown, Images, Diff, CSV, JSON)",
+        subtitle: "Live Markdown Split/Preview, zero-dependency binary Image inspector, CSV grid with column stats, JSONPath queries, and Side-by-Side Diff.",
+        description: "Stop switching between your IDE, browser, spreadsheet app, and jq. UpStudio detects non-code files automatically (`src/core/viewer.up`) and opens purpose-built native viewers right inside editor tabs or split panes.",
+        sections: [
+            {
+                id: "markdown-viewer",
+                heading: "Live Markdown Viewer (Source / Split / Preview)",
+                paragraphs: [
+                    "Opening any `.md`, `.markdown`, or `.mdx` file launches UpStudio's native Markdown viewer in **Split** mode by default (editable source on the left, live rendered headings H1–H3, fenced code blocks, checklists, blockquotes, lists, tables, and rules on the right — each with independent scroll regions).",
+                    "Press `Cmd+Shift+V` (`Ctrl+Shift+V`) or click the view switcher bar to toggle between **Source**, **Split**, and **Preview**."
+                ]
+            },
+            {
+                id: "csv-json-image-viewers",
+                heading: "CSV Inspector, JSONPath Tree & Binary Image Inspector",
+                paragraphs: [
+                    "Open a `.csv` file in one split pane and a `.json` config or `.png`/`.webp`/`.svg` asset in the other. Every viewer runs natively in `up` with microsecond parsing latency:"
+                ],
+                table: {
+                    headers: ["File Extensions", "Viewer Mode", "Built-In Capabilities"],
+                    rows: [
+                        [".md, .markdown, .mdx", "Markdown Live Viewer", "Source / Split / Preview (`Cmd+Shift+V`), tables, checklists, code blocks"],
+                        [".csv, .tsv", "CSV Grid Inspector", "RFC-4180 quoted parsing, row filter, automatic min / max / average column stats"],
+                        [".json", "JSON Schema & Tree", "Syntax validation, 2-space pretty format, collapsible tree, `$.a.b.1` JSONPath queries"],
+                        [".png, .jpg, .webp, .gif, .bmp, .svg, .ico", "Image Header Inspector", "Reads binary headers directly for pixel dimensions, color format, file size, SVG `viewBox`"],
+                        ["Git modified files", "Side-by-Side Diff", "Synchronized base vs. working tree comparison + inline hunk staging/revert"]
+                    ]
+                },
+                widget: {
+                    kind: "ide-capture",
+                    macDark: "/docs/mac_viewers_dark.webp",
+                    macLight: "/docs/mac_viewers_light.webp",
+                    alt: "UpStudio split pane showing CSV Grid Inspector beside JSON Inspector",
+                    caption: "Vertical split view on macOS Apple Silicon displaying ide_speed.csv in the CSV Grid Inspector alongside extension.json in the JSON Inspector."
+                }
+            },
+            {
+                id: "viewers-cli",
+                heading: "Inspecting Files & Querying JSON/CSV from CLI",
+                codeTitle: "Open viewers and run JSONPath / CSV summary queries",
+                codeLang: "bash",
+                code: "# Inspect image dimensions, JSON validity, or CSV stats via --open\nupstudio --open docs/assets/upstudio.png\nupstudio --open extensions/up-fmt/extension.json\n\n# Evaluate a JSONPath query via builtin.json-schema\nupstudio --module builtin.json-schema query '{\"toolchain\":{\"lsp\":\"up lsp\"}}' toolchain.lsp\n\n# Compute numeric column statistics on CSV data\nupstudio --module builtin.csv-inspector summary $'ide,ms\\nupstudio,19.6\\nvscode,176.5'",
+                widget: {
+                    kind: "cli-output",
+                    title: "Observed Viewer & Query Output",
+                    command: "upstudio --open docs/assets/upstudio.png",
+                    stdout: "opened: docs/assets/upstudio.png | viewer: image | PNG 1024x1024 (10.5 KB)"
+                }
+            },
+            {
+                id: "related-viewers",
+                heading: "Related Guides",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["syntax-themes", "git-workflow", "modules-extensions", "editor-navigation"]
+                }
+            }
+        ]
+    },
+    {
+        slug: "modules-extensions",
+        group: "Remote, Viewers & Extensibility",
+        title: "Modules & Extension SDK",
+        subtitle: "Zero-copy in-process ModuleBus (6 built-in tools) plus sandboxed extension.json manifests and .up lifecycle hooks.",
+        description: "UpStudio separates always-on core productivity tools (running in-process over `ModuleBus` in microseconds) from installable user extensions declared with `extension.json` and explicit capability scopes.",
+        sections: [
+            {
+                id: "builtin-modules",
+                heading: "6 Built-In Zero-Copy Modules",
+                paragraphs: [
+                    "In VS Code, basic helpers like JSON formatting or Git status cross JSON-RPC serialization boundaries to a separate Node.js Extension Host. In UpStudio, six core tools compile directly into the IDE and dispatch over `ModuleBus` (`src/extensions/modules.up`) in 8 to 24 microseconds:"
+                ],
+                table: {
+                    headers: ["Module ID", "Category", "Commands", "Latency & Role"],
+                    rows: [
+                        ["builtin.up-fmt", "Formatter", "`format`", "~14 us — normalizes `.up` indentation, imports, and trailing spaces"],
+                        ["builtin.git-lens", "VCS", "`branch`, `status`, `diff`", "~3 ms — Git branch, dirty files, commit log, gutter markers"],
+                        ["builtin.csv-inspector", "Viewer", "`summary`, `filter`", "~19 us — CSV type inference, numeric stats, row filtering"],
+                        ["builtin.up-perf-hud", "Telemetry", "`snapshot`", "~8 us — startup latency, module call counts, memory HUD"],
+                        ["builtin.json-schema", "Viewer", "`format`, `query`", "~24 us — JSON validation, 2-space pretty print, JSONPath queries"],
+                        ["builtin.upterm-pane", "Terminal", "`exec`, `guard`", "~1 ms — integrated shell runner with destructive command guard"]
+                    ]
+                },
+                codeTitle: "List and invoke built-in modules via CLI",
+                codeLang: "bash",
+                code: "upstudio --modules\nupstudio --module builtin.up-fmt format \"func main() { print(1) }\"\nupstudio --module builtin.json-schema format '{\"ide\":\"upstudio\",\"modules\":6}'",
+                widget: {
+                    kind: "cli-output",
+                    title: "Observed Module Registry",
+                    command: "upstudio --modules",
+                    stdout: "Registered modules (6): builtin.up-fmt, builtin.git-lens, builtin.csv-inspector, builtin.up-perf-hud, builtin.json-schema, builtin.upterm-pane"
+                }
+            },
+            {
+                id: "extension-manifest",
+                heading: "Authoring a Custom Extension (`extension.json` + `main.up`)",
+                paragraphs: [
+                    "To package your own workflow (custom linters, code generators, deployment commands, or status bar badges), create a folder under `extensions/<your-id>/` containing an `extension.json` manifest and a `main.up` entrypoint.",
+                    "`ExtensionManager` (`src/extensions/manager.up`) validates every manifest before loading, enforces explicit capability declarations, and dispatches five lifecycle hooks: `onOpen`, `onSave`, `onCommand`, `onBuild`, and `onDiagnostic`."
+                ],
+                codeTitle: "extensions/my-team-check/extension.json",
+                codeLang: "json",
+                code: "{\n  \"id\": \"team.header-guard\",\n  \"name\": \"License Header Guard\",\n  \"version\": \"0.1.0\",\n  \"description\": \"Verifies SPDX license headers on save and provides a Quick Fix command\",\n  \"entry\": \"main.up\",\n  \"hooks\": [\"onOpen\", \"onSave\", \"onCommand\", \"onDiagnostic\"],\n  \"capabilities\": [\"editor.read\", \"editor.write\", \"status.badge\"]\n}"
+            },
+            {
+                id: "extension-sdk-code",
+                heading: "Implementing Lifecycle Hooks in `up`",
+                codeTitle: "extensions/my-team-check/main.up",
+                codeLang: "up",
+                code: "# License Header Guard — UpStudio Extension SDK example\n\nconst SPDX = \"# SPDX-License-Identifier: Apache-2.0\"\n\nfunc onSave(payload: str) -> str {\n    if payload.startsWith(SPDX) {\n        return \"ok:spdx-present\"\n    }\n    return \"warn:missing-spdx-header\"\n}\n\nfunc onCommand(arg: str) -> str {\n    if arg == \"insert-spdx\" {\n        return SPDX + \"\\n\"\n    }\n    return \"ok:\" + arg\n}",
+                callout: {
+                    tone: "info",
+                    title: "Least-privilege capabilities",
+                    body: "Extensions must declare capabilities (`editor.read`, `editor.write`, `status.badge`, `workspace.read`, `process.exec`) up front in `extension.json`. Users can disable or uninstall any extension instantaneously in the Left Modules panel (`Cmd+Shift+M`)."
+                }
+            },
+            {
+                id: "related-modules",
+                heading: "Related Guides",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["rich-viewers", "architecture", "settings-config", "integrated-terminal"]
+                }
+            }
+        ]
+    }
+]

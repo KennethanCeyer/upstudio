@@ -1,0 +1,13 @@
+export func CliOutputPanel({ title, command, stdout, caption }) {
+    return <div className="us-cli-panel" role="region" aria-label={title || "Observed command output"}>
+        <div className="us-cli-bar">
+            <span className="us-cli-title">
+                <i className="ri-terminal-box-line" aria-hidden="true" />
+                <span>{title || "Observed Output"}</span>
+            </span>
+            {command && <code className="us-cli-cmd tnum">{command}</code>}
+        </div>
+        <pre className="us-cli-pre tnum"><code>{stdout}</code></pre>
+        {caption && <p className="us-cli-caption">{caption}</p>}
+    </div>
+}

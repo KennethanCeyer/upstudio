@@ -1,0 +1,271 @@
+export const GETTING_STARTED_CHAPTERS = [
+    {
+        slug: "quick-start",
+        group: "Getting Started",
+        title: "Quick Start",
+        subtitle: "Open your first up workspace, inspect live diagnostics, and run native builds in 60 seconds.",
+        description: "UpStudio is a native desktop IDE written directly in the up language and upkit. There is no Electron shell, no JVM warm-up, and no language plugin pack to download — launch a single binary and start coding with live up lsp intelligence, udb/DAP debugging, profiling, and an integrated AI coding assistant.",
+        sections: [
+            {
+                id: "mental-model",
+                heading: "Mental Model (Coming from VS Code or JetBrains)",
+                callout: {
+                    tone: "tip",
+                    title: "Zero-setup native IDE",
+                    body: "If you already have `up` v0.4.2 installed, UpStudio automatically detects `up`, `up lsp`, `up lint`, and `up debug --dap` from your PATH or `upkg.toml` pin without installing extensions."
+                },
+                paragraphs: [
+                    "Developers migrating from VS Code or JetBrains IDEs will find familiar spatial ergonomics: a collapsible Left Activity Rail (Explorer, Search, Git, Debug, Tests, Outline, Remote SSH, Modules), a central multi-tab editor with optional vertical split and minimap, a Bottom Dock (Problems, Debug Console, Live Profiler, Multi-Tab Terminal), and a Right AI Coding Assistant dock.",
+                    "The key difference is architectural. Instead of hosting a Chromium renderer plus a separate Node.js Extension Host, UpStudio compiles with LLVM `-O3` to a single native binary using Cocoa/CoreText on macOS, Win32/DWM on Windows, and GTK3/Cairo on Linux. Six core tools run in-process over a zero-copy `ModuleBus`."
+                ],
+                table: {
+                    headers: ["Concept", "VS Code / JetBrains", "UpStudio Equivalent"],
+                    rows: [
+                        ["Command & Search Hub", "`Cmd+Shift+P` / Double `Shift`", "`Cmd+K`, `Shift+Shift` (Search Everywhere), or `Ctrl+Shift+A` (Find Action)"],
+                        ["Workspace Settings", "`.vscode/settings.json`", "`.upstudio/settings.json` layered over `~/.config/upstudio/settings.json`"],
+                        ["Language Intelligence", "Marketplace language plugin", "Built-in `up lsp` (LSP 3.17) + zero-copy highlighter for 21 languages"],
+                        ["Debugger Config", "`.vscode/launch.json`", "`.upstudio/launch.json` + `.upstudio/breakpoints.json` (`udb` & DAP)"],
+                        ["Remote Linux Editing", "Remote-SSH server daemon", "Native OpenSSH client (`~/.ssh/config` + `.upstudio/remotes.json`)"]
+                    ]
+                },
+                widget: {
+                    kind: "ide-capture",
+                    macDark: "/docs/mac_editor_dark.webp",
+                    macLight: "/docs/mac_editor_light.webp",
+                    winDark: "/docs/win_editor_dark.webp",
+                    winLight: "/docs/win_editor_light.webp",
+                    alt: "UpStudio main desktop workspace showing explorer, UpLight editor, and Problems dock",
+                    caption: "Real native UpStudio captures on macOS Apple Silicon (Retina 2x) and Windows x64 (Win32). Toggle Light/Dark mode in the top navigation bar to compare UpLight themes."
+                }
+            },
+            {
+                id: "sixty-second-setup",
+                heading: "60-Second Workspace Setup",
+                steps: [
+                    {
+                        title: "Install the standalone up toolchain and UpStudio",
+                        text: "Install `up` v0.4.2 first so `up lsp`, `up lint`, `up test`, and `up debug --dap` are available, then install UpStudio using the native installer or one-line shell script."
+                    },
+                    {
+                        title: "Create or open an up project",
+                        text: "Run `upstudio .` inside any directory containing `upkg.toml` (or launch UpStudio from Applications / Start Menu and pick a recent folder from the Empty State screen)."
+                    },
+                    {
+                        title: "Verify live diagnostics and build",
+                        text: "Open `src/main.up`. Live `up lsp` diagnostics appear immediately as squiggles and in the Problems dock. Press `Cmd+F9` (`Ctrl+F9` on Windows/Linux) to compile an optimized binary or `Ctrl+D` (`Shift+F9`) to start debugging."
+                    }
+                ],
+                codeTitle: "Quick start in terminal (macOS / Linux)",
+                codeLang: "bash",
+                code: "# 1. Install UpStudio binary and shell launcher\ncurl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh\n\n# 2. Verify installation and workspace indexing without opening a window\nupstudio --version\nupstudio --no-gui .\n\n# 3. Launch the native desktop IDE on the current folder\nupstudio .",
+                widget: {
+                    kind: "cli-output",
+                    title: "Observed Startup Probe",
+                    command: "upstudio --no-gui .",
+                    stdout: "upstudio 0.2.0\nupstudio ready | os=linux | project=upstudio | files=307 | symbols=1948 | modules=6 | extensions=4 | startup=89585us",
+                    caption: "UpStudio parses upkg.toml, indexes 1,948 symbols across 307 files, and boots all 6 built-in modules in under 90 ms."
+                }
+            },
+            {
+                id: "first-project-layout",
+                heading: "Anatomy of an UpStudio Workspace",
+                paragraphs: [
+                    "Any folder with a `upkg.toml` manifest is treated as an `up` workspace. UpStudio automatically reads `[package]`, `[toolchain]`, and `[dependencies]` to configure compiler pins, symbol resolution, and Test Explorer discovery.",
+                    "IDE-specific configuration lives under `.upstudio/` so teams can commit shared formatter rules, remote aliases, and launch presets while keeping personal secrets out of Git."
+                ],
+                codeTitle: "Recommended workspace structure & upkg.toml",
+                codeLang: "toml",
+                code: "[package]\nname = \"my-service\"\nversion = \"0.1.0\"\nedition = \"2026\"\nentry = \"src/main.up\"\n\n[toolchain]\nup = \"0.4.2\"\n\n# Optional workspace-local IDE files:\n# .upstudio/settings.json     -> team tabSize, formatOnSave, buildProfile\n# .upstudio/launch.json       -> debugger targets & env vars\n# .upstudio/breakpoints.json  -> persisted breakpoints & watches\n# .upstudio/remotes.json      -> non-secret SSH host aliases"
+            },
+            {
+                id: "daily-cli-companions",
+                heading: "Headless CLI Companion Commands",
+                paragraphs: [
+                    "Every major subsystem inside the desktop UI also exposes a fast headless CLI flag. You can script symbol lookups, safe renames, LSP probes, DAP stops, and design audits straight from CI or an SSH terminal."
+                ],
+                codeTitle: "Common headless CLI commands",
+                codeLang: "bash",
+                code: "# Search project symbols from the terminal\nupstudio --index UpStudioApp\n\n# Probe live up lsp server on a file\nupstudio --lsp src/main.up\n\n# Run live DAP debugger session at line 42 and evaluate an expression\nupstudio --dap src/main.up 42 \"len(items)\"\n\n# Preview a safe project-wide symbol rename without writing disk\nupstudio --rename oldHandler handleRequest\n\n# Run tests with LLVM coverage\nupstudio --test tests/"
+            },
+            {
+                id: "related-quick-start",
+                heading: "Next Steps",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["installation", "workspace-explorer", "editor-navigation", "shortcuts-palette"]
+                }
+            }
+        ]
+    },
+    {
+        slug: "installation",
+        group: "Getting Started",
+        title: "Installation (macOS, Windows, Linux)",
+        subtitle: "Install native bundles (.dmg, .msi/.zip, .deb/.tar.gz), verify SHA-256 checksums, and link up v0.4.2.",
+        description: "UpStudio ships signed-ready native binaries for Apple Silicon macOS, Intel macOS, Windows x64, Linux x86_64, and Linux ARM64. Every release artifact is 1.1 to 3.0 MB with zero browser runtime downloads.",
+        sections: [
+            {
+                id: "platform-installers",
+                heading: "Choose Your Platform Package",
+                paragraphs: [
+                    "If you are used to 400+ MB installers from Electron or JVM IDEs, UpStudio packages are intentionally tiny: the entire macOS `.dmg` containing `UpStudio.app`, vector icons, and bundled extensions is 3.0 MB.",
+                    "Pick your operating system below or visit the [Install page](/install) for automatic OS/architecture detection and direct SHA-256 copy pills."
+                ],
+                table: {
+                    headers: ["Platform", "Package Format", "Size", "Recommended Install Method"],
+                    rows: [
+                        ["macOS Apple Silicon (arm64)", "`UpStudio-v0.2.0-darwin-arm64.dmg`", "3.0 MB", "Drag `UpStudio.app` to `/Applications` or run `install.sh`"],
+                        ["macOS Intel (x86_64)", "`UpStudio-v0.2.0-darwin-x86_64.tar.gz`", "1.1 MB", "Extract `UpStudio.app` or run `install.sh`"],
+                        ["Windows x64", "`upstudio-v0.2.0-windows-x86_64.zip` / `.msi`", "1.8 MB", "Run `install.ps1` in PowerShell or run the `.msi` wizard"],
+                        ["Linux x86_64 (Debian/Ubuntu)", "`upstudio-v0.2.0-linux-x86_64.deb`", "1.2 MB", "`sudo apt install ./upstudio-v0.2.0-linux-x86_64.deb`"],
+                        ["Linux ARM64 (Debian/Ubuntu)", "`upstudio-v0.2.0-linux-aarch64.deb`", "1.3 MB", "`sudo apt install ./upstudio-v0.2.0-linux-aarch64.deb`"]
+                    ]
+                }
+            },
+            {
+                id: "macos-install",
+                heading: "macOS (Apple Silicon & Intel)",
+                steps: [
+                    {
+                        title: "Install via one-line shell script or .dmg",
+                        text: "The shell installer downloads the matching architecture archive, installs `upstudio` into `~/.local/bin`, and verifies the SHA-256 checksum automatically."
+                    },
+                    {
+                        title: "Optional: install UpStudio.app into /Applications",
+                        text: "Mount `UpStudio-v0.2.0-darwin-arm64.dmg`, drag `UpStudio.app` into `/Applications`, and symlink `/Applications/UpStudio.app/Contents/MacOS/upstudio` to `/usr/local/bin/upstudio` if you want Spotlight + CLI access."
+                    },
+                    {
+                        title: "Confirm macOS Cocoa & CoreText launch",
+                        text: "Run `upstudio --native-test` to verify scene graph hit-testing and `upstudio .` to open the native Aqua window at Retina 2x."
+                    }
+                ],
+                codeTitle: "macOS install & SHA-256 verification",
+                codeLang: "bash",
+                code: "# Option A: Automated script (Apple Silicon or Intel)\ncurl -fsSL https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.sh | sh\n\n# Option B: Verify downloaded DMG checksum manually\nshasum -a 256 UpStudio-v0.2.0-darwin-arm64.dmg\n# Expected: 08bc0d24566ed3a8341acbd97973a5a92d63093fc90cb50b535e49d969e70544\n\n# Verify native binary & CLI PATH\nupstudio --version\nupstudio --native-test",
+                note: "On first launch of an unsigned contributor build on macOS, right-click `UpStudio.app` -> Open (or run `xattr -dr com.apple.quarantine /Applications/UpStudio.app`) so Gatekeeper permits execution."
+            },
+            {
+                id: "windows-install",
+                heading: "Windows x64 (Native Win32 & PowerShell)",
+                paragraphs: [
+                    "UpStudio on Windows compiles directly against Win32, DWM dark titlebar APIs, GDI/GDI+ double-buffered rendering, and Windows IMM32 IME (full Korean/CJK composition support). It does not require WSL2 to run, though it seamlessly opens WSL2/SSH remote workspaces."
+                ],
+                codeTitle: "Windows PowerShell install & verification",
+                codeLang: "powershell",
+                code: "# Install latest UpStudio into %LOCALAPPDATA%\\upstudio and add to user PATH\nirm https://raw.githubusercontent.com/KennethanCeyer/upstudio/main/install.ps1 | iex\n\n# Verify SHA-256 checksum of portable ZIP if downloaded manually\nGet-FileHash .\\upstudio-v0.2.0-windows-x86_64.zip -Algorithm SHA256\n\n# Launch UpStudio on your project\nupstudio --version\nupstudio .",
+                widget: {
+                    kind: "ide-capture",
+                    defaultPlatform: "windows",
+                    winDark: "/docs/win_editor_dark.webp",
+                    winLight: "/docs/win_editor_light.webp",
+                    macDark: "/docs/mac_editor_dark.webp",
+                    macLight: "/docs/mac_editor_light.webp",
+                    alt: "UpStudio running natively on Windows x64 Win32 and macOS Apple Silicon",
+                    caption: "Real native Win32 (Windows x64) and Cocoa/CoreText (macOS Apple Silicon) captures. Switch tabs in the frame header to compare OS chrome."
+                }
+            },
+            {
+                id: "linux-install",
+                heading: "Linux (Debian, Ubuntu, and Portable Tarball)",
+                paragraphs: [
+                    "On Linux desktops, UpStudio renders via GTK3, Cairo, and Pango. Headless servers and CI runners can invoke all `--no-gui`, `--lsp`, `--dap`, `--refactor`, and `--test` flags without an X11 or Wayland display."
+                ],
+                codeTitle: "Linux .deb and runtime library setup",
+                codeLang: "bash",
+                code: "# Debian / Ubuntu desktop dependencies (already installed on GNOME/Ubuntu Desktop)\nsudo apt-get update && sudo apt-get install -y libgtk-3-0 libcairo2 libpango-1.0-0\n\n# Install .deb package\nsudo apt install ./upstudio-v0.2.0-linux-x86_64.deb\n\n# Or extract portable archive\ntar -xzf upstudio-v0.2.0-linux-x86_64.tar.gz\nsudo install -m 755 upstudio /usr/local/bin/upstudio\n\n# Smoke-check\nupstudio --no-gui && upstudio --check-design"
+            },
+            {
+                id: "toolchain-prerequisites",
+                heading: "Installing & Pinning the up v0.4.2 Toolchain",
+                paragraphs: [
+                    "UpStudio can edit 21 languages standalone, but live `up` type checking, `up lsp`, `up lint`, `up test --coverage`, and `up debug --dap` require the `up` CLI on your PATH (or configured via `toolchain.upBin` in settings)."
+                ],
+                codeTitle: "Pinning up 0.4.2 and verifying toolchain health",
+                codeLang: "bash",
+                code: "# Install standalone up toolchain\ncurl -fsSL https://uplang.dev/install.sh | sh\n\n# Verify active version and project pin\nup version --verbose\nup pin\n\n# Build UpStudio from source (contributors)\ngit clone https://github.com/KennethanCeyer/upstudio.git\ncd upstudio && up build -O3 -o dist/upstudio src/main.up",
+                callout: {
+                    tone: "warning",
+                    title: "PATH on macOS GUI launches",
+                    body: "GUI apps launched from Finder/Spotlight do not always inherit shell `~/.zshrc` PATH entries. If `up lsp` is not found when double-clicking `UpStudio.app`, set absolute paths for `toolchain.upBin` and `toolchain.lspBin` in `~/.config/upstudio/settings.json`."
+                }
+            },
+            {
+                id: "related-installation",
+                heading: "Related Guides",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["quick-start", "settings-config", "troubleshooting", "architecture"]
+                }
+            }
+        ]
+    },
+    {
+        slug: "workspace-explorer",
+        group: "Getting Started",
+        title: "Workspace & File Explorer",
+        subtitle: "Navigate project trees, Git status badges, symbol outlines, fuzzy file search, and workspace regex search.",
+        description: "Opening a directory in UpStudio triggers sub-100 ms project discovery: upkg.toml parsing, cross-file symbol indexing, Git dirty-file scanning, and binary/locked-file protection so large repositories stay instant.",
+        sections: [
+            {
+                id: "activity-rail",
+                heading: "Left Activity Rail & Independent Panel Scrolling",
+                paragraphs: [
+                    "Every dock in UpStudio owns an independent scroll region with hit-tested pointer routing and flat monochrome scrollbars. Scrolling over the File Explorer, Search results, Git changes, Outline, or right AI Agent pane never leaks wheel events into your open code editor.",
+                    "Click any Remix Icon in the Left Activity Rail (or toggle the entire left dock with `Cmd+B` / `Ctrl+B`) to switch between eight focused views:"
+                ],
+                table: {
+                    headers: ["Panel", "Purpose", "Key Workflow"],
+                    rows: [
+                        ["Explorer", "Folder tree rooted at workspace folder name", "Single-click preview/open, folder collapse, binary file guard"],
+                        ["Search", "Workspace-wide Find & Replace with regex/case/word toggles", "Filter matches, jump to line, reset filters on 0-match Empty State"],
+                        ["Git", "Branch summary, staged/unstaged files, hunks & stashes", "Stage/unstage hunks, open Side-by-Side Diff, commit message box"],
+                        ["Debug", "Breakpoints, Watch expressions, Call Stack, Variables", "Toggle conditions/logpoints, inspect expandable `VariableNode` trees"],
+                        ["Tests", "Test Explorer for `tests/` and `agent/tests/`", "Run all or single tests, overlay LLVM line-coverage bars in gutter"],
+                        ["Outline", "Live symbol tree for the active buffer", "Jump to classes, methods, functions, and enums in one click"],
+                        ["Remote SSH", "Auto-discovered `~/.ssh/config` hosts & ports", "Probe remote `up` toolchain, manage local port forwards"],
+                        ["Modules", "6 built-in `ModuleBus` tools + installed extensions", "Inspect module latency, toggle extension enabled state"]
+                    ]
+                }
+            },
+            {
+                id: "explorer-safety",
+                heading: "Explorer Performance & Safety Guards",
+                paragraphs: [
+                    "Large build artifacts and locked OS binaries are the #1 cause of freezes in naive file trees. UpStudio applies four built-in protections automatically:"
+                ],
+                bullets: [
+                    "**Folder-name root header:** Displays the clean folder name (`upstudio`, `my-service`) instead of raw OS paths like `C:\\Users\\...\\my-service`, with horizontal truncation on narrow sidebars.",
+                    "**Smart directory skipping & cap:** Automatically ignores `.git/`, `node_modules/`, `dist/`, `.ssr/`, `target/`, and caps tree traversal at 2,500 visible entries so opening a monorepo never stalls frame 1.",
+                    "**Non-panicking file reads & binary guard:** Uses `file.tryReadAll` everywhere and automatically intercepts `.exe`, `.dll`, NUL-byte binaries, and >2 MB blobs before attempting UTF-8 text loading.",
+                    "**External disk change detection:** Computes SHA-256 fingerprints on opened files to warn cleanly if Git checkout or an external script modifies a buffer on disk."
+                ]
+            },
+            {
+                id: "workspace-search",
+                heading: "Workspace Find, Replace & Friendly Empty States",
+                paragraphs: [
+                    "Press `Cmd+Shift+F` (`Ctrl+Shift+F` on Windows/Linux) to focus workspace-wide search. Toggle Case Sensitivity (`Aa`), Whole Word (`Ab`), and Regular Expression (`.*`) directly in the search header.",
+                    "When a query returns zero matches, UpStudio displays an actionable Empty State showing which filter flags are active alongside one-click **Reset Filters** and **Clear Query** buttons. Similarly, closing all tabs displays a helpful Empty State with **Recent Projects**, quick actions (`New File`, `Search Everywhere`, `Settings`), and an OS-specific shortcut cheat sheet."
+                ],
+                codeTitle: "CLI workspace symbol & reference inspection",
+                codeLang: "bash",
+                code: "# Index workspace and search for definitions matching a prefix\nupstudio --index StudioSettings\n\n# Find every callsite / reference across the workspace\nupstudio --refs StudioSettings",
+                widget: {
+                    kind: "cli-output",
+                    title: "Observed Symbol Index Output",
+                    command: "upstudio --index UpStudioApp",
+                    stdout: "index | total=1948 | matched=25 | elapsed=27791us\n  class UpStudioApp (src/ide/studio_app.up:58)\n  method init (src/ide/studio_app.up:139)\n  method nativePlatform (src/ide/studio_app.up:213)\n  method applySettingsToLiveState (src/ide/studio_app.up:247)",
+                    caption: "The ProjectIndexer scans all .up files in ~28 ms and powers both the Outline sidebar and Cmd+T Workspace Symbols."
+                }
+            },
+            {
+                id: "related-workspace",
+                heading: "Related Guides",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["editor-navigation", "git-workflow", "shortcuts-palette", "settings-config"]
+                }
+            }
+        ]
+    }
+]

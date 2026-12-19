@@ -1,0 +1,62 @@
+import { GETTING_STARTED_CHAPTERS } from './docs/getting_started.upx'
+import { EDITING_NAV_CHAPTERS } from './docs/editing_nav.upx'
+import { TERMINAL_AI_DEBUG_CHAPTERS } from './docs/terminal_ai_debug.upx'
+import { REMOTE_VIEWERS_EXT_CHAPTERS } from './docs/remote_viewers_ext.upx'
+import { CONFIG_ARCH_SUPPORT_CHAPTERS } from './docs/config_arch_support.upx'
+
+export const UPSTUDIO_DOC_GROUPS = [
+    "Getting Started",
+    "Editing & Navigation",
+    "Terminal, AI & Debugging",
+    "Remote, Viewers & Extensibility",
+    "Configuration & Architecture"
+]
+
+export const UPSTUDIO_DOC_CHAPTERS = [
+    ...GETTING_STARTED_CHAPTERS,
+    ...EDITING_NAV_CHAPTERS,
+    ...TERMINAL_AI_DEBUG_CHAPTERS,
+    ...REMOTE_VIEWERS_EXT_CHAPTERS,
+    ...CONFIG_ARCH_SUPPORT_CHAPTERS
+]
+
+export const LEGACY_DOC_SLUG_ALIASES = {
+    "debugging-profiling": "debugger",
+    "viewers-syntax": "rich-viewers",
+    "shortcuts": "shortcuts-palette",
+    "macos-verification": "installation"
+}
+
+export func normalizeDocSlug(rawSlug) {
+    const s = String(rawSlug || "").trim()
+    if s === "" { return "quick-start" }
+    if LEGACY_DOC_SLUG_ALIASES[s] {
+        return LEGACY_DOC_SLUG_ALIASES[s]
+    }
+    return s
+}
+
+export func findUpStudioDocChapter(rawSlug) {
+    const target = normalizeDocSlug(rawSlug)
+    for (let i = 0; i < UPSTUDIO_DOC_CHAPTERS.length; i = i + 1) {
+        if UPSTUDIO_DOC_CHAPTERS[i].slug === target {
+            return UPSTUDIO_DOC_CHAPTERS[i]
+        }
+    }
+    return UPSTUDIO_DOC_CHAPTERS[0]
+}
+
+export func resolveRelatedDocChapters(slugs) {
+    if !slugs || slugs.length === 0 { return [] }
+    const out = []
+    for (let i = 0; i < slugs.length; i = i + 1) {
+        const target = normalizeDocSlug(slugs[i])
+        for (let j = 0; j < UPSTUDIO_DOC_CHAPTERS.length; j = j + 1) {
+            if UPSTUDIO_DOC_CHAPTERS[j].slug === target {
+                out.push(UPSTUDIO_DOC_CHAPTERS[j])
+                break
+            }
+        }
+    }
+    return out
+}

@@ -1,13 +1,15 @@
 import { renderToString } from 'react-dom/server'
 import { App, getRouteMeta } from './App.upx'
-import { DOC_CHAPTERS } from './data/content.upx'
+import { UPSTUDIO_DOC_CHAPTERS, LEGACY_DOC_SLUG_ALIASES } from './data/docs.upx'
 
 export func getPrerenderRoutes() {
     const paths = ["/", "/docs", "/agent", "/modules", "/benchmarks", "/install"]
-    for (let i = 0; i < DOC_CHAPTERS.length; i = i + 1) {
-        if DOC_CHAPTERS[i].slug !== "quick-start" {
-            paths.push("/docs/" + DOC_CHAPTERS[i].slug)
-        }
+    for (let i = 0; i < UPSTUDIO_DOC_CHAPTERS.length; i = i + 1) {
+        paths.push("/docs/" + UPSTUDIO_DOC_CHAPTERS[i].slug)
+    }
+    const legacyKeys = Object.keys(LEGACY_DOC_SLUG_ALIASES)
+    for (let j = 0; j < legacyKeys.length; j = j + 1) {
+        paths.push("/docs/" + legacyKeys[j])
     }
     return paths.map((p) => {
         const m = getRouteMeta(p)

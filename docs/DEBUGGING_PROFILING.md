@@ -1,33 +1,54 @@
 # Debugging & Profiling Guide
 
-<p align="center">
-  <img src="./assets/mac_debug_dark.svg#gh-dark-mode-only" width="760" alt="UpStudio Debugger" />
-  <img src="./assets/mac_debug_light.svg#gh-light-mode-only" width="760" alt="UpStudio Debugger" />
-</p>
+UpStudio connects directly to standalone `up v0.4.2` debugging (`up debug` native/VM `udb` and `up debug --dap` JSON-RPC stdio) and profiling (`up profile run` + `up trace calltree`) with zero external plugins required.
 
 ## Breakpoints & `udb` / DAP Debugging
 
-UpStudio connects directly to standalone `up v0.3.0`'s `up debug` (`udb`) in `--native` (LLVM `-g` instrumented), `--vm` (`upx` bytecode), and `--dap` (Debug Adapter Protocol JSON-RPC stdio) modes:
+All breakpoints and watch expressions persist automatically in `.upstudio/breakpoints.json` and support five modes:
 
-- **Line Breakpoints:** Click the editor gutter or press `Cmd+F8` (`src/main.up:42`).
+- **Line Breakpoints:** Click the editor gutter or press `Cmd+F8` (`Ctrl+F8` on Windows/Linux) (`src/main.up:42`).
 - **Function Breakpoints:** Stop on entry to any `up` function (`main`, `probeLiveServer`).
-- **Conditional Breakpoints:** Attach predicates (`n == 10`, `len(items) > 0`).
-- **Live DAP Inspection (`up debug --dap`):** Negotiates adapter capabilities, verifies breakpoints, inspects call-stack frames, scopes (`Locals`, `Watches`, `Memory & Runtime`), evaluates live expressions, and reports scope memory telemetry (`liveObjects`, `liveStrings`, `scopeDepth`, `rssKiB`).
-- **Scope Memory Telemetry:** Displays live object/string counts and deltas at every stop (`[mem: 0 obj (+0), 0 str (+0)]`).
+- **Conditional Breakpoints:** Attach boolean predicates (`n == 10`, `startupUs > 8000`); malformed expressions surface immediately in the Debug Console.
+- **Hit-Count Breakpoints:** Trigger only when hit counts satisfy `>= 5`, `== 3`, or `% 10` (invalid expressions such as `% 0` are rejected cleanly).
+- **Logpoints:** Format interpolated log strings (`"req={id} len={n}"`) to the Debug Console without pausing execution.
+- **Live DAP Inspection (`up debug --dap`):** Negotiates adapter capabilities, verifies breakpoints, switches Call Stack frames, updates expandable `VariableNode` Locals, Watches, and DataTips, evaluates REPL expressions, and reports scope memory telemetry (`liveObjects`, `liveStrings`, `scopeDepth`, `rssKiB`).
 
 ```bash
+# Run a live DAP session, stop at line 19, and evaluate an expression
+upstudio --dap examples/fib.up 19 "n + 1"
+
+# Run a batch udb native debugger trace
 upstudio --debug src/main.up main
 ```
 
-## Profiling & Flamegraphs
+### `.upstudio/launch.json`
 
-<p align="center">
-  <img src="./assets/mac_profile_dark.svg#gh-dark-mode-only" width="760" alt="UpStudio Profiler" />
-  <img src="./assets/mac_profile_light.svg#gh-light-mode-only" width="760" alt="UpStudio Profiler" />
-</p>
+```json
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug Service (native udb)",
+      "program": "src/main.up",
+      "engine": "native",
+      "args": ["--port", "8080"],
+      "stopOnEntry": false,
+      "env": { "UP_LOG_LEVEL": "debug" }
+    }
+  ]
+}
+```
 
-UpStudio invokes `up profile run` and `up trace calltree` to measure min/mean/median/p95/p99 latency, Peak RSS, and zero-leak invariants, plus baseline regression checks:
+## Performance Profiling, Flamegraphs & Heap Leak Diff
+
+Press `Cmd+Shift+P` (`Ctrl+Shift+P`) or run `upstudio --profile` to launch UpStudio's Live Profiler:
+
+- **CPU Flamegraph & Call Tree:** Zoom into inclusive/self-time hotspots and click any frame to jump directly to source.
+- **Baseline Regression Alerts:** Save a performance baseline and highlight `+delta%` regressions automatically.
+- **Live 2 Hz Telemetry Sparklines:** Real-time vector area charts for CPU %, RSS (MB), and LSP/frame latency (ms).
+- **Heap Snapshot A-vs-B Diff:** Compare live allocations before and after a workload to verify `up`'s 0-byte memory leak invariant.
 
 ```bash
-upstudio --profile examples/fib.up
+upstudio --profile src/main.up
+upstudio --test tests/
 ```

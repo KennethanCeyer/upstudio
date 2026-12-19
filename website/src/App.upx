@@ -7,7 +7,7 @@ import { AgentPage } from './pages/AgentPage.upx'
 import { ModulesPage } from './pages/ModulesPage.upx'
 import { BenchmarksPage } from './pages/BenchmarksPage.upx'
 import { InstallPage } from './pages/InstallPage.upx'
-import { DOC_CHAPTERS } from './data/content.upx'
+import { findUpStudioDocChapter } from './data/docs.upx'
 
 func normalizePath(p) {
     if !p || p === "" { return "/" }
@@ -27,19 +27,18 @@ export func getRouteMeta(route) {
         return { title: "Tools & Extensions | UpStudio", description: "6 built-in IDE tools for formatting, Git diffs, CSV, JSON, telemetry, and terminal tasks, plus installable extensions." }
     }
     if p === "/benchmarks" {
-        return { title: "Benchmarks | UpStudio", description: "8.2 ms cold start, 645 KB macOS bundle, and 8.5 ms LSP roundtrip compared with modern desktop IDEs." }
+        return { title: "Benchmarks | UpStudio", description: "Native cold start, 4.16 MB footprint, and 5.3 ms live up lsp hover compared with modern desktop IDEs." }
     }
     if p === "/install" {
         return { title: "Install | UpStudio", description: "Install UpStudio on macOS, Linux, and Windows." }
     }
     if p === "/docs" || p.startsWith("/docs/") {
         const slug = p === "/docs" ? "quick-start" : p.slice(6)
-        for (let i = 0; i < DOC_CHAPTERS.length; i = i + 1) {
-            if DOC_CHAPTERS[i].slug === slug {
-                return { title: DOC_CHAPTERS[i].title + " | UpStudio Docs", description: DOC_CHAPTERS[i].description }
-            }
+        const ch = findUpStudioDocChapter(slug)
+        return {
+            title: ch.title + " | UpStudio Docs",
+            description: ch.description || ch.subtitle
         }
-        return { title: "Documentation | UpStudio", description: "UpStudio IDE guides for installation, debugging, profiling, viewers, AI assistant, and extensions." }
     }
     return {
         title: "UpStudio | Desktop IDE for the up Language",

@@ -1,0 +1,279 @@
+export const EDITING_NAV_CHAPTERS = [
+    {
+        slug: "editor-navigation",
+        group: "Editing & Navigation",
+        title: "Multi-Tab Editor & Code Navigation",
+        subtitle: "O(log N) Rope buffer for 100k+ lines, true multi-cursor editing, code folding, Sticky Scroll, and instant symbol jumps.",
+        description: "UpStudio's text engine pairs an AVL-balanced chunk Rope (`LineRope`) with grouped multi-cursor transactions, syntax + indent code folding, Sticky Scroll headers, bracket pair colorization, and unsaved-change protection.",
+        sections: [
+            {
+                id: "rope-engine",
+                heading: "O(log N) Rope Engine for Massive Files",
+                paragraphs: [
+                    "Traditional array-of-lines editors degrade quickly when editing 10+ MB generated files or 100,000-line logs. UpStudio backs `TextBuffer` with `LineRope` (`src/core/rope_buffer.up`), an AVL-balanced tree of 128–256 line leaves augmented with 52-bit character-presence bitmasks for fast subtree pruning.",
+                    "In automated benchmarks on 100,000-line (10.8 MB) files, tree height stays at or below 14, line-to-offset lookups resolve in under 1 ms, mid-file edits complete in O(log N), and full-file search finishes well under 50 ms."
+                ],
+                bullets: [
+                    "**UTF-8 & CJK/Emoji safe:** Cursor movement, selection, and backspace snap cleanly across multi-byte Korean Hangul and 4-byte emoji grapheme boundaries (`snapUtf8Boundary`).",
+                    "**Vertical split view (`Cmd+\\`):** Open two buffers side by side (or a code file alongside a CSV/JSON/Markdown viewer) with independent scroll offsets.",
+                    "**3-choice Unsaved Prompt:** Closing a dirty tab (`Cmd+W` / middle-click) or quitting (`Cmd+Q`) prompts **Save**, **Don't Save**, or **Cancel** (keyboard `Enter` / `S` / `D` / `Esc`) so edits are never lost accidentally."
+                ],
+                widget: {
+                    kind: "ide-capture",
+                    macDark: "/docs/mac_editor_dark.webp",
+                    macLight: "/docs/mac_editor_light.webp",
+                    winDark: "/docs/win_editor_dark.webp",
+                    winLight: "/docs/win_editor_light.webp",
+                    alt: "UpStudio multi-tab code editor with syntax highlighting, inline find bar, completion popup, and minimap",
+                    caption: "Multi-tab editor with UpLight syntax highlighting, inline find bar (Cmd+F), autocomplete popup, and minimap on macOS and Windows."
+                }
+            },
+            {
+                id: "multi-cursor",
+                heading: "True Multi-Cursor & Atomic Undo Transactions",
+                callout: {
+                    tone: "info",
+                    title: "VS Code & JetBrains parity",
+                    body: "Every multi-cursor operation — typing, backspace, newline auto-indent, clipboard copy/paste, and overlap merging — is recorded as a single atomic `EditTransaction`. One `Cmd+Z` restores both the text and every cursor/selection position."
+                },
+                paragraphs: [
+                    "Use `Cmd+D` (`Ctrl+D` on Windows/Linux) to select the word under the cursor and add each subsequent identical occurrence, `Alt+Click` to place arbitrary carets, or Column/Box selection to edit aligned columns simultaneously.",
+                    "When two cursors or selections touch or overlap during editing, UpStudio automatically merges them (`mergeOverlappingCursors`). Copying with N cursors joins each cursor's selection with newlines; pasting back into N cursors distributes one line per cursor 1:1 (or broadcasts a single line to all N cursors)."
+                ],
+                table: {
+                    headers: ["Action", "macOS", "Windows / Linux", "Behavior"],
+                    rows: [
+                        ["Add Next Occurrence", "`Cmd+D`", "`Ctrl+D`", "Selects current word, then adds next identical match"],
+                        ["Add Caret at Pointer", "`Alt+Click`", "`Alt+Click`", "Places an independent cursor at the clicked line/column"],
+                        ["Inline Find / Replace", "`Cmd+F` / `Cmd+H`", "`Ctrl+F` / `Ctrl+H`", "Jump matches with `Enter`/`Shift+Enter`; `Tab` switches to Replace All"],
+                        ["Smart Home / End", "`Home` / `End`", "`Home` / `End`", "Toggles between first non-whitespace column and column 1"],
+                        ["Undo / Redo Group", "`Cmd+Z` / `Cmd+Shift+Z`", "`Ctrl+Z` / `Ctrl+Shift+Z`", "Reverts or reapplies an entire multi-cursor edit atomically"]
+                    ]
+                }
+            },
+            {
+                id: "folding-sticky-brackets",
+                heading: "Code Folding, Sticky Scroll & Bracket Matching",
+                paragraphs: [
+                    "UpStudio computes cached syntax + indentation fold ranges (`{ ... }` blocks, classes, functions, multi-line comments) and exposes fold controls directly in the editor gutter.",
+                    "As you scroll inside a long class or function, **Sticky Scroll** pins enclosing scope headers (`class UpStudioApp`, `func openFile(...)`) to the top of the editor viewport so you never lose context. Six-level bracket pair colorization, automatic closing pairs (`()`, `[]`, `{}`, `\"\"`), overtype skip, and empty-pair backspace deletion keep structural edits crisp."
+                ],
+                codeTitle: "Enable format-on-save and organize-imports in .upstudio/settings.json",
+                codeLang: "json",
+                code: "{\n  \"editor\": {\n    \"fontSize\": 13,\n    \"tabSize\": 4,\n    \"insertSpaces\": true,\n    \"minimap\": true,\n    \"indentGuides\": true,\n    \"formatOnSave\": true,\n    \"organizeImportsOnSave\": true,\n    \"colorPickerAuto\": true\n  }\n}"
+            },
+            {
+                id: "code-navigation",
+                heading: "Fast Navigation: Definition, Line, Symbol & Recent Files",
+                bullets: [
+                    "**Go to Definition (`F12`):** Jumps directly to the declaration indexed by `up lsp` or `ProjectIndexer`.",
+                    "**Go to Line (`Cmd+G` / `Ctrl+G`):** Instant jump to `line` or `line:col`.",
+                    "**Go to File Symbol (`Cmd+Shift+O`):** Fuzzy filter classes, methods, and functions in the active file.",
+                    "**Go to Workspace Symbol (`Cmd+T`):** Search every symbol across the project.",
+                    "**Recent Files (`Cmd+E`):** Switch rapidly between your most recently visited buffers."
+                ]
+            },
+            {
+                id: "related-editor",
+                heading: "Related Guides",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["syntax-themes", "lsp-intellisense", "shortcuts-palette", "rich-viewers"]
+                }
+            }
+        ]
+    },
+    {
+        slug: "syntax-themes",
+        group: "Editing & Navigation",
+        title: "Syntax Highlighting & UpLight Themes",
+        subtitle: "Zero-copy tokenizer for 21 languages, 4 WCAG AA+ UpLight color themes, and inline color picker swatches.",
+        description: "UpStudio pairs a zero-copy syntax engine covering 21 languages with the official UpLight monochrome chrome + vivid semantic syntax palette, plus automatic inline color swatches and a live color palette popover.",
+        sections: [
+            {
+                id: "supported-languages",
+                heading: "21 Supported Languages (Zero-Copy Tokenizer)",
+                paragraphs: [
+                    "The highlighter (`src/core/syntax.up`) scans visible lines into flat token spans without allocating per-token heap strings, keeping redraws well under 2 ms even on 4K Retina displays.",
+                    "Language detection maps file extensions automatically (`*.up`, `*.upx`, `*.rs`, `*.go`, `*.py`, `*.ts`, `*.tsx`, `*.js`, `*.c`, `*.cpp`, `*.swift`, `*.zig`, `*.sql`, `*.yaml`, `*.toml`, `*.html`, `*.css`, `*.md`, `*.json`, `*.csv`, `*.sh`, `*.txt`)."
+                ],
+                codeTitle: "Inspect supported syntax languages from CLI",
+                codeLang: "bash",
+                code: "upstudio --languages",
+                widget: {
+                    kind: "cli-output",
+                    title: "Observed Language Registry",
+                    command: "upstudio --languages",
+                    stdout: "Supported languages (21): up, upx, rust, go, python, typescript, javascript, c, cpp, swift, zig, sql, yaml, toml, html, css, markdown, json, csv, shell, text"
+                }
+            },
+            {
+                id: "uplight-themes",
+                heading: "UpLight Themes (Dark, Light, Dusk, Paper)",
+                paragraphs: [
+                    "UpStudio strictly separates **neutral monochrome IDE chrome** (zero drop shadows, crisp hairline borders, subtle tonal surface steps) from **high-contrast semantic syntax tokens** aligned with `repos/uplight`. Toggle between Dark and Light instantly with `Cmd+Shift+T` (`Ctrl+Shift+T`), or pick any of the four built-in themes in Settings (`Cmd+,`)."
+                ],
+                table: {
+                    headers: ["Theme ID", "Mode", "Canvas / Chrome", "Keyword / Type / String Tokens"],
+                    rows: [
+                        ["uplight-dark", "Dark", "`#111111` / `#0A0A0A`", "`#6EB8FF` / `#7BE5C2` / `#A6E89F`"],
+                        ["uplight-light", "Light", "`#FFFFFF` / `#EFEFEF`", "`#1864CF` / `#0A7568` / `#1E753E`"],
+                        ["uplight-dusk", "Dark (Soft)", "`#181818` / `#121212`", "`#7EC2FF` / `#87ECCB` / `#B2EDA9`"],
+                        ["uplight-paper", "Light (Warm)", "`#FAF9F6` / `#ECEAE4`", "`#1760C6` / `#0A7063` / `#1C703B`"]
+                    ]
+                },
+                codeTitle: "Pinning a preferred UpLight theme in settings.json",
+                codeLang: "json",
+                code: "{\n  \"appearance\": {\n    \"themeId\": \"uplight-dusk\",\n    \"showMenuBar\": true,\n    \"showStatusBar\": true,\n    \"uiDensity\": \"comfortable\"\n  }\n}"
+            },
+            {
+                id: "inline-color-picker",
+                heading: "Inline Color Swatches & Auto Color Palette Popover",
+                paragraphs: [
+                    "Whenever a line contains a color literal — `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `0xRRGGBB`, or `rgb(r, g, b)` — UpStudio renders a clickable color swatch right beside the token.",
+                    "Placing your caret inside a color literal (when `editor.colorPickerAuto` is enabled) or clicking the swatch opens the **Color Palette Popover** with 24 curated presets, `R/G/B +/-` fine adjustments, and `Darker` / `Lighter` buttons. Selecting a new color rewrites the literal in place while preserving its exact original syntax format (e.g., `#RRGGBB` stays hex, `rgb(...)` stays `rgb(...)`) and integrates with Undo. Press `Alt+C` to toggle the popover manually."
+                ],
+                callout: {
+                    tone: "tip",
+                    title: "Disable auto-open if you prefer manual color picking",
+                    body: "Set `\"colorPickerAuto\": false` under `editor` in `.upstudio/settings.json` (or toggle **Auto Color Palette Popup** in Settings) to keep inline swatches visible while only opening the popover on click or `Alt+C`."
+                }
+            },
+            {
+                id: "related-syntax",
+                heading: "Related Guides",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["editor-navigation", "rich-viewers", "settings-config", "architecture"]
+                }
+            }
+        ]
+    },
+    {
+        slug: "lsp-intellisense",
+        group: "Editing & Navigation",
+        title: "LSP & IntelliSense",
+        subtitle: "Live up lsp JSON-RPC 2.0 integration, diagnostics & severity filters, Quick Fixes, inlay hints, and atomic multi-file rename.",
+        description: "UpStudio ships a full LSP 3.17 client (`src/toolchain/lsp_client.up`) wired directly to standalone `up lsp` (v0.4.2), delivering sub-20 ms hover, semantic tokens, inlay hints, signature help, workspace symbols, and SHA-256 rollback-protected refactoring.",
+        sections: [
+            {
+                id: "lsp-capabilities",
+                heading: "LSP 3.17 Capabilities Wired to up lsp",
+                paragraphs: [
+                    "When you open an `.up` file, UpStudio launches `up lsp` using Content-Length JSON-RPC 2.0 framing (handling both CRLF and LF headers and normalizing Windows `file:///` URIs automatically) and negotiates server capabilities during `initialize`."
+                ],
+                table: {
+                    headers: ["LSP Method", "IDE Feature", "Fallback / Guarantee"],
+                    rows: [
+                        ["textDocument/publishDiagnostics", "Inline squiggles + Problems dock", "Unified with `up check` and `up lint` diagnostics"],
+                        ["textDocument/hover", "Type signatures & doc comments", "Measured median 5.3 ms – 19.6 ms roundtrip"],
+                        ["textDocument/completion", "Dot-member & identifier completion", "Triggers automatically on `.` or `Ctrl+Space`"],
+                        ["textDocument/semanticTokens/full", "Semantic classification overlay", "Decoded via delta token table alongside UpLight"],
+                        ["textDocument/inlayHint", "Inline inferred types & param hints", "Renders unobtrusively inline without shifting source text"],
+                        ["textDocument/signatureHelp", "Active parameter tooltip while typing", "Local `.up` signature parser fallback when offline"],
+                        ["textDocument/rename", "Project-wide safe symbol rename", "Diff preview + keyword conflict check + SHA-256 rollback"],
+                        ["textDocument/codeAction", "Quick Fix lightbulb (`Alt+Enter`)", "Built-in local quick-fix fallback when server omits actions"],
+                        ["textDocument/formatting", "In-place formatter (`Shift+Alt+F`)", "Undo-preserving edits for `.up` and `.json`"],
+                        ["workspace/symbol", "Workspace Symbol search (`Cmd+T`)", "Augmented with instant `ProjectIndexer` index"]
+                    ]
+                },
+                codeTitle: "Probe live up lsp directly from the CLI",
+                codeLang: "bash",
+                code: "# Probe initialize, symbols, diagnostics, and hover on src/main.up\nupstudio --lsp src/main.up\n\n# Probe hover at a specific 0-based line and column\nupstudio --lsp src/main.up 54 12",
+                widget: {
+                    kind: "cli-output",
+                    title: "Observed Live up lsp Probe",
+                    command: "upstudio --lsp src/main.up",
+                    stdout: "lsp initialized=true server=up-lsp@0.4.2 responses=4 symbols=2 diags=0 latency=19600us hover="
+                }
+            },
+            {
+                id: "diagnostics-quickfix",
+                heading: "Unified Diagnostics, Severity Filters & Quick Fixes",
+                paragraphs: [
+                    "UpStudio merges diagnostics from `up lsp`, `up check`, and `up lint` into a single filterable Problems dock (`Cmd+J`). On large codebases, filter noise down immediately using the **All / Errors / Warnings / Info / Lint** severity pills, toggle flat vs. grouped-by-file view, and step sequentially with `F8` (next problem) and `Shift+F8` (previous problem).",
+                    "When a fixable diagnostic appears on the active line, a gutter lightbulb appears. Press `Alt+Enter` (`Cmd+.` on macOS) to open Quick Fix suggestions or `Cmd+Shift+.` to apply all safe fixes in the active buffer in one Undo step."
+                ]
+            },
+            {
+                id: "refactoring-migrations",
+                heading: "Safe Refactoring & Declarative Migrations",
+                paragraphs: [
+                    "Press `Ctrl+T` (`Cmd+Shift+R`) to open the **Refactor This** menu — inspired directly by JetBrains IDEs. Before touching any file on disk, UpStudio verifies identifier validity, checks for shadowing/keyword collisions, hashes every target file with SHA-256, and aborts with zero partial writes if a concurrent edit occurred."
+                ],
+                codeTitle: "CLI refactoring & rollback-safe migrations",
+                codeLang: "bash",
+                code: "# Preview safe project-wide symbol rename\nupstudio --refactor rename oldFunc newFunc\n\n# Apply safe rename with automatic SHA-256 checkpoint\nupstudio --refactor rename oldFunc newFunc --apply\n\n# Optimize and sort imports in a file\nupstudio --refactor optimize-imports src/main.up --apply\n\n# Extract variable or function\nupstudio --refactor extract-var src/main.up 24 \"len(items)\" itemCount --apply\nupstudio --refactor extract-func src/main.up 30 48 helperStep --apply\n\n# Preview, apply, and roll back a batch migration recipe\nupstudio --migrate list\nupstudio --migrate preview up-0.4-std\nupstudio --migrate apply up-0.4-std\nupstudio --migrate rollback chk_1734567890",
+                callout: {
+                    tone: "warning",
+                    title: "LSP path troubleshooting",
+                    body: "If diagnostics show `lsp initialized=false`, confirm `up lsp --help` succeeds in your shell and check `toolchain.lspBin` in Settings (default: `\"up lsp\"`). See the Troubleshooting chapter for PATH and Windows URI details."
+                }
+            },
+            {
+                id: "related-lsp",
+                heading: "Related Guides",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["editor-navigation", "debugger", "settings-config", "troubleshooting"]
+                }
+            }
+        ]
+    },
+    {
+        slug: "git-workflow",
+        group: "Editing & Navigation",
+        title: "Git & Diff Workflows",
+        subtitle: "Inline gutter diff markers, hunk-level staging and revert, Side-by-Side Diff, 3-Way Merge Conflicts, and Git Blame.",
+        description: "UpStudio integrates Git directly into the editor gutter, left Source Control panel, and diff viewer so you can review hunks, resolve 3-way merge conflicts, inspect blame annotations, and commit without context-switching to another tool.",
+        sections: [
+            {
+                id: "gutter-and-hunks",
+                heading: "Inline Gutter Markers & Hunk-Level Staging / Revert",
+                paragraphs: [
+                    "Whenever you open a workspace inside a Git repository, UpStudio detects `.git` with a fast cross-OS check (`hasGitRepo`) and computes unified diff hunks against `HEAD`.",
+                    "Vertical bars in the editor gutter show **added**, **modified**, and **deleted** lines live. Inside the Git panel or diff toolbar you can stage an individual hunk (`git apply --cached`), unstage it, or revert a single broken hunk cleanly back to `HEAD` without touching the rest of the file."
+                ],
+                bullets: [
+                    "**Side-by-Side Diff Viewer:** Compares base vs. working tree with synchronized line numbers and syntax highlighting.",
+                    "**Inline Git Blame:** Displays commit hash, author, and relative timestamp alongside the current line (`git blame --porcelain`).",
+                    "**Branches & Stashes:** Switch branches, create new branches, push/pop stashes, and inspect recent commit logs directly from the left Git panel."
+                ]
+            },
+            {
+                id: "merge-conflicts",
+                heading: "3-Way Merge Conflict Resolution",
+                paragraphs: [
+                    "When a rebase or merge leaves conflict markers (`<<<<<<<`, `|||||||`, `=======`, `>>>>>>>` — both standard 2-way and `diff3` 3-way formats), UpStudio parses every conflict block (`src/core/git_merge_gutter.up`) and renders inline action buttons directly above each conflict region:"
+                ],
+                table: {
+                    headers: ["Inline Action", "Effect on File", "Best Used When"],
+                    rows: [
+                        ["Accept Current", "Keeps your `HEAD` / local branch lines", "Your local implementation supersedes incoming changes"],
+                        ["Accept Incoming", "Keeps the merged/rebased branch lines", "Upstream fix or teammate refactor should win"],
+                        ["Accept Both", "Combines Current followed by Incoming lines", "Both branches added independent imports or test cases"],
+                        ["Accept Base", "Restores common ancestor (`diff3` `|||||||` block)", "Both sides introduced unwanted experimental changes"]
+                    ]
+                },
+                codeTitle: "Recommended Git diff3 setting for richest 3-way conflict context",
+                codeLang: "bash",
+                code: "# Enable zdiff3 so UpStudio can display the common ancestor (Accept Base)\ngit config --global merge.conflictstyle zdiff3\n\n# Inspect status and diff via UpStudio's built-in Git Lens module\nupstudio --module builtin.git-lens branch\nupstudio --module builtin.git-lens status"
+            },
+            {
+                id: "git-with-ai",
+                heading: "Combining Git Review with AI Agent Snapshots",
+                paragraphs: [
+                    "Before asking the AI Assistant (`build` or `debug` mode) to edit multiple files, commit or stash unrelated work — or rely on UpStudio's automatic SHA-256 checkpoint snapshots. After the agent finishes, switch to the Git panel (or the Agent's per-hunk Accept/Reject view) to audit every changed line before committing."
+                ]
+            },
+            {
+                id: "related-git",
+                heading: "Related Guides",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["workspace-explorer", "agent-harness", "rich-viewers", "modules-extensions"]
+                }
+            }
+        ]
+    }
+]

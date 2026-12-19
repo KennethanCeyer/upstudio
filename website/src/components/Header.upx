@@ -1,31 +1,27 @@
 import { SiteHeader } from 'wrapup'
 import { UpStudioMark } from './UpStudioMark.upx'
-import { DOC_CHAPTERS } from '../data/content.upx'
+import { UPSTUDIO_DOC_CHAPTERS, UPSTUDIO_DOC_GROUPS } from '../data/docs.upx'
 
 export func Header({ route, theme, onNavigate, onToggleTheme }) {
-    const groupedChapters = DOC_CHAPTERS.map((ch) => ({
+    const groupedChapters = UPSTUDIO_DOC_CHAPTERS.map((ch) => ({
         slug: ch.slug,
-        group: ch.group || (ch.slug === "quick-start" || ch.slug === "ssh-remote" || ch.slug === "macos-verification"
-            ? "Getting Started"
-            : (ch.slug === "debugging-profiling" || ch.slug === "viewers-syntax" || ch.slug === "shortcuts"
-                ? "Editor & Debugging"
-                : "Agent & Extensions")),
+        group: ch.group,
         title: ch.title,
         subtitle: ch.subtitle || ch.description || "",
-        href: ch.slug === "quick-start" ? "/docs" : "/docs/" + ch.slug
+        href: "/docs/" + ch.slug
     }))
 
     return <SiteHeader
         brand={{ name: "UpStudio", href: "/", logoNode: <UpStudioMark /> }}
         navItems={[
-            { label: "Docs", href: "/docs", isDocs: true },
+            { label: "Docs", href: "/docs", isDocs: true, matchPrefix: true },
             { label: "Agent", href: "/agent" },
             { label: "Modules", href: "/modules" },
             { label: "Benchmarks", href: "/benchmarks" },
             { label: "Install", href: "/install" }
         ]}
         docsChapters={groupedChapters}
-        docsGroups={["Getting Started", "Editor & Debugging", "Agent & Extensions"]}
+        docsGroups={UPSTUDIO_DOC_GROUPS}
         defaultDocSlug="quick-start"
         route={route}
         navigate={onNavigate}

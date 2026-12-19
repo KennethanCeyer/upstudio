@@ -1,0 +1,286 @@
+export const CONFIG_ARCH_SUPPORT_CHAPTERS = [
+    {
+        slug: "shortcuts-palette",
+        group: "Configuration & Architecture",
+        title: "Keyboard Shortcuts & Command Palette",
+        subtitle: "Search Everywhere (Shift+Shift / Cmd+K), Find Action (Ctrl+Shift+A), fuzzy highlight + MRU ranking, and cross-OS keymap.",
+        description: "UpStudio is designed for keyboard-first speed. Whether you come from JetBrains (`Shift+Shift`, `Ctrl+Shift+A`) or VS Code (`Cmd+K`, `Cmd+P`, `F2`, `F12`), every workflow is one shortcut away and fully customizable.",
+        sections: [
+            {
+                id: "search-everywhere",
+                heading: "Search Everywhere (`Shift+Shift` / `Cmd+K`) & Find Action (`Ctrl+Shift+A`)",
+                paragraphs: [
+                    "Tap `Shift` twice within 420 ms (without pressing another key in between) — or press `Cmd+K` (`Ctrl+K` on Windows/Linux) — to open **Search Everywhere**. Press `Tab` inside the modal to cycle scopes: **All -> Actions -> Files -> Symbols**.",
+                    "Press `Ctrl+Shift+A` (`Cmd+Shift+A` on macOS) to jump straight into **Find Action** mode. `CommandPaletteManager` (`src/ide/palette_mgr.up`) scores matches with fuzzy subsequence matching, highlights matched characters inline, and boosts your most recently executed commands to the top with a `Recent` badge."
+                ],
+                widget: {
+                    kind: "ide-capture",
+                    macDark: "/docs/mac_palette_dark.webp",
+                    macLight: "/docs/mac_palette_light.webp",
+                    winDark: "/docs/win_palette_dark.webp",
+                    winLight: "/docs/win_palette_light.webp",
+                    alt: "UpStudio Command Palette and Search Everywhere modal on macOS and Windows",
+                    caption: "Search Everywhere / Command Palette modal rendered natively on macOS Apple Silicon and Windows x64 with fuzzy match highlighting."
+                }
+            },
+            {
+                id: "shortcut-reference",
+                heading: "Complete Cross-OS Keyboard Shortcut Reference",
+                table: {
+                    headers: ["Action", "macOS", "Windows / Linux", "Action ID"],
+                    rows: [
+                        ["Search Everywhere / Command Palette", "`Cmd+K` or `Shift` x2", "`Ctrl+K` or `Shift` x2", "`palette.toggle`"],
+                        ["Find Action", "`Cmd+Shift+A`", "`Ctrl+Shift+A`", "`palette.actions`"],
+                        ["Quick Fix & Code Actions", "`Alt+Enter` / `Cmd+.`", "`Alt+Enter` / `Ctrl+.`", "`edit.quickFix`"],
+                        ["Apply All Safe Fixes", "`Cmd+Shift+.`", "`Ctrl+Shift+.`", "`edit.fixAll`"],
+                        ["Refactor This Popup", "`Ctrl+T` / `Cmd+Shift+R`", "`Ctrl+Alt+Shift+T`", "`refactor.menu`"],
+                        ["Safe Symbol Rename", "`F2` / `Shift+F6`", "`F2` / `Shift+F6`", "`refactor.rename`"],
+                        ["Format Active File (`.up` / `.json`)", "`Shift+Option+F`", "`Shift+Alt+F`", "`format.active`"],
+                        ["Multi-Cursor Next Occurrence", "`Cmd+D`", "`Ctrl+D`", "`edit.addNextOccurrence`"],
+                        ["Inline Find / Find & Replace All", "`Cmd+F` / `Cmd+H`", "`Ctrl+F` / `Ctrl+H`", "`find.toggle`"],
+                        ["Workspace Regex Find & Replace", "`Cmd+Shift+F`", "`Ctrl+Shift+F`", "`search.workspace`"],
+                        ["Go to Definition / Line / File Symbol", "`F12` / `Cmd+G` / `Cmd+Shift+O`", "`F12` / `Ctrl+G` / `Ctrl+Shift+O`", "`go.line` / `go.symbol`"],
+                        ["Go to Workspace Symbol / Recent Files", "`Cmd+T` / `Cmd+E`", "`Ctrl+T` / `Ctrl+E`", "`go.workspaceSymbol`"],
+                        ["Next / Previous Problem", "`F8` / `Shift+F8`", "`F8` / `Shift+F8`", "`problems.next`"],
+                        ["Build Project (`-O3`) / Run File", "`Cmd+F9` / `Ctrl+R`", "`Ctrl+F9` / `Shift+F10`", "`build.run`"],
+                        ["Debug (`udb` / DAP) / Toggle Breakpoint", "`Ctrl+D` / `Cmd+F8`", "`Shift+F9` / `Ctrl+F8`", "`debug.start`"],
+                        ["Live Performance Profiler", "`Cmd+Shift+P`", "`Ctrl+Shift+P`", "`profile.run`"],
+                        ["Markdown Preview / Color Palette", "`Cmd+Shift+V` / `Option+C`", "`Ctrl+Shift+V` / `Alt+C`", "`viewer.markdown`"],
+                        ["Toggle Left / Bottom / AI Agent Docks", "`Cmd+B` / `Cmd+J` / `Cmd+I`", "`Ctrl+B` / `Ctrl+J` / `Ctrl+I`", "`dock.toggle`"],
+                        ["Split Editor Right / New Terminal", "`Cmd+\\` / `Ctrl+``", "`Ctrl+\\` / `Ctrl+``", "`split.vertical` / `terminal.new`"],
+                        ["Toggle Theme / Open Settings", "`Cmd+Shift+T` / `Cmd+,`", "`Ctrl+Shift+T` / `Ctrl+,`", "`settings.toggle`"]
+                    ]
+                }
+            },
+            {
+                id: "custom-keybindings",
+                heading: "Overriding Keybindings in `settings.json`",
+                paragraphs: [
+                    "Every action ID above can be remapped inside the `keybindings` object of `~/.config/upstudio/settings.json` (global) or `.upstudio/settings.json` (workspace). On macOS, `Cmd+H` and `Cmd+P` also match physical keycodes so shortcuts continue working seamlessly while Korean or CJK IME is active."
+                ],
+                codeTitle: "JetBrains-style keybinding override snippet",
+                codeLang: "json",
+                code: "{\n  \"keybindings\": {\n    \"refactor.rename\": \"Shift+F6\",\n    \"edit.quickFix\": \"Alt+Enter\",\n    \"palette.toggle\": \"Cmd+K\",\n    \"go.symbol\": \"Cmd+O\"\n  }\n}"
+            },
+            {
+                id: "related-shortcuts",
+                heading: "Related Guides",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["editor-navigation", "settings-config", "lsp-intellisense", "quick-start"]
+                }
+            }
+        ]
+    },
+    {
+        slug: "settings-config",
+        group: "Configuration & Architecture",
+        title: "Settings & Project Configuration",
+        subtitle: "7 persistent settings categories, layered user + workspace JSON resolution, validation warnings, and upkg.toml integration.",
+        description: "Press `Cmd+,` (`Ctrl+,`) to open the 7-category Settings view, or edit JSON files directly. Settings merge deterministically from built-in defaults -> user config -> workspace overrides.",
+        sections: [
+            {
+                id: "layered-precedence",
+                heading: "Layered Configuration Precedence",
+                paragraphs: [
+                    "UpStudio loads settings in three deterministic layers (`src/core/settings.up`). Higher layers override only the specific keys they specify, while invalid values (such as `fontSize: 99` or an unknown `buildProfile`) are safely clamped or ignored with structured warnings."
+                ],
+                steps: [
+                    {
+                        title: "Layer 1 — Built-in Defaults",
+                        text: "Sensible out-of-the-box defaults (`uplight-dark`, `13px`, `tabSize: 4`, `up lsp`, `lintOnSave: true`, `buildProfile: release`)."
+                    },
+                    {
+                        title: "Layer 2 — User Global Settings",
+                        text: "Loaded from `$XDG_CONFIG_HOME/upstudio/settings.json` or `~/.config/upstudio/settings.json` (ideal for personal theme, font size, keybindings, and absolute toolchain paths)."
+                    },
+                    {
+                        title: "Layer 3 — Workspace Project Settings",
+                        text: "Loaded from `<workspace>/.upstudio/settings.json` (ideal for team-shared `tabSize`, `formatOnSave`, `organizeImportsOnSave`, and `buildProfile`)."
+                    }
+                ],
+                codeTitle: "Inspect effective merged settings from CLI",
+                codeLang: "bash",
+                code: "upstudio --settings",
+                widget: {
+                    kind: "cli-output",
+                    title: "Observed Effective Settings Summary",
+                    command: "upstudio --settings",
+                    stdout: "settings | theme=uplight-dark font=13px tab=4 wrap=false minimap=true lintOnSave=true profile=release | user=false | workspace=false"
+                }
+            },
+            {
+                id: "full-schema",
+                heading: "Complete 7-Category `settings.json` Reference",
+                codeTitle: ".upstudio/settings.json (all 7 categories)",
+                codeLang: "json",
+                code: "{\n  \"version\": \"0.2.0\",\n  \"editor\": {\n    \"fontSize\": 13,\n    \"tabSize\": 4,\n    \"insertSpaces\": true,\n    \"wordWrap\": false,\n    \"minimap\": true,\n    \"indentGuides\": true,\n    \"lineNumbers\": true,\n    \"formatOnSave\": true,\n    \"organizeImportsOnSave\": true,\n    \"colorPickerAuto\": true,\n    \"autoSave\": \"off\"\n  },\n  \"appearance\": {\n    \"themeId\": \"uplight-dark\",\n    \"showMenuBar\": true,\n    \"showStatusBar\": true,\n    \"uiDensity\": \"comfortable\"\n  },\n  \"toolchain\": {\n    \"upBin\": \"up\",\n    \"lspBin\": \"up lsp\",\n    \"lintBin\": \"up lint\",\n    \"udbBin\": \"udb\",\n    \"lintOnSave\": true,\n    \"lintOnOpen\": true,\n    \"buildProfile\": \"release\"\n  },\n  \"debugger\": {\n    \"engine\": \"native\",\n    \"stopOnEntry\": false,\n    \"inlineValues\": true,\n    \"showHex\": false\n  },\n  \"remote\": {\n    \"sshConfigPath\": \"~/.ssh/config\",\n    \"connectTimeoutSec\": 5,\n    \"forwardAgent\": false,\n    \"autoProbe\": true\n  },\n  \"agent\": {\n    \"model\": \"gemini-4.0-neon\",\n    \"defaultProfile\": \"build\",\n    \"autoApproveRead\": true,\n    \"maxContextFiles\": 16\n  },\n  \"keybindings\": {\n    \"file.save\": \"Cmd+S\",\n    \"edit.quickFix\": \"Alt+Enter\",\n    \"refactor.rename\": \"F2\"\n  }\n}"
+            },
+            {
+                id: "allowed-values",
+                heading: "Schema Validation Rules",
+                table: {
+                    headers: ["Key", "Allowed Values", "Default"],
+                    rows: [
+                        ["editor.fontSize", "Integer `10` to `28` (clamped)", "`13`"],
+                        ["editor.tabSize", "`2`, `4`, or `8`", "`4`"],
+                        ["editor.autoSave", "`off`, `afterDelay`, `onFocusChange`", "`off`"],
+                        ["appearance.themeId", "`uplight-dark`, `uplight-light`, `uplight-dusk`, `uplight-paper`", "`uplight-dark`"],
+                        ["appearance.uiDensity", "`comfortable`, `compact`", "`comfortable`"],
+                        ["toolchain.buildProfile", "`debug`, `default`, `release`, `size`", "`release`"],
+                        ["debugger.engine", "`native`, `lldb`, `gdb`", "`native`"],
+                        ["remote.connectTimeoutSec", "Integer `2` to `60` (clamped)", "`5`"],
+                        ["agent.defaultProfile", "`build`, `plan`, `explore`, `debug`, `review`", "`build`"],
+                        ["agent.maxContextFiles", "Integer `1` to `64` (clamped)", "`16`"]
+                    ]
+                }
+            },
+            {
+                id: "related-settings",
+                heading: "Related Guides",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["syntax-themes", "shortcuts-palette", "ssh-remote", "installation"]
+                }
+            }
+        ]
+    },
+    {
+        slug: "architecture",
+        group: "Configuration & Architecture",
+        title: "Architecture & Rendering Pipeline",
+        subtitle: "5-layer native up architecture, scene graph + clip stack, Cocoa/Win32/GTK3 backends, and verified head-to-head benchmarks.",
+        description: "UpStudio proves that a full-featured desktop IDE does not need Chromium or a JVM. This contributor guide details the 5-layer module layout, platform-independent scene graph, vector Remix Icons, and verified benchmark numbers.",
+        sections: [
+            {
+                id: "five-layers",
+                heading: "5-Layer Modular Architecture",
+                paragraphs: [
+                    "UpStudio strictly separates pure, headlessly testable state engines (`src/core/`, `src/toolchain/`, `src/remote/`, `src/extensions/`, `agent/`) from the declarative scene builder (`src/ide/ide_scene.up`) and thin native OS window drivers (`gui_macos.up`, `win32_ide.up`, `gui_linux.up`). That split lets 116+ unit and E2E tests verify editing, scrolling, hit-testing, and design tokens at >=95% LLVM line coverage without needing a GPU."
+                ],
+                codeTitle: "Repository module map",
+                codeLang: "text",
+                code: "src/\n  core/        # LineRope O(log N) buffer, multi-cursor, 21-lang syntax, viewers, Git/3-way merge, refactor AST\n  remote/      # SshRemoteManager (~/.ssh/config parser, remotes.json, port forwarding, probes)\n  toolchain/   # LSP 3.17 client, DAP transport/session/breakpoints, udb runner, CPU & Heap profiler, up builder\n  extensions/  # ExtensionManager (extension.json manifest & hooks) + zero-copy ModuleBus (6 built-in tools)\n  ide/         # UpStudioApp command router (actions_edit/nav/git/debug/workspace), UI tokens, 78 vector Remix Icons,\n               # declarative IdeScene + clip stack, Cocoa/CoreText (macOS), Win32/DWM/GDI (Windows), GTK3/Cairo (Linux)\nagent/         # Native upstudio_agent harness (5 modes, patch_proposal per-hunk diff, SHA-256 checkpoints)"
+            },
+            {
+                id: "rendering-pipeline",
+                heading: "Scene Graph, Clip Stack & Cross-OS Rendering Backends",
+                paragraphs: [
+                    "On every dirty frame, `buildIdeScene(app, width, height)` emits a flat command list (`IdeScene.cmds`), pointer hit-test boxes (`hits`), and independent scroll regions (`scrollRegions`) using shared typography and spacing tokens from `src/ide/ui_tokens.up`.",
+                    "Each OS backend translates those exact primitives directly to native graphics calls — including balanced `clipPush`/`clipPop` regions so panel text never overflows across splitters, and 78 crisp 24x24 Remix Icon vector paths drawn natively without icon font fallback glitches:"
+                ],
+                table: {
+                    headers: ["Operating System", "Driver File", "Window & Text Stack", "IME & HiDPI"],
+                    rows: [
+                        ["macOS (arm64 / x64)", "`src/ide/gui_macos.up`", "AppKit `NSWindow`, CoreGraphics, CoreText, native `NSMenu`", "Retina 2x backing scale + `NSTextInputContext` (CJK IME + physical keycode Cmd bypass)"],
+                        ["Windows (x64)", "`src/ide/win32_ide.up`", "Win32 HWND, DWM dark frame, persistent GDI double-buffer + scoped GDI+ AA", "`WM_DPICHANGED`, `WM_IME_COMPOSITION` (IMM32 Korean/CJK), Consolas exact 8px metrics"],
+                        ["Linux (x64 / arm64)", "`src/ide/gui_linux.up`", "GTK3 window, Cairo surface, cached Pango font descriptions", "Lazy `dlopen` (zero GTK overhead in headless CLI mode)"]
+                    ]
+                },
+                widget: {
+                    kind: "ide-capture",
+                    macDark: "/docs/mac_editor_dark.webp",
+                    macLight: "/docs/mac_editor_light.webp",
+                    winDark: "/docs/win_editor_dark.webp",
+                    winLight: "/docs/win_editor_light.webp",
+                    alt: "Native macOS CoreGraphics and Windows Win32 rendering comparison of the identical UpStudio scene graph",
+                    caption: "The same declarative IdeScene rendered natively on macOS CoreGraphics/CoreText and Windows Win32/GDI+ with zero webview."
+                }
+            },
+            {
+                id: "design-audit-benchmarks",
+                heading: "Automated Design Audit & Verified Benchmarks",
+                paragraphs: [
+                    "UpStudio enforces its flat monochrome design system programmatically via `upstudio --check-design` (0 drop shadows, strict contrast, balanced clip regions, 0 layout collisions across Dark & Light).",
+                    "Head-to-head benchmarks (`benchmarks/run_benchmarks.up`, 1 warmup + median of 5 runs on isolated GCP n2-standard-8, OS page caches dropped) compare UpStudio against installed desktop peers — see full methodology on the [Benchmarks page](/benchmarks):"
+                ],
+                table: {
+                    headers: ["IDE", "Installed Footprint", "Cold Start", "Live up lsp Hover", "Peak Process RSS"],
+                    rows: [
+                        ["UpStudio (-O3)", "4.16 MB", "82.6 ms", "5.3 ms", "86.4 MB"],
+                        ["Neovim v0.13.0 (headless)", "35.8 MB", "15.8 ms", "33.3 ms", "19.0 MB"],
+                        ["Helix 25.07.1 (TUI)", "202.3 MB", "22.0 ms", "64.9 ms", "24.1 MB"],
+                        ["VS Code 1.151.0 (Electron)", "953.4 MB", "160.9 ms", "53.1 ms", "630.5 MB"]
+                    ]
+                }
+            },
+            {
+                id: "related-architecture",
+                heading: "Related Guides",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["installation", "modules-extensions", "profiler", "troubleshooting"]
+                }
+            }
+        ]
+    },
+    {
+        slug: "troubleshooting",
+        group: "Configuration & Architecture",
+        title: "Troubleshooting & Diagnostics",
+        subtitle: "Fix LSP path issues, SSH BatchMode/key errors, macOS Gatekeeper & Windows HiDPI/IME quirks, and collect clean bug reports.",
+        description: "When something behaves unexpectedly — missing diagnostics, SSH timeouts, debugger symbols, or OS launch permissions — use this diagnostic checklist to isolate and fix the root cause in minutes.",
+        sections: [
+            {
+                id: "health-check-bundle",
+                heading: "1-Minute Self-Diagnostic Bundle",
+                paragraphs: [
+                    "Run these four non-destructive commands first. They verify binary integrity, workspace indexing, live `up lsp` communication, and Dark/Light scene geometry without modifying any project files."
+                ],
+                codeTitle: "Run UpStudio diagnostic commands",
+                codeLang: "bash",
+                code: "# 1. Check versions and toolchain pin\nupstudio --version && up version --verbose && up pin\n\n# 2. Verify headless workspace boot, indexer, and module bus\nupstudio --no-gui .\n\n# 3. Verify live up lsp JSON-RPC handshake\nupstudio --lsp src/main.up\n\n# 4. Verify UI scene graph, hitboxes, and design compliance\nupstudio --native-test && upstudio --check-design",
+                widget: {
+                    kind: "cli-output",
+                    title: "Expected Healthy Output",
+                    command: "upstudio --native-test && upstudio --check-design",
+                    stdout: "native-test | os=linux | drawCmds=412 | hitBoxes=68 | clicked=true | key=true\ndesign audit | darkIssues=0 | lightIssues=0"
+                }
+            },
+            {
+                id: "lsp-toolchain-issues",
+                heading: "LSP & Toolchain Issues",
+                table: {
+                    headers: ["Symptom", "Root Cause", "Resolution"],
+                    rows: [
+                        ["`lsp initialized=false` or no hover", "`up` binary is not on the GUI app's `PATH`", "Run `which up` in terminal, then set `toolchain.upBin` and `toolchain.lspBin` (e.g., `/Users/you/.up/bin/up lsp`) in `~/.config/upstudio/settings.json`"],
+                        ["Outdated LSP capabilities", "Workspace uses `up < 0.3.0`", "Upgrade standalone `up` to `0.4.2` (`up upgrade`) and pin `[toolchain] up = \"0.4.2\"` in `upkg.toml`"],
+                        ["Windows `file://` URI mismatch", "Older build sent backslash paths to `up lsp`", "Upgrade to latest UpStudio (`>= 1cf2b3e`), which normalizes all LSP URIs to forward slashes (`file:///C:/...`)"],
+                        ["Slow frame 1 on huge repo", "External `up lint` or large `dist/` folder", "Keep `dist/` / `node_modules/` in standard names (auto-skipped) and toggle `toolchain.lintOnOpen: false` if preferred"]
+                    ]
+                }
+            },
+            {
+                id: "ssh-and-os-issues",
+                heading: "SSH Keys, macOS Gatekeeper & Windows SmartScreen / IME",
+                callout: {
+                    tone: "info",
+                    title: "Need to verify macOS or Windows rendering?",
+                    body: "UpStudio supports headless E2E checks (`upstudio --native-test`) on every OS, and contributors on macOS Apple Silicon can run `./scripts/package_macos_and_capture.sh v0.2.0` to rebuild `.dmg`, verify tests, and capture Retina 2x screenshots."
+                },
+                bullets: [
+                    "**SSH `Permission denied` or timeout:** UpStudio intentionally runs `ssh -o BatchMode=yes -o ConnectTimeout=5`. Ensure your key is added (`ssh-add ~/.ssh/id_ed25519`), verify the host fingerprint once via `ssh user@host true`, and confirm `remote.sshConfigPath` points to your config.",
+                    "**macOS Gatekeeper warning on self-built `.app`:** Right-click `UpStudio.app` -> **Open**, or run `xattr -dr com.apple.quarantine /Applications/UpStudio.app`.",
+                    "**macOS Option/Alt shortcuts typing accents (`ç` / `Ï`):** Fixed in latest `main` — `Option+C` and `Shift+Option+F` bypass `NSTextInputContext` automatically.",
+                    "**Windows SmartScreen or locked binary crash:** Click **More info -> Run anyway** for unsigned dev builds. Latest UpStudio guards locked/binary files via non-panicking `file.tryReadAll` and handles `WM_DPICHANGED` + IMM32 Korean IME natively.",
+                    "**Linux missing GTK3 shared library:** Install `libgtk-3-0 libcairo2 libpango-1.0-0` via your distro package manager."
+                ]
+            },
+            {
+                id: "filing-bug-report",
+                heading: "Filing an Actionable Bug Report",
+                paragraphs: [
+                    "When opening an issue on GitHub, include the output of `upstudio --version`, `up version --verbose`, `upstudio --settings`, your OS/architecture (e.g., macOS 15 arm64, Windows 11 x64, Ubuntu 24.04 x64), and minimal reproduction steps. Never paste `GEMINI_API_KEY` or private SSH keys."
+                ]
+            },
+            {
+                id: "related-troubleshooting",
+                heading: "Related Guides",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["installation", "lsp-intellisense", "ssh-remote", "settings-config"]
+                }
+            }
+        ]
+    }
+]

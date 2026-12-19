@@ -1,50 +1,84 @@
-import { useEffect } from 'react'
-import { HeadingAnchor, slugifyHeading, scrollToCurrentHash } from 'wrapup'
-import { DOC_CHAPTERS } from '../data/content.upx'
-import { highlightCode } from '../lib/syntax.upx'
+import { useState } from 'react'
+import { DocsLayout, ImageLightbox } from 'wrapup'
+import {
+    UPSTUDIO_DOC_CHAPTERS,
+    UPSTUDIO_DOC_GROUPS,
+    findUpStudioDocChapter,
+    resolveRelatedDocChapters
+} from '../data/docs.upx'
+import { IdeCaptureShowcase } from '../components/IdeCaptureShowcase.upx'
+import { CliOutputPanel } from '../components/CliOutputPanel.upx'
+import { RelatedDocs } from '../components/RelatedDocs.upx'
 
 export func DocsPage({ slug, theme, onNavigate }) {
-    let active = DOC_CHAPTERS[0]
-    for (let i = 0; i < DOC_CHAPTERS.length; i = i + 1) {
-        if DOC_CHAPTERS[i].slug === slug { active = DOC_CHAPTERS[i] }
+    const [lightboxItem, setLightboxItem] = useState(null)
+    const chapter = findUpStudioDocChapter(slug || "quick-start")
+    const mode = theme === "light" ? "light" : "dark"
+
+    const renderWidget = (widget) => {
+        if !widget { return null }
+        if widget.kind === "ide-capture" {
+            return <IdeCaptureShowcase
+                theme={mode}
+                macDark={widget.macDark}
+                macLight={widget.macLight}
+                winDark={widget.winDark}
+                winLight={widget.winLight}
+                defaultPlatform={widget.defaultPlatform}
+                alt={widget.alt}
+                caption={widget.caption}
+                macLabel={widget.macLabel}
+                winLabel={widget.winLabel}
+                onZoom={(item) => setLightboxItem(item)}
+            />
+        }
+        if widget.kind === "cli-output" {
+            return <CliOutputPanel
+                title={widget.title}
+                command={widget.command}
+                stdout={widget.stdout}
+                caption={widget.caption}
+            />
+        }
+        if widget.kind === "related-docs" {
+            return <RelatedDocs items={resolveRelatedDocChapters(widget.slugs)} navigate={onNavigate} />
+        }
+        return null
     }
 
-    useEffect(() => {
-        setTimeout(() => { scrollToCurrentHash(88) }, 40)
-    }, [active.slug])
-
-    const mode = theme === "light" ? "light" : "dark"
-    return <div className="page-wrap">
-        <div className="docs-layout">
-            <aside className="docs-nav" aria-label="Documentation chapters">
-                {DOC_CHAPTERS.map((ch) => {
-                    const href = ch.slug === "quick-start" ? "/docs" : "/docs/" + ch.slug
-                    return <a
-                        key={ch.slug}
-                        href={href}
-                        className={ch.slug === active.slug ? "active" : ""}
-                        onClick={(e) => { e.preventDefault(); onNavigate(href) }}
-                    >
-                        {ch.title}
-                    </a>
-                })}
-            </aside>
-            <article className="docs-body">
-                <h1>{active.title}</h1>
-                <p>{active.description}</p>
-                <figure className="mac-frame" style={{ marginBottom: "24px" }}>
-                    <img src={"/images/" + active.imageBase + "_" + mode + ".webp"} alt={active.title + " IDE capture"} />
-                </figure>
-                <pre className="code-block"><code>{highlightCode(active.code, active.slug === "shortcuts" ? "plain" : "bash")}</code></pre>
-                {active.sections.map((s) => (
-                    <div key={s.heading}>
-                        <HeadingAnchor id={s.id || slugifyHeading(s.heading)} as="h2" title={s.heading}>
-                            {s.heading}
-                        </HeadingAnchor>
-                        <p>{s.body}</p>
-                    </div>
-                ))}
-            </article>
-        </div>
-    </div>
+    return <>
+        <DocsLayout
+            chapters={UPSTUDIO_DOC_CHAPTERS}
+            groups={UPSTUDIO_DOC_GROUPS}
+            activeSlug={chapter.slug}
+            docsBasePath="/docs"
+            navigate={onNavigate}
+            theme={mode}
+            asMain={false}
+            mainId="docs-article-content"
+            filterPlaceholder="Filter 18 UpStudio guides..."
+            renderWidget={renderWidget}
+            editUrl="https://github.com/KennethanCeyer/upstudio/tree/main/website/src/data/docs"
+            issueUrl="https://github.com/KennethanCeyer/upstudio/issues/new"
+            sidebarFooter={<div className="us-docs-sidebar-links">
+                <button type="button" className="docs-nav-btn" onClick={() => onNavigate("/install")}>
+                    <i className="ri-download-2-line" style={{ marginRight: "8px" }} aria-hidden="true" />
+                    <span>Direct Installers</span>
+                </button>
+                <button type="button" className="docs-nav-btn" onClick={() => onNavigate("/agent")}>
+                    <i className="ri-robot-2-line" style={{ marginRight: "8px" }} aria-hidden="true" />
+                    <span>AI Assistant Overview</span>
+                </button>
+                <button type="button" className="docs-nav-btn" onClick={() => onNavigate("/modules")}>
+                    <i className="ri-puzzle-line" style={{ marginRight: "8px" }} aria-hidden="true" />
+                    <span>Built-In Modules</span>
+                </button>
+                <button type="button" className="docs-nav-btn" onClick={() => onNavigate("/benchmarks")}>
+                    <i className="ri-speed-up-line" style={{ marginRight: "8px" }} aria-hidden="true" />
+                    <span>IDE Benchmarks</span>
+                </button>
+            </div>}
+        />
+        <ImageLightbox item={lightboxItem} onClose={() => setLightboxItem(null)} />
+    </>
 }

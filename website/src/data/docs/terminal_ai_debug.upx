@@ -1,0 +1,263 @@
+export const TERMINAL_AI_DEBUG_CHAPTERS = [
+    {
+        slug: "integrated-terminal",
+        group: "Terminal, AI & Debugging",
+        title: "Integrated UpTerm Panel",
+        subtitle: "Multi-tab and split terminals, shell profiles, SSH terminal sessions, and built-in destructive command guards.",
+        description: "The Bottom Dock hosts a multi-tab, splittable terminal panel powered by `builtin.upterm-pane`, allowing you to run builds, tests, Git commands, and remote SSH shells right beside your editor.",
+        sections: [
+            {
+                id: "multi-tab-split",
+                heading: "Multi-Tab & Split Terminal Layouts",
+                paragraphs: [
+                    "Toggle the Bottom Dock with `Cmd+J` (`Ctrl+J` on Windows/Linux) or open a fresh terminal tab directly with ``Ctrl+` ``. Like VS Code and JetBrains, you can keep dedicated tabs for your build watcher, test runner, and remote SSH shell without cluttering external terminal windows.",
+                    "Right-click any terminal tab to open its context menu: **Rename Tab**, **Split Terminal Right**, **Clear Output**, **Duplicate Session**, **Kill Active Process**, or **Close Other Tabs**."
+                ],
+                bullets: [
+                    "**Profile selector:** Launch `zsh`/`bash` (macOS/Linux), `PowerShell` (Windows), or a saved `ssh: <alias>` session directly into the remote workspace path.",
+                    "**Split terminal mode:** View two terminal panes side by side (e.g., server logs on the left, curl/test commands on the right).",
+                    "**Independent scrollback:** Pointer wheel scrolling over the terminal pane scrolls terminal history smoothly without moving the code editor."
+                ],
+                widget: {
+                    kind: "ide-capture",
+                    macDark: "/docs/mac_agent_dark.webp",
+                    macLight: "/docs/mac_agent_light.webp",
+                    winDark: "/docs/win_agent_dark.webp",
+                    winLight: "/docs/win_agent_light.webp",
+                    alt: "UpStudio bottom terminal panel running alongside Remote SSH and AI Coding Assistant",
+                    caption: "Integrated multi-tab terminal (bottom dock) running an active SSH session alongside the Remote SSH rail and AI Coding Assistant."
+                }
+            },
+            {
+                id: "safety-guard",
+                heading: "Built-In Destructive Command Guard",
+                callout: {
+                    tone: "warning",
+                    title: "Protected against catastrophic typos",
+                    body: "`builtin.upterm-pane` inspects commands before execution and blocks known destructive patterns such as `rm -rf /`, `mkfs.*`, `dd of=/dev/...`, fork bombs, and `git push --force` to protected branches."
+                },
+                paragraphs: [
+                    "You can also invoke the integrated terminal runner headlessly over the zero-copy `ModuleBus` to execute sandboxed commands or dry-run the safety guard in scripts and CI."
+                ],
+                codeTitle: "Invoke builtin.upterm-pane from the CLI",
+                codeLang: "bash",
+                code: "# Execute a safe workspace command via ModuleBus\nupstudio --module builtin.upterm-pane exec \"up version\"\n\n# Test the destructive command guard without running the shell\nupstudio --module builtin.upterm-pane guard \"rm -rf /\"",
+                widget: {
+                    kind: "cli-output",
+                    title: "Observed ModuleBus Terminal Execution",
+                    command: "upstudio --module builtin.upterm-pane exec \"up version\"",
+                    stdout: "module ok=true elapsed=1084us\nup 0.4.2"
+                }
+            },
+            {
+                id: "related-terminal",
+                heading: "Related Guides",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["agent-harness", "ssh-remote", "modules-extensions", "shortcuts-palette"]
+                }
+            }
+        ]
+    },
+    {
+        slug: "agent-harness",
+        group: "Terminal, AI & Debugging",
+        title: "Agent Harness & AI Coding Workflows",
+        subtitle: "5 specialized modes (build, plan, explore, debug, review), per-hunk diff review, and SHA-256 rollback snapshots.",
+        description: "UpStudio includes a native AI coding assistant (`upstudio_agent`, written directly in `up`) docked on the right side of the IDE (`Cmd+I` / `Ctrl+I`). Every edit is guarded by mode permissions, repeated-call loop protection, and instant SHA-256 checkpoints.",
+        sections: [
+            {
+                id: "five-modes",
+                heading: "5 Specialized Assistant Modes",
+                paragraphs: [
+                    "Think of UpStudio's AI dock as an integrated agent harness built directly into the native binary — zero Node.js wrapper latency, direct access to your open tabs, symbol index, diagnostics, and `udb` call stack. Switch modes from the mode tabs at the top of the right dock:"
+                ],
+                table: {
+                    headers: ["Mode", "Role", "File Writes / Shell", "When to Use"],
+                    rows: [
+                        ["build", "Primary", "Enabled (guarded)", "End-to-end feature implementation, multi-file edits, build & test loops"],
+                        ["plan", "Primary", "Read-only", "Architecture analysis, spec drafting, and impact reviews without touching disk"],
+                        ["explore", "Subagent", "Read-only", "Rapid file, text, and symbol lookup across large repositories"],
+                        ["debug", "Primary", "Enabled (guarded)", "Inspecting `udb`/DAP frames, breakpoints, and fixing failing tests"],
+                        ["review", "Subagent", "Read-only", "Auditing Git diffs for memory leaks, edge cases, and coverage gaps"]
+                    ]
+                },
+                widget: {
+                    kind: "ide-capture",
+                    macDark: "/docs/mac_agent_dark.webp",
+                    macLight: "/docs/mac_agent_light.webp",
+                    winDark: "/docs/win_agent_dark.webp",
+                    winLight: "/docs/win_agent_light.webp",
+                    alt: "UpStudio right AI Coding Assistant dock showing tool executions and verified test pass",
+                    caption: "Right AI Assistant dock running in build mode with tool execution rows, SHA-256 snapshot tracking, and independent transcript scrolling."
+                }
+            },
+            {
+                id: "diff-review-checkpoints",
+                heading: "Multi-File Diff Accept/Reject & SHA-256 Checkpoints",
+                paragraphs: [
+                    "Before the assistant writes or edits any file, UpStudio captures a named `WorkspaceSnapshot` recording original bytes and SHA-256 digests. In the AI Composer diff view (`agent/src/patch_proposal.up`), proposed changes are split automatically into individual unified diff hunks:",
+                    "You can **Accept** or **Reject** changes per file or per hunk, apply only the approved hunks, or click **Rollback Checkpoint** to restore every modified file byte-for-byte and remove any newly created files."
+                ],
+                bullets: [
+                    "**Repeated-call loop guard:** Automatically halts after 3 identical tool calls so runaway loops never waste tokens.",
+                    "**Automatic context compaction:** Summarizes older turns cleanly when conversation history approaches the configured token ceiling.",
+                    "**API key process isolation:** Passes `x-goog-api-key` via a temporary `0600` local curl config file rather than CLI flags so keys never leak into `ps aux`.",
+                    "**Independent transcript scrolling:** Scroll upward in the Agent dock to review earlier tool calls; click **Latest** (or submit a prompt) to snap back to live streaming."
+                ]
+            },
+            {
+                id: "agent-cli-config",
+                heading: "Configuration & Headless CLI Usage",
+                codeTitle: "Configure AI Agent defaults in .upstudio/settings.json",
+                codeLang: "json",
+                code: "{\n  \"agent\": {\n    \"model\": \"gemini-4.0-neon\",\n    \"defaultProfile\": \"build\",\n    \"autoApproveRead\": true,\n    \"maxContextFiles\": 16\n  }\n}"
+            },
+            {
+                id: "agent-cli-workflow",
+                heading: "Running the Agent from Terminal or CI",
+                codeTitle: "Run build, plan, and review prompts from CLI",
+                codeLang: "bash",
+                code: "# Export your API key (never committed to settings.json)\nexport GEMINI_API_KEY=\"your-api-key\"\n\n# Draft an implementation plan (read-only)\nupstudio --agent \"Analyze src/core/buffer.up and propose a folding cache\" plan\n\n# Implement and verify with build + tests\nupstudio --agent \"Add unit tests for CSV quote escaping in tests/core_test.up\" build\n\n# Review current working-tree diff for memory safety\nupstudio --agent \"Audit git diff for 0-byte leak regressions\" review"
+            },
+            {
+                id: "related-agent",
+                heading: "Related Guides",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["git-workflow", "integrated-terminal", "settings-config", "debugger"]
+                }
+            }
+        ]
+    },
+    {
+        slug: "debugger",
+        group: "Terminal, AI & Debugging",
+        title: "Built-in Debugger (Breakpoints, Call Stack, Watch)",
+        subtitle: "Interactive udb & up debug --dap sessions with conditional/hit-count/logpoint breakpoints, inline values, and scope memory telemetry.",
+        description: "UpStudio integrates directly with `up debug` (`udb` native/VM) and the Debug Adapter Protocol (`up debug --dap`), displaying inline variable values directly beside code lines alongside Call Stack, expandable Variables, Watch expressions, and live memory telemetry.",
+        sections: [
+            {
+                id: "breakpoint-types",
+                heading: "Breakpoint Types & Expression Validation",
+                paragraphs: [
+                    "Click the editor gutter (or press `Cmd+F8` / `Ctrl+F8`) to toggle a line breakpoint. Right-click or edit a breakpoint to upgrade it into any of five JetBrains/VS Code-grade breakpoint modes, persisted automatically in `.upstudio/breakpoints.json`:"
+                ],
+                table: {
+                    headers: ["Breakpoint Kind", "Syntax / Example", "Behavior"],
+                    rows: [
+                        ["Line Breakpoint", "`src/main.up:42`", "Pauses unconditionally whenever line 42 is reached"],
+                        ["Function Breakpoint", "`probeLiveServer`", "Pauses on entry to any matching `up` function"],
+                        ["Conditional Breakpoint", "`startupUs > 8000`", "Evaluates boolean predicate; syntax errors surface immediately in Debug Console"],
+                        ["Hit-Count Condition", "`>= 5`, `== 3`, `% 10`", "Pauses only when hit count satisfies the rule (`% 0` rejected cleanly)"],
+                        ["Logpoint", "`\"req={id} len={n}\"`", "Interpolates variables into Debug Console without pausing execution"]
+                    ]
+                },
+                widget: {
+                    kind: "ide-capture",
+                    macDark: "/docs/mac_debug_dark.webp",
+                    macLight: "/docs/mac_debug_light.webp",
+                    winDark: "/docs/win_debug_dark.webp",
+                    winLight: "/docs/win_debug_light.webp",
+                    alt: "UpStudio live debugger paused at breakpoint with inline variable hints, call stack, and variables panel",
+                    caption: "Paused debugger session on macOS and Windows showing inline variable hints, conditional breakpoints, Call Stack frames, and expandable Variables."
+                }
+            },
+            {
+                id: "dap-protocol",
+                heading: "Live DAP Protocol (`up debug --dap`) & Scope Memory Telemetry",
+                paragraphs: [
+                    "UpStudio's DAP transport (`src/toolchain/dap_transport.up` and `src/toolchain/dap_session.up`) speaks standard Content-Length JSON-RPC to `up debug --dap`, negotiating capabilities (`initialize`), verifying breakpoints (`setBreakpoints`), stepping (`next`/`stepIn`/`stepOut`/`continue`), switching Call Stack frames, and refreshing Locals, Watches, and inline DataTips automatically.",
+                    "Unique to the `up` language, every pause also inspects the **Memory & Runtime** scope (`variablesReference: 1003`) to display live scope-owned allocations (`liveObjects`, `liveStrings`, `scopeDepth`, `rssKiB`) right inside the debugger."
+                ],
+                codeTitle: "Run live DAP & udb debug sessions from CLI",
+                codeLang: "bash",
+                code: "# Run a live DAP session, stop at line 19, and evaluate an expression\nupstudio --dap examples/fib.up 19 \"n + 1\"\n\n# Run a batch udb native debugger trace at function entry\nupstudio --debug src/main.up main",
+                widget: {
+                    kind: "cli-output",
+                    title: "Observed Live DAP Session",
+                    command: "upstudio --dap examples/fib.up 19 \"n + 1\"",
+                    stdout: "dap ok=true reason=breakpoint verifiedBp=1 frames=2 locals=3 eval=42 liveObj=0 liveStr=0 elapsed=148ms",
+                    caption: "Verifies breakpoint binding, call stack frames, local scope variables, expression evaluation, and zero leaked objects/strings."
+                }
+            },
+            {
+                id: "launch-json",
+                heading: "Configuring `.upstudio/launch.json`",
+                paragraphs: [
+                    "Commit `.upstudio/launch.json` to define repeatable debug configurations with CLI arguments, working directory, engine selection (`native`, `lldb`, `gdb`), and environment variables."
+                ],
+                codeTitle: ".upstudio/launch.json",
+                codeLang: "json",
+                code: "{\n  \"version\": \"0.2.0\",\n  \"configurations\": [\n    {\n      \"name\": \"Debug Service (native udb)\",\n      \"program\": \"src/main.up\",\n      \"engine\": \"native\",\n      \"args\": [\"--port\", \"8080\"],\n      \"stopOnEntry\": false,\n      \"env\": {\n        \"UP_LOG_LEVEL\": \"debug\"\n      }\n    }\n  ]\n}",
+                callout: {
+                    tone: "tip",
+                    title: "Quick inspection shortcuts",
+                    body: "Hover over any variable while paused to view a **DataTip** (type, value, and memory tag), press `Alt+F9` for **Run to Cursor**, or type expressions straight into the **Debug Console REPL**."
+                }
+            },
+            {
+                id: "related-debugger",
+                heading: "Related Guides",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["profiler", "lsp-intellisense", "settings-config", "troubleshooting"]
+                }
+            }
+        ]
+    },
+    {
+        slug: "profiler",
+        group: "Terminal, AI & Debugging",
+        title: "Performance Profiler",
+        subtitle: "Interactive CPU Flamegraphs, Top-Down/Bottom-Up Call Trees, baseline regression alerts, and Heap A-vs-B leak diffs.",
+        description: "Press `Cmd+Shift+P` (`Ctrl+Shift+P`) to profile any `up` binary with `up profile` and `up trace calltree`. UpStudio visualizes hot functions, frame latency percentiles, live 2 Hz CPU/RSS sparklines, and zero-leak heap snapshots.",
+        sections: [
+            {
+                id: "flamegraph-calltree",
+                heading: "CPU Flamegraph, Call Tree & Hotspots",
+                paragraphs: [
+                    "UpStudio's Profiler dock (`src/toolchain/profiler.up` & `profiler_heap.up`) combines hierarchical sampling data from `up profile run` and `up trace calltree` into four synchronized views:"
+                ],
+                bullets: [
+                    "**Interactive Flamegraph:** Click any bar to zoom into a call subtree and jump directly to the corresponding `.up` source line.",
+                    "**Top-Down & Bottom-Up Call Trees:** Distinguish expensive leaf functions (self time) from orchestrators (total inclusive time).",
+                    "**Hotspots with Baseline Delta %:** Save a performance baseline and immediately highlight regressions (`+14.2%`) or wins (`-38.0%`) after refactoring.",
+                    "**Live 2 Hz Telemetry Sparklines:** Real-time vector area charts tracking CPU %, RSS memory (MB), and LSP/frame latency (ms)."
+                ],
+                widget: {
+                    kind: "ide-capture",
+                    macDark: "/docs/mac_profile_dark.webp",
+                    macLight: "/docs/mac_profile_light.webp",
+                    alt: "UpStudio Live Profiler dock showing CPU flamegraph, telemetry sparklines, and zero-leak status",
+                    caption: "Live Profiler view on macOS Apple Silicon (Retina 2x) with CPU flamegraph, 2 Hz telemetry sparklines, and Modules panel."
+                }
+            },
+            {
+                id: "heap-diff-zero-leak",
+                heading: "Heap Snapshot A-vs-B Diff & 0-Byte Leak Verification",
+                paragraphs: [
+                    "Because `up` enforces scope-owned memory management, leaked bytes should always be zero. Capture Snapshot A before running a workflow, Snapshot B afterward, and diff live allocation counts by site.",
+                    "For automated regression gates in CI or local development, pair the IDE profiler with the CLI profiler and `up`'s strict leak checker (`UP_LEAK_STRICT=1`)."
+                ],
+                codeTitle: "Profile and verify 0-byte memory leaks from CLI",
+                codeLang: "bash",
+                code: "# Profile execution latency and calltree flamegraph\nupstudio --profile src/main.up\n\n# Run test suite with >= 95% LLVM line coverage gate\nupstudio --test tests/\n\n# Verify strict 0-byte memory leaks on a test file\nup test --no-cache tests/core_test.up",
+                widget: {
+                    kind: "cli-output",
+                    title: "Observed Strict Leak Check",
+                    command: "UP_LEAK_STRICT=1 check_leaks.sh tests/core_test.up",
+                    stdout: "total_allocs=1488 total_frees=1488 live_allocs=0 leaked_bytes=0 bad_frees=0\nPASS: 0 leaked bytes"
+                }
+            },
+            {
+                id: "related-profiler",
+                heading: "Related Guides",
+                widget: {
+                    kind: "related-docs",
+                    slugs: ["debugger", "architecture", "modules-extensions", "workspace-explorer"]
+                }
+            }
+        ]
+    }
+]

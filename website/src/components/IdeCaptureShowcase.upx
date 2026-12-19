@@ -1,0 +1,92 @@
+import { useState } from 'react'
+
+export func IdeCaptureShowcase({
+    theme,
+    macDark,
+    macLight,
+    winDark,
+    winLight,
+    defaultPlatform,
+    alt,
+    caption,
+    macLabel,
+    winLabel,
+    onZoom
+}) {
+    const hasMac = Boolean(macDark || macLight)
+    const hasWin = Boolean(winDark || winLight)
+    const initialPlat = defaultPlatform === "windows" && hasWin ? "windows" : (hasMac ? "macos" : "windows")
+    const [platform, setPlatform] = useState(initialPlat)
+
+    const activePlat = (platform === "windows" && hasWin) ? "windows" : (hasMac ? "macos" : "windows")
+    const mode = theme === "light" ? "light" : "dark"
+    const src = activePlat === "windows"
+        ? (mode === "light" ? (winLight || winDark) : (winDark || winLight))
+        : (mode === "light" ? (macLight || macDark) : (macDark || macLight))
+
+    if !src { return null }
+
+    const platBadge = activePlat === "windows"
+        ? (winLabel || "Windows x64 · Native Win32")
+        : (macLabel || "macOS Apple Silicon · Retina 2x")
+    const themeBadge = mode === "light" ? "UpLight Light" : "UpLight Dark"
+    const resolvedAlt = (alt || "UpStudio native IDE screenshot") + " (" + platBadge + ", " + themeBadge + ")"
+
+    const handleZoom = () => {
+        if onZoom {
+            onZoom({ src: src, alt: resolvedAlt, caption: caption || resolvedAlt })
+        }
+    }
+
+    return <figure className="us-capture-card">
+        <div className="us-capture-bar">
+            <div className="us-capture-meta">
+                <i className={activePlat === "windows" ? "ri-windows-fill" : "ri-apple-fill"} aria-hidden="true" />
+                <span className="us-capture-badge">{platBadge}</span>
+                <span className="us-capture-theme tnum">{themeBadge}</span>
+            </div>
+            <div className="us-capture-actions">
+                {hasMac && hasWin && <div className="us-plat-switch" role="tablist" aria-label="Capture platform">
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activePlat === "macos"}
+                        className={activePlat === "macos" ? "us-plat-btn is-active" : "us-plat-btn"}
+                        onClick={() => setPlatform("macos")}
+                    >
+                        <i className="ri-apple-fill" aria-hidden="true" />
+                        <span>macOS</span>
+                    </button>
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={activePlat === "windows"}
+                        className={activePlat === "windows" ? "us-plat-btn is-active" : "us-plat-btn"}
+                        onClick={() => setPlatform("windows")}
+                    >
+                        <i className="ri-windows-fill" aria-hidden="true" />
+                        <span>Windows</span>
+                    </button>
+                </div>}
+                {onZoom && <button
+                    type="button"
+                    className="us-zoom-btn"
+                    onClick={handleZoom}
+                    aria-label="Zoom screenshot"
+                >
+                    <i className="ri-zoom-in-line" aria-hidden="true" />
+                    <span>Zoom</span>
+                </button>}
+            </div>
+        </div>
+        <button
+            type="button"
+            className="us-capture-stage"
+            onClick={handleZoom}
+            aria-label={"Inspect full-resolution capture: " + resolvedAlt}
+        >
+            <img src={src} alt={resolvedAlt} className="us-capture-img" loading="lazy" />
+        </button>
+        {caption && <figcaption className="us-capture-caption">{caption}</figcaption>}
+    </figure>
+}
