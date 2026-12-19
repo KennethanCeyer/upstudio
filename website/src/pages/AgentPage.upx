@@ -1,5 +1,7 @@
+import { CodeBlock } from 'wrapup'
 import { AGENT_PROFILES } from '../data/content.upx'
-import { highlightCode } from '../lib/syntax.upx'
+
+const AGENT_CLI_CMD = "export GEMINI_API_KEY=\"your-gemini-api-key\"\nupstudio --agent \"Add a JSON formatter command to src/ide/layout.up\" build\nupstudio --agent \"Review diff for memory safety\" review"
 
 export func AgentPage({ theme }) {
     const mode = theme === "light" ? "light" : "dark"
@@ -25,6 +27,12 @@ export func AgentPage({ theme }) {
             </table>
         </div>
         <h2 className="section-title">Run from the CLI</h2>
-        <pre className="code-block"><code>{highlightCode("export GEMINI_API_KEY=\"your-gemini-api-key\"\nupstudio --agent \"Add a JSON formatter command to src/ide/layout.up\" build\nupstudio --agent \"Review diff for memory safety\" review", "bash")}</code></pre>
+        <div className="us-code-section">
+            <CodeBlock
+                title="Run UpStudio Agent from CLI"
+                lang="bash"
+                code={AGENT_CLI_CMD}
+            />
+        </div>
     </div>
 }

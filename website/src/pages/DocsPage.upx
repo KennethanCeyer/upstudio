@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { DocsLayout, ImageLightbox } from 'wrapup'
 import {
     UPSTUDIO_DOC_CHAPTERS,
@@ -6,14 +6,55 @@ import {
     findUpStudioDocChapter,
     resolveRelatedDocChapters
 } from '../data/docs.upx'
+import { lookupVerifiedOutput } from '../data/verified_outputs.upx'
+import { runUpSnippet } from '../lib/upRunner.upx'
 import { IdeCaptureShowcase } from '../components/IdeCaptureShowcase.upx'
 import { CliOutputPanel } from '../components/CliOutputPanel.upx'
 import { RelatedDocs } from '../components/RelatedDocs.upx'
+
+func hydrateDocChapters(chapters) {
+    return chapters.map((ch) => ({
+        slug: ch.slug,
+        group: ch.group,
+        title: ch.title,
+        subtitle: ch.subtitle,
+        description: ch.description,
+        related: ch.related,
+        editUrl: ch.editUrl,
+        issueUrl: ch.issueUrl,
+        sections: (ch.sections || []).map((sec) => {
+            const isUp = Boolean(sec.code) && ((sec.codeLang || "up").toLowerCase() === "up")
+            if !isUp { return sec }
+            const verifiedOut = lookupVerifiedOutput(sec.code)
+            return {
+                id: sec.id,
+                heading: sec.heading,
+                callout: sec.callout,
+                callouts: sec.callouts,
+                body: sec.body,
+                paragraphs: sec.paragraphs,
+                steps: sec.steps,
+                bullets: sec.bullets,
+                widget: sec.widget,
+                demo: sec.demo,
+                codeTitle: sec.codeTitle,
+                codeLang: sec.codeLang || "up",
+                code: sec.code,
+                codeOutput: verifiedOut,
+                verifiedLabel: "verified with up 0.4.2",
+                runnable: sec.runnable !== false,
+                note: sec.note,
+                table: sec.table
+            }
+        })
+    }))
+}
 
 export func DocsPage({ slug, theme, onNavigate }) {
     const [lightboxItem, setLightboxItem] = useState(null)
     const chapter = findUpStudioDocChapter(slug || "quick-start")
     const mode = theme === "light" ? "light" : "dark"
+    const hydratedChapters = useMemo(() => hydrateDocChapters(UPSTUDIO_DOC_CHAPTERS), [])
 
     const renderWidget = (widget) => {
         if !widget { return null }
@@ -48,7 +89,7 @@ export func DocsPage({ slug, theme, onNavigate }) {
 
     return <>
         <DocsLayout
-            chapters={UPSTUDIO_DOC_CHAPTERS}
+            chapters={hydratedChapters}
             groups={UPSTUDIO_DOC_GROUPS}
             activeSlug={chapter.slug}
             docsBasePath="/docs"
@@ -57,6 +98,7 @@ export func DocsPage({ slug, theme, onNavigate }) {
             asMain={false}
             mainId="docs-article-content"
             filterPlaceholder="Filter 18 UpStudio guides..."
+            onExecuteCode={runUpSnippet}
             renderWidget={renderWidget}
             editUrl="https://github.com/KennethanCeyer/upstudio/tree/main/website/src/data/docs"
             issueUrl="https://github.com/KennethanCeyer/upstudio/issues/new"

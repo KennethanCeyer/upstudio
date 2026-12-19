@@ -182,6 +182,17 @@ export const TERMINAL_AI_DEBUG_CHAPTERS = [
                 }
             },
             {
+                id: "debug-target-example",
+                heading: "Example Debug Target (`fib.up`)",
+                paragraphs: [
+                    "Set a conditional breakpoint `n >= 8` inside `fib(n)` to pause only on deep iterations and inspect the call stack, local variables, and Watch expressions (`a + b`):"
+                ],
+                codeTitle: "examples/fib_debug.up",
+                codeLang: "up",
+                runnable: true,
+                code: "# Iterative Fibonacci target for conditional breakpoints & Watch evaluation\nfunc fib(n: int) -> int {\n    a = 0\n    b = 1\n    for i in range(n) {\n        nextVal = a + b\n        a = b\n        b = nextVal\n    }\n    return a\n}\n\nfunc main() {\n    for n in [6, 8, 10] {\n        print(\"fib(\" + str(n) + \") = \" + str(fib(n)))\n    }\n}"
+            },
+            {
                 id: "launch-json",
                 heading: "Configuring `.upstudio/launch.json`",
                 paragraphs: [

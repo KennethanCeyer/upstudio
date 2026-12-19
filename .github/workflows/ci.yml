@@ -103,9 +103,18 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
+      - name: Install standalone up v0.4.2 for 100% snippet verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://raw.githubusercontent.com/KennethanCeyer/up/v${UP_VERSION}/install.sh" | UP_VERSION="${UP_VERSION}" sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/up" version
       - name: Build and verify website
         working-directory: website
         run: |
           npm install --no-audit --no-fund
           npm run build
           npm run verify
+      - name: Run 100% per-snippet verification (README, docs, website + browser parity)
+        run: node scripts/verify-doc-snippets.mjs

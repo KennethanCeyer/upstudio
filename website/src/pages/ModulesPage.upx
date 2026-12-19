@@ -1,5 +1,10 @@
+import { CodeBlock } from 'wrapup'
 import { BUILTIN_MODULES } from '../data/content.upx'
-import { highlightCode } from '../lib/syntax.upx'
+import { MODULES_FORMAT_SNIPPET } from '../data/snippets.upx'
+import { lookupVerifiedOutput } from '../data/verified_outputs.upx'
+import { runUpSnippet } from '../lib/upRunner.upx'
+
+const MODULES_CLI_CMD = "upstudio --modules\nupstudio --module builtin.up-fmt format \"func main() { print(1) }\"\nupstudio --module builtin.json-schema format '{\"ide\":\"upstudio\"}'\nupstudio --module builtin.csv-inspector summary \"lang,ms\\nup,2.3\\nrust,2.5\""
 
 export func ModulesPage({ theme }) {
     const mode = theme === "light" ? "light" : "dark"
@@ -24,7 +29,25 @@ export func ModulesPage({ theme }) {
                 </tbody>
             </table>
         </div>
+        <h2 className="section-title">Author a Formatter Hook in up</h2>
+        <div className="us-code-section">
+            <CodeBlock
+                title={MODULES_FORMAT_SNIPPET.title}
+                lang="up"
+                code={MODULES_FORMAT_SNIPPET.code}
+                output={lookupVerifiedOutput(MODULES_FORMAT_SNIPPET.code)}
+                verifiedLabel="verified with up 0.4.2"
+                runnable={true}
+                onExecute={runUpSnippet}
+            />
+        </div>
         <h2 className="section-title">Run Built-In Tools from the CLI</h2>
-        <pre className="code-block"><code>{highlightCode("upstudio --modules\nupstudio --module builtin.up-fmt format \"func main() { print(1) }\"\nupstudio --module builtin.json-schema format '{\"ide\":\"upstudio\"}'\nupstudio --module builtin.csv-inspector summary \"lang,ms\\nup,2.3\\nrust,2.5\"", "bash")}</code></pre>
+        <div className="us-code-section">
+            <CodeBlock
+                title="Invoke ModuleBus tools from CLI"
+                lang="bash"
+                code={MODULES_CLI_CMD}
+            />
+        </div>
     </div>
 }

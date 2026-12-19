@@ -187,7 +187,8 @@ export const REMOTE_VIEWERS_EXT_CHAPTERS = [
                 heading: "Implementing Lifecycle Hooks in `up`",
                 codeTitle: "extensions/my-team-check/main.up",
                 codeLang: "up",
-                code: "# License Header Guard — UpStudio Extension SDK example\n\nconst SPDX = \"# SPDX-License-Identifier: Apache-2.0\"\n\nfunc onSave(payload: str) -> str {\n    if payload.startsWith(SPDX) {\n        return \"ok:spdx-present\"\n    }\n    return \"warn:missing-spdx-header\"\n}\n\nfunc onCommand(arg: str) -> str {\n    if arg == \"insert-spdx\" {\n        return SPDX + \"\\n\"\n    }\n    return \"ok:\" + arg\n}",
+                runnable: true,
+                code: "# License Header Guard — UpStudio Extension SDK example\n\nconst SPDX = \"# SPDX-License-Identifier: Apache-2.0\"\n\nfunc onSave(payload: str) -> str {\n    if payload.startsWith(SPDX) {\n        return \"ok:spdx-present\"\n    }\n    return \"warn:missing-spdx-header\"\n}\n\nfunc onCommand(arg: str) -> str {\n    if arg == \"insert-spdx\" {\n        return SPDX\n    }\n    return \"ok:\" + arg\n}\n\nfunc main() {\n    print(onSave(SPDX + \"\\nfunc main() {}\"))\n    print(onSave(\"func main() {}\"))\n    print(onCommand(\"insert-spdx\"))\n}",
                 callout: {
                     tone: "info",
                     title: "Least-privilege capabilities",

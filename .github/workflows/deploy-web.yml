@@ -5,9 +5,14 @@ on:
     branches: [main]
     paths:
       - "website/**"
-      - "docs/assets/**"
+      - "docs/**"
+      - "README.md"
+      - "scripts/verify-doc-snippets.mjs"
       - ".github/workflows/deploy-web.yml"
   workflow_dispatch:
+
+env:
+  UP_VERSION: "0.4.2"
 
 permissions:
   contents: read
@@ -25,12 +30,21 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
+      - name: Install standalone up v0.4.2 for 100% snippet verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://raw.githubusercontent.com/KennethanCeyer/up/v${UP_VERSION}/install.sh" | UP_VERSION="${UP_VERSION}" sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/up" version
       - name: Build and verify website bundle
         working-directory: website
         run: |
           npm install
           npm run build
           npm run verify
+      - name: Run 100% per-snippet verification (README, docs, website + browser parity)
+        run: node scripts/verify-doc-snippets.mjs
       - name: Upload website artifact
         uses: actions/upload-artifact@v6
         with:

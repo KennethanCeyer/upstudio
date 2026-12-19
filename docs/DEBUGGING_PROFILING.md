@@ -21,6 +21,28 @@ upstudio --dap examples/fib.up 19 "n + 1"
 upstudio --debug src/main.up main
 ```
 
+### Example Debug Target (`examples/fib_debug.up`)
+
+```up
+# Iterative Fibonacci target for conditional breakpoints & Watch evaluation
+func fib(n: int) -> int {
+    a = 0
+    b = 1
+    for i in range(n) {
+        nextVal = a + b
+        a = b
+        b = nextVal
+    }
+    return a
+}
+
+func main() {
+    for n in [6, 8, 10] {
+        print("fib(" + str(n) + ") = " + str(fib(n)))
+    }
+}
+```
+
 ### `.upstudio/launch.json`
 
 ```json

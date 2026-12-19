@@ -1,0 +1,442 @@
+// Zero-server client-side up transpiler and sandboxed evaluator for UpStudio website CodeBlocks.
+
+func splitTopLevel(str, sep) {
+    const parts = []
+    let cur = ""
+    let depth = 0
+    let inQ = ""
+    for (let i = 0; i < str.length; i = i + 1) {
+        const ch = str[i]
+        if inQ !== "" {
+            cur = cur + ch
+            if ch === "\\" && i + 1 < str.length {
+                i = i + 1
+                cur = cur + str[i]
+                continue
+            }
+            if ch === inQ { inQ = "" }
+            continue
+        }
+        if ch === "\"" || ch === "'" || ch === "`" {
+            inQ = ch
+            cur = cur + ch
+            continue
+        }
+        if ch === "<" || ch === "[" || ch === "(" || ch === "{" {
+            depth = depth + 1
+            cur = cur + ch
+            continue
+        }
+        if ch === ">" || ch === "]" || ch === ")" || ch === "}" {
+            if depth > 0 { depth = depth - 1 }
+            cur = cur + ch
+            continue
+        }
+        if ch === sep && depth === 0 {
+            parts.push(cur)
+            cur = ""
+            continue
+        }
+        cur = cur + ch
+    }
+    if cur.trim() !== "" || parts.length > 0 {
+        parts.push(cur)
+    }
+    return parts
+}
+
+func findTopLevelChar(str, target) {
+    let depth = 0
+    let inQ = ""
+    for (let i = 0; i < str.length; i = i + 1) {
+        const ch = str[i]
+        if inQ !== "" {
+            if ch === "\\" { i = i + 1; continue }
+            if ch === inQ { inQ = "" }
+            continue
+        }
+        if ch === "\"" || ch === "'" || ch === "`" { inQ = ch; continue }
+        if ch === "<" || ch === "[" || ch === "(" || ch === "{" { depth = depth + 1; continue }
+        if ch === ">" || ch === "]" || ch === ")" || ch === "}" {
+            if depth > 0 { depth = depth - 1 }
+            continue
+        }
+        if ch === target && depth === 0 { return i }
+    }
+    return -1
+}
+
+func stripTypeAnn(sig) {
+    if !sig || sig.trim() === "" { return "" }
+    const parts = splitTopLevel(sig, ",")
+    const cleaned = []
+    for (let i = 0; i < parts.length; i = i + 1) {
+        const raw = parts[i].trim()
+        if raw === "" { continue }
+        const eqIdx = findTopLevelChar(raw, "=")
+        const head = eqIdx >= 0 ? raw.slice(0, eqIdx).trim() : raw
+        const defVal = eqIdx >= 0 ? " = " + raw.slice(eqIdx + 1).trim() : ""
+        const colIdx = findTopLevelChar(head, ":")
+        let name = colIdx >= 0 ? head.slice(0, colIdx).trim() : head
+        cleaned.push(name + defVal)
+    }
+    return cleaned.join(", ")
+}
+
+func resetDeclaredVars(declaredVars, sig) {
+    declaredVars.clear()
+    const cleaned = stripTypeAnn(sig)
+    if cleaned === "" { return }
+    const parts = splitTopLevel(cleaned, ",")
+    for (let i = 0; i < parts.length; i = i + 1) {
+        let p = parts[i].trim()
+        const eqIdx = findTopLevelChar(p, "=")
+        if eqIdx >= 0 { p = p.slice(0, eqIdx).trim() }
+        if p !== "" { declaredVars.add(p) }
+    }
+}
+
+func stripLineComment(line) {
+    let inQ = ""
+    for (let k = 0; k < line.length; k = k + 1) {
+        const ch = line[k]
+        if inQ !== "" {
+            if ch === "\\" { k = k + 1; continue }
+            if ch === inQ { inQ = "" }
+        } else {
+            if ch === "\"" || ch === "'" || ch === "`" { inQ = ch }
+            else if ch === "#" { return line.slice(0, k) }
+        }
+    }
+    return line
+}
+
+func countBracesOutsideStrings(line) {
+    let delta = 0
+    let inQ = ""
+    for (let i = 0; i < line.length; i = i + 1) {
+        const ch = line[i]
+        if inQ !== "" {
+            if ch === "\\" { i = i + 1; continue }
+            if ch === inQ { inQ = "" }
+            continue
+        }
+        if ch === "\"" || ch === "'" || ch === "`" { inQ = ch; continue }
+        if ch === "{" { delta = delta + 1 }
+        else if ch === "}" { delta = delta - 1 }
+    }
+    return delta
+}
+
+func transformCodeSegments(line, fn) {
+    let out = ""
+    let buf = ""
+    let i = 0
+    const n = line.length
+    while i < n {
+        const ch = line[i]
+        if ch === "\"" || ch === "'" || ch === "`" {
+            if buf !== "" { out = out + fn(buf); buf = "" }
+            const q = ch
+            let str = ch
+            i = i + 1
+            while i < n {
+                const c = line[i]
+                str = str + c
+                if c === "\\" && i + 1 < n {
+                    i = i + 1
+                    str = str + line[i]
+                    i = i + 1
+                    continue
+                }
+                i = i + 1
+                if c === q { break }
+            }
+            out = out + str
+            continue
+        }
+        buf = buf + ch
+        i = i + 1
+    }
+    if buf !== "" { out = out + fn(buf) }
+    return out
+}
+
+func normalizeExpr(line, classNames) {
+    return transformCodeSegments(line, (seg) => {
+        let s = seg
+        s = s.replace(new RegExp("\\bnil\\b", "g"), "null")
+        s = s.replace(new RegExp("\\?:", "g"), "??")
+        s = s.replace(new RegExp("\\.sort\\(\\)", "g"), ".__upSort()")
+        s = s.replace(new RegExp("\\.len\\(\\)", "g"), ".length")
+        s = s.replace(new RegExp("\\.contains\\(", "g"), ".includes(")
+        s = s.replace(new RegExp("\\.toFloat\\(([^)]*)\\)", "g"), ".toFixed($1)")
+        s = s.replace(new RegExp("([0-9A-Za-z_\\)\\]]+)\\s*//\\s*([0-9A-Za-z_\\(]+)", "g"), "Math.trunc(($1) / ($2))")
+        for (let c = 0; c < classNames.length; c = c + 1) {
+            const cn = classNames[c]
+            s = s.replace(new RegExp("(?<!new\\s|class\\s|\\.)\\b" + cn + "\\(", "g"), "new " + cn + "(")
+        }
+        return s
+    })
+}
+
+export func transpileUpToJs(source) {
+    const rawLines = String(source || "").replace(/\r\n/g, "\n").split("\n")
+    const out = []
+    let inClass = false
+    let classBraceDepth = 0
+    const classNames = []
+
+    for (let i = 0; i < rawLines.length; i = i + 1) {
+        const cm = new RegExp("^\\s*class\\s+([A-Za-z_][A-Za-z0-9_]*)").exec(rawLines[i])
+        if cm { classNames.push(cm[1]) }
+    }
+
+    const declaredVars = new Set()
+
+    for (let i = 0; i < rawLines.length; i = i + 1) {
+        const line = stripLineComment(rawLines[i])
+        const trimmed = line.trim()
+        if trimmed === "" {
+            out.push("")
+            continue
+        }
+        if trimmed.startsWith("import ") || new RegExp("^type\\s+[A-Za-z_][A-Za-z0-9_]*\\s*=").test(trimmed) {
+            out.push("// " + trimmed)
+            continue
+        }
+
+        const clsM = new RegExp("^class\\s+([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]+>)?\\s*\\{$").exec(trimmed)
+        if clsM && !inClass {
+            inClass = true
+            classBraceDepth = 1
+            out.push("class " + clsM[1] + " {")
+            continue
+        }
+
+        if inClass && classBraceDepth === 1 {
+            if trimmed === "}" {
+                inClass = false
+                classBraceDepth = 0
+                out.push("}")
+                continue
+            }
+            if new RegExp("^[A-Za-z_][A-Za-z0-9_]*\\s*:\\s*[^=]+$").test(trimmed) {
+                continue
+            }
+            const methArrow = new RegExp("^func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^=>{]+)?\\s*=>\\s*(.+)$").exec(trimmed)
+            if methArrow {
+                const mName = methArrow[1] === "init" ? "constructor" : methArrow[1]
+                out.push("  " + mName + "(" + stripTypeAnn(methArrow[2]) + ") { return (" + normalizeExpr(methArrow[3], classNames) + "); }")
+                continue
+            }
+            const methSingle = new RegExp("^func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^{=>]+)?\\s*\\{(.+)\\}$").exec(trimmed)
+            if methSingle {
+                const mName = methSingle[1] === "init" ? "constructor" : methSingle[1]
+                out.push("  " + mName + "(" + stripTypeAnn(methSingle[2]) + ") { " + normalizeExpr(methSingle[3].trim(), classNames) + " }")
+                continue
+            }
+            const methM = new RegExp("^func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^{=>]+)?\\s*\\{$").exec(trimmed)
+            if methM {
+                const mName = methM[1] === "init" ? "constructor" : methM[1]
+                resetDeclaredVars(declaredVars, methM[2])
+                classBraceDepth = 2
+                out.push("  " + mName + "(" + stripTypeAnn(methM[2]) + ") {")
+                continue
+            }
+        }
+
+        const braceDelta = countBracesOutsideStrings(trimmed)
+        if inClass && classBraceDepth >= 2 {
+            classBraceDepth = classBraceDepth + braceDelta
+            if classBraceDepth === 1 && trimmed === "}" {
+                out.push("  }")
+                continue
+            }
+        }
+
+        const fnArrow = new RegExp("^func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^=>{]+)?\\s*=>\\s*(.+)$").exec(trimmed)
+        if fnArrow && !inClass {
+            out.push("function " + fnArrow[1] + "(" + stripTypeAnn(fnArrow[2]) + ") { return (" + normalizeExpr(fnArrow[3], classNames) + "); }")
+            continue
+        }
+        const fnSingle = new RegExp("^func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^{=>]+)?\\s*\\{(.+)\\}$").exec(trimmed)
+        if fnSingle && !inClass {
+            out.push("function " + fnSingle[1] + "(" + stripTypeAnn(fnSingle[2]) + ") { " + normalizeExpr(fnSingle[3].trim(), classNames) + " }")
+            continue
+        }
+        const fnM = new RegExp("^func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^{=>]+)?\\s*\\{$").exec(trimmed)
+        if fnM && !inClass {
+            resetDeclaredVars(declaredVars, fnM[2])
+            out.push("function " + fnM[1] + "(" + stripTypeAnn(fnM[2]) + ") {")
+            continue
+        }
+
+        const norm = normalizeExpr(trimmed, classNames)
+
+        const forRange = new RegExp("^for\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+in\\s+range\\((.+)\\)\\s*\\{(.*)$").exec(norm)
+        if forRange {
+            out.push("for (const " + forRange[1] + " of __upRange(" + forRange[2] + ")) { __upTick();" + forRange[3])
+            continue
+        }
+        const forIn = new RegExp("^for\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+in\\s+(.+?)\\s*\\{(.*)$").exec(norm)
+        if forIn {
+            out.push("for (const " + forIn[1] + " of (" + forIn[2] + ")) { __upTick();" + forIn[3])
+            continue
+        }
+        const whileM = new RegExp("^while\\s+(.+?)\\s*\\{(.*)$").exec(norm)
+        if whileM {
+            out.push("while (" + whileM[1] + ") { __upTick();" + whileM[2])
+            continue
+        }
+        const elifM = new RegExp("^\\}?\\s*else\\s+if\\s+(.+?)\\s*\\{(.*)$").exec(norm)
+        if elifM {
+            const lead = norm.startsWith("}") ? "} " : ""
+            out.push(lead + "else if (" + elifM[1] + ") {" + elifM[2])
+            continue
+        }
+        const ifM = new RegExp("^if\\s+(.+?)\\s*\\{(.*)$").exec(norm)
+        if ifM {
+            out.push("if (" + ifM[1] + ") {" + ifM[2])
+            continue
+        }
+
+        const constTyped = new RegExp("^const\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*:\\s*[^=]+=\\s*(.+)$").exec(norm)
+        if constTyped {
+            declaredVars.add(constTyped[1])
+            out.push("const " + constTyped[1] + " = " + constTyped[2])
+            continue
+        }
+        const constPlain = new RegExp("^const\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(.+)$").exec(norm)
+        if constPlain {
+            declaredVars.add(constPlain[1])
+            out.push("const " + constPlain[1] + " = " + constPlain[2])
+            continue
+        }
+        const varTyped = new RegExp("^([A-Za-z_][A-Za-z0-9_]*)\\s*:\\s*[^=]+=\\s*(.+)$").exec(norm)
+        if varTyped {
+            declaredVars.add(varTyped[1])
+            out.push("let " + varTyped[1] + " = " + varTyped[2])
+            continue
+        }
+        const varPlain = new RegExp("^([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*([^=].*)$").exec(norm)
+        if varPlain && !declaredVars.has(varPlain[1]) && varPlain[1] !== "this" {
+            declaredVars.add(varPlain[1])
+            out.push("let " + varPlain[1] + " = " + varPlain[2])
+            continue
+        }
+
+        out.push(norm)
+    }
+
+    return out.join("\n") + "\nif (typeof main === \"function\") { main(); }\n"
+}
+
+func ensureUpPrototypes() {
+    if !Array.prototype.__upSort {
+        Object.defineProperty(Array.prototype, "__upSort", {
+            value: function() {
+                this.sort((a, b) => typeof a === "number" && typeof b === "number" ? a - b : String(a).localeCompare(String(b)))
+                return this
+            },
+            configurable: true,
+            writable: true
+        })
+    }
+    if !String.prototype.trimEnd {
+        Object.defineProperty(String.prototype, "trimEnd", {
+            value: function() { return String(this).replace(/\s+$/, "") },
+            configurable: true,
+            writable: true
+        })
+    }
+}
+
+export func runUpInBrowser(source) {
+    ensureUpPrototypes()
+    const start = typeof performance !== "undefined" ? performance.now() : Date.now()
+    const logs = []
+    let steps = 0
+    const MAX_STEPS = 200000
+
+    const __upTick = () => {
+        steps = steps + 1
+        if steps > MAX_STEPS {
+            throw new Error("Execution step limit exceeded")
+        }
+    }
+    const __upRange = (a, b, step) => {
+        const res = []
+        const st = b === undefined ? 0 : a
+        const en = b === undefined ? a : b
+        const inc = step === undefined ? 1 : step
+        if inc === 0 { return res }
+        if inc > 0 {
+            for (let i = st; i < en; i = i + inc) { __upTick(); res.push(i) }
+        } else {
+            for (let i = st; i > en; i = i + inc) { __upTick(); res.push(i) }
+        }
+        return res
+    }
+    const print = (...args) => {
+        logs.push(args.map((v) => v === null || v === undefined ? "nil" : String(v)).join(" "))
+    }
+    const format = (tmpl, ...args) => {
+        let idx = 0
+        return String(tmpl).replace(new RegExp("\\{\\}", "g"), () => {
+            if idx < args.length {
+                const v = args[idx]
+                idx = idx + 1
+                return v === null || v === undefined ? "nil" : String(v)
+            }
+            return "{}"
+        })
+    }
+    const len = (x) => x == null ? 0 : (typeof x.length === "number" ? x.length : Object.keys(x).length)
+    const str = (x) => x === null || x === undefined ? "nil" : String(x)
+    const int = (x) => Math.trunc(Number(x))
+    const float = (x) => Number(x)
+    const abs = (x) => Math.abs(x)
+    const min = (a, b) => Math.min(a, b)
+    const max = (a, b) => Math.max(a, b)
+    const StrBuf = () => {
+        let buf = ""
+        return {
+            append: (s) => { buf = buf + String(s) },
+            str: () => buf,
+            toStr: () => buf,
+            len: () => buf.length
+        }
+    }
+
+    try {
+        const js = transpileUpToJs(source)
+        const runner = new Function(
+            "print", "format", "len", "str", "int", "float", "abs", "min", "max", "StrBuf", "range",
+            "__upTick", "__upRange",
+            js
+        )
+        runner(print, format, len, str, int, float, abs, min, max, StrBuf, __upRange, __upTick, __upRange)
+        const end = typeof performance !== "undefined" ? performance.now() : Date.now()
+        return {
+            ok: true,
+            output: logs.length > 0 ? logs.join("\n") : "(completed with no output)",
+            error: "",
+            engine: "upx browser sandbox",
+            elapsedMs: Math.max(0.01, Math.round((end - start) * 100) / 100)
+        }
+    } catch (err) {
+        const end = typeof performance !== "undefined" ? performance.now() : Date.now()
+        return {
+            ok: false,
+            output: logs.join("\n"),
+            error: err && err.message ? err.message : String(err),
+            engine: "upx browser sandbox",
+            elapsedMs: Math.max(0.01, Math.round((end - start) * 100) / 100)
+        }
+    }
+}
+
+export async func runUpSnippet(source) {
+    return runUpInBrowser(source)
+}

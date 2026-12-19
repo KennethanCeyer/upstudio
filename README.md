@@ -76,6 +76,25 @@ upstudio --debug src/main.up main             # start an interactive udb debuggi
 upstudio --profile examples/fib.up            # measure runtime latency and generate a flamegraph
 ```
 
+Write extensions and workspace automation directly in `up` (`extensions/<id>/main.up`):
+
+```up
+# UpStudio Extension SDK — lifecycle hook compiled natively in up
+const SPDX = "# SPDX-License-Identifier: Apache-2.0"
+
+func onSave(source: str) -> str {
+    if source.startsWith(SPDX) {
+        return "ok:spdx-present"
+    }
+    return "warn:missing-spdx-header"
+}
+
+func main() {
+    print(onSave(SPDX + "\nfunc main() {}"))
+    print(onSave("func main() {}"))
+}
+```
+
 ## Screenshots
 
 | Editor and Live `up lsp` | Interactive `udb` Debugger |

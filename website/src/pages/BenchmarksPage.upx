@@ -1,16 +1,23 @@
+import { CodeBlock } from 'wrapup'
+import { BenchmarkChart } from '../components/BenchmarkChart.upx'
 import { BENCHMARKS, BENCHMARK_ENV } from '../data/content.upx'
-import { highlightCode } from '../lib/syntax.upx'
+import { BENCH_MEDIAN_SNIPPET } from '../data/snippets.upx'
+import { lookupVerifiedOutput } from '../data/verified_outputs.upx'
+import { runUpSnippet } from '../lib/upRunner.upx'
 
-export func BenchmarksPage({ theme }) {
-    const mode = theme === "light" ? "light" : "dark"
+const REPRODUCE_CMD = "up run benchmarks/run_benchmarks.up\ngh workflow run bench-n2-gcp.yml -R KennethanCeyer/up --ref main \\\n  -f suite=repo -f target_repo=upstudio -f bench_profile=gui-xvfb"
+
+export func BenchmarksPage() {
     return <div className="page-wrap">
         <section className="hero">
             <h1>Reproducible head-to-head IDE benchmarks.</h1>
             <p>Measured directly by {BENCHMARK_ENV.harness} against real installed releases of Neovim, Helix, and VS Code on {BENCHMARK_ENV.machine} (<a href={BENCHMARK_ENV.runUrl} target="_blank" rel="noreferrer">GCP run #{BENCHMARK_ENV.runId}</a>). {BENCHMARK_ENV.methodology}</p>
         </section>
-        <figure className="mac-frame" style={{ marginBottom: "36px" }}>
-            <img src={"/images/bench_ide_" + mode + ".svg"} alt="UpStudio vs Installed IDE Peers Benchmark Chart" />
-        </figure>
+
+        <div className="us-bench-chart-wrap">
+            <BenchmarkChart />
+        </div>
+
         <div className="table-wrap">
             <table className="data-table">
                 <thead>
@@ -23,7 +30,27 @@ export func BenchmarksPage({ theme }) {
                 </tbody>
             </table>
         </div>
+
+        <h2 className="section-title">Median-of-5 Harness Logic in up</h2>
+        <div className="us-code-section">
+            <CodeBlock
+                title={BENCH_MEDIAN_SNIPPET.title}
+                lang="up"
+                code={BENCH_MEDIAN_SNIPPET.code}
+                output={lookupVerifiedOutput(BENCH_MEDIAN_SNIPPET.code)}
+                verifiedLabel="verified with up 0.4.2"
+                runnable={true}
+                onExecute={runUpSnippet}
+            />
+        </div>
+
         <h2 className="section-title">Reproduce Locally or on GCP n2-standard-8</h2>
-        <pre className="code-block"><code>{highlightCode("up run benchmarks/run_benchmarks.up\ngh workflow run bench-n2-gcp.yml -R KennethanCeyer/up --ref main \\\n  -f suite=repo -f target_repo=upstudio -f bench_profile=gui-xvfb", "bash")}</code></pre>
+        <div className="us-code-section">
+            <CodeBlock
+                title="Reproduce head-to-head benchmarks"
+                lang="bash"
+                code={REPRODUCE_CMD}
+            />
+        </div>
     </div>
 }

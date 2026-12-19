@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
+import { CodeBlock } from 'wrapup'
 import { INSTALLER_PACKAGES, RELEASE_TAG, SHELL_INSTALL_UNIX, SHELL_INSTALL_WIN } from '../data/content.upx'
-import { highlightCode } from '../lib/syntax.upx'
 
 const OS_TABS = [
     { id: "macos", label: "macOS (.dmg)", icon: "ri-apple-fill" },
@@ -298,7 +298,13 @@ export func InstallPage({ theme }) {
             ))}
         </div>
 
-        <pre className="code-block"><code>{highlightCode(guide.verifyCode, guide.verifyLang)}</code></pre>
+        <div className="us-code-section">
+            <CodeBlock
+                title={guide.title}
+                lang={guide.verifyLang}
+                code={guide.verifyCode}
+            />
+        </div>
 
         <h2 className="section-title">All Release Packages & SHA-256 Checksums ({RELEASE_TAG})</h2>
         <div className="table-wrap">

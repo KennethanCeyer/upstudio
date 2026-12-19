@@ -78,6 +78,17 @@ export const GETTING_STARTED_CHAPTERS = [
                 code: "[package]\nname = \"my-service\"\nversion = \"0.1.0\"\nedition = \"2026\"\nentry = \"src/main.up\"\n\n[toolchain]\nup = \"0.4.2\"\n\n# Optional workspace-local IDE files:\n# .upstudio/settings.json     -> team tabSize, formatOnSave, buildProfile\n# .upstudio/launch.json       -> debugger targets & env vars\n# .upstudio/breakpoints.json  -> persisted breakpoints & watches\n# .upstudio/remotes.json      -> non-secret SSH host aliases"
             },
             {
+                id: "first-runnable-program",
+                heading: "Run Your First `up` Workspace Entry File",
+                paragraphs: [
+                    "Create `src/main.up` in your workspace and press `Cmd+F9` (`Ctrl+F9`) to build and execute it directly in UpStudio's integrated terminal, or click **Run** below to test it right in your browser:"
+                ],
+                codeTitle: "src/main.up",
+                codeLang: "up",
+                runnable: true,
+                code: "# First workspace program opened in UpStudio\nfunc summarize(project: str, files: int) -> str {\n    return project + \" ready (\" + str(files) + \" files indexed)\"\n}\n\nfunc main() {\n    print(summarize(\"my-service\", 12))\n}"
+            },
+            {
                 id: "daily-cli-companions",
                 heading: "Headless CLI Companion Commands",
                 paragraphs: [

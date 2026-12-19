@@ -1,0 +1,89 @@
+// Curated runnable .up code snippets displayed in wrapup CodeBlocks across Home, Benchmarks, and Modules.
+// 100% compiled and verified by scripts/verify-doc-snippets.mjs with exact output parity.
+
+export const HOME_EXTENSION_SNIPPET = {
+    id: "home-extension-sdk",
+    title: "extensions/header-guard/main.up",
+    lang: "up",
+    code: `# UpStudio Extension SDK — lifecycle hook compiled natively in up
+const SPDX = "# SPDX-License-Identifier: Apache-2.0"
+
+func onSave(source: str) -> str {
+    if source.startsWith(SPDX) {
+        return "ok:spdx-present"
+    }
+    return "warn:missing-spdx-header"
+}
+
+func onCommand(arg: str) -> str {
+    if arg == "insert-spdx" {
+        return SPDX
+    }
+    return "ok:" + arg
+}
+
+func main() {
+    print("save(valid)   => " + onSave(SPDX + "\\nfunc main() {}"))
+    print("save(missing) => " + onSave("func main() {}"))
+    print("quickFix      => " + onCommand("insert-spdx"))
+}`
+}
+
+export const BENCH_MEDIAN_SNIPPET = {
+    id: "bench-median-harness",
+    title: "benchmarks/median_check.up",
+    lang: "up",
+    code: `# Median-of-5 benchmark calculation (mirrors benchmarks/run_benchmarks.up)
+func median5(samples: List<float>) -> float {
+    vals = [samples[0], samples[1], samples[2], samples[3], samples[4]]
+    for i in range(1, len(vals)) {
+        key = vals[i]
+        j = i - 1
+        while j >= 0 && vals[j] > key {
+            vals[j + 1] = vals[j]
+            j = j - 1
+        }
+        vals[j + 1] = key
+    }
+    return vals[2]
+}
+
+func speedup(peerMs: float, upstudioMs: float) -> str {
+    ratio = peerMs / upstudioMs
+    return ratio.toFloat(1) + "x"
+}
+
+func main() {
+    upstudioHover = median5([5.41, 5.19, 5.26, 5.38, 5.22])
+    vscodeHover = median5([54.02, 52.84, 53.11, 53.65, 52.90])
+    print("UpStudio LSP hover median: " + upstudioHover.toFloat(2) + " ms")
+    print("VS Code  LSP hover median: " + vscodeHover.toFloat(2) + " ms")
+    print("UpStudio hover advantage:  " + speedup(vscodeHover, upstudioHover))
+}`
+}
+
+export const MODULES_FORMAT_SNIPPET = {
+    id: "modules-upfmt-hook",
+    title: "extensions/up-fmt/trim_hook.up",
+    lang: "up",
+    code: `# Trim trailing spaces and normalize line endings like builtin.up-fmt
+func normalizeLine(line: str) -> str {
+    return line.trimEnd()
+}
+
+func formatSource(lines: List<str>) -> str {
+    buf = StrBuf()
+    for i in range(len(lines)) {
+        if i > 0 { buf.append("\\n") }
+        buf.append(normalizeLine(lines[i]))
+    }
+    return buf.str()
+}
+
+func main() {
+    raw = ["func greet() {   ", "    print(\\"ready\\")  ", "}   "]
+    clean = formatSource(raw)
+    print("normalized bytes: " + str(len(clean)))
+    print(clean)
+}`
+}

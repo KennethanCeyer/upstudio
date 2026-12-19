@@ -123,13 +123,44 @@ if (homeHtml.includes("box-shadow") || homeHtml.includes("drop-shadow") || homeH
 }
 
 const benchHtml = fs.readFileSync(path.join(distDir, "benchmarks/index.html"), "utf8");
-if (!benchHtml.includes("/images/bench_ide_dark.svg")) {
-  console.error("[verify] generated bench_ide SVG chart missing from benchmarks page");
+if (benchHtml.includes("/images/bench_ide_dark.svg") || benchHtml.includes("/images/bench_ide_light.svg")) {
+  console.error("[verify] static bench_ide SVG <img> still present on benchmarks page; must use interactive BenchmarkChart");
+  errors += 1;
+}
+for (const marker of ['data-testid="wu-benchmark-chart"', "chart-panel", "chart-row", "chart-track", "chart-fill", "Footprint", "Cold Start", "LSP Hover", "Peak RSS", "View Source"]) {
+  if (!benchHtml.includes(marker)) {
+    console.error(`[verify] benchmarks page missing interactive BenchmarkChart marker: ${marker}`);
+    errors += 1;
+  }
+}
+if (!homeHtml.includes('data-testid="wu-benchmark-chart"')) {
+  console.error("[verify] home page missing compact interactive BenchmarkChart");
   errors += 1;
 }
 if (/~[0-9]/.test(benchHtml) || benchHtml.includes("IntelliJ IDEA") || benchHtml.includes("JetBrains Fleet")) {
   console.error("[verify] unmeasured ~ estimate found in benchmarks page");
   errors += 1;
+}
+
+// Verify static bench_ide SVGs in docs/assets and website/public/images use strict monochrome palette (zero slate-blue)
+const repoRoot = path.resolve(rootDir, "..");
+for (const svgRel of [
+  "docs/assets/bench_ide_dark.svg",
+  "docs/assets/bench_ide_light.svg",
+  "website/public/images/bench_ide_dark.svg",
+  "website/public/images/bench_ide_light.svg",
+]) {
+  const svgPath = path.join(repoRoot, svgRel);
+  if (!fs.existsSync(svgPath)) {
+    console.error(`[verify] missing monochrome SVG asset: ${svgRel}`);
+    errors += 1;
+    continue;
+  }
+  const svgTxt = fs.readFileSync(svgPath, "utf8");
+  if (/#94a3b8|#1c202b|#252b39|#151820|#6b7280|#1f2937/i.test(svgTxt)) {
+    console.error(`[verify] off-palette slate-blue color detected in ${svgRel}`);
+    errors += 1;
+  }
 }
 
 const cssPath = path.join(rootDir, "src/styles/app.css");
@@ -146,6 +177,16 @@ if (!css.includes("--tok-kw: var(--ul-syn-keyword);")) {
   console.error("[verify] --tok-kw must bind to canonical var(--ul-syn-keyword) in app.css");
   errors += 1;
 }
+for (const tok of ["--bar-primary:", "--bar-secondary:", "--bar-track:"]) {
+  if (!css.includes(tok)) {
+    console.error(`[verify] missing canonical benchmark bar token ${tok} in app.css`);
+    errors += 1;
+  }
+}
+if (/#94a3b8|#1c202b|#252b39/i.test(css)) {
+  console.error("[verify] off-palette slate-blue hex found in app.css");
+  errors += 1;
+}
 if (!css.includes(":focus-visible")) {
   console.error("[verify] missing :focus-visible styles in app.css");
   errors += 1;
@@ -157,6 +198,30 @@ if (!homeHtml.includes('class="skip-link"') || !homeHtml.includes('id="main-cont
 if (!homeHtml.includes('aria-live="polite"')) {
   console.error("[verify] missing aria-live=\"polite\" status region in rendered HTML");
   errors += 1;
+}
+
+// Verify canonical wrapup CodeBlock (zero legacy <pre class="code-block">) and verified Run + Output panels on .up snippets
+const allBuiltHtml = walkHtml(distDir);
+for (const htmlFile of allBuiltHtml) {
+  const html = fs.readFileSync(htmlFile, "utf8");
+  if (html.includes('<pre class="code-block">')) {
+    console.error(`[verify] legacy raw <pre class="code-block"> found in ${path.relative(distDir, htmlFile)}`);
+    errors += 1;
+  }
+}
+for (const runnableRoute of [
+  "index.html",
+  "benchmarks/index.html",
+  "modules/index.html",
+  "docs/quick-start/index.html",
+  "docs/debugger/index.html",
+  "docs/modules-extensions/index.html",
+]) {
+  const rHtml = fs.readFileSync(path.join(distDir, runnableRoute), "utf8");
+  if (!rHtml.includes("code-run-btn") || !rHtml.includes("code-output-verified")) {
+    console.error(`[verify] ${runnableRoute} missing wrapup CodeBlock Run button or verified output panel`);
+    errors += 1;
+  }
 }
 
 // Verify Docs Standard v2 layout features on every docs chapter

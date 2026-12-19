@@ -1,0 +1,17 @@
+// Canonical flat monochrome interactive BenchmarkChart aligned with up (repos/up/website) standards.
+import { BenchmarkChart as WrapupBenchmarkChart } from 'wrapup'
+import { IDE_BENCH_ENV, IDE_BENCH_SUITES } from '../data/benchmarks.upx'
+
+export func BenchmarkChart({ compact, defaultSuiteId }) {
+    return <WrapupBenchmarkChart
+        suites={IDE_BENCH_SUITES}
+        env={IDE_BENCH_ENV}
+        defaultSuiteId={defaultSuiteId || "footprint"}
+        syncHash={true}
+        compact={Boolean(compact)}
+        ariaLabel="UpStudio IDE benchmark metrics"
+        sourceLabel="View Source"
+        envButtonLabel="Test environment & fairness caveats"
+        envHideLabel="Hide test environment & caveats"
+    />
+}

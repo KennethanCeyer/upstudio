@@ -35,3 +35,30 @@ To build a custom extension, create a folder with an `extension.json` manifest t
   "capabilities": ["editor.read", "editor.write"]
 }
 ```
+
+### Extension Entrypoint (`main.up`)
+
+```up
+# License Header Guard — UpStudio Extension SDK example
+const SPDX = "# SPDX-License-Identifier: Apache-2.0"
+
+func onSave(payload: str) -> str {
+    if payload.startsWith(SPDX) {
+        return "ok:spdx-present"
+    }
+    return "warn:missing-spdx-header"
+}
+
+func onCommand(arg: str) -> str {
+    if arg == "insert-spdx" {
+        return SPDX
+    }
+    return "ok:" + arg
+}
+
+func main() {
+    print(onSave(SPDX + "\nfunc main() {}"))
+    print(onSave("func main() {}"))
+    print(onCommand("insert-spdx"))
+}
+```

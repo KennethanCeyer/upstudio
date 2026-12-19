@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react'
+import { CodeBlock } from 'wrapup'
+import { BenchmarkChart } from '../components/BenchmarkChart.upx'
 import { MacShowcase } from '../components/MacShowcase.upx'
 import { BENCHMARKS, BUILTIN_MODULES, HERO_PACKAGES, IDE_CAPABILITIES, RELEASE_TAG, SHELL_INSTALL_UNIX } from '../data/content.upx'
+import { HOME_EXTENSION_SNIPPET } from '../data/snippets.upx'
+import { lookupVerifiedOutput } from '../data/verified_outputs.upx'
+import { runUpSnippet } from '../lib/upRunner.upx'
 
 func detectDefaultPkgId() {
     if typeof navigator === "undefined" { return "macos-arm64-dmg" }
@@ -172,7 +177,24 @@ export func HomePage({ theme, onNavigate }) {
                 </table>
             </div>
 
+            <h2 className="section-title">Extend UpStudio in Native up</h2>
+            <p className="section-sub">Write save hooks, formatters, and workspace commands in pure up with microsecond in-process dispatch and zero Node.js extension host overhead.</p>
+            <div className="us-code-section">
+                <CodeBlock
+                    title={HOME_EXTENSION_SNIPPET.title}
+                    lang="up"
+                    code={HOME_EXTENSION_SNIPPET.code}
+                    output={lookupVerifiedOutput(HOME_EXTENSION_SNIPPET.code)}
+                    verifiedLabel="verified with up 0.4.2"
+                    runnable={true}
+                    onExecute={runUpSnippet}
+                />
+            </div>
+
             <h2 className="section-title">Footprint and Speed vs Other IDEs</h2>
+            <div className="us-bench-chart-wrap">
+                <BenchmarkChart compact={true} />
+            </div>
             <div className="table-wrap">
                 <table className="data-table">
                     <thead>

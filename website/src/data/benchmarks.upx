@@ -1,0 +1,90 @@
+// Structured IDE benchmark suites mirrored directly from benchmarks/results.json
+// (GCP n2-standard-8, Intel Ice Lake 8 vCPU, Ubuntu 24.04.5 LTS, Xvfb, run #50236061767).
+
+export const IDE_BENCH_ENV = {
+    cpu: "GCP n2-standard-8 (Intel Xeon Ice Lake, 8 vCPU @ 2.60 GHz)",
+    ram: "31.3 GB RAM",
+    os: "Ubuntu 24.04.5 LTS (Linux 7.0.0-1021-gcp, Xvfb)",
+    compiler: "up 0.4.1 (-O3 LLVM) / upstudio 0.2.0 / NVIM v0.13.0 / Helix 25.07.1 / VS Code 1.151.0",
+    runId: "50236061767",
+    runUrl: "https://github.com/KennethanCeyer/up/actions/runs/50236061767",
+    rules: [
+        "Isolated ephemeral GCP n2-standard-8 VM; OS page caches dropped before timing.",
+        "1 warmup + median of 5 runs on shared benchmarks/fixtures/sample_lsp.up against live up lsp.",
+        "Peak RSS measures maximum full process-tree VmRSS across /proc (including Electron/LSP children).",
+        "Neovim (headless C/LuaJIT) and Helix (Rust TUI) are terminal editors; UpStudio and VS Code are full GUI desktop IDEs."
+    ]
+}
+
+const BENCH_SOURCE_URL = "https://github.com/KennethanCeyer/upstudio/blob/main/benchmarks/run_benchmarks.up"
+
+export const IDE_BENCH_SUITES = [
+    {
+        id: "footprint",
+        label: "Footprint",
+        title: "Installed Footprint (MB)",
+        unitTime: "MB",
+        decimals: 2,
+        noMem: true,
+        sourceUrl: BENCH_SOURCE_URL,
+        sourceLabel: "View Source",
+        note: "Total on-disk installed package footprint for each release binary and runtime bundle. UpStudio ships as a single 4.16 MB native LLVM -O3 binary (229.2x smaller than VS Code).",
+        rows: [
+            { lang: "UpStudio (-O3)", time: 4.16, highlight: true },
+            { lang: "Neovim", time: 35.83 },
+            { lang: "Helix", time: 202.26 },
+            { lang: "VS Code", time: 953.42 }
+        ]
+    },
+    {
+        id: "cold_start",
+        label: "Cold Start",
+        title: "Cold Start Latency (ms)",
+        unitTime: "ms",
+        decimals: 1,
+        noMem: true,
+        sourceUrl: BENCH_SOURCE_URL,
+        sourceLabel: "View Source",
+        note: "Median cold launch time across 5 runs after OS page cache drop under Xvfb. UpStudio boots a full GTK3/Cairo desktop IDE window in 82.6 ms (1.9x faster than Electron-based VS Code).",
+        rows: [
+            { lang: "Neovim", time: 15.82 },
+            { lang: "Helix", time: 21.96 },
+            { lang: "UpStudio (-O3)", time: 82.59, highlight: true },
+            { lang: "VS Code", time: 160.88 }
+        ]
+    },
+    {
+        id: "lsp_hover",
+        label: "LSP Hover",
+        title: "Live up lsp Hover Roundtrip (ms)",
+        unitTime: "ms",
+        decimals: 1,
+        noMem: true,
+        sourceUrl: BENCH_SOURCE_URL,
+        sourceLabel: "View Source",
+        note: "Median JSON-RPC textDocument/hover roundtrip against live up lsp on benchmarks/fixtures/sample_lsp.up. UpStudio's direct native LSP client responds in 5.3 ms (6.3x faster than Neovim, 10.1x faster than VS Code).",
+        rows: [
+            { lang: "UpStudio (-O3)", time: 5.26, highlight: true },
+            { lang: "Neovim", time: 33.30 },
+            { lang: "VS Code", time: 53.11 },
+            { lang: "Helix", time: 64.86 }
+        ]
+    },
+    {
+        id: "peak_rss",
+        label: "Peak RSS",
+        title: "Peak Process-Tree RSS (MB)",
+        unitTime: "MB",
+        decimals: 1,
+        noMem: true,
+        sourceUrl: BENCH_SOURCE_URL,
+        sourceLabel: "View Source",
+        note: "Maximum process-tree resident set size (VmRSS) across editor + spawned language server children. UpStudio uses 86.4 MB vs 630.5 MB for VS Code (7.3x less memory).",
+        rows: [
+            { lang: "Neovim", time: 19.04 },
+            { lang: "Helix", time: 24.07 },
+            { lang: "UpStudio (-O3)", time: 86.37, highlight: true },
+            { lang: "VS Code", time: 630.51 }
+        ]
+    }
+]
