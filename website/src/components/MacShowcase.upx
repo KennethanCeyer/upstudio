@@ -153,52 +153,58 @@ func drawRoundRect(ctx, x, y, w, h, r) {
     ctx.closePath()
 }
 
+func readCssVar(name, fallback) {
+    if typeof window === "undefined" || typeof document === "undefined" { return fallback }
+    const val = window.getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+    return val || fallback
+}
+
 func getStagePalette(isLight) {
     if isLight {
         return {
             surface: "rgba(255, 255, 255, 0.94)",
-            surfaceSubtle: "rgba(245, 246, 248, 0.96)",
-            surfaceElevated: "rgba(235, 237, 242, 0.96)",
-            border: "rgba(16, 18, 22, 0.16)",
-            borderStrong: "rgba(16, 18, 22, 0.34)",
-            ink: "#101216",
-            secondary: "#3f4654",
-            muted: "#6b7280",
-            accent: "#1864cf",
+            surfaceSubtle: "rgba(243, 244, 246, 0.96)",
+            surfaceElevated: "rgba(232, 234, 238, 0.96)",
+            border: "rgba(14, 19, 27, 0.16)",
+            borderStrong: "rgba(14, 19, 27, 0.34)",
+            ink: readCssVar("--ul-text-primary", "#0E131B"),
+            secondary: readCssVar("--ul-text-secondary", "#3D4858"),
+            muted: readCssVar("--ul-text-muted", "#596577"),
+            accent: readCssVar("--ul-accent", "#1864CF"),
             accentFill: "rgba(24, 100, 207, 0.12)",
-            good: "#15803d",
-            goodFill: "rgba(21, 128, 61, 0.12)",
-            warn: "#b45309",
-            danger: "#be3445",
+            good: readCssVar("--ul-status-success", "#13734A"),
+            goodFill: "rgba(19, 115, 74, 0.12)",
+            warn: readCssVar("--ul-status-warning", "#9A5D06"),
+            danger: readCssVar("--ul-status-error", "#BE3445"),
             dangerFill: "rgba(190, 52, 69, 0.14)",
-            monoFill: "rgba(16, 18, 22, 0.08)",
-            monoBar: "rgba(16, 18, 22, 0.78)",
-            monoBarMid: "rgba(16, 18, 22, 0.52)",
-            monoBarSoft: "rgba(16, 18, 22, 0.24)",
+            monoFill: "rgba(14, 19, 27, 0.08)",
+            monoBar: "rgba(14, 19, 27, 0.78)",
+            monoBarMid: "rgba(14, 19, 27, 0.52)",
+            monoBarSoft: "rgba(14, 19, 27, 0.24)",
             scrim: "rgba(255, 255, 255, 0.54)"
         }
     }
     return {
-        surface: "rgba(12, 13, 17, 0.94)",
-        surfaceSubtle: "rgba(18, 20, 26, 0.96)",
-        surfaceElevated: "rgba(27, 30, 38, 0.96)",
-        border: "rgba(255, 255, 255, 0.14)",
-        borderStrong: "rgba(255, 255, 255, 0.32)",
-        ink: "#f4f4f6",
-        secondary: "#b4bac6",
-        muted: "#7c8596",
-        accent: "#6eb8ff",
+        surface: "rgba(10, 12, 16, 0.94)",
+        surfaceSubtle: "rgba(16, 18, 23, 0.96)",
+        surfaceElevated: "rgba(22, 25, 32, 0.96)",
+        border: "rgba(242, 245, 250, 0.14)",
+        borderStrong: "rgba(242, 245, 250, 0.32)",
+        ink: readCssVar("--ul-text-primary", "#F2F5FA"),
+        secondary: readCssVar("--ul-text-secondary", "#AAB4C4"),
+        muted: readCssVar("--ul-text-muted", "#7A8496"),
+        accent: readCssVar("--ul-accent", "#6EB8FF"),
         accentFill: "rgba(110, 184, 255, 0.14)",
-        good: "#7be5c2",
-        goodFill: "rgba(123, 229, 194, 0.14)",
-        warn: "#f9c48c",
-        danger: "#f7969b",
+        good: readCssVar("--ul-status-success", "#82E5B4"),
+        goodFill: "rgba(130, 229, 180, 0.14)",
+        warn: readCssVar("--ul-status-warning", "#F7DA8C"),
+        danger: readCssVar("--ul-status-error", "#F7969B"),
         dangerFill: "rgba(247, 150, 155, 0.16)",
-        monoFill: "rgba(255, 255, 255, 0.08)",
-        monoBar: "rgba(244, 244, 246, 0.84)",
-        monoBarMid: "rgba(244, 244, 246, 0.52)",
-        monoBarSoft: "rgba(244, 244, 246, 0.22)",
-        scrim: "rgba(0, 0, 0, 0.52)"
+        monoFill: "rgba(242, 245, 250, 0.08)",
+        monoBar: "rgba(242, 245, 250, 0.84)",
+        monoBarMid: "rgba(242, 245, 250, 0.52)",
+        monoBarSoft: "rgba(242, 245, 250, 0.22)",
+        scrim: "rgba(6, 7, 10, 0.52)"
     }
 }
 

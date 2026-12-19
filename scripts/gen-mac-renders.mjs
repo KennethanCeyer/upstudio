@@ -17,31 +17,53 @@ const UP_PATH =
   "M80.00 110.20 C75.77 108.92 72.14 105.84 69.50 102.33 C69.22 96.58 74.02 91.11 73.79 85.28 C73.58 79.96 70.34 75.10 69.89 69.71 C68.95 72.60 69.64 76.32 70.03 79.40 C50.80 77.66 32.51 68.21 19.53 53.98 C6.89 40.11 -0.33 20.56 2.75 1.82 C7.57 12.27 15.21 21.27 24.47 28.16 C31.84 33.65 41.47 35.33 48.14 41.60 C54.73 47.78 61.34 56.27 71.12 56.25 C75.00 51.69 75.21 43.36 83.89 41.99 C86.36 41.60 90.04 40.38 90.20 44.08 C88.11 43.00 86.67 45.97 85.96 47.56 C84.59 50.59 87.68 56.95 88.88 56.25 C98.66 56.27 105.27 47.78 111.86 41.60 C118.53 35.33 128.16 33.65 135.53 28.16 C144.79 21.27 152.43 12.27 157.25 1.82 C160.33 20.56 153.11 40.11 140.47 53.98 C127.49 68.21 109.20 77.66 89.97 79.40 C90.36 76.32 91.05 72.60 90.11 69.71 C89.66 75.10 86.42 79.96 86.21 85.28 C85.98 91.11 90.78 96.58 90.50 102.33 C87.86 105.84 84.23 108.92 80.00 110.20 Z";
 
 const THEMES = {
+  // Canonical UpLight Dark (@kennethanceyer/uplight UPLIGHT_DARK)
   dark: {
-    bg: "#000000",
-    subtle: "#0C0C0C",
-    elevated: "#161616",
-    active: "#222222",
-    border: "#262626",
-    ink: "#FFFFFF",
-    sec: "#A1A1AA",
-    muted: "#52525B",
-    bp: "#D46A6A",
-    barFill: "#D4D4D8",
-    barSoft: "#3F3F46",
+    bg: "#0A0C10",
+    subtle: "#101217",
+    elevated: "#161920",
+    active: "#1F242D",
+    border: "#1C2028",
+    ink: "#F2F5FA",
+    sec: "#AAB4C4",
+    muted: "#7A8496",
+    accent: "#6EB8FF",
+    bp: "#F7969B",
+    good: "#82E5B4",
+    kw: "#6EB8FF",
+    type: "#7BE5C2",
+    fn: "#7FE5F2",
+    str: "#A6E89F",
+    num: "#F9C48C",
+    prop: "#C5DCFA",
+    cmt: "#7D889B",
+    op: "#9BA7B8",
+    barFill: "#E2E8F2",
+    barSoft: "#262D3B",
   },
+  // Canonical UpLight Light (@kennethanceyer/uplight UPLIGHT_LIGHT)
   light: {
     bg: "#FFFFFF",
-    subtle: "#FAFAFA",
-    elevated: "#F4F4F5",
-    active: "#EAEAEA",
-    border: "#E4E4E7",
-    ink: "#101216",
-    sec: "#52525B",
-    muted: "#A1A1AA",
-    bp: "#B91C1C",
-    barFill: "#18181B",
-    barSoft: "#D4D4D8",
+    subtle: "#F3F4F6",
+    elevated: "#E8EAEE",
+    active: "#DCE0E6",
+    border: "#DFE2E7",
+    ink: "#0E131B",
+    sec: "#3D4858",
+    muted: "#596577",
+    accent: "#1864CF",
+    bp: "#BE3445",
+    good: "#13734A",
+    kw: "#1864CF",
+    type: "#0A7568",
+    fn: "#07718A",
+    str: "#1E753E",
+    num: "#B04E18",
+    prop: "#2858AD",
+    cmt: "#5A6678",
+    op: "#4B5768",
+    barFill: "#0E131B",
+    barSoft: "#DFE2E7",
   },
 };
 
@@ -85,7 +107,7 @@ ${bodySvg(t)}
   <path d="M1 655 H1119 V668 A11 11 0 0 1 1108 679 H12 A11 11 0 0 1 1 668 Z" fill="${t.subtle}"/>
   <circle cx="18" cy="667" r="3" fill="${t.ink}" class="live"/>
   <text x="28" y="670.5" class="mono" font-size="10.5" fill="${t.sec}">main  up lsp 8.5ms  0 errors  0 warnings  coverage 97.9%</text>
-  <text x="1104" y="670.5" class="mono" font-size="10.5" fill="${t.sec}" text-anchor="end">macOS arm64  up 0.2.0  modules: 5  UTF-8</text>
+  <text x="1104" y="670.5" class="mono" font-size="10.5" fill="${t.sec}" text-anchor="end">macOS arm64  up 0.4.2  modules: 6  UTF-8</text>
 </svg>
 `;
 }
@@ -147,18 +169,18 @@ function ideMainBody(t) {
   <text x="304" y="322" class="mono" font-size="11.5" fill="${t.muted}" text-anchor="end">22</text>
   <text x="304" y="344" class="mono" font-size="11.5" fill="${t.muted}" text-anchor="end">23</text>
 
-  <text x="320" y="102" class="mono" font-size="12" fill="${t.muted}"># Real JSON-RPC 2.0 handshake with up lsp</text>
-  <text x="320" y="124" class="mono" font-size="12" font-weight="600" fill="${t.ink}">func <tspan font-weight="400">probeLiveServer(rootDir: str, filePath: str) -&gt; List&lt;str&gt; {</tspan></text>
-  <text x="320" y="146" class="mono" font-size="12" fill="${t.sec}">    t0 = time.nowUs()</text>
-  <text x="320" y="168" class="mono" font-size="12" fill="${t.sec}">    uri = "file://" + filePath</text>
-  <text x="320" y="190" class="mono" font-size="12" fill="${t.sec}">    stream = this.buildInitializeReq(uri) + this.buildHoverReq(uri, 0, 0)</text>
-  <text x="320" y="212" class="mono" font-size="12" font-weight="600" fill="${t.ink}">    raw = process.capture(this.serverCmd + " &lt; '" + tmpIn + "'")</text>
-  <rect x="752" y="200" width="1.8" height="15" fill="${t.ink}" class="caret"/>
-  <text x="320" y="234" class="mono" font-size="12" fill="${t.sec}">    this.lastLatencyUs = max(1, time.nowUs() - t0)</text>
-  <text x="320" y="256" class="mono" font-size="12" fill="${t.sec}">    msgs = lspUnframeResponses(raw)</text>
-  <text x="320" y="278" class="mono" font-size="12" fill="${t.ink}">    if <tspan fill="${t.sec}">len(msgs) &gt; 0 { this.initialized = true }</tspan></text>
-  <text x="320" y="300" class="mono" font-size="12" fill="${t.sec}">    this.parseDiagnosticsFromMessages(filePath, msgs)</text>
-  <text x="320" y="322" class="mono" font-size="12" font-weight="600" fill="${t.ink}">    return <tspan font-weight="400" fill="${t.sec}">msgs</tspan></text>
+  <text x="320" y="102" class="mono" font-size="12" fill="${t.cmt}"># Real JSON-RPC 2.0 handshake with up lsp</text>
+  <text x="320" y="124" class="mono" font-size="12" fill="${t.ink}"><tspan font-weight="600" fill="${t.kw}">func</tspan> <tspan fill="${t.fn}">probeLiveServer</tspan>(rootDir: <tspan fill="${t.type}">str</tspan>, filePath: <tspan fill="${t.type}">str</tspan>) <tspan fill="${t.op}">-&gt;</tspan> <tspan fill="${t.type}">List&lt;str&gt;</tspan> {</text>
+  <text x="320" y="146" class="mono" font-size="12" fill="${t.ink}">    t0 <tspan fill="${t.op}">=</tspan> time.<tspan fill="${t.fn}">nowUs</tspan>()</text>
+  <text x="320" y="168" class="mono" font-size="12" fill="${t.ink}">    uri <tspan fill="${t.op}">=</tspan> <tspan fill="${t.str}">"file://"</tspan> <tspan fill="${t.op}">+</tspan> filePath</text>
+  <text x="320" y="190" class="mono" font-size="12" fill="${t.ink}">    stream <tspan fill="${t.op}">=</tspan> <tspan fill="${t.kw}">this</tspan>.<tspan fill="${t.fn}">buildInitializeReq</tspan>(uri) <tspan fill="${t.op}">+</tspan> <tspan fill="${t.kw}">this</tspan>.<tspan fill="${t.fn}">buildHoverReq</tspan>(uri, <tspan fill="${t.num}">0</tspan>, <tspan fill="${t.num}">0</tspan>)</text>
+  <text x="320" y="212" class="mono" font-size="12" fill="${t.ink}">    raw <tspan fill="${t.op}">=</tspan> process.<tspan fill="${t.fn}">capture</tspan>(<tspan fill="${t.kw}">this</tspan>.<tspan fill="${t.prop}">serverCmd</tspan> <tspan fill="${t.op}">+</tspan> <tspan fill="${t.str}">" &lt; '"</tspan> <tspan fill="${t.op}">+</tspan> tmpIn <tspan fill="${t.op}">+</tspan> <tspan fill="${t.str}">"'"</tspan>)</text>
+  <rect x="752" y="200" width="1.8" height="15" fill="${t.accent}" class="caret"/>
+  <text x="320" y="234" class="mono" font-size="12" fill="${t.ink}">    <tspan fill="${t.kw}">this</tspan>.<tspan fill="${t.prop}">lastLatencyUs</tspan> <tspan fill="${t.op}">=</tspan> <tspan fill="${t.fn}">max</tspan>(<tspan fill="${t.num}">1</tspan>, time.<tspan fill="${t.fn}">nowUs</tspan>() <tspan fill="${t.op}">-</tspan> t0)</text>
+  <text x="320" y="256" class="mono" font-size="12" fill="${t.ink}">    msgs <tspan fill="${t.op}">=</tspan> <tspan fill="${t.fn}">lspUnframeResponses</tspan>(raw)</text>
+  <text x="320" y="278" class="mono" font-size="12" fill="${t.ink}">    <tspan font-weight="600" fill="${t.kw}">if</tspan> <tspan fill="${t.fn}">len</tspan>(msgs) <tspan fill="${t.op}">&gt;</tspan> <tspan fill="${t.num}">0</tspan> { <tspan fill="${t.kw}">this</tspan>.<tspan fill="${t.prop}">initialized</tspan> <tspan fill="${t.op}">=</tspan> <tspan fill="${t.num}">true</tspan> }</text>
+  <text x="320" y="300" class="mono" font-size="12" fill="${t.ink}">    <tspan fill="${t.kw}">this</tspan>.<tspan fill="${t.fn}">parseDiagnosticsFromMessages</tspan>(filePath, msgs)</text>
+  <text x="320" y="322" class="mono" font-size="12" fill="${t.ink}">    <tspan font-weight="600" fill="${t.kw}">return</tspan> msgs</text>
   <text x="320" y="344" class="mono" font-size="12" fill="${t.ink}">}</text>
 
   <!-- Inline LSP Hover Card (flat, hairline) -->
@@ -214,15 +236,15 @@ function debugBody(t) {
   <line x1="24" y1="100" x2="544" y2="100" stroke="${t.border}"/>
   <rect x="25" y="176" width="518" height="24" fill="${t.active}"/>
   <circle cx="42" cy="188" r="5" fill="${t.bp}"/>
-  <text x="64" y="136" class="mono" font-size="12" fill="${t.muted}">1   func fib(n: int) -&gt; int {</text>
-  <text x="64" y="162" class="mono" font-size="12" fill="${t.sec}">2       if n &lt;= 1 { return n }</text>
-  <text x="64" y="192" class="mono" font-size="12" font-weight="600" fill="${t.ink}">3       return fib(n - 1) + fib(n - 2)</text>
-  <text x="64" y="220" class="mono" font-size="12" fill="${t.muted}">4   }</text>
-  <text x="64" y="256" class="mono" font-size="12" fill="${t.sec}">6   func main() {</text>
+  <text x="64" y="136" class="mono" font-size="12" fill="${t.ink}"><tspan fill="${t.muted}">1   </tspan><tspan font-weight="600" fill="${t.kw}">func</tspan> <tspan fill="${t.fn}">fib</tspan>(n: <tspan fill="${t.type}">int</tspan>) <tspan fill="${t.op}">-&gt;</tspan> <tspan fill="${t.type}">int</tspan> {</text>
+  <text x="64" y="162" class="mono" font-size="12" fill="${t.ink}"><tspan fill="${t.muted}">2   </tspan>    <tspan font-weight="600" fill="${t.kw}">if</tspan> n <tspan fill="${t.op}">&lt;=</tspan> <tspan fill="${t.num}">1</tspan> { <tspan font-weight="600" fill="${t.kw}">return</tspan> n }</text>
+  <text x="64" y="192" class="mono" font-size="12" fill="${t.ink}"><tspan fill="${t.ink}">3   </tspan>    <tspan font-weight="600" fill="${t.kw}">return</tspan> <tspan fill="${t.fn}">fib</tspan>(n <tspan fill="${t.op}">-</tspan> <tspan fill="${t.num}">1</tspan>) <tspan fill="${t.op}">+</tspan> <tspan fill="${t.fn}">fib</tspan>(n <tspan fill="${t.op}">-</tspan> <tspan fill="${t.num}">2</tspan>)</text>
+  <text x="64" y="220" class="mono" font-size="12" fill="${t.ink}"><tspan fill="${t.muted}">4   </tspan>}</text>
+  <text x="64" y="256" class="mono" font-size="12" fill="${t.ink}"><tspan fill="${t.muted}">6   </tspan><tspan font-weight="600" fill="${t.kw}">func</tspan> <tspan fill="${t.fn}">main</tspan>() {</text>
   <circle cx="42" cy="280" r="5" fill="${t.bp}"/>
-  <text x="64" y="284" class="mono" font-size="12" fill="${t.ink}">7       ans = fib(10)   # if n == 10</text>
-  <text x="64" y="312" class="mono" font-size="12" fill="${t.sec}">8       print("fib(10) =", ans)</text>
-  <text x="64" y="340" class="mono" font-size="12" fill="${t.muted}">9   }</text>
+  <text x="64" y="284" class="mono" font-size="12" fill="${t.ink}"><tspan fill="${t.muted}">7   </tspan>    ans <tspan fill="${t.op}">=</tspan> <tspan fill="${t.fn}">fib</tspan>(<tspan fill="${t.num}">10</tspan>)   <tspan fill="${t.cmt}"># if n == 10</tspan></text>
+  <text x="64" y="312" class="mono" font-size="12" fill="${t.ink}"><tspan fill="${t.muted}">8   </tspan>    <tspan fill="${t.fn}">print</tspan>(<tspan fill="${t.str}">"fib(10) ="</tspan>, ans)</text>
+  <text x="64" y="340" class="mono" font-size="12" fill="${t.ink}"><tspan fill="${t.muted}">9   </tspan>}</text>
 
   <rect x="568" y="62" width="528" height="270" rx="8" fill="${t.subtle}" stroke="${t.border}"/>
   <text x="586" y="88" class="mono" font-size="11.5" font-weight="600" fill="${t.ink}">CALL STACK &amp; MEMORY SCOPE (udb native)</text>
@@ -321,10 +343,10 @@ function viewersBody(t) {
   <text x="588" y="84" class="mono" font-size="11.5" font-weight="600" fill="${t.ink}">JSON VIEWER  extension.json  ($.capabilities.0)</text>
   <line x1="570" y1="96" x2="1096" y2="96" stroke="${t.border}"/>
   <text x="588" y="126" class="mono" font-size="12" fill="${t.ink}">{</text>
-  <text x="588" y="150" class="mono" font-size="12" fill="${t.sec}">  "id": "upstudio.up-fmt",</text>
-  <text x="588" y="174" class="mono" font-size="12" fill="${t.sec}">  "version": "0.1.0",</text>
-  <text x="588" y="198" class="mono" font-size="12" fill="${t.sec}">  "hooks": ["onSave", "onCommand"],</text>
-  <text x="588" y="222" class="mono" font-size="12" fill="${t.ink}">  "capabilities": ["editor.read", "editor.write"]</text>
+  <text x="588" y="150" class="mono" font-size="12" fill="${t.ink}">  <tspan fill="${t.prop}">"id"</tspan><tspan fill="${t.op}">:</tspan> <tspan fill="${t.str}">"upstudio.up-fmt"</tspan>,</text>
+  <text x="588" y="174" class="mono" font-size="12" fill="${t.ink}">  <tspan fill="${t.prop}">"version"</tspan><tspan fill="${t.op}">:</tspan> <tspan fill="${t.str}">"0.1.0"</tspan>,</text>
+  <text x="588" y="198" class="mono" font-size="12" fill="${t.ink}">  <tspan fill="${t.prop}">"hooks"</tspan><tspan fill="${t.op}">:</tspan> [<tspan fill="${t.str}">"onSave"</tspan>, <tspan fill="${t.str}">"onCommand"</tspan>],</text>
+  <text x="588" y="222" class="mono" font-size="12" fill="${t.ink}">  <tspan fill="${t.prop}">"capabilities"</tspan><tspan fill="${t.op}">:</tspan> [<tspan fill="${t.str}">"editor.read"</tspan>, <tspan fill="${t.str}">"editor.write"</tspan>]</text>
   <text x="588" y="246" class="mono" font-size="12" fill="${t.ink}">}</text>
   <text x="588" y="320" class="mono" font-size="11" fill="${t.muted}">Valid JSON  4 keys  JSONPath query: "editor.read"</text>
 

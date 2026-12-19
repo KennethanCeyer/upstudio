@@ -138,6 +138,14 @@ if (css.includes("box-shadow") || css.includes("drop-shadow") || css.includes("t
   console.error("[verify] forbidden shadow detected in app.css");
   errors += 1;
 }
+if (/--tok-[a-z]+\s*:\s*#[0-9a-fA-F]{3,8}/.test(css)) {
+  console.error("[verify] hardcoded hex --tok-* syntax color detected in app.css; must bind to var(--ul-syn-*)");
+  errors += 1;
+}
+if (!css.includes("--tok-kw: var(--ul-syn-keyword);")) {
+  console.error("[verify] --tok-kw must bind to canonical var(--ul-syn-keyword) in app.css");
+  errors += 1;
+}
 if (!css.includes(":focus-visible")) {
   console.error("[verify] missing :focus-visible styles in app.css");
   errors += 1;

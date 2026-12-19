@@ -44,16 +44,17 @@
   --radius-md: 12px;
   --radius-lg: 16px;
   --radius-pill: 9999px;
-  --tok-cmt: #7a8496;
-  --tok-kw: #6eb8ff;
-  --tok-type: #7be5c2;
-  --tok-str: #a6e89f;
-  --tok-num: #f9c48c;
-  --tok-fn: #7fe5f2;
-  --tok-ann: #f7a6be;
-  --tok-prop: #c5dcfa;
-  --tok-tag: #f7969b;
-  --tok-op: #94a3b8;
+  /* Syntax tokens bound to canonical @kennethanceyer/uplight SSOT (via wrapup/styles.css) */
+  --tok-cmt: var(--ul-syn-comment);
+  --tok-kw: var(--ul-syn-keyword);
+  --tok-type: var(--ul-syn-type);
+  --tok-str: var(--ul-syn-string);
+  --tok-num: var(--ul-syn-number);
+  --tok-fn: var(--ul-syn-func);
+  --tok-ann: var(--ul-syn-decorator);
+  --tok-prop: var(--ul-syn-property);
+  --tok-tag: var(--ul-syn-tag);
+  --tok-op: var(--ul-syn-operator);
   --font-sans: 'Gilroy', 'Pretendard Variable', 'Pretendard', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -70,16 +71,6 @@
   --text-muted: #71717a;
   --ink-btn-bg: #101216;
   --ink-btn-fg: #ffffff;
-  --tok-cmt: #64748b;
-  --tok-kw: #1864cf;
-  --tok-type: #0a7568;
-  --tok-str: #1e753e;
-  --tok-num: #b04e18;
-  --tok-fn: #07718a;
-  --tok-ann: #ae3762;
-  --tok-prop: #2858ad;
-  --tok-tag: #be3445;
-  --tok-op: #64748b;
 }
 
 .tok-cmt { color: var(--tok-cmt); font-style: italic; }
