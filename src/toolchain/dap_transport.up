@@ -196,5 +196,5 @@ func dapParseVariableNodes(arr: Json) -> List<VariableNode> {
 func dapRunRawCommand(payload: str, tag: str) -> List<str> {
     _ = tag
     res = process.run(["up", "debug", "--dap"], "", payload, 30000)
-    return dapUnframe(res.stdout())
+    return dapUnframe(res.stdout().replace("\r\n", "\n"))
 }

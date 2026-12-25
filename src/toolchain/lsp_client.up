@@ -722,7 +722,7 @@ class LspClient {
         if len(argv) == 0 { argv = ["up", "lsp"] }
         res = process.run(argv, "", stream, 30000)
         this.lastLatencyUs = max(1, time.nowUs() - t0)
-        return lspUnframeResponses(res.stdout())
+        return lspUnframeResponses(res.stdout().replace("\r\n", "\n"))
     }
 
     func parseInitializeResult(res: Json) -> nil {
