@@ -441,19 +441,13 @@ func convertVarStyle(line: str) -> str {
     return line
 }
 
-func sortStrList(items: List<str>) -> List<str> {
-    out = items.clone()
-    out.sort()
-    return out
-}
-
 func organizeImportsText(source: str) -> str {
     lines = source.split("\n")
     headerComments: List<str> = []
     plainImports: List<str> = []
     fromImports: List<str> = []
     bodyLines: List<str> = []
-    seen = Map<str, bool>()
+    seen = Set<str>()
     inHeader = true
 
     for i in range(len(lines)) {
@@ -465,7 +459,7 @@ func organizeImportsText(source: str) -> str {
         }
         if tr.startsWith("import ") && inHeader {
             if !seen.has(tr) {
-                seen.set(tr, true)
+                seen.add(tr)
                 if tr.contains(" from ") {
                     fromImports.push(tr)
                 } else {
@@ -481,19 +475,19 @@ func organizeImportsText(source: str) -> str {
         bodyLines.push(ln)
     }
 
-    sortedPlain = sortStrList(plainImports)
-    sortedFrom = sortStrList(fromImports)
+    plainImports.sort()
+    fromImports.sort()
     sb = StrBuf()
     for i in range(len(headerComments)) {
         sb.append(headerComments[i] + "\n")
     }
-    for i in range(len(sortedPlain)) {
-        sb.append(sortedPlain[i] + "\n")
+    for i in range(len(plainImports)) {
+        sb.append(plainImports[i] + "\n")
     }
-    for i in range(len(sortedFrom)) {
-        sb.append(sortedFrom[i] + "\n")
+    for i in range(len(fromImports)) {
+        sb.append(fromImports[i] + "\n")
     }
-    if (len(sortedPlain) > 0 || len(sortedFrom) > 0) && len(bodyLines) > 0 {
+    if (len(plainImports) > 0 || len(fromImports) > 0) && len(bodyLines) > 0 {
         sb.append("\n")
     }
     for i in range(len(bodyLines)) {
@@ -849,14 +843,14 @@ func quickFixesForBuffer(buf: TextBuffer, lineNo: int, lineDiags: List<LspDiagno
     # 11. Suppress lint rule (`# up-lint: ignore <rule>`) for active-line lint diagnostics
     prevLine = ""
     if lineNo > 1 { prevLine = buf.lineAt(lineNo - 1).trim() }
-    seenSup = Map<str, bool>()
+    seenSup = Set<str>()
     for i in range(len(lineDiags)) {
         d = lineDiags[i]
         rc = d.code.trim()
         if rc == "" || rc == "lsp" || rc == "check" { continue }
         if d.source != "lint" && !rc.contains("/") { continue }
         if seenSup.has(rc) { continue }
-        seenSup.set(rc, true)
+        seenSup.add(rc)
         if prevLine.contains("up-lint: ignore " + rc) { continue }
         fixes.push(QuickFixAction(
             "qf.suppressRule:" + rc,
@@ -885,13 +879,13 @@ func planFixAllInBuffer(buf: TextBuffer, diags: List<LspDiagnostic>) -> FixAllRe
 
     fixCount = 0
     fixedRules: List<str> = []
-    seenRule = Map<str, bool>()
+    seenRule = Set<str>()
 
     # Track lines that explicitly have perf/prefer-read-n diagnostics
-    sliceLines = Map<int, bool>()
+    sliceLines = Set<int>()
     for i in range(len(diags)) {
         if diags[i].code == "perf/prefer-read-n" {
-            sliceLines.set(diags[i].line, true)
+            sliceLines.add(diags[i].line)
         }
     }
 
@@ -904,14 +898,14 @@ func planFixAllInBuffer(buf: TextBuffer, diags: List<LspDiagnostic>) -> FixAllRe
         if c1 != ln {
             ln = c1
             fixCount += 1
-            if !seenRule.has("style/var-binding") { seenRule.set("style/var-binding", true); fixedRules.push("style/var-binding") }
+            if !seenRule.has("style/var-binding") { seenRule.add("style/var-binding"); fixedRules.push("style/var-binding") }
         }
 
         c2 = simplifyRedundantCondition(ln)
         if c2 != ln {
             ln = c2
             fixCount += 1
-            if !seenRule.has("style/redundant-cond") { seenRule.set("style/redundant-cond", true); fixedRules.push("style/redundant-cond") }
+            if !seenRule.has("style/redundant-cond") { seenRule.add("style/redundant-cond"); fixedRules.push("style/redundant-cond") }
         }
 
         if sliceLines.has(lnNo) || ln.contains(".slice(") {
@@ -919,7 +913,7 @@ func planFixAllInBuffer(buf: TextBuffer, diags: List<LspDiagnostic>) -> FixAllRe
             if c3 != ln {
                 ln = c3
                 fixCount += 1
-                if !seenRule.has("perf/prefer-read-n") { seenRule.set("perf/prefer-read-n", true); fixedRules.push("perf/prefer-read-n") }
+                if !seenRule.has("perf/prefer-read-n") { seenRule.add("perf/prefer-read-n"); fixedRules.push("perf/prefer-read-n") }
             }
         }
 
@@ -927,7 +921,7 @@ func planFixAllInBuffer(buf: TextBuffer, diags: List<LspDiagnostic>) -> FixAllRe
         if c4 != ln {
             ln = c4
             fixCount += 1
-            if !seenRule.has("style/trailing-space") { seenRule.set("style/trailing-space", true); fixedRules.push("style/trailing-space") }
+            if !seenRule.has("style/trailing-space") { seenRule.add("style/trailing-space"); fixedRules.push("style/trailing-space") }
         }
 
         lines[i] = ln
@@ -949,7 +943,7 @@ func planFixAllInBuffer(buf: TextBuffer, diags: List<LspDiagnostic>) -> FixAllRe
                 if nextText != workText {
                     workText = nextText
                     fixCount += 1
-                    if !seenRule.has(d.code) { seenRule.set(d.code, true); fixedRules.push(d.code) }
+                    if !seenRule.has(d.code) { seenRule.add(d.code); fixedRules.push(d.code) }
                 }
             }
         }
@@ -960,8 +954,8 @@ func planFixAllInBuffer(buf: TextBuffer, diags: List<LspDiagnostic>) -> FixAllRe
     if orgText != workText {
         workText = orgText
         fixCount += 1
-        if !seenRule.has("style/unused-import") { seenRule.set("style/unused-import", true); fixedRules.push("style/unused-import") }
-        if !seenRule.has("source/organize-imports") { seenRule.set("source/organize-imports", true); fixedRules.push("source/organize-imports") }
+        if !seenRule.has("style/unused-import") { seenRule.add("style/unused-import"); fixedRules.push("style/unused-import") }
+        if !seenRule.has("source/organize-imports") { seenRule.add("source/organize-imports"); fixedRules.push("source/organize-imports") }
     }
 
     # Pass 4: up-fmt document formatting
@@ -969,7 +963,7 @@ func planFixAllInBuffer(buf: TextBuffer, diags: List<LspDiagnostic>) -> FixAllRe
     if fmtText != workText {
         workText = fmtText
         fixCount += 1
-        if !seenRule.has("style/format") { seenRule.set("style/format", true); fixedRules.push("style/format") }
+        if !seenRule.has("style/format") { seenRule.add("style/format"); fixedRules.push("style/format") }
     }
 
     if workText == origText || fixCount == 0 {

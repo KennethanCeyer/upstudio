@@ -416,7 +416,8 @@ test "large diagnostics list severity filter (All/Error/Warning/Info/Lint) and s
 }
 
 test "zero-leak invariant for palette fuzzy matcher, diagnostics filter, unsaved prompt & debug eval errors" {
-    assertNoLeak {
+    liveBefore = memLive()
+    {
         fm = fuzzyMatchText("Refactor: Optimize Imports", "roi")
         assertTrue(fm.matched)
 
@@ -447,6 +448,8 @@ test "zero-leak invariant for palette fuzzy matcher, diagnostics filter, unsaved
         _ = computeContentDigest("hello world")
         _ = clampScrollOffset(5, 3, 10)
         _ = validateHitCondition("% 0")
-        _ = evalDebugExpr("(1 + 2", [])
+        ev = evalDebugExpr("(1 + 2", [])
+        assertFalse(ev.ok())
     }
+    assertEq(memLive(), liveBefore)
 }

@@ -244,7 +244,7 @@ export const CONFIG_ARCH_SUPPORT_CHAPTERS = [
                     headers: ["Symptom", "Root Cause", "Resolution"],
                     rows: [
                         ["`lsp initialized=false` or no hover", "`up` binary is not on the GUI app's `PATH`", "Run `which up` in terminal, then set `toolchain.upBin` and `toolchain.lspBin` (e.g., `/Users/you/.up/bin/up lsp`) in `~/.config/upstudio/settings.json`"],
-                        ["Outdated LSP capabilities", "Workspace uses `up < 0.3.0`", "Upgrade standalone `up` to `0.5.0` (`up upgrade`) and pin `[toolchain] up = \"0.5.0\"` in `upkg.toml`"],
+                        ["Outdated LSP capabilities", "Workspace uses `up < 0.3.0`", "Upgrade standalone `up` to `0.5.1` (`up upgrade`) and pin `[toolchain] up = \"0.5.1\"` in `upkg.toml`"],
                         ["Windows `file://` URI mismatch", "Older build sent backslash paths to `up lsp`", "Upgrade to latest UpStudio (`>= 1cf2b3e`), which normalizes all LSP URIs to forward slashes (`file:///C:/...`)"],
                         ["Slow frame 1 on huge repo", "External `up lint` or large `dist/` folder", "Keep `dist/` / `node_modules/` in standard names (auto-skipped) and toggle `toolchain.lintOnOpen: false` if preferred"]
                     ]

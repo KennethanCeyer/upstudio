@@ -79,7 +79,7 @@ func buildDiagsToLsp(buildDiags: List<BuildDiagnostic>, workspaceRoot: str) -> L
 
 func mergeDiagnostics(existing: List<LspDiagnostic>, incoming: List<LspDiagnostic>, replaceSource: str, targetFile: str, workspaceRoot: str) -> List<LspDiagnostic> {
     merged: List<LspDiagnostic> = []
-    seen = Map<str, bool>()
+    seen = Set<str>()
 
     # Keep existing diagnostics that are not being replaced
     for i in range(len(existing)) {
@@ -94,7 +94,7 @@ func mergeDiagnostics(existing: List<LspDiagnostic>, incoming: List<LspDiagnosti
         normPath = normalizeDiagPath(d.filePath, workspaceRoot)
         key = normPath + ":" + str(d.line) + ":" + str(d.col) + ":" + d.code + ":" + d.message
         if !seen.has(key) {
-            seen.set(key, true)
+            seen.add(key)
             merged.push(d)
         }
     }
@@ -106,7 +106,7 @@ func mergeDiagnostics(existing: List<LspDiagnostic>, incoming: List<LspDiagnosti
         d.filePath = normPath
         key = normPath + ":" + str(d.line) + ":" + str(d.col) + ":" + d.code + ":" + d.message
         if !seen.has(key) {
-            seen.set(key, true)
+            seen.add(key)
             merged.push(d)
         }
     }

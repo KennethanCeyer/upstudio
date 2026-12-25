@@ -1,7 +1,7 @@
 # upstudio/src/core/refactor_inline.up - Inline variable/function & organize imports refactoring planners
 
 import TextBuffer, leadingSpaces, isWordByte from core.buffer
-import FileEdit, RefactorConflict, RefactorPlan, sortStringsLex, isReservedKeyword, isBuiltinName, astIsValidIdent, astReplaceIdentCodeAware, astReplaceLocalIdentCodeAware, codeContainsIdent, computeLineDiffEdits, findEnclosingFuncStart, findBlockEnd, astParseAssignLhs, parseAssignRhs, splitBalancedArgs, findMatchingParen, isStdlibModuleName from core.refactor_ast
+import FileEdit, RefactorConflict, RefactorPlan, isReservedKeyword, isBuiltinName, astIsValidIdent, astReplaceIdentCodeAware, astReplaceLocalIdentCodeAware, codeContainsIdent, computeLineDiffEdits, findEnclosingFuncStart, findBlockEnd, astParseAssignLhs, parseAssignRhs, splitBalancedArgs, findMatchingParen, isStdlibModuleName from core.refactor_ast
 
 func wrapInlineExpr(expr: str) -> str {
     tr = expr.trim()
@@ -415,7 +415,7 @@ func optimizeImportsSourceImpl(source: str) -> str {
     bodyText = bodyLines.join("\n")
     stdlibImports: List<str> = []
     workspaceImports: List<str> = []
-    seen = Map<str, bool>()
+    seen = Set<str>()
 
     for i in range(len(rawImports)) {
         imp = rawImports[i]
@@ -426,19 +426,19 @@ func optimizeImportsSourceImpl(source: str) -> str {
             modPath = rest.readN(fromIdx + 6, len(rest) - fromIdx - 6).toStr().trim()
             syms = spec.split(",")
             keptSyms: List<str> = []
-            symSeen = Map<str, bool>()
+            symSeen = Set<str>()
             for k in range(len(syms)) {
                 nm = syms[k].trim()
                 if nm == "" || symSeen.has(nm) { continue }
                 if codeContainsIdent(bodyText, nm) {
-                    symSeen.set(nm, true)
+                    symSeen.add(nm)
                     keptSyms.push(nm)
                 }
             }
             if len(keptSyms) > 0 {
                 norm = "import " + keptSyms.join(", ") + " from " + modPath
                 if !seen.has(norm) {
-                    seen.set(norm, true)
+                    seen.add(norm)
                     workspaceImports.push(norm)
                 }
             }
@@ -453,7 +453,7 @@ func optimizeImportsSourceImpl(source: str) -> str {
             }
             if aliasName != "" && codeContainsIdent(bodyText, aliasName) {
                 if !seen.has(imp) {
-                    seen.set(imp, true)
+                    seen.add(imp)
                     if isStdlibModuleName(rest) {
                         stdlibImports.push(imp)
                     } else {
@@ -464,14 +464,14 @@ func optimizeImportsSourceImpl(source: str) -> str {
         }
     }
 
-    sortedStd = sortStringsLex(stdlibImports)
-    sortedWs = sortStringsLex(workspaceImports)
+    stdlibImports.sort()
+    workspaceImports.sort()
     sb = StrBuf()
     for i in range(len(headerComments)) { sb.append(headerComments[i] + "\n") }
-    for i in range(len(sortedStd)) { sb.append(sortedStd[i] + "\n") }
-    if len(sortedStd) > 0 && len(sortedWs) > 0 { sb.append("\n") }
-    for i in range(len(sortedWs)) { sb.append(sortedWs[i] + "\n") }
-    if (len(sortedStd) > 0 || len(sortedWs) > 0) && len(bodyLines) > 0 {
+    for i in range(len(stdlibImports)) { sb.append(stdlibImports[i] + "\n") }
+    if len(stdlibImports) > 0 && len(workspaceImports) > 0 { sb.append("\n") }
+    for i in range(len(workspaceImports)) { sb.append(workspaceImports[i] + "\n") }
+    if (len(stdlibImports) > 0 || len(workspaceImports) > 0) && len(bodyLines) > 0 {
         sb.append("\n")
     }
     for i in range(len(bodyLines)) {

@@ -64,7 +64,7 @@ func indentWidth(line: str) -> int {
     return w
 }
 
-func detectBraceFolds(rope: LineRope, collapsed: Map<int, bool>) -> List<FoldRegion> {
+func detectBraceFolds(rope: LineRope, collapsed: Set<int>) -> List<FoldRegion> {
     folds: List<FoldRegion> = []
     starts: List<int> = []
     labels: List<str> = []
@@ -79,7 +79,7 @@ func detectBraceFolds(rope: LineRope, collapsed: Map<int, bool>) -> List<FoldReg
             sLine = starts.pop()
             lbl = labels.pop()
             if i + 1 > sLine {
-                isCol = collapsed.has(sLine) && collapsed.get(sLine)
+                isCol = collapsed.has(sLine)
                 fr = FoldRegion(sLine, i + 1, lbl, isCol)
                 fr.depth = len(starts)
                 fr.kind = "brace"
@@ -90,7 +90,7 @@ func detectBraceFolds(rope: LineRope, collapsed: Map<int, bool>) -> List<FoldReg
     return folds
 }
 
-func detectIndentFolds(rope: LineRope, collapsed: Map<int, bool>, existingStarts: Map<int, bool>) -> List<FoldRegion> {
+func detectIndentFolds(rope: LineRope, collapsed: Set<int>, existingStarts: Set<int>) -> List<FoldRegion> {
     folds: List<FoldRegion> = []
     n = rope.lineCount()
     if n < 2 { return folds }
@@ -116,7 +116,7 @@ func detectIndentFolds(rope: LineRope, collapsed: Map<int, bool>, existingStarts
             k += 1
         }
         if endLine > startLine {
-            isCol = collapsed.has(startLine) && collapsed.get(startLine)
+            isCol = collapsed.has(startLine)
             fr = FoldRegion(startLine, endLine, tr, isCol)
             fr.depth = baseInd / 4
             fr.kind = "indent"
@@ -126,12 +126,12 @@ func detectIndentFolds(rope: LineRope, collapsed: Map<int, bool>, existingStarts
     return folds
 }
 
-func detectAllFolds(rope: LineRope, collapsed: Map<int, bool>, includeIndent: bool) -> List<FoldRegion> {
+func detectAllFolds(rope: LineRope, collapsed: Set<int>, includeIndent: bool) -> List<FoldRegion> {
     folds = detectBraceFolds(rope, collapsed)
     if !includeIndent { return folds }
-    seen = Map<int, bool>()
+    seen = Set<int>()
     for i in range(len(folds)) {
-        seen.set(folds[i].startLine, true)
+        seen.add(folds[i].startLine)
     }
     indFolds = detectIndentFolds(rope, collapsed, seen)
     for i in range(len(indFolds)) {

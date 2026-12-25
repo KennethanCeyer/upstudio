@@ -36,7 +36,7 @@ export func ModulesPage({ theme }) {
                 lang="up"
                 code={MODULES_FORMAT_SNIPPET.code}
                 output={lookupVerifiedOutput(MODULES_FORMAT_SNIPPET.code)}
-                verifiedLabel="verified with up 0.5.0"
+                verifiedLabel="verified with up 0.5.1"
                 runnable={true}
                 onExecute={runUpSnippet}
             />

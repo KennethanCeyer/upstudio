@@ -27,7 +27,7 @@ class RopeNode {
 
 func ropeCharBit(b: int) -> int {
     c = b
-    if c >= 65 && c <= 90 { c += 32 }
+    if c >= 65 && c <= 90 { return (1 << (c - 65)) | (1 << 52) }
     if c >= 97 && c <= 122 { return 1 << (c - 97) }
     if c >= 48 && c <= 57 { return 1 << (26 + c - 48) }
     if c == 95 { return 1 << 36 }

@@ -166,9 +166,9 @@ func collectDirtyTabsForClose(tabs: List<EditorTab>, action: str, targetIdx: int
 
 func detectExternalDiskChanges(rootDir: str, buffers: Map<str, TextBuffer>, tabs: List<EditorTab>, knownDiskHashes: Map<str, str>) -> ExternalDiskChangeReport {
     rep = ExternalDiskChangeReport()
-    dirtyByRel = Map<str, bool>()
+    dirtySet = Set<str>()
     for i in range(len(tabs)) {
-        dirtyByRel.set(tabs[i].relPath, tabs[i].dirty)
+        if tabs[i].dirty { dirtySet.add(tabs[i].relPath) }
     }
     for i in range(len(tabs)) {
         rp = tabs[i].relPath
@@ -195,7 +195,7 @@ func detectExternalDiskChanges(rootDir: str, buffers: Map<str, TextBuffer>, tabs
             knownDiskHashes.set(rp, prevHash)
         }
         if diskHash != prevHash {
-            isDirty = dirtyByRel.has(rp) && dirtyByRel.get(rp)
+            isDirty = dirtySet.has(rp)
             if isDirty {
                 rep.conflictingDirtyPaths.push(rp)
             } else {

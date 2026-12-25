@@ -185,7 +185,7 @@ export func HomePage({ theme, onNavigate }) {
                     lang="up"
                     code={HOME_EXTENSION_SNIPPET.code}
                     output={lookupVerifiedOutput(HOME_EXTENSION_SNIPPET.code)}
-                    verifiedLabel="verified with up 0.5.0"
+                    verifiedLabel="verified with up 0.5.1"
                     runnable={true}
                     onExecute={runUpSnippet}
                 />

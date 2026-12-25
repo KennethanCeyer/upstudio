@@ -45,18 +45,18 @@ func defaultShortcutCheatsheet(platformName: str) -> List<ShortcutCheatItem> {
 
 func buildRecentProjectsList(ws: Workspace, recentDirs: List<str>) -> List<RecentProjectItem> {
     out: List<RecentProjectItem> = []
-    seen = Map<str, bool>()
+    seen = Set<str>()
     curName = workspaceFolderName(ws.rootDir)
     if curName == "" { curName = ws.manifest.name }
     if ws.rootDir != "" {
-        seen.set(ws.rootDir, true)
+        seen.add(ws.rootDir)
         cntHint = str(len(ws.files)) + " file(s)"
         out.push(RecentProjectItem(curName, ws.rootDir, cntHint))
     }
     for i in range(len(recentDirs)) {
         d = recentDirs[i].trim()
         if d == "" || seen.has(d) { continue }
-        seen.set(d, true)
+        seen.add(d)
         nm = path.base(d)
         if nm == "" { nm = d }
         out.push(RecentProjectItem(nm, d, "recent"))

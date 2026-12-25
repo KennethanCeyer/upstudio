@@ -28,16 +28,16 @@ class TestResultEntry {
 
 class FileCoverageInfo {
     relPath: str
-    coveredLines: Map<int, bool>
-    uncoveredLines: Map<int, bool>
+    coveredLines: Set<int>
+    uncoveredLines: Set<int>
     coveredCount: int
     totalCount: int
     pct: float
 
     func init(relPath: str) {
         this.relPath = relPath
-        this.coveredLines = Map<int, bool>()
-        this.uncoveredLines = Map<int, bool>()
+        this.coveredLines = Set<int>()
+        this.uncoveredLines = Set<int>()
         this.coveredCount = 0
         this.totalCount = 0
         this.pct = 0.0
@@ -46,31 +46,18 @@ class FileCoverageInfo {
     func markLine(lineNo: int, covered: bool) -> nil {
         if lineNo <= 0 { return }
         if covered {
-            this.coveredLines.set(lineNo, true)
-            if this.uncoveredLines.has(lineNo) {
-                this.uncoveredLines.set(lineNo, false)
-            }
+            this.coveredLines.add(lineNo)
+            _ = this.uncoveredLines.delete(lineNo)
         } else {
-            if !this.coveredLines.has(lineNo) || !this.coveredLines.get(lineNo) {
-                this.uncoveredLines.set(lineNo, true)
+            if !this.coveredLines.has(lineNo) {
+                this.uncoveredLines.add(lineNo)
             }
         }
     }
 
     func recomputeStats() -> nil {
-        cov = 0
-        uncov = 0
-        cKeys = this.coveredLines.keys()
-        for i in range(len(cKeys)) {
-            if this.coveredLines.get(cKeys[i]) { cov += 1 }
-        }
-        uKeys = this.uncoveredLines.keys()
-        for i in range(len(uKeys)) {
-            k = uKeys[i]
-            if this.uncoveredLines.get(k) && (!this.coveredLines.has(k) || !this.coveredLines.get(k)) {
-                uncov += 1
-            }
-        }
+        cov = len(this.coveredLines)
+        uncov = len(this.uncoveredLines)
         this.coveredCount = cov
         this.totalCount = cov + uncov
         if this.totalCount > 0 {
@@ -203,7 +190,7 @@ class TestExplorerController {
     lastRunMs: int
     filterQuery: str
     filterFocused: bool
-    collapsedFiles: Map<str, bool>
+    collapsedFiles: Set<str>
 
     func init() {
         this.tests = []
@@ -215,17 +202,20 @@ class TestExplorerController {
         this.lastRunMs = 0
         this.filterQuery = ""
         this.filterFocused = false
-        this.collapsedFiles = Map<str, bool>()
+        this.collapsedFiles = Set<str>()
     }
 
     func isFileCollapsed(filePath: str) -> bool {
-        return this.collapsedFiles.has(filePath) && this.collapsedFiles.get(filePath)
+        return this.collapsedFiles.has(filePath)
     }
 
     func toggleFileGroup(filePath: str) -> bool {
-        next = !this.isFileCollapsed(filePath)
-        this.collapsedFiles.set(filePath, next)
-        return next
+        if this.collapsedFiles.has(filePath) {
+            _ = this.collapsedFiles.delete(filePath)
+            return false
+        }
+        this.collapsedFiles.add(filePath)
+        return true
     }
 
     func matchesFilter(t: TestResultEntry) -> bool {
@@ -388,10 +378,10 @@ class TestExplorerController {
         if !this.overlayVisible { return "" }
         if !this.coverageByFile.has(relPath) { return "" }
         fc = this.coverageByFile.get(relPath)
-        if fc.coveredLines.has(lineNo) && fc.coveredLines.get(lineNo) {
+        if fc.coveredLines.has(lineNo) {
             return "covered"
         }
-        if fc.uncoveredLines.has(lineNo) && fc.uncoveredLines.get(lineNo) {
+        if fc.uncoveredLines.has(lineNo) {
             return "uncovered"
         }
         return ""
@@ -402,10 +392,8 @@ class TestExplorerController {
         this.selectedIdx = idx
         t = this.tests[idx]
         t0 = time.nowMs()
-        cdFlag = ""
-        if os.platform() == "windows" { cdFlag = "/d " }
-        cmd = "cd " + cdFlag + "\"" + ws.rootDir + "\" && up test \"" + t.filePath + "\" --filter \"" + t.name + "\" 2>&1"
-        out = process.capture(cmd)
+        pr = process.run(["up", "test", t.filePath, "--filter", t.name], ws.rootDir)
+        out = pr.stdout() + pr.stderr()
         t.durationMs = max(1, time.nowMs() - t0)
         this.lastRunMs = t.durationMs
         if out.contains("0 failed") && !out.contains("FAIL ") {

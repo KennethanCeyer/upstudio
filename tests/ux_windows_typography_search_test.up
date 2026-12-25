@@ -221,11 +221,16 @@ test "Windows scene has balanced clips, no fake macOS traffic lights, and clean 
 }
 
 test "zero-leak check on Windows typography, wrapTextLines, and Search Everywhere helpers" {
-    assertNoLeak("win_ux_helpers", 8) {
-        _ = workspaceFolderName("C:\\Users\\kenne\\Downloads\\bin")
-        _ = wrapTextLines("Check borrow safety in studio_app.up and profile cold startup.", 30, 3)
-        _ = formatShortcutForPlatform("Cmd+Shift+A", "windows")
-        _ = winMonoPixelHeight(13, false)
-        _ = winVkToKeyName(0x41, true, false)
+    liveBefore = memLive()
+    {
+        for _ in range(8) {
+            _ = workspaceFolderName("C:\\Users\\kenne\\Downloads\\bin")
+            wrapped = wrapTextLines("Check borrow safety in studio_app.up and profile cold startup.", 30, 3)
+            assertGt(len(wrapped), 0)
+            _ = formatShortcutForPlatform("Cmd+Shift+A", "windows")
+            _ = winMonoPixelHeight(13, false)
+            _ = winVkToKeyName(0x41, true, false)
+        }
     }
+    assertEq(memLive(), liveBefore)
 }

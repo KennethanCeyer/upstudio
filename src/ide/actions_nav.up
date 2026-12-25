@@ -73,8 +73,8 @@ func fixAllActiveBufferImpl(app: UpStudioApp) -> int {
     app.layout.quickFixOpen = false; app.layout.quickFixSelectedIdx = 0
     if !res.applied { app.statusMessage = res.summary; return 0 }
     app.markActiveTabDirty()
-    fixedSet = Map<str, bool>()
-    for i in range(len(res.fixedRules)) { fixedSet.set(res.fixedRules[i], true) }
+    fixedSet = Set<str>()
+    for i in range(len(res.fixedRules)) { fixedSet.add(res.fixedRules[i]) }
     kept: List<LspDiagnostic> = []
     for i in range(len(app.lsp.diagnostics)) {
         d = app.lsp.diagnostics[i]

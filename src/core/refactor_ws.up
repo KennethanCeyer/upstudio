@@ -172,7 +172,7 @@ func planSafeRename(ws: Workspace, indexer: ProjectIndexer, oldNameIn: str, newN
         plan.addConflict("error", ex.relPath, ex.line, "Symbol '" + newName + "' already defined as " + ex.kind + " at " + ex.relPath + ":" + str(ex.line) + ".")
     }
 
-    seenFiles = Map<str, bool>()
+    seenFiles = Set<str>()
     for fi in range(len(ws.files)) {
         fe = ws.files[fi]
         if fe.langId != "up" && fe.langId != "upx" { continue }
@@ -200,7 +200,7 @@ func planSafeRename(ws: Workspace, indexer: ProjectIndexer, oldNameIn: str, newN
             if updated != orig {
                 plan.edits.push(FileEdit(fe.relPath, li + 1, orig, updated, "replace"))
                 if !seenFiles.has(fe.relPath) {
-                    seenFiles.set(fe.relPath, true)
+                    seenFiles.add(fe.relPath)
                     plan.filesAffected += 1
                 }
             }
@@ -327,7 +327,7 @@ func planChangeSignatureWithReturn(ws: Workspace, indexer: ProjectIndexer, funcN
     }
 
     # Check duplicate / invalid parameter names
-    paramSeen = Map<str, bool>()
+    paramSeen = Set<str>()
     for i in range(len(newSpecs)) {
         nm = newSpecs[i].newName
         if !astIsValidIdent(nm) {
@@ -338,7 +338,7 @@ func planChangeSignatureWithReturn(ws: Workspace, indexer: ProjectIndexer, funcN
             plan.addConflict("error", "", 0, "Duplicate parameter name '" + nm + "' in new signature.")
             return plan
         }
-        paramSeen.set(nm, true)
+        paramSeen.add(nm)
     }
 
     # Find function or method definition
@@ -396,7 +396,7 @@ func planChangeSignatureWithReturn(ws: Workspace, indexer: ProjectIndexer, funcN
     }
 
     defEndIdx = findBlockEnd(defLines, defIdx)
-    seenFiles = Map<str, bool>()
+    seenFiles = Set<str>()
 
     # Update definition file (header + renamed params in body preserving member access + internal/method calls)
     for li in range(len(defLines)) {
@@ -418,7 +418,7 @@ func planChangeSignatureWithReturn(ws: Workspace, indexer: ProjectIndexer, funcN
         if cur != orig {
             plan.edits.push(FileEdit(defRel, li + 1, orig, cur, "replace"))
             if !seenFiles.has(defRel) {
-                seenFiles.set(defRel, true)
+                seenFiles.add(defRel)
                 plan.filesAffected += 1
             }
         }
@@ -438,7 +438,7 @@ func planChangeSignatureWithReturn(ws: Workspace, indexer: ProjectIndexer, funcN
             if updated != orig {
                 plan.edits.push(FileEdit(fe.relPath, li + 1, orig, updated, "replace"))
                 if !seenFiles.has(fe.relPath) {
-                    seenFiles.set(fe.relPath, true)
+                    seenFiles.add(fe.relPath)
                     plan.filesAffected += 1
                 }
             }
@@ -493,7 +493,7 @@ func planInlineFunctionWorkspace(ws: Workspace, indexer: ProjectIndexer, funcNam
     }
 
     defMod = relPathToModulePath(defRel)
-    seenFiles = Map<str, bool>()
+    seenFiles = Set<str>()
     callsInlined = 0
 
     # Inline call sites across all workspace files
@@ -508,7 +508,7 @@ func planInlineFunctionWorkspace(ws: Workspace, indexer: ProjectIndexer, funcNam
                 if !keepDeclaration {
                     plan.edits.push(FileEdit(defRel, li + 1, lines[li], "", "delete"))
                     if !seenFiles.has(defRel) {
-                        seenFiles.set(defRel, true)
+                        seenFiles.add(defRel)
                         plan.filesAffected += 1
                     }
                 }
@@ -523,7 +523,7 @@ func planInlineFunctionWorkspace(ws: Workspace, indexer: ProjectIndexer, funcNam
                     callsInlined += 1
                     fileInlined = true
                     if !seenFiles.has(fe.relPath) {
-                        seenFiles.set(fe.relPath, true)
+                        seenFiles.add(fe.relPath)
                         plan.filesAffected += 1
                     }
                 }
@@ -586,8 +586,8 @@ func planMoveFile(ws: Workspace, fromRelIn: str, toRelIn: str) -> RefactorPlan {
     plan.moveFromPath = fromRel
     plan.moveToPath = toRel
 
-    seenFiles = Map<str, bool>()
-    seenFiles.set(fromRel, true)
+    seenFiles = Set<str>()
+    seenFiles.add(fromRel)
     plan.filesAffected = 1
 
     for fi in range(len(ws.files)) {
@@ -609,7 +609,7 @@ func planMoveFile(ws: Workspace, fromRelIn: str, toRelIn: str) -> RefactorPlan {
             if updated != orig {
                 plan.edits.push(FileEdit(fe.relPath, li + 1, orig, updated, "replace"))
                 if !seenFiles.has(fe.relPath) {
-                    seenFiles.set(fe.relPath, true)
+                    seenFiles.add(fe.relPath)
                     plan.filesAffected += 1
                 }
             }
@@ -691,9 +691,9 @@ func planMoveSymbol(ws: Workspace, indexer: ProjectIndexer, symNameIn: str, from
     }
     plan.edits.push(FileEdit(toRel, 1, "", newDst, "replaceFile"))
 
-    seenFiles = Map<str, bool>()
-    seenFiles.set(fromRel, true)
-    seenFiles.set(toRel, true)
+    seenFiles = Set<str>()
+    seenFiles.add(fromRel)
+    seenFiles.add(toRel)
     plan.filesAffected = 2
 
     # Update all workspace imports referencing symName from oldMod
@@ -725,7 +725,7 @@ func planMoveSymbol(ws: Workspace, indexer: ProjectIndexer, symNameIn: str, from
             }
             plan.edits.push(FileEdit(fe.relPath, li + 1, orig, updated, "replace"))
             if !seenFiles.has(fe.relPath) {
-                seenFiles.set(fe.relPath, true)
+                seenFiles.add(fe.relPath)
                 plan.filesAffected += 1
             }
         }

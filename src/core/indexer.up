@@ -349,7 +349,7 @@ class ProjectIndexer {
     func planRename(ws: Workspace, oldName: str, newName: str) -> RenamePlan {
         plan = RenamePlan(oldName, newName)
         if oldName == "" || newName == "" || oldName == newName { return plan }
-        seen = Map<str, bool>()
+        seen = Set<str>()
         for fi in range(len(ws.files)) {
             fe = ws.files[fi]
             if fe.langId != "up" && fe.langId != "upx" { continue }
@@ -362,7 +362,7 @@ class ProjectIndexer {
                 if updated != ln {
                     plan.edits.push(RenameEdit(fe.relPath, li + 1, ln, updated))
                     if !seen.has(fe.relPath) {
-                        seen.set(fe.relPath, true)
+                        seen.add(fe.relPath)
                         plan.filesAffected += 1
                     }
                 }
@@ -373,12 +373,12 @@ class ProjectIndexer {
 
     func applyRename(ws: Workspace, plan: RenamePlan) -> int {
         if len(plan.edits) == 0 { return 0 }
-        byFile = Map<str, bool>()
+        byFile = Set<str>()
         applied = 0
         for i in range(len(plan.edits)) {
             rp = plan.edits[i].relPath
             if byFile.has(rp) { continue }
-            byFile.set(rp, true)
+            byFile.add(rp)
             full = path.join(ws.rootDir, rp)
             if !file.exists(full) { continue }
             lines = file.tryReadAll(full).split("\n")

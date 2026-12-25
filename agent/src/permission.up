@@ -82,7 +82,7 @@ func isDangerousShellCmd(cmd: str) -> str {
 class PermissionPolicy {
     mode: str
     rules: List<PermissionRule>
-    sessionGrants: Map<str, bool>
+    sessionGrants: Set<str>
     auditLog: List<str>
 
     func init(mode: str) {
@@ -92,7 +92,7 @@ class PermissionPolicy {
             this.mode = mode
         }
         this.rules = []
-        this.sessionGrants = Map<str, bool>()
+        this.sessionGrants = Set<str>()
         this.auditLog = []
         this.addRule("read", "*", "allow", "workspace reads allowed")
         this.addRule("list", "*", "allow", "directory listing allowed")
@@ -108,7 +108,7 @@ class PermissionPolicy {
     }
 
     func grantSession(tool: str, target: str) -> nil {
-        this.sessionGrants.set(tool + ":" + target, true)
+        this.sessionGrants.add(tool + ":" + target)
     }
 
     func evaluate(tool: str, target: str) -> PermissionDecision {

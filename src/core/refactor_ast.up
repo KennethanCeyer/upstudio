@@ -2,12 +2,6 @@
 
 import isWordByte from core.buffer
 
-func sortStringsLex(items: List<str>) -> List<str> {
-    out = items.clone()
-    out.sort()
-    return out
-}
-
 class FileEdit {
     relPath: str
     line: int

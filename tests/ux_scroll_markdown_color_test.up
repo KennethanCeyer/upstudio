@@ -335,11 +335,13 @@ test "in-file Find & Replace All, Auto Format (.up & .json), Sort Imports & Gutt
 }
 
 test "color scanning & markdown parsing have 0-byte memory leaks" {
-    assertNoLeak("color_and_markdown") {
+    liveBefore = memLive()
+    {
         ms = findColorsInLine("bg = #112233; fg = 0xAABBCC; c = rgb(10, 20, 30)", 1)
         assertEq(len(ms), 3)
         _ = formatColorValue(ms[0].rgb, "hex6")
         bs = parseMarkdownBlocks("# Title\n\n- item\n\n```up\nprint(1)\n```\n")
         assertTrue(len(bs) >= 4)
     }
+    assertEq(memLive(), liveBefore)
 }

@@ -204,7 +204,7 @@ class TextBuffer {
     selAnchorLine: int
     selAnchorCol: int
     extraCursors: List<CursorPos>
-    collapsedFoldStarts: Map<int, bool>
+    collapsedFoldStarts: Set<int>
     cachedFoldsVersion: int
     cachedFoldsIndent: bool
     cachedFolds: List<FoldRegion>
@@ -224,7 +224,7 @@ class TextBuffer {
         this.selAnchorLine = 0
         this.selAnchorCol = 0
         this.extraCursors = []
-        this.collapsedFoldStarts = Map<int, bool>()
+        this.collapsedFoldStarts = Set<int>()
         this.cachedFoldsVersion = -1
         this.cachedFoldsIndent = false
         this.cachedFolds = []
@@ -980,7 +980,7 @@ class TextBuffer {
         if this.cachedFoldsVersion == this.version && this.cachedFoldsIndent == includeIndent {
             for i in range(len(this.cachedFolds)) {
                 sL = this.cachedFolds[i].startLine
-                this.cachedFolds[i].collapsed = this.collapsedFoldStarts.has(sL) && this.collapsedFoldStarts.get(sL)
+                this.cachedFolds[i].collapsed = this.collapsedFoldStarts.has(sL)
             }
             return this.cachedFolds
         }
@@ -1227,7 +1227,10 @@ class TextBuffer {
         return this.applyMultiCursorTexts(perCursorText)
     }
 
-    func sortCursorIndicesDesc(all: List<CursorPos>) -> List<int> {
+    func applyMultiCursorTexts(snippets: List<str>) -> bool {
+        if len(this.extraCursors) == 0 { return false }
+        _ = this.mergeOverlappingCursors()
+        all = this.collectAllCursors()
         n = len(all)
         order: List<int> = []
         for i in range(n) { order.push(i) }
@@ -1237,15 +1240,6 @@ class TextBuffer {
             if a.line != b.line { return b.line - a.line }
             return b.col - a.col
         })
-        return order
-    }
-
-    func applyMultiCursorTexts(snippets: List<str>) -> bool {
-        if len(this.extraCursors) == 0 { return false }
-        _ = this.mergeOverlappingCursors()
-        all = this.collectAllCursors()
-        n = len(all)
-        order = this.sortCursorIndicesDesc(all)
         this.beginTransaction()
         changed = false
         for oi in range(n) {
@@ -1296,7 +1290,14 @@ class TextBuffer {
         _ = this.mergeOverlappingCursors()
         all = this.collectAllCursors()
         n = len(all)
-        order = this.sortCursorIndicesDesc(all)
+        order: List<int> = []
+        for i in range(n) { order.push(i) }
+        order.sort((ia, ib) => {
+            a = all[ia]
+            b = all[ib]
+            if a.line != b.line { return b.line - a.line }
+            return b.col - a.col
+        })
         this.beginTransaction()
         changed = false
         for oi in range(n) {
@@ -1409,7 +1410,14 @@ class TextBuffer {
         _ = this.mergeOverlappingCursors()
         all = this.collectAllCursors()
         n = len(all)
-        order = this.sortCursorIndicesDesc(all)
+        order: List<int> = []
+        for i in range(n) { order.push(i) }
+        order.sort((ia, ib) => {
+            a = all[ia]
+            b = all[ib]
+            if a.line != b.line { return b.line - a.line }
+            return b.col - a.col
+        })
         this.beginTransaction()
         for oi in range(n) {
             idx = order[oi]
@@ -1451,14 +1459,17 @@ class TextBuffer {
     }
 
     func isFoldCollapsed(startLine: int) -> bool {
-        return this.collapsedFoldStarts.has(startLine) && this.collapsedFoldStarts.get(startLine)
+        return this.collapsedFoldStarts.has(startLine)
     }
 
     func toggleFoldAt(startLine: int) -> bool {
         fOpt = this.foldStartingAt(startLine)
         if isNil(fOpt) { return false }
-        next = !this.isFoldCollapsed(startLine)
-        this.collapsedFoldStarts.set(startLine, next)
+        if this.collapsedFoldStarts.has(startLine) {
+            _ = this.collapsedFoldStarts.delete(startLine)
+        } else {
+            this.collapsedFoldStarts.add(startLine)
+        }
         return true
     }
 
@@ -1467,10 +1478,10 @@ class TextBuffer {
         count = 0
         for i in range(len(folds)) {
             if folds[i].depth >= level {
-                this.collapsedFoldStarts.set(folds[i].startLine, true)
+                this.collapsedFoldStarts.add(folds[i].startLine)
                 count += 1
             } else {
-                this.collapsedFoldStarts.set(folds[i].startLine, false)
+                _ = this.collapsedFoldStarts.delete(folds[i].startLine)
             }
         }
         return count
@@ -1479,7 +1490,7 @@ class TextBuffer {
     func foldAll() -> int {
         folds = this.detectFolds()
         for i in range(len(folds)) {
-            this.collapsedFoldStarts.set(folds[i].startLine, true)
+            this.collapsedFoldStarts.add(folds[i].startLine)
         }
         return len(folds)
     }
@@ -1489,7 +1500,7 @@ class TextBuffer {
         count = 0
         for i in range(len(folds)) {
             if this.isFoldCollapsed(folds[i].startLine) {
-                this.collapsedFoldStarts.set(folds[i].startLine, false)
+                _ = this.collapsedFoldStarts.delete(folds[i].startLine)
                 count += 1
             }
         }

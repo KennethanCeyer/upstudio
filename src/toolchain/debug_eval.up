@@ -345,12 +345,6 @@ func evalIsIdentCont(b: int) -> bool {
     return evalIsIdentStart(b) || (b >= 48 && b <= 57)
 }
 
-func compareStrLex(a: str, b: str) -> int {
-    if a < b { return -1 }
-    if a > b { return 1 }
-    return 0
-}
-
 func tokenizeDebugExpr(src: str) -> List<EvalTok> {
     toks: List<EvalTok> = []
     i = 0
@@ -522,11 +516,12 @@ class DebugExprParser {
                 else if op == ">" { left = evalBoolVal(la > rb) }
                 else { left = evalBoolVal(la >= rb) }
             } else {
-                cmp = compareStrLex(left.plainText(), right.plainText())
-                if op == "<" { left = evalBoolVal(cmp < 0) }
-                else if op == "<=" { left = evalBoolVal(cmp <= 0) }
-                else if op == ">" { left = evalBoolVal(cmp > 0) }
-                else { left = evalBoolVal(cmp >= 0) }
+                ls = left.plainText()
+                rs = right.plainText()
+                if op == "<" { left = evalBoolVal(ls < rs) }
+                else if op == "<=" { left = evalBoolVal(ls <= rs) }
+                else if op == ">" { left = evalBoolVal(ls > rs) }
+                else { left = evalBoolVal(ls >= rs) }
             }
         }
         return left

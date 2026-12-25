@@ -292,7 +292,7 @@ func loadWorkspaceMigrationRecipes(rootDir: str) -> List<MigrationRecipe> {
 
 func previewMigrationRecipe(ws: Workspace, recipe: MigrationRecipe) -> RefactorPlan {
     plan = RefactorPlan("migration", "Migration: " + recipe.name, ws.rootDir)
-    seenFiles = Map<str, bool>()
+    seenFiles = Set<str>()
     ruleHits = 0
     for fi in range(len(ws.files)) {
         fe = ws.files[fi]
@@ -316,7 +316,7 @@ func previewMigrationRecipe(ws: Workspace, recipe: MigrationRecipe) -> RefactorP
             if cur != orig {
                 plan.edits.push(FileEdit(fe.relPath, li + 1, orig, cur, "replace"))
                 if !seenFiles.has(fe.relPath) {
-                    seenFiles.set(fe.relPath, true)
+                    seenFiles.add(fe.relPath)
                     plan.filesAffected += 1
                 }
             }
@@ -536,14 +536,14 @@ class MigrationManager {
         # Stage all included file transformations in memory first for atomic apply
         stagedPaths: List<str> = []
         stagedContents: List<str> = []
-        seen = Map<str, bool>()
+        seen = Set<str>()
         editsApplied = 0
 
         for i in range(len(plan.edits)) {
             if !plan.edits[i].included { continue }
             rp = plan.edits[i].relPath
             if rp == "" || seen.has(rp) { continue }
-            seen.set(rp, true)
+            seen.add(rp)
             full = path.join(ws.rootDir, rp)
             existed = file.exists(full)
             before = ""
@@ -563,7 +563,7 @@ class MigrationManager {
             }
             if !replacedWhole {
                 lines = before.split("\n")
-                deletedLines = Map<int, bool>()
+                deletedLines = Set<int>()
                 for j in range(len(plan.edits)) {
                     ed = plan.edits[j]
                     if !ed.included || ed.relPath != rp { continue }
@@ -589,7 +589,7 @@ class MigrationManager {
                         if !forceOnConflict && ed.oldLine != "" && lines[ed.line - 1] != ed.oldLine {
                             return MigrationApplyResult(false, "", "", 0, 0, "Concurrent file change detected in " + rp + " at line " + str(ed.line) + "; aborted safely.")
                         }
-                        deletedLines.set(ed.line - 1, true)
+                        deletedLines.add(ed.line - 1)
                         editsApplied += 1
                     } else if ed.kind == "append" {
                         lines.push(ed.newLine)

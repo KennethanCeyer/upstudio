@@ -34,10 +34,10 @@ func paintHighlightedPaletteLabel(sc: IdeScene, pal: IdePalette, label: str, max
         return
     }
     # Build O(1) highlight mask for visible character indices
-    hitMap = Map<int, bool>()
+    hitMap = Set<int>()
     for i in range(len(positions)) {
         if positions[i] >= 0 && positions[i] < len(shown) {
-            hitMap.set(positions[i], true)
+            hitMap.add(positions[i])
         }
     }
     if len(hitMap) == 0 {

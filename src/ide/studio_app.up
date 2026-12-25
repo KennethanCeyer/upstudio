@@ -646,9 +646,9 @@ class UpStudioApp {
             this.workspace, this.wsSearch.query, this.wsSearch.replaceWith,
             this.wsSearch.caseSensitive, this.wsSearch.wholeWord, this.wsSearch.useRegex, 150
         )
-        seen = Map<str, bool>()
-        for i in range(len(this.wsSearch.matches)) { seen.set(this.wsSearch.matches[i].relPath, true) }
-        this.wsSearch.filesMatched = len(seen.keys())
+        seen = Set<str>()
+        for i in range(len(this.wsSearch.matches)) { seen.add(this.wsSearch.matches[i].relPath) }
+        this.wsSearch.filesMatched = len(seen)
         return len(this.wsSearch.matches)
     }
 

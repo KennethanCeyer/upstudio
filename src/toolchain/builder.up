@@ -358,7 +358,8 @@ class BuildController {
         bin = upBin.trim()
         if bin == "" { bin = "up" }
         cmd = this.cdPrefix() + bin + " check \"" + filePath + "\" 2>&1"
-        out = process.capture(cmd)
+        pr = process.run([bin, "check", filePath], this.workspaceDir)
+        out = pr.stdout() + pr.stderr()
         elapsed = max(1, time.nowMs() - t0)
         diags = parseDiagnostics(out)
         for i in range(len(diags)) {
@@ -380,7 +381,13 @@ class BuildController {
         t0 = time.nowMs()
         flags = optFlagForProfile(profile)
         cmd = this.cdPrefix() + "up build " + flags + " -o \"" + outPath + "\" \"" + entryFile + "\" 2>&1"
-        out = process.capture(cmd)
+        argv: List<str> = ["up", "build"]
+        if flags.trim() != "" { argv.push(flags.trim()) }
+        argv.push("-o")
+        argv.push(outPath)
+        argv.push(entryFile)
+        pr = process.run(argv, this.workspaceDir)
+        out = pr.stdout() + pr.stderr()
         elapsed = max(1, time.nowMs() - t0)
         diags = parseDiagnostics(out)
         fullOut = outPath
@@ -398,9 +405,15 @@ class BuildController {
     func runTests(testDir: str, withCoverage: bool) -> BuildResult {
         t0 = time.nowMs()
         covFlag = ""
-        if withCoverage { covFlag = "--coverage " }
+        argv: List<str> = ["up", "test"]
+        if withCoverage {
+            covFlag = "--coverage "
+            argv.push("--coverage")
+        }
+        argv.push(testDir)
         cmd = this.cdPrefix() + "up test " + covFlag + "\"" + testDir + "\" 2>&1"
-        out = process.capture(cmd)
+        pr = process.run(argv, this.workspaceDir)
+        out = pr.stdout() + pr.stderr()
         elapsed = max(1, time.nowMs() - t0)
         ok = out.contains("0 failed")
         res = BuildResult(ok, cmd, "test", "", out, elapsed)
@@ -421,7 +434,14 @@ class BuildController {
         tool = lintCmd.trim()
         if tool == "" { tool = "up lint" }
         cmd = this.cdPrefix() + tool + " \"" + targetPath + "\" 2>&1"
-        out = process.capture(cmd)
+        argv: List<str> = []
+        parts = tool.split(" ")
+        for i in range(len(parts)) {
+            if parts[i].trim() != "" { argv.push(parts[i].trim()) }
+        }
+        argv.push(targetPath)
+        pr = process.run(argv, this.workspaceDir)
+        out = pr.stdout() + pr.stderr()
         elapsed = max(1, time.nowMs() - t0)
         diags = parseDiagnostics(out)
         for i in range(len(diags)) {
@@ -446,7 +466,14 @@ class BuildController {
         tmpFile = path.join(file.tempDir(), "upstudio_dirty_lint_" + str(os.pid()) + "_" + str(time.nowUs()) + ".up")
         file.writeAll(tmpFile, content)
         cmd = tool + " \"" + tmpFile + "\" 2>&1"
-        out = process.capture(cmd)
+        argv: List<str> = []
+        parts = tool.split(" ")
+        for i in range(len(parts)) {
+            if parts[i].trim() != "" { argv.push(parts[i].trim()) }
+        }
+        argv.push(tmpFile)
+        pr = process.run(argv)
+        out = pr.stdout() + pr.stderr()
         if file.exists(tmpFile) { file.remove(tmpFile) }
         elapsed = max(1, time.nowMs() - t0)
         diags = parseDiagnostics(out)

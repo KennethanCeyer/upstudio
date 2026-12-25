@@ -105,7 +105,7 @@ func planExtractVariable(buf: TextBuffer, exprInput: str, varNameInput: str, isC
 
 func collectExtractLiveOuts(lines: List<str>, sIdx: int, eIdx: int, fnEnd: int) -> List<str> {
     liveOuts: List<str> = []
-    seen = Map<str, bool>()
+    seen = Set<str>()
     lim = min(len(lines), fnEnd + 1)
     for i in range(sIdx, eIdx + 1) {
         lhs = astParseAssignLhs(lines[i])
@@ -114,13 +114,13 @@ func collectExtractLiveOuts(lines: List<str>, sIdx: int, eIdx: int, fnEnd: int) 
             nextLhs = astParseAssignLhs(lines[j])
             if nextLhs == lhs {
                 if codeContainsIdent(parseAssignRhs(lines[j]), lhs) {
-                    seen.set(lhs, true)
+                    seen.add(lhs)
                     liveOuts.push(lhs)
                 }
                 break
             }
             if codeContainsIdent(lines[j], lhs) {
-                seen.set(lhs, true)
+                seen.add(lhs)
                 liveOuts.push(lhs)
                 break
             }
@@ -195,7 +195,7 @@ func planExtractFunction(buf: TextBuffer, startLineIn: int, endLineIn: int, func
 
     definedInSel = Map<str, str>()
     capturedOrder: List<str> = []
-    capturedSet = Map<str, bool>()
+    capturedSet = Set<str>()
     for i in range(sIdx, eIdx + 1) {
         lhs = astParseAssignLhs(lines[i])
         rhsToScan = lines[i]
@@ -204,7 +204,7 @@ func planExtractFunction(buf: TextBuffer, startLineIn: int, endLineIn: int, func
         for k in range(len(ids)) {
             id = ids[k]
             if !definedInSel.has(id) && !capturedSet.has(id) && outerTypes.has(id) {
-                capturedSet.set(id, true)
+                capturedSet.add(id)
                 capturedOrder.push(id)
             }
         }

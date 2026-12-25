@@ -121,15 +121,6 @@ func cloneMatchEntry(e: PaletteMatchEntry) -> PaletteMatchEntry {
     return PaletteMatchEntry(cmdCopy, e.score, e.isRecent, posCopy)
 }
 
-func sortPaletteEntriesDesc(entries: List<PaletteMatchEntry>) -> List<PaletteMatchEntry> {
-    out: List<PaletteMatchEntry> = []
-    for i in range(len(entries)) {
-        out.push(cloneMatchEntry(entries[i]))
-    }
-    out.sort((a, b) => b.score - a.score)
-    return out
-}
-
 class CommandPaletteManager {
     recentIds: List<str>
     maxRecent: int
@@ -202,7 +193,8 @@ class CommandPaletteManager {
                 out.push(expect(mOpt, "palette match"))
             }
         }
-        return sortPaletteEntriesDesc(out)
+        out.sort((a, b) => b.score - a.score)
+        return out
     }
 
     func buildEverywhereMatches(mode: str, query: str, commands: List<PaletteCommand>, ws: Workspace, indexer: ProjectIndexer, remote: SshRemoteManager) -> List<PaletteMatchEntry> {
@@ -223,13 +215,13 @@ class CommandPaletteManager {
                     out.push(PaletteMatchEntry(cmd, fm.score + this.recencyBoost(cmdId), isRec, fm.positions))
                 }
             }
-            ranked = sortPaletteEntriesDesc(out)
-            if len(ranked) > 40 {
+            out.sort((a, b) => b.score - a.score)
+            if len(out) > 40 {
                 trimmed: List<PaletteMatchEntry> = []
-                for i in range(40) { trimmed.push(cloneMatchEntry(ranked[i])) }
+                for i in range(40) { trimmed.push(cloneMatchEntry(out[i])) }
                 return trimmed
             }
-            return ranked
+            return out
         }
         if mode == "symbols" {
             for i in range(len(indexer.symbols)) {
@@ -243,13 +235,13 @@ class CommandPaletteManager {
                     out.push(PaletteMatchEntry(cmd, fm.score + this.recencyBoost(cmdId), isRec, fm.positions))
                 }
             }
-            ranked = sortPaletteEntriesDesc(out)
-            if len(ranked) > 40 {
+            out.sort((a, b) => b.score - a.score)
+            if len(out) > 40 {
                 trimmed: List<PaletteMatchEntry> = []
-                for i in range(40) { trimmed.push(cloneMatchEntry(ranked[i])) }
+                for i in range(40) { trimmed.push(cloneMatchEntry(out[i])) }
                 return trimmed
             }
-            return ranked
+            return out
         }
 
         # Mode == "all" (Search Everywhere): Ranked actions + fuzzy files + symbols + SSH hosts
@@ -268,7 +260,7 @@ class CommandPaletteManager {
                     fileHits.push(PaletteMatchEntry(cmd, fm.score + this.recencyBoost(cmdId), this.recentRank(cmdId) >= 0, fm.positions))
                 }
             }
-            fileHits = sortPaletteEntriesDesc(fileHits)
+            fileHits.sort((a, b) => b.score - a.score)
             for i in range(min(len(fileHits), 6)) { out.push(cloneMatchEntry(fileHits[i])) }
 
             symHits: List<PaletteMatchEntry> = []
@@ -282,7 +274,7 @@ class CommandPaletteManager {
                     symHits.push(PaletteMatchEntry(cmd, fm.score + this.recencyBoost(cmdId), this.recentRank(cmdId) >= 0, fm.positions))
                 }
             }
-            symHits = sortPaletteEntriesDesc(symHits)
+            symHits.sort((a, b) => b.score - a.score)
             for i in range(min(len(symHits), 6)) { out.push(cloneMatchEntry(symHits[i])) }
 
             for i in range(len(remote.hosts)) {

@@ -1242,8 +1242,8 @@ class ProfilerController {
         if !file.exists(targetFile) {
             return ProfileReport(false, targetFile, 0, "file not found: " + targetFile)
         }
-        cmd = "up profile run --runs " + str(this.runs) + " --warmup " + str(this.warmup) + " '" + targetFile + "' 2>&1"
-        raw = process.capture(cmd)
+        pr = process.run(["up", "profile", "run", "--runs", str(this.runs), "--warmup", str(this.warmup), targetFile])
+        raw = pr.stdout() + pr.stderr()
         elapsed = max(1, time.nowMs() - t0)
         mean = float(elapsed) / float(this.runs)
         rssKib = readLiveProcessRssMb() * 1024.0
@@ -1271,8 +1271,8 @@ class ProfilerController {
         if !file.exists(targetFile) {
             return ProfileReport(false, targetFile, 0, "file not found: " + targetFile)
         }
-        cmd = "up trace calltree --top --hist '" + targetFile + "' 2>&1"
-        raw = process.capture(cmd)
+        pr = process.run(["up", "trace", "calltree", "--top", "--hist", targetFile])
+        raw = pr.stdout() + pr.stderr()
         elapsed = max(1, time.nowMs() - t0)
         rep = ProfileReport(true, targetFile, elapsed, raw)
         rep.flameTree = parseFlameTree(raw, elapsed)
