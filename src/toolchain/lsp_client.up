@@ -1,6 +1,5 @@
 # upstudio/src/toolchain/lsp_client.up - Full LSP 3.17 JSON-RPC client bridging `up lsp` + `up check` diagnostics & smart completion
 
-import os
 import file
 import path
 import json
@@ -112,26 +111,14 @@ func mergeDiagnostics(existing: List<LspDiagnostic>, incoming: List<LspDiagnosti
         }
     }
 
-    # Insertion sort by severity rank (error -> warning -> info), then file, then line
-    for i in range(1, len(merged)) {
-        cur = merged[i]
-        curRank = diagSeverityRank(cur.severity)
-        j = i - 1
-        while j >= 0 {
-            prev = merged[j]
-            prevRank = diagSeverityRank(prev.severity)
-            swap = false
-            if prevRank > curRank {
-                swap = true
-            } else if prevRank == curRank && prev.filePath == cur.filePath && prev.line > cur.line {
-                swap = true
-            }
-            if !swap { break }
-            merged[j + 1] = prev
-            j -= 1
-        }
-        merged[j + 1] = cur
-    }
+    merged.sort((a, b) => {
+        ra = diagSeverityRank(a.severity)
+        rb = diagSeverityRank(b.severity)
+        if ra != rb { return ra - rb }
+        if a.filePath < b.filePath { return -1 }
+        if a.filePath > b.filePath { return 1 }
+        return a.line - b.line
+    })
     return merged
 }
 
@@ -340,20 +327,11 @@ func applyLspTextEdits(source: str, edits: List<LspTextEdit>) -> str {
         }
     }
     # Sort edits in reverse document order (descending startLine, descending startCol)
-    sorted: List<LspTextEdit> = []
-    for i in range(len(edits)) { sorted.push(edits[i]) }
-    for i in range(1, len(sorted)) {
-        cur = sorted[i]
-        j = i - 1
-        while j >= 0 {
-            prev = sorted[j]
-            before = prev.startLine < cur.startLine || (prev.startLine == cur.startLine && prev.startCol < cur.startCol)
-            if !before { break }
-            sorted[j + 1] = prev
-            j -= 1
-        }
-        sorted[j + 1] = cur
-    }
+    sorted = edits.clone()
+    sorted.sort((a, b) => {
+        if a.startLine != b.startLine { return b.startLine - a.startLine }
+        return b.startCol - a.startCol
+    })
     for i in range(len(sorted)) {
         e = sorted[i]
         if e.startLine < 0 || e.startLine >= len(lines) { continue }
@@ -367,6 +345,33 @@ func applyLspTextEdits(source: str, edits: List<LspTextEdit>) -> str {
         }
     }
     return lines.join("\n")
+}
+
+func splitCmdArgv(cmd: str) -> List<str> {
+    out: List<str> = []
+    cur = StrBuf()
+    inQuote = 0
+    for i in range(len(cmd)) {
+        b = cmd.byteAt(i)
+        if inQuote != 0 {
+            if b == inQuote {
+                inQuote = 0
+            } else {
+                cur.appendByte(byte(b))
+            }
+        } else if b == 34 || b == 39 {
+            inQuote = b
+        } else if b == 32 || b == 9 {
+            if cur.len() > 0 {
+                out.push(cur.str())
+                cur = StrBuf()
+            }
+        } else {
+            cur.appendByte(byte(b))
+        }
+    }
+    if cur.len() > 0 { out.push(cur.str()) }
+    return out
 }
 
 func lspFrameMessage(jsonBody: str) -> str {
@@ -713,14 +718,11 @@ class LspClient {
 
     func sendRpcBatch(stream: str) -> List<str> {
         t0 = time.nowUs()
-        tmpIn = path.join(file.tempDir(), "upstudio_lsp_in_" + str(os.pid()) + "_" + str(t0) + ".rpc")
-        file.writeAll(tmpIn, stream)
-        errRedir = "2>/dev/null"
-        if os.platform() == "windows" { errRedir = "2>nul" }
-        raw = process.capture(this.serverCmd + " < \"" + tmpIn + "\" " + errRedir)
-        if file.exists(tmpIn) { file.remove(tmpIn) }
+        argv = splitCmdArgv(this.serverCmd)
+        if len(argv) == 0 { argv = ["up", "lsp"] }
+        res = process.run(argv, "", stream, 30000)
         this.lastLatencyUs = max(1, time.nowUs() - t0)
-        return lspUnframeResponses(raw)
+        return lspUnframeResponses(res.stdout())
     }
 
     func parseInitializeResult(res: Json) -> nil {

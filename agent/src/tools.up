@@ -312,10 +312,14 @@ class ToolRegistry {
 
     func toolBash(callId: str, argsObj: Json, t0: int) -> ToolResult {
         cmd = argsObj.get("command").asStr()
-        cdFlag = ""
-        if os.platform() == "windows" { cdFlag = "/d " }
-        wrapped = "cd " + cdFlag + "\"" + this.workspaceDir + "\" && " + cmd + " 2>&1"
-        out = process.capture(wrapped)
+        argv = ["sh", "-c", cmd]
+        if os.platform() == "windows" { argv = ["cmd", "/c", cmd] }
+        res = process.run(argv, this.workspaceDir, "", 60000)
+        out = res.stdout()
+        if res.stderr() != "" {
+            if out != "" && !out.endsWith("\n") { out = out + "\n" }
+            out = out + res.stderr()
+        }
         return ToolResult(callId, "bash", true, out, "", false, max(0, time.nowMs() - t0))
     }
 
@@ -351,7 +355,12 @@ class ToolRegistry {
         if full == "" || !file.exists(full) {
             return ToolResult(callId, "lsp_check", false, "", "file not found: " + rel, false, max(0, time.nowMs() - t0))
         }
-        out = process.capture("up check \"" + full + "\" 2>&1")
+        res = process.run(["up", "check", full], this.workspaceDir, "", 30000)
+        out = res.stdout()
+        if res.stderr() != "" {
+            if out != "" && !out.endsWith("\n") { out = out + "\n" }
+            out = out + res.stderr()
+        }
         return ToolResult(callId, "lsp_check", true, out.trim(), "", false, max(0, time.nowMs() - t0))
     }
 

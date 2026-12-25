@@ -122,24 +122,11 @@ func cloneMatchEntry(e: PaletteMatchEntry) -> PaletteMatchEntry {
 }
 
 func sortPaletteEntriesDesc(entries: List<PaletteMatchEntry>) -> List<PaletteMatchEntry> {
-    # Stable selection sort building a fresh owned list (zero in-place aliasing / zero UAF)
-    n = len(entries)
-    used: List<bool> = []
-    for i in range(n) { used.push(false) }
     out: List<PaletteMatchEntry> = []
-    for stepIdx in range(n) {
-        bestIdx = -1
-        bestScore = -2147483647
-        for i in range(n) {
-            if !used[i] && entries[i].score > bestScore {
-                bestScore = entries[i].score
-                bestIdx = i
-            }
-        }
-        if bestIdx < 0 || stepIdx < 0 { break }
-        used[bestIdx] = true
-        out.push(cloneMatchEntry(entries[bestIdx]))
+    for i in range(len(entries)) {
+        out.push(cloneMatchEntry(entries[i]))
     }
+    out.sort((a, b) => b.score - a.score)
     return out
 }
 

@@ -140,7 +140,7 @@ test "Live LSP JSON-RPC roundtrip, Workspace Symbols, Peek References/Implementa
     file.writeAll(fpA, srcA)
     file.writeAll(fpB, srcB)
 
-    # 1. Live up lsp JSON-RPC roundtrip (v0.4.2)
+    # 1. Live up lsp JSON-RPC roundtrip (v0.5.0)
     client = LspClient("up lsp")
     sum = client.probeV030Capabilities(dir, fpA, srcA, "compute", 2, 6, "calcScore")
     assertTrue(sum.ok)

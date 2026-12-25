@@ -946,29 +946,23 @@ class ProfilerController {
                 out.push(h)
             }
         }
-        n = len(out)
-        for i in range(n) {
-            for j in range(i + 1, n) {
-                a = out[i]
-                b = out[j]
-                better = false
-                if this.hotspotSortAsc {
-                    if this.hotspotSortBy == "total" { better = b.totalUs < a.totalUs }
-                    else if this.hotspotSortBy == "alloc" { better = b.allocKb < a.allocKb }
-                    else if this.hotspotSortBy == "delta" { better = b.deltaPct < a.deltaPct }
-                    else { better = b.selfUs < a.selfUs }
-                } else {
-                    if this.hotspotSortBy == "total" { better = b.totalUs > a.totalUs }
-                    else if this.hotspotSortBy == "alloc" { better = b.allocKb > a.allocKb }
-                    else if this.hotspotSortBy == "delta" { better = b.deltaPct > a.deltaPct }
-                    else { better = b.selfUs > a.selfUs }
-                }
-                if better {
-                    out[i] = b
-                    out[j] = a
-                }
+        sortBy = this.hotspotSortBy
+        sortAsc = this.hotspotSortAsc
+        out.sort((a, b) => {
+            cmp = 0
+            if sortBy == "total" { cmp = a.totalUs - b.totalUs }
+            else if sortBy == "alloc" {
+                if a.allocKb < b.allocKb { cmp = -1 }
+                else if a.allocKb > b.allocKb { cmp = 1 }
+            } else if sortBy == "delta" {
+                if a.deltaPct < b.deltaPct { cmp = -1 }
+                else if a.deltaPct > b.deltaPct { cmp = 1 }
+            } else {
+                cmp = a.selfUs - b.selfUs
             }
-        }
+            if sortAsc { return cmp }
+            return -cmp
+        })
         return out
     }
 

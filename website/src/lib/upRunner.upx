@@ -378,10 +378,12 @@ export func runUpInBrowser(source) {
         }
         return res
     }
-    const print = (...args) => {
+    const print = function() {
+        const args = Array.from(arguments)
         logs.push(args.map((v) => v === null || v === undefined ? "nil" : String(v)).join(" "))
     }
-    const format = (tmpl, ...args) => {
+    const format = function(tmpl) {
+        const args = Array.from(arguments).slice(1)
         let idx = 0
         return String(tmpl).replace(new RegExp("\\{\\}", "g"), () => {
             if idx < args.length {

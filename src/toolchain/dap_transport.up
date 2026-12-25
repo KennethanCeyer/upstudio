@@ -1,11 +1,8 @@
 # upstudio/src/toolchain/dap_transport.up - DAP Content-Length framing, JSON-RPC request builders, response parsers & live runner
 
-import os
-import file
 import json
 import path
 import process
-import time
 import VariableNode, parseStructuredChildren, inferValueType from toolchain.debug_eval
 import Breakpoint from toolchain.dap_breakpoints
 import StackFrame from toolchain.dap_session
@@ -197,11 +194,7 @@ func dapParseVariableNodes(arr: Json) -> List<VariableNode> {
 }
 
 func dapRunRawCommand(payload: str, tag: str) -> List<str> {
-    tmpIn = path.join(file.tempDir(), "upstudio_dap_" + tag + "_" + str(os.pid()) + "_" + str(time.nowUs()) + ".dap")
-    file.writeAll(tmpIn, payload)
-    errRedir = "2>/dev/null"
-    if os.platform() == "windows" { errRedir = "2>nul" }
-    raw = process.capture("up debug --dap < \"" + tmpIn + "\" " + errRedir)
-    if file.exists(tmpIn) { file.remove(tmpIn) }
-    return dapUnframe(raw)
+    _ = tag
+    res = process.run(["up", "debug", "--dap"], "", payload, 30000)
+    return dapUnframe(res.stdout())
 }

@@ -112,11 +112,7 @@ test "module bus and all 6 built-in modules" {
 
 test "cross-OS git-lens module and ProjectIndexer git status and diff marks" {
     repoDir = mkExtTmp("gitlens")
-    if os.platform() == "windows" {
-        _ = process.capture("rmdir /s /q \"" + repoDir + "\" 2>nul")
-    } else {
-        _ = process.capture("rm -rf \"" + repoDir + "\"")
-    }
+    _ = file.removeAll(repoDir)
     file.mkdirAll(repoDir)
     file.writeAll(path.join(repoDir, "app.up"), "func main() {\n    print(1)\n}\n")
     _ = process.capture("git -C " + shQuote(repoDir) + " init -b main && git -C " + shQuote(repoDir) + " config user.email \"dev@up.test\" && git -C " + shQuote(repoDir) + " config user.name \"UpDev\" && git -C " + shQuote(repoDir) + " add -A && git -C " + shQuote(repoDir) + " commit -m \"seed\"")
@@ -140,9 +136,5 @@ test "cross-OS git-lens module and ProjectIndexer git status and diff marks" {
     marks = idx.gitDiffMarksForFile(repoDir, "app.up")
     assertTrue(len(marks) >= 1)
 
-    if os.platform() == "windows" {
-        _ = process.capture("rmdir /s /q \"" + repoDir + "\" 2>nul")
-    } else {
-        _ = process.capture("rm -rf \"" + repoDir + "\"")
-    }
+    _ = file.removeAll(repoDir)
 }

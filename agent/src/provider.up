@@ -1,11 +1,8 @@
 # upstudio/agent/src/provider.up - Multi-provider LLM client with native Gemini API, OpenAI/Anthropic builders & mock transport
 
 import os
-import file
-import path
+import http
 import json
-import time
-import process
 import AgentMessage, ToolCall, LlmResponse, UsageStats, usageZero from types
 
 func estimateCostUsd(model: str, inputTokens: int, outputTokens: int) -> float {
@@ -201,17 +198,15 @@ class LlmProvider {
 
     func callGeminiHttp(apiKey: str, systemPrompt: str, messages: List<AgentMessage>, toolSchemasJson: str, temperature: float) -> LlmResponse {
         payload = buildGeminiRequestJson(systemPrompt, messages, toolSchemasJson, temperature)
-        stamp = str(os.pid()) + "_" + str(time.nowUs())
-        tmpDir = file.tempDir()
-        bodyPath = path.join(tmpDir, "upstudio_gemini_req_" + stamp + ".json")
-        hdrPath = path.join(tmpDir, "upstudio_gemini_hdr_" + stamp + ".cfg")
-        file.writeAll(bodyPath, payload)
         endpoint = this.baseUrl + "/v1beta/models/" + this.model + ":generateContent"
-        file.writeAll(hdrPath, "header = \"Content-Type: application/json\"\nheader = \"x-goog-api-key: " + apiKey + "\"\n")
-        cmd = "curl -sS --max-time 60 -K \"" + hdrPath + "\" -X POST --data-binary @\"" + bodyPath + "\" \"" + endpoint + "\" 2>&1"
-        raw = process.capture(cmd)
-        if file.exists(bodyPath) { file.remove(bodyPath) }
-        if file.exists(hdrPath) { file.remove(hdrPath) }
+        hdrs = Map<str, str>()
+        hdrs["Content-Type"] = "application/json"
+        hdrs["x-goog-api-key"] = apiKey
+        res = http.request("POST", endpoint, hdrs, payload, 60000)
+        raw = res.body()
+        if raw.trim() == "" && res.status() == 0 {
+            return LlmResponse(false, "", "error", usageZero(), "HTTP request failed for " + endpoint, this.model)
+        }
         return parseGeminiResponseJson(raw, this.model)
     }
 }

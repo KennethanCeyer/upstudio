@@ -2,30 +2,9 @@
 
 import isWordByte from core.buffer
 
-func strLexGreater(a: str, b: str) -> bool {
-    na = len(a)
-    nb = len(b)
-    lim = min(na, nb)
-    for i in range(lim) {
-        ba = a.byteAt(i)
-        bb = b.byteAt(i)
-        if ba != bb { return ba > bb }
-    }
-    return na > nb
-}
-
 func sortStringsLex(items: List<str>) -> List<str> {
-    out: List<str> = []
-    for i in range(len(items)) { out.push(items[i]) }
-    for i in range(1, len(out)) {
-        key = out[i]
-        j = i - 1
-        while j >= 0 && strLexGreater(out[j], key) {
-            out[j + 1] = out[j]
-            j -= 1
-        }
-        out[j + 1] = key
-    }
+    out = items.clone()
+    out.sort()
     return out
 }
 

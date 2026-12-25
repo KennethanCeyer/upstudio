@@ -1231,15 +1231,12 @@ class TextBuffer {
         n = len(all)
         order: List<int> = []
         for i in range(n) { order.push(i) }
-        for i in range(n) {
-            for j in range(i + 1, n) {
-                a = all[order[i]]
-                b = all[order[j]]
-                if b.line > a.line || (b.line == a.line && b.col > a.col) {
-                    tmp = order[i]; order[i] = order[j]; order[j] = tmp
-                }
-            }
-        }
+        order.sort((ia, ib) => {
+            a = all[ia]
+            b = all[ib]
+            if a.line != b.line { return b.line - a.line }
+            return b.col - a.col
+        })
         return order
     }
 

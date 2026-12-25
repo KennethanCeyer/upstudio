@@ -1090,7 +1090,8 @@ export func MacShowcase({ theme }) {
             stageEl.setAttribute("data-canvas-running", "false")
         }
 
-        const tick = (ts) => {
+        let tick = null
+        tick = (ts) => {
             rafId = 0
             if !inViewRef.current || !visibleRef.current {
                 stageEl.setAttribute("data-canvas-running", "false")
@@ -1368,7 +1369,7 @@ export func MacShowcase({ theme }) {
                                 </div>
 
                                 <div className="ide-remote-sub tnum">
-                                    dev@10.24.0.18:/srv/upstudio  |  up 0.4.2
+                                    dev@10.24.0.18:/srv/upstudio  |  up 0.5.0
                                 </div>
 
                                 <div className="ide-remote-ports">

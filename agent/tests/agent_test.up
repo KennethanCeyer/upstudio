@@ -2,6 +2,7 @@
 
 import os
 import file
+import http
 import path
 import json
 import UsageStats, usageZero, ToolCall, ToolResult, AgentMessage, AgentProfile, LlmResponse, estimateTextTokens from types
@@ -19,6 +20,14 @@ func mkTmpDir(tag: str) -> str {
     d = path.join(file.tempDir(), "upstudio_agent_test_" + tag + "_" + str(os.pid()))
     file.mkdirAll(d)
     return d
+}
+
+func runLocalGeminiCall(port: int) -> str {
+    prov = LlmProvider("gemini", "gemini-4.0-neon", "", "http://127.0.0.1:" + str(port))
+    msgs: List<AgentMessage> = [AgentMessage("m1", "user", "ping", "", "", 1)]
+    r = prov.callGeminiHttp("test-api-key", "sys", msgs, "", 0.1)
+    if !r.ok { return "ERR:" + r.error }
+    return "OK:" + r.text
 }
 
 test "types usage and token estimation" {
@@ -285,6 +294,22 @@ test "provider gemini request builder parser and session persistence" {
     assertEq(provOther.resolveApiKey(), "")
     noKey = provOther.generate("sys", msgs, "", 0.1)
     assertFalse(noKey.ok)
+
+    # Native http.request roundtrip for callGeminiHttp against a local loopback server
+    srv = http.bind("127.0.0.1", 0)
+    port = srv.port()
+    fl = up runLocalGeminiCall(port)
+    req = srv.accept()
+    assertEq(req.method(), "POST")
+    assertTrue(req.path().contains("/v1beta/models/gemini-4.0-neon:generateContent"))
+    assertTrue(req.body().contains("ping"))
+    _ = req.status(200).header("Content-Type", "application/json").send("{\"candidates\":[{\"finishReason\":\"STOP\",\"content\":{\"parts\":[{\"text\":\"native-http-ok\"}]}}]}")
+    srv.close()
+    assertEq(down fl, "OK:native-http-ok")
+
+    provBad = LlmProvider("gemini", "gemini-4.0-neon", "", "http://127.0.0.1:1")
+    failResp = provBad.callGeminiHttp("k", "sys", msgs, "", 0.1)
+    assertFalse(failResp.ok)
 
     dir = mkTmpDir("ses")
     sesPath = path.join(dir, "session.json")

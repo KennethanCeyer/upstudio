@@ -1,6 +1,7 @@
 # upstudio/src/core/session.up - Workspace session persistence (.upstudio/session.json) for tabs, split mode, dock sizes, recent files & breakpoints
 
 import file
+import json
 import path
 
 class SavedBreakpoint {
@@ -61,10 +62,6 @@ class WorkspaceSessionState {
     }
 }
 
-func sesEsc(s: str) -> str {
-    return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")
-}
-
 func sesUnesc(s: str) -> str {
     return s.replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\")
 }
@@ -79,7 +76,7 @@ func sesStrListJson(items: List<str>) -> str {
     sb.append("[")
     for i in range(len(items)) {
         if i > 0 { sb.append(", ") }
-        sb.append("\"" + sesEsc(items[i]) + "\"")
+        sb.append(json.quote(items[i]))
     }
     sb.append("]")
     return sb.str()
@@ -88,16 +85,16 @@ func sesStrListJson(items: List<str>) -> str {
 func serializeSessionJson(st: WorkspaceSessionState) -> str {
     rows: List<str> = [
         "{",
-        "  \"activeTabPath\": \"" + sesEsc(st.activeTabPath) + "\",",
-        "  \"splitMode\": \"" + sesEsc(st.splitMode) + "\",",
+        "  \"activeTabPath\": " + json.quote(st.activeTabPath) + ",",
+        "  \"splitMode\": " + json.quote(st.splitMode) + ",",
         "  \"leftDockOpen\": " + sesBoolStr(st.leftDockOpen) + ",",
-        "  \"leftDockPanel\": \"" + sesEsc(st.leftDockPanel) + "\",",
+        "  \"leftDockPanel\": " + json.quote(st.leftDockPanel) + ",",
         "  \"leftDockWidth\": " + str(clamp(st.leftDockWidth, 160, 420)) + ",",
         "  \"rightDockOpen\": " + sesBoolStr(st.rightDockOpen) + ",",
-        "  \"rightDockPanel\": \"" + sesEsc(st.rightDockPanel) + "\",",
+        "  \"rightDockPanel\": " + json.quote(st.rightDockPanel) + ",",
         "  \"rightDockWidth\": " + str(clamp(st.rightDockWidth, 220, 520)) + ",",
         "  \"bottomDockOpen\": " + sesBoolStr(st.bottomDockOpen) + ",",
-        "  \"bottomDockPanel\": \"" + sesEsc(st.bottomDockPanel) + "\",",
+        "  \"bottomDockPanel\": " + json.quote(st.bottomDockPanel) + ",",
         "  \"bottomDockHeight\": " + str(clamp(st.bottomDockHeight, 120, 420)) + ",",
         "  \"openTabPaths\": " + sesStrListJson(st.openTabPaths) + ",",
         "  \"pinnedTabPaths\": " + sesStrListJson(st.pinnedTabPaths) + ",",
@@ -108,7 +105,7 @@ func serializeSessionJson(st: WorkspaceSessionState) -> str {
         bp = st.breakpoints[i]
         comma = ""
         if i + 1 < len(st.breakpoints) { comma = "," }
-        rows.push("    {\"kind\": \"" + sesEsc(bp.kind) + "\", \"filePath\": \"" + sesEsc(bp.filePath) + "\", \"line\": " + str(bp.line) + ", \"funcName\": \"" + sesEsc(bp.funcName) + "\", \"condition\": \"" + sesEsc(bp.condition) + "\", \"hitCondition\": \"" + sesEsc(bp.hitCondition) + "\", \"logMessage\": \"" + sesEsc(bp.logMessage) + "\", \"enabled\": " + sesBoolStr(bp.enabled) + "}" + comma)
+        rows.push("    {\"kind\": " + json.quote(bp.kind) + ", \"filePath\": " + json.quote(bp.filePath) + ", \"line\": " + str(bp.line) + ", \"funcName\": " + json.quote(bp.funcName) + ", \"condition\": " + json.quote(bp.condition) + ", \"hitCondition\": " + json.quote(bp.hitCondition) + ", \"logMessage\": " + json.quote(bp.logMessage) + ", \"enabled\": " + sesBoolStr(bp.enabled) + "}" + comma)
     }
     rows.push("  ]")
     rows.push("}")

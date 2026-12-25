@@ -16,11 +16,7 @@ import buildIdeScene, handleIdeClick, handleIdeClickWithMods, handleIdeKeyFull, 
 
 func rmM8TempDir(dir: str) -> nil {
     if !file.exists(dir) { return }
-    if os.platform() == "windows" {
-        _ = process.capture("rmdir /s /q \"" + dir + "\" 2>nul")
-    } else {
-        _ = process.capture("rm -rf \"" + dir + "\"")
-    }
+    _ = file.removeAll(dir)
 }
 
 func makeM8TempDir(tag: str) -> str {
