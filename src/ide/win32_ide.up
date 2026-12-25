@@ -502,6 +502,8 @@ func winIdeExtractHiWordSigned(lp: int64) -> int {
     return v
 }
 
+var gUpstudioWinCtx: Ptr = c.null()
+
 @c.callback
 func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
     m = int(msg)
@@ -509,7 +511,7 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
         wPostQuitMessage(0)
         return 0
     }
-    gPtr = c.getGlobal(2)
+    gPtr = gUpstudioWinCtx
     if gPtr.isNull() {
         return wDefWindowProcW(hwnd, msg, wp, lp)
     }
@@ -751,7 +753,7 @@ func runWin32DesktopIde(app: UpStudioApp, title: str, winW: int, winH: int, auto
     titleW = c.utf16(title)
 
     ctx = WinStudioGuiCtx(app, autoCloseMs)
-    c.setGlobal(2, c.handleOf(ctx))
+    gUpstudioWinCtx = c.handleOf(ctx)
 
     wc = WinWndClassExW()
     wc.cbSize = 80
@@ -765,7 +767,7 @@ func runWin32DesktopIde(app: UpStudioApp, title: str, winW: int, winH: int, auto
 
     hwnd = wCreateWindowExW(0, clsName.ptr(), titleW.ptr(), 0x00CF0000, -2147483648, -2147483648, winW, winH, c.null(), c.null(), hInst, c.null())
     if hwnd.isNull() {
-        c.setGlobal(2, c.null())
+        gUpstudioWinCtx = c.null()
         ctx.cleanup()
         return -1
     }
@@ -788,7 +790,7 @@ func runWin32DesktopIde(app: UpStudioApp, title: str, winW: int, winH: int, auto
 
     _ = wKillTimer(hwnd, 1)
     if autoCloseMs > 0 { _ = wKillTimer(hwnd, 2) }
-    c.setGlobal(2, c.null())
+    gUpstudioWinCtx = c.null()
     ctx.cleanup()
     return 0
 }
