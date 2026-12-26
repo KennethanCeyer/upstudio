@@ -568,13 +568,7 @@ class ProfilerController {
         if n == 0 { return 0.0 }
         vals: List<float> = []
         for i in range(n) { vals.push(this.samples[i].frameMs) }
-        for i in range(n) {
-            for j in range(i + 1, n) {
-                if vals[j] < vals[i] {
-                    tmp = vals[i]; vals[i] = vals[j]; vals[j] = tmp
-                }
-            }
-        }
+        vals.sort()
         idx = min(n - 1, (n * 95) / 100)
         return vals[idx]
     }

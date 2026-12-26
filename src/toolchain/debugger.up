@@ -717,6 +717,18 @@ class DebugController {
         return "restart"
     }
 
+    func buildUdbArgv(targetFile: str, batchCmds: str) -> List<str> {
+        argv: List<str> = ["up", "debug", "--" + this.engine]
+        for i in range(len(this.breakpoints)) {
+            bp = this.breakpoints[i]
+            if bp.enabled && !bp.isException() { argv.push("-b"); argv.push(bp.toSpec()) }
+        }
+        cmds = batchCmds
+        if cmds == "" { cmds = "bt; lv; continue" }
+        argv.push("--batch"); argv.push(cmds); argv.push(targetFile)
+        return argv
+    }
+
     func buildUdbCommand(targetFile: str, batchCmds: str) -> str {
         sb = StrBuf()
         sb.append("up debug --" + this.engine)
@@ -938,7 +950,8 @@ class DebugController {
             return DebugRunResult(false, this.engine, targetFile, "target file not found: " + targetFile, 0)
         }
         this.state = "running"; this.currentFile = targetFile
-        out = process.capture(this.buildUdbCommand(targetFile, batchCmds))
+        pr = process.run(this.buildUdbArgv(targetFile, batchCmds))
+        out = pr.stdout() + pr.stderr()
         res = DebugRunResult(true, this.engine, targetFile, out, max(1, time.nowMs() - t0))
         lines = out.split("\n")
         parsedVars: List<VariableNode> = []

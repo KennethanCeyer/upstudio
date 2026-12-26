@@ -1,6 +1,7 @@
 # upstudio/src/toolchain/terminal_mgr.up - Multi-tab integrated terminal manager (profiles, history, scrollback, split panes, pinned tabs)
 
 import file
+import os
 import path
 import process
 
@@ -164,11 +165,12 @@ class TerminalTab {
         }
 
         this.running = true
-        fullCmd = trimmed + " 2>&1"
-        if this.cwd != "" && file.exists(this.cwd) {
-            fullCmd = "cd '" + this.cwd + "' && " + trimmed + " 2>&1"
-        }
-        out = process.capture(fullCmd)
+        runCwd = ""
+        if this.cwd != "" && file.exists(this.cwd) { runCwd = this.cwd }
+        shellArgv: List<str> = ["sh", "-c", trimmed]
+        if os.platform() == "windows" { shellArgv = ["cmd", "/c", trimmed] }
+        pr = process.run(shellArgv, runCwd)
+        out = pr.stdout() + pr.stderr()
         this.running = false
         if out.trim() != "" {
             parts = out.split("\n")

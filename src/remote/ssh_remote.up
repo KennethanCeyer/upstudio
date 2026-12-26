@@ -316,6 +316,20 @@ class SshRemoteManager {
         return sb.str()
     }
 
+    func buildSshArgv(hc: SshHostConfig, remoteCmd: str) -> List<str> {
+        argv: List<str> = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
+        if hc.port != 22 { argv.push("-p"); argv.push(str(hc.port)) }
+        if hc.identityFile != "" { argv.push("-i"); argv.push(hc.identityFile) }
+        if hc.proxyJump != "" { argv.push("-J"); argv.push(hc.proxyJump) }
+        if hc.forwardAgent { argv.push("-A") }
+        dest = hc.hostName
+        if dest == "" { dest = hc.alias }
+        if hc.user != "" { dest = hc.user + "@" + dest }
+        argv.push(dest)
+        if remoteCmd != "" { argv.push(remoteCmd) }
+        return argv
+    }
+
     func buildBootstrapCommand(hc: SshHostConfig) -> str {
         probe = "uname -sm; command -v up && up version || echo up:missing; cd " + sshShellQuote(hc.workspacePath) + " && pwd"
         return this.buildSshCommand(hc, probe)
@@ -344,8 +358,9 @@ class SshRemoteManager {
         }
         hc = expect(opt, "sshHost")
         t0 = time.nowMs()
-        cmd = this.buildBootstrapCommand(hc) + " 2>&1"
-        out = process.capture(cmd)
+        probe = "uname -sm; command -v up && up version || echo up:missing; cd " + sshShellQuote(hc.workspacePath) + " && pwd"
+        pr = process.run(this.buildSshArgv(hc, probe))
+        out = pr.stdout() + pr.stderr()
         elapsed = max(1, time.nowMs() - t0)
         hc.latencyMs = elapsed
         if out.contains("Permission denied") || out.contains("Could not resolve") || out.contains("Connection refused") || out.contains("timed out") || out.trim() == "" {

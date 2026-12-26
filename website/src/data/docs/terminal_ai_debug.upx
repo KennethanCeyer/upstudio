@@ -46,7 +46,7 @@ export const TERMINAL_AI_DEBUG_CHAPTERS = [
                     kind: "cli-output",
                     title: "Observed ModuleBus Terminal Execution",
                     command: "upstudio --module builtin.upterm-pane exec \"up version\"",
-                    stdout: "module ok=true elapsed=1084us\nup 0.5.0"
+                    stdout: "module ok=true elapsed=1084us\nup 0.5.2"
                 }
             },
             {

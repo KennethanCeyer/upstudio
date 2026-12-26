@@ -370,9 +370,20 @@ class GitClient {
     }
 
     func runGit(args: str) -> str {
-        if this.rootDir == "" || !file.exists(this.rootDir) { return "" }
-        if !args.startsWith("init") && !hasGitRepo(this.rootDir) { return "" }
-        return process.capture("git -C " + shQuote(this.rootDir) + " " + args + " 2>&1")
+        argv: List<str> = []
+        cur = StrBuf()
+        inQuote = false
+        for i in range(len(args)) {
+            ch = args.byteAt(i)
+            if ch == 34 { inQuote = !inQuote; continue }
+            if ch == 32 && !inQuote {
+                if cur.len() > 0 { argv.push(cur.str()); cur = StrBuf() }
+                continue
+            }
+            cur.appendByte(byte(ch))
+        }
+        if cur.len() > 0 { argv.push(cur.str()) }
+        return this.runGitArgs(argv)
     }
 
     func refreshAll() -> int {
