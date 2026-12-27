@@ -1,6 +1,7 @@
 # upstudio/src/toolchain/profiler_heap.up - Real OS process telemetry (/proc & macOS), Heap Snapshot Diff, Leak Detection & Timeline Events
 
 import file
+import math
 import os
 import process
 import time
@@ -254,8 +255,7 @@ func heapEntryKey(e: HeapAllocEntry) -> str {
 }
 
 func absFloat(v: float) -> float {
-    if v < 0.0 { return -v }
-    return v
+    return math.abs(v)
 }
 
 func formatHeapRetentionSummary(row: HeapDiffRow) -> str {

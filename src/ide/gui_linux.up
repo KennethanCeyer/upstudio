@@ -1,6 +1,7 @@
 # upstudio/src/ide/gui_linux.up - Linux GTK3/Cairo/Pango native desktop IDE renderer & IME bridge
 
 import c
+import math
 import os
 import time
 import encodeUtf8Cp from upkit.native.term_state
@@ -77,7 +78,7 @@ func cairoRoundRect(cr: Ptr, x: float, y: float, w: float, h: float, r: float) -
     rad = r
     if rad > w * 0.5 { rad = w * 0.5 }
     if rad > h * 0.5 { rad = h * 0.5 }
-    pi = 3.141592653589793
+    pi = math.pi()
     lxCairoNewPath(cr)
     lxCairoArc(cr, x + w - rad, y + rad, rad, -pi * 0.5, 0.0)
     lxCairoArc(cr, x + w - rad, y + h - rad, rad, 0.0, pi * 0.5)

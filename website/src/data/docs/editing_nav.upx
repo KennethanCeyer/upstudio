@@ -154,7 +154,7 @@ export const EDITING_NAV_CHAPTERS = [
         group: "Editing & Navigation",
         title: "LSP & IntelliSense",
         subtitle: "Live up lsp JSON-RPC 2.0 integration, diagnostics & severity filters, Quick Fixes, inlay hints, and atomic multi-file rename.",
-        description: "UpStudio ships a full LSP 3.17 client (`src/toolchain/lsp_client.up`) wired directly to standalone `up lsp` (v0.5.4), delivering sub-20 ms hover, semantic tokens, inlay hints, signature help, workspace symbols, and SHA-256 rollback-protected refactoring.",
+        description: "UpStudio ships a full LSP 3.17 client (`src/toolchain/lsp_client.up`) wired directly to standalone `up lsp` (v0.5.7), delivering sub-20 ms hover, semantic tokens, inlay hints, signature help, workspace symbols, and SHA-256 rollback-protected refactoring.",
         sections: [
             {
                 id: "lsp-capabilities",
@@ -184,7 +184,7 @@ export const EDITING_NAV_CHAPTERS = [
                     kind: "cli-output",
                     title: "Observed Live up lsp Probe",
                     command: "upstudio --lsp src/main.up",
-                    stdout: "lsp initialized=true server=up-lsp@0.5.4 responses=4 symbols=2 diags=0 latency=19600us hover="
+                    stdout: "lsp initialized=true server=up-lsp@0.5.7 responses=4 symbols=2 diags=0 latency=19600us hover="
                 }
             },
             {

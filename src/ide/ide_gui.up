@@ -1,6 +1,5 @@
 # upstudio/src/ide/ide_gui.up - Cross-OS desktop IDE launcher, benchmark runner & E2E visual capture suite
 
-import c
 import file
 import path
 import platformCurrentOs from upkit.platform.platform

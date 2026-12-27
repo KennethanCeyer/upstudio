@@ -17,7 +17,7 @@ permissions:
   attestations: write
 
 env:
-  UP_VERSION: "0.5.5"
+  UP_VERSION: "0.5.7"
 
 jobs:
   build-binaries:
@@ -49,15 +49,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
-      - name: Install Zig 0.13.0
-        run: |
-          mkdir -p "$HOME/.local/opt" "$HOME/.local/bin"
-          curl -fsSL https://ziglang.org/download/0.13.0/zig-linux-x86_64-0.13.0.tar.xz \
-            | tar -xJ -C "$HOME/.local/opt"
-          ln -sf "$HOME/.local/opt/zig-linux-x86_64-0.13.0/zig" "$HOME/.local/bin/zig"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Install standalone up v0.5.5
+      - name: Install standalone up v0.5.7
         run: |
           set -euo pipefail
           curl -fsSL "https://raw.githubusercontent.com/KennethanCeyer/up/v${UP_VERSION}/install.sh" | UP_VERSION="${UP_VERSION}" sh
