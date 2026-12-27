@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  UP_VERSION: "0.5.4"
+  UP_VERSION: "0.5.5"
 
 jobs:
   test-and-build:
@@ -41,7 +41,7 @@ jobs:
           repository: KennethanCeyer/upkit
           path: upkit
 
-      - name: Install standalone up v0.5.4 (Unix)
+      - name: Install standalone up v0.5.5 (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -51,7 +51,7 @@ jobs:
           "$HOME/.local/bin/up" version --verbose
           "$HOME/.local/bin/up" env
 
-      - name: Install standalone up v0.5.4 (Windows)
+      - name: Install standalone up v0.5.5 (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -103,7 +103,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
-      - name: Install standalone up v0.5.4 for 100% snippet verification
+      - name: Install standalone up v0.5.5 for 100% snippet verification
         shell: bash
         run: |
           set -euo pipefail
