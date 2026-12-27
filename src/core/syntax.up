@@ -1,5 +1,6 @@
 # upstudio/src/core/syntax.up - High-speed multi-language syntax tokenizer and highlighter (18+ languages)
 
+import encoding
 import path
 
 class HighlightSpan {
@@ -234,7 +235,7 @@ func tokenizeLine(line: str, langId: str) -> List<HighlightSpan> {
 }
 
 func htmlEscapeText(s: str) -> str {
-    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return encoding.htmlEscape(s)
 }
 
 func renderHighlightedHtmlLine(line: str, langId: str) -> str {

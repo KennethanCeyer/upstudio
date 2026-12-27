@@ -1,28 +1,16 @@
 # upstudio/src/core/buffer.up - O(log N) Rope-backed text buffer with atomic undo groups, true multi-cursor, folding, Sticky Scroll & brackets
 
 import file
+import strings
 import LineRope, LinePos from core.rope_buffer
 import FoldRegion, StickyHeader, BracketColorSpan, detectAllFolds, computeStickyHeaders, computeBracketColorSpans, matchingCloseBracket, isCloseBracketChar from core.buffer_features
 
 func bufUtf8Prev(ln: str, pos: int) -> int {
-    p = clamp(pos, 0, len(ln))
-    if p <= 0 { return 0 }
-    p -= 1
-    while p > 0 && (ln.byteAt(p) & 192) == 128 {
-        p -= 1
-    }
-    return p
+    return strings.utf8Prev(ln, pos)
 }
 
 func bufUtf8Next(ln: str, pos: int) -> int {
-    n = len(ln)
-    p = clamp(pos, 0, n)
-    if p >= n { return n }
-    p += 1
-    while p < n && (ln.byteAt(p) & 192) == 128 {
-        p += 1
-    }
-    return p
+    return strings.utf8Next(ln, pos)
 }
 
 func snapUtf8Boundary(ln: str, pos: int) -> int {
@@ -1210,15 +1198,12 @@ class TextBuffer {
         n = len(all)
         ascOrder: List<int> = []
         for i in range(n) { ascOrder.push(i) }
-        for i in range(n) {
-            for j in range(i + 1, n) {
-                a = all[ascOrder[i]]
-                b = all[ascOrder[j]]
-                if posLess(b.startLine(), b.startCol(), a.startLine(), a.startCol()) {
-                    tmp = ascOrder[i]; ascOrder[i] = ascOrder[j]; ascOrder[j] = tmp
-                }
-            }
-        }
+        ascOrder.sort((ia, ib) => {
+            a = all[ia]
+            b = all[ib]
+            if a.startLine() != b.startLine() { return a.startLine() - b.startLine() }
+            return a.startCol() - b.startCol()
+        })
         perCursorText: List<str> = []
         for _ in range(n) { perCursorText.push("") }
         for rank in range(n) {

@@ -14,20 +14,18 @@ import WinPoint, WinRect, WinWndClassExW, WinMsg, WinPaintStruct, WinGdiplusStar
 const LIB_GDI32 = "gdi32.dll"
 const LIB_KERNEL32 = "kernel32.dll"
 
-@c.extern(lib = LIB_GDI32, sym = "BeginPath")
-func wIdeBeginPath(hdc: Ptr) -> int32
-
-@c.extern(lib = LIB_GDI32, sym = "EndPath")
-func wIdeEndPath(hdc: Ptr) -> int32
-
-@c.extern(lib = LIB_GDI32, sym = "CloseFigure")
-func wIdeCloseFigure(hdc: Ptr) -> int32
-
-@c.extern(lib = LIB_GDI32, sym = "FillPath")
-func wIdeFillPath(hdc: Ptr) -> int32
-
-@c.extern(lib = LIB_GDI32, sym = "SetPolyFillMode")
-func wIdeSetPolyFillMode(hdc: Ptr, mode: int32) -> int32
+@c.extern(lib = LIB_GDI32) {
+    @c.extern(sym = "BeginPath")
+    func wIdeBeginPath(hdc: Ptr) -> int32
+    @c.extern(sym = "EndPath")
+    func wIdeEndPath(hdc: Ptr) -> int32
+    @c.extern(sym = "CloseFigure")
+    func wIdeCloseFigure(hdc: Ptr) -> int32
+    @c.extern(sym = "FillPath")
+    func wIdeFillPath(hdc: Ptr) -> int32
+    @c.extern(sym = "SetPolyFillMode")
+    func wIdeSetPolyFillMode(hdc: Ptr, mode: int32) -> int32
+}
 
 @c.extern(lib = LIB_KERNEL32, sym = "lstrlenW")
 func wIdeStrLenW(p: Ptr) -> int32

@@ -237,7 +237,7 @@ func drawEditorLspScene(ctx, w, h, t, pal, state, reduced) {
     // Overview ruler ticks along right edge of minimap
     const rulerX = mmX + mmW - 3.5
     const tickYs = [mmY + mmH * 0.19, mmY + mmH * 0.41, mmY + mmH * 0.68]
-    for (let i = 0; i < tickYs.length; i = i + 1) {
+    for (let i = 0; i < tickYs.length; i += 1) {
         ctx.fillStyle = i === 1 ? pal.accent : pal.good
         ctx.fillRect(rulerX, tickYs[i], 3, 4)
     }
@@ -469,7 +469,7 @@ func drawSparkCard(ctx, x, y, w, h, title, valStr, pts, minV, maxV, strokeCol, f
 
     // Area fill
     ctx.beginPath()
-    for (let i = 0; i < n; i = i + 1) {
+    for (let i = 0; i < n; i += 1) {
         const px = gx + (i / (n - 1)) * gw
         const norm = clamp((pts[i] - minV) / span, 0, 1)
         const py = gy + gh - norm * gh
@@ -485,7 +485,7 @@ func drawSparkCard(ctx, x, y, w, h, title, valStr, pts, minV, maxV, strokeCol, f
     ctx.beginPath()
     let lastX = gx
     let lastY = gy + gh
-    for (let i = 0; i < n; i = i + 1) {
+    for (let i = 0; i < n; i += 1) {
         const px = gx + (i / (n - 1)) * gw
         const norm = clamp((pts[i] - minV) / span, 0, 1)
         const py = gy + gh - norm * gh
@@ -552,7 +552,7 @@ func drawProfilerScene(ctx, w, h, t, pal, state, reduced) {
     const cpuPts = []
     const rssPts = []
     const lspPts = []
-    for (let i = 0; i < 24; i = i + 1) {
+    for (let i = 0; i < 24; i += 1) {
         const u = i * 0.38 + phase
         cpuPts.push(14.5 + Math.sin(u) * 3.4 + Math.cos(u * 0.47) * 1.6)
         rssPts.push(26.1 + Math.sin(u * 0.32) * 0.35)
@@ -586,9 +586,9 @@ func drawProfilerScene(ctx, w, h, t, pal, state, reduced) {
 
     ctx.font = "500 8.5px \"Roboto Mono\", ui-monospace, Menlo, monospace"
     ctx.textBaseline = "middle"
-    for (let r = 0; r < rows.length; r = r + 1) {
+    for (let r = 0; r < rows.length; r += 1) {
         const ry = fgY + (rows.length - 1 - r) * (rowH + 3)
-        for (let b = 0; b < rows[r].length; b = b + 1) {
+        for (let b = 0; b < rows[r].length; b += 1) {
             const bar = rows[r][b]
             const bx = fgX + bar.x * fgW
             const bw = Math.max(10, bar.w * fgW - 2)
@@ -747,7 +747,7 @@ func drawRemoteOverviewScene(ctx, w, h, t, pal, state, reduced) {
         ctx.stroke()
 
         const packetCount = 3
-        for (let i = 0; i < packetCount; i = i + 1) {
+        for (let i = 0; i < packetCount; i += 1) {
             const u = reduced ? (0.25 + i * 0.25) : ((t * 0.65 + i / packetCount) % 1)
             const px = trackStart + u * (trackEnd - trackStart)
             ctx.fillStyle = i === 0 ? pal.accent : pal.ink
@@ -850,7 +850,7 @@ func drawPaletteScene(ctx, w, h, t, pal, state, reduced) {
     ctx.stroke()
 
     // Result rows with fuzzy match underlines
-    for (let i = 0; i < sc.rows.length; i = i + 1) {
+    for (let i = 0; i < sc.rows.length; i += 1) {
         const row = sc.rows[i]
         const ry = inpY + inpH + 10 + i * 36
         const cy = ry + 15
@@ -968,7 +968,7 @@ export func MacShowcase({ theme }) {
             (entries) => {
                 if navLockRef.current { return }
                 if window.innerWidth <= 1080 { return }
-                for (let i = 0; i < entries.length; i = i + 1) {
+                for (let i = 0; i < entries.length; i += 1) {
                     const entry = entries[i]
                     if entry.isIntersecting {
                         const rawIdx = entry.target.getAttribute("data-chapter-idx")
@@ -987,7 +987,7 @@ export func MacShowcase({ theme }) {
         )
 
         const nodes = sentinelRefs.current
-        for (let i = 0; i < nodes.length; i = i + 1) {
+        for (let i = 0; i < nodes.length; i += 1) {
             if nodes[i] { observer.observe(nodes[i]) }
         }
 
@@ -1369,7 +1369,7 @@ export func MacShowcase({ theme }) {
                                 </div>
 
                                 <div className="ide-remote-sub tnum">
-                                    dev@10.24.0.18:/srv/upstudio  |  up 0.5.1
+                                    dev@10.24.0.18:/srv/upstudio  |  up 0.5.4
                                 </div>
 
                                 <div className="ide-remote-ports">

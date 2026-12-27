@@ -111,7 +111,7 @@ func shQuote(s: str) -> str {
     if os.platform() == "windows" {
         return "\"" + s.replace("\"", "\\\"") + "\""
     }
-    return "'" + s.replace("'", "'\\''") + "'"
+    return process.shellQuote(s)
 }
 
 func stderrNullRedir() -> str {

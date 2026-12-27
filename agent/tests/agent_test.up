@@ -176,7 +176,7 @@ test "tool registry operations and safety" {
     assertEq(resolveSafePath(dir, dir), dir)
     assertEq(resolveSafePath(dir, "/etc/passwd"), "")
     assertEq(resolveSafePath(dir, "../../etc/passwd"), "")
-    assertTrue(shellQuoteArg("a'b").contains("'\"'\"'"))
+    assertEq(shellQuoteArg("a'b"), "'a'\\''b'")
     assertTrue(truncateToolOutput("abcdef", 3).contains("truncated"))
 
     badParse = reg.execute(ToolCall("c0", "read", "{}", "json err"))

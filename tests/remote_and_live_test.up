@@ -41,7 +41,7 @@ test "SSH config parsing, remote target specs, persistence, and command builders
     assertEq(t2.port, 22)
     assertEq(t2.workspacePath, "/home/dev/up")
 
-    assertTrue(sshShellQuote("a'b").contains("'\"'\"'"))
+    assertEq(sshShellQuote("a'b"), "'a'\\''b'")
 
     dir = mkRemTmp("ssh")
     mgr = SshRemoteManager(dir)

@@ -6,6 +6,7 @@ import path
 import json
 import time
 import process
+import strings
 import platformCurrentOs from upkit.platform.platform
 import LoopResult from upstudio_agent.types
 import AgentSession from upstudio_agent.session
@@ -97,24 +98,11 @@ class AgentComposerState {
 }
 
 func utf8StepLeft(s: str, pos: int) -> int {
-    p = clamp(pos, 0, len(s))
-    if p <= 0 { return 0 }
-    p -= 1
-    while p > 0 && (s.byteAt(p) & 192) == 128 {
-        p -= 1
-    }
-    return p
+    return strings.utf8Prev(s, pos)
 }
 
 func utf8StepRight(s: str, pos: int) -> int {
-    n = len(s)
-    p = clamp(pos, 0, n)
-    if p >= n { return n }
-    p += 1
-    while p < n && (s.byteAt(p) & 192) == 128 {
-        p += 1
-    }
-    return p
+    return strings.utf8Next(s, pos)
 }
 
 func composerInsertText(text: str, cursor: int, ins: str) -> ComposerEditResult {
@@ -184,7 +172,7 @@ func compactAgentLine(s: str, maxLen: int) -> str {
 }
 
 func shellQuoteSingle(s: str) -> str {
-    return "'" + s.replace("'", "'\\''") + "'"
+    return process.shellQuote(s)
 }
 
 func resolveUpStudioSelfExe() -> str {
@@ -294,11 +282,11 @@ func startBackgroundAgentJob(st: AgentComposerState, selfExe: str, workspaceDir:
     st.jobPrompt = prompt
     st.jobProfile = profile
     if platformCurrentOs() == "windows" {
-        wCmd = "start /b cmd /c \"\\\"" + selfExe + "\\\" --agent-run-json \\\"" + pPath + "\\\" \\\"" + profile + "\\\" \\\"" + workspaceDir + "\\\" \\\"" + model + "\\\" > \\\"" + oPath + "\\\" 2>&1 & echo done > \\\"" + dPath + "\\\"\""
-        _ = process.exec(wCmd)
+        batPath = base + ".cmd"
+        file.writeAll(batPath, "@echo off\r\n\"" + selfExe + "\" --agent-run-json \"" + pPath + "\" \"" + profile + "\" \"" + workspaceDir + "\" \"" + model + "\" > \"" + oPath + "\" 2>&1\r\necho done > \"" + dPath + "\"\r\n")
+        _ = process.spawnDetached(["cmd.exe", "/d", "/c", batPath], workspaceDir)
     } else {
-        pCmd = "(" + shellQuoteSingle(selfExe) + " --agent-run-json " + shellQuoteSingle(pPath) + " " + shellQuoteSingle(profile) + " " + shellQuoteSingle(workspaceDir) + " " + shellQuoteSingle(model) + " > " + shellQuoteSingle(oPath) + " 2>&1; printf done > " + shellQuoteSingle(dPath) + ") </dev/null >/dev/null 2>&1 &"
-        _ = process.exec(pCmd)
+        _ = process.spawnDetached(["sh", "-c", "\"$1\" --agent-run-json \"$2\" \"$3\" \"$4\" \"$5\" > \"$6\" 2>&1; printf done > \"$7\"", "--", selfExe, pPath, profile, workspaceDir, model, oPath, dPath], workspaceDir)
     }
     return true
 }

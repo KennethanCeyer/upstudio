@@ -38,7 +38,7 @@ export func normalizeDocSlug(rawSlug) {
 
 export func findUpStudioDocChapter(rawSlug) {
     const target = normalizeDocSlug(rawSlug)
-    for (let i = 0; i < UPSTUDIO_DOC_CHAPTERS.length; i = i + 1) {
+    for (let i = 0; i < UPSTUDIO_DOC_CHAPTERS.length; i += 1) {
         if UPSTUDIO_DOC_CHAPTERS[i].slug === target {
             return UPSTUDIO_DOC_CHAPTERS[i]
         }
@@ -49,9 +49,9 @@ export func findUpStudioDocChapter(rawSlug) {
 export func resolveRelatedDocChapters(slugs) {
     if !slugs || slugs.length === 0 { return [] }
     const out = []
-    for (let i = 0; i < slugs.length; i = i + 1) {
+    for (let i = 0; i < slugs.length; i += 1) {
         const target = normalizeDocSlug(slugs[i])
-        for (let j = 0; j < UPSTUDIO_DOC_CHAPTERS.length; j = j + 1) {
+        for (let j = 0; j < UPSTUDIO_DOC_CHAPTERS.length; j += 1) {
             if UPSTUDIO_DOC_CHAPTERS[j].slug === target {
                 out.push(UPSTUDIO_DOC_CHAPTERS[j])
                 break

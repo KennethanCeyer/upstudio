@@ -68,7 +68,7 @@ class ForwardedPort {
 }
 
 func sshShellQuote(s: str) -> str {
-    return "'" + s.replace("'", "'\"'\"'") + "'"
+    return process.shellQuote(s)
 }
 
 func parseSshConfigText(text: str) -> List<SshHostConfig> {

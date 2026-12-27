@@ -61,7 +61,7 @@ export const REMOTE_VIEWERS_EXT_CHAPTERS = [
                 },
                 bullets: [
                     "**Permission denied (publickey):** Check `chmod 600 ~/.ssh/id_ed25519`, verify `IdentityFile` in `~/.ssh/config`, and run `ssh -v <alias>`.",
-                    "**Remote `up:missing`:** Install `up` v0.5.1 on the remote host (`curl -fsSL https://uplang.dev/install.sh | sh`) and ensure `~/.up/bin` is exported in non-interactive shells (`~/.profile` or `/etc/profile.d/`).",
+                    "**Remote `up:missing`:** Install `up` v0.5.4 on the remote host (`curl -fsSL https://uplang.dev/install.sh | sh`) and ensure `~/.up/bin` is exported in non-interactive shells (`~/.profile` or `/etc/profile.d/`).",
                     "**Port already in use (`ExitOnForwardFailure=yes`):** Change the local port in the Remote SSH panel (e.g., `13000 -> 127.0.0.1:3000`)."
                 ]
             },

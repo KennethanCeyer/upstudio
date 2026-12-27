@@ -1,6 +1,6 @@
 # Debugging & Profiling Guide
 
-UpStudio connects directly to standalone `up v0.5.1` debugging (`up debug` native/VM `udb` and `up debug --dap` JSON-RPC stdio) and profiling (`up profile run` + `up trace calltree`) with zero external plugins required.
+UpStudio connects directly to standalone `up v0.5.4` debugging (`up debug` native/VM `udb` and `up debug --dap` JSON-RPC stdio) and profiling (`up profile run` + `up trace calltree`) with zero external plugins required.
 
 ## Breakpoints & `udb` / DAP Debugging
 

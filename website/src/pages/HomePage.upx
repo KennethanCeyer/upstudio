@@ -24,7 +24,7 @@ export func HomePage({ theme, onNavigate }) {
     }, [])
 
     let activePkg = HERO_PACKAGES[0]
-    for (let i = 0; i < HERO_PACKAGES.length; i = i + 1) {
+    for (let i = 0; i < HERO_PACKAGES.length; i += 1) {
         if HERO_PACKAGES[i].id === selectedPkgId { activePkg = HERO_PACKAGES[i] }
     }
 
@@ -185,7 +185,7 @@ export func HomePage({ theme, onNavigate }) {
                     lang="up"
                     code={HOME_EXTENSION_SNIPPET.code}
                     output={lookupVerifiedOutput(HOME_EXTENSION_SNIPPET.code)}
-                    verifiedLabel="verified with up 0.5.1"
+                    verifiedLabel="verified with up 0.5.4"
                     runnable={true}
                     onExecute={runUpSnippet}
                 />

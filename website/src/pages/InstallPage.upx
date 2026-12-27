@@ -146,11 +146,11 @@ func detectPlatform() {
 }
 
 func pickPkg(os, arch, rec) {
-    for (let i = 0; i < INSTALLER_PACKAGES.length; i = i + 1) {
+    for (let i = 0; i < INSTALLER_PACKAGES.length; i += 1) {
         const p = INSTALLER_PACKAGES[i]
         if p.os === os && p.arch === arch && p.recommended === rec { return p }
     }
-    for (let i = 0; i < INSTALLER_PACKAGES.length; i = i + 1) {
+    for (let i = 0; i < INSTALLER_PACKAGES.length; i += 1) {
         const p = INSTALLER_PACKAGES[i]
         if p.os === os && p.recommended === rec { return p }
     }
