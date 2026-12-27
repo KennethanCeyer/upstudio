@@ -450,24 +450,12 @@ class MigrationManager {
                 idList.push(cp.id)
             }
         }
-        # Sort parallel primitive lists newest-first by createdAtUs descending (tie-break by id descending)
-        for i in range(1, len(rawList)) {
-            kRaw = rawList[i]
-            kTs = tsList[i]
-            kId = idList[i]
-            j = i - 1
-            while j >= 0 && (tsList[j] < kTs || (tsList[j] == kTs && kId > idList[j])) {
-                rawList[j + 1] = rawList[j]
-                tsList[j + 1] = tsList[j]
-                idList[j + 1] = idList[j]
-                j -= 1
-            }
-            rawList[j + 1] = kRaw
-            tsList[j + 1] = kTs
-            idList[j + 1] = kId
-        }
-        for i in range(len(rawList)) {
-            cpOpt2 = deserializeCheckpointJson(rawList[i])
+        # Sort indices newest-first by createdAtUs descending (tie-break by id descending) using native List.sort
+        order = List<int>()
+        for i in range(len(rawList)) { order.push(i) }
+        order.sort((a, b) => tsList[a] != tsList[b] ? (tsList[b] - tsList[a]) : (idList[a] > idList[b] ? -1 : (idList[a] < idList[b] ? 1 : 0)))
+        for i in range(len(order)) {
+            cpOpt2 = deserializeCheckpointJson(rawList[order[i]])
             if !isNil(cpOpt2) {
                 this.checkpoints.push(expect(cpOpt2, "cp2"))
             }
