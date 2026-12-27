@@ -165,13 +165,13 @@ func transformCodeSegments(line, fn) {
 func normalizeExpr(line, classNames) {
     return transformCodeSegments(line, (seg) => {
         let s = seg
-        s = s.replace(new RegExp("\\bnil\\b", "g"), "null")
-        s = s.replace(new RegExp("\\?:", "g"), "??")
-        s = s.replace(new RegExp("\\.sort\\(\\)", "g"), ".__upSort()")
-        s = s.replace(new RegExp("\\.len\\(\\)", "g"), ".length")
-        s = s.replace(new RegExp("\\.contains\\(", "g"), ".includes(")
-        s = s.replace(new RegExp("\\.toFloat\\(([^)]*)\\)", "g"), ".toFixed($1)")
-        s = s.replace(new RegExp("([0-9A-Za-z_\\)\\]]+)\\s*//\\s*([0-9A-Za-z_\\(]+)", "g"), "Math.trunc(($1) / ($2))")
+        s = s.replace(/\bnil\b/g, "null")
+        s = s.replace(/\?:/g, "??")
+        s = s.replace(/\.sort\(\)/g, ".__upSort()")
+        s = s.replace(/\.len\(\)/g, ".length")
+        s = s.replace(/\.contains\(/g, ".includes(")
+        s = s.replace(/\.toFloat\(([^)]*)\)/g, ".toFixed($1)")
+        s = s.replace(/([0-9A-Za-z_\)\]]+)\s*\/\/\s*([0-9A-Za-z_\(]+)/g, "Math.trunc(($1) / ($2))")
         for (let c = 0; c < classNames.length; c += 1) {
             const cn = classNames[c]
             s = s.replace(new RegExp("(?<!new\\s|class\\s|\\.)\\b" + cn + "\\(", "g"), "new " + cn + "(")
@@ -188,7 +188,7 @@ export func transpileUpToJs(source) {
     const classNames = []
 
     for (let i = 0; i < rawLines.length; i += 1) {
-        const cm = new RegExp("^\\s*class\\s+([A-Za-z_][A-Za-z0-9_]*)").exec(rawLines[i])
+        const cm = /^\s*class\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(rawLines[i])
         if cm { classNames.push(cm[1]) }
     }
 
@@ -201,12 +201,12 @@ export func transpileUpToJs(source) {
             out.push("")
             continue
         }
-        if trimmed.startsWith("import ") || new RegExp("^type\\s+[A-Za-z_][A-Za-z0-9_]*\\s*=").test(trimmed) {
+        if trimmed.startsWith("import ") || /^type\s+[A-Za-z_][A-Za-z0-9_]*\s*=/.test(trimmed) {
             out.push("// " + trimmed)
             continue
         }
 
-        const clsM = new RegExp("^class\\s+([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]+>)?\\s*\\{$").exec(trimmed)
+        const clsM = /^class\s+([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]+>)?\s*\{$/.exec(trimmed)
         if clsM && !inClass {
             inClass = true
             classBraceDepth = 1
@@ -221,22 +221,22 @@ export func transpileUpToJs(source) {
                 out.push("}")
                 continue
             }
-            if new RegExp("^[A-Za-z_][A-Za-z0-9_]*\\s*:\\s*[^=]+$").test(trimmed) {
+            if /^[A-Za-z_][A-Za-z0-9_]*\s*:\s*[^=]+$/.test(trimmed) {
                 continue
             }
-            const methArrow = new RegExp("^func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^=>{]+)?\\s*=>\\s*(.+)$").exec(trimmed)
+            const methArrow = /^func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*[^=>{]+)?\s*=>\s*(.+)$/.exec(trimmed)
             if methArrow {
                 const mName = methArrow[1] === "init" ? "constructor" : methArrow[1]
                 out.push("  " + mName + "(" + stripTypeAnn(methArrow[2]) + ") { return (" + normalizeExpr(methArrow[3], classNames) + "); }")
                 continue
             }
-            const methSingle = new RegExp("^func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^{=>]+)?\\s*\\{(.+)\\}$").exec(trimmed)
+            const methSingle = /^func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*[^{=>]+)?\s*\{(.+)\}$/.exec(trimmed)
             if methSingle {
                 const mName = methSingle[1] === "init" ? "constructor" : methSingle[1]
                 out.push("  " + mName + "(" + stripTypeAnn(methSingle[2]) + ") { " + normalizeExpr(methSingle[3].trim(), classNames) + " }")
                 continue
             }
-            const methM = new RegExp("^func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^{=>]+)?\\s*\\{$").exec(trimmed)
+            const methM = /^func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*[^{=>]+)?\s*\{$/.exec(trimmed)
             if methM {
                 const mName = methM[1] === "init" ? "constructor" : methM[1]
                 resetDeclaredVars(declaredVars, methM[2])
@@ -255,17 +255,17 @@ export func transpileUpToJs(source) {
             }
         }
 
-        const fnArrow = new RegExp("^func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^=>{]+)?\\s*=>\\s*(.+)$").exec(trimmed)
+        const fnArrow = /^func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*[^=>{]+)?\s*=>\s*(.+)$/.exec(trimmed)
         if fnArrow && !inClass {
             out.push("function " + fnArrow[1] + "(" + stripTypeAnn(fnArrow[2]) + ") { return (" + normalizeExpr(fnArrow[3], classNames) + "); }")
             continue
         }
-        const fnSingle = new RegExp("^func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^{=>]+)?\\s*\\{(.+)\\}$").exec(trimmed)
+        const fnSingle = /^func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*[^{=>]+)?\s*\{(.+)\}$/.exec(trimmed)
         if fnSingle && !inClass {
             out.push("function " + fnSingle[1] + "(" + stripTypeAnn(fnSingle[2]) + ") { " + normalizeExpr(fnSingle[3].trim(), classNames) + " }")
             continue
         }
-        const fnM = new RegExp("^func\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\(([^)]*)\\)(?:\\s*->\\s*[^{=>]+)?\\s*\\{$").exec(trimmed)
+        const fnM = /^func\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)(?:\s*->\s*[^{=>]+)?\s*\{$/.exec(trimmed)
         if fnM && !inClass {
             resetDeclaredVars(declaredVars, fnM[2])
             out.push("function " + fnM[1] + "(" + stripTypeAnn(fnM[2]) + ") {")
@@ -274,52 +274,52 @@ export func transpileUpToJs(source) {
 
         const norm = normalizeExpr(trimmed, classNames)
 
-        const forRange = new RegExp("^for\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+in\\s+range\\((.+)\\)\\s*\\{(.*)$").exec(norm)
+        const forRange = /^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+range\((.+)\)\s*\{(.*)$/.exec(norm)
         if forRange {
             out.push("for (const " + forRange[1] + " of __upRange(" + forRange[2] + ")) { __upTick();" + forRange[3])
             continue
         }
-        const forIn = new RegExp("^for\\s+([A-Za-z_][A-Za-z0-9_]*)\\s+in\\s+(.+?)\\s*\\{(.*)$").exec(norm)
+        const forIn = /^for\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\s+(.+?)\s*\{(.*)$/.exec(norm)
         if forIn {
             out.push("for (const " + forIn[1] + " of (" + forIn[2] + ")) { __upTick();" + forIn[3])
             continue
         }
-        const whileM = new RegExp("^while\\s+(.+?)\\s*\\{(.*)$").exec(norm)
+        const whileM = /^while\s+(.+?)\s*\{(.*)$/.exec(norm)
         if whileM {
             out.push("while (" + whileM[1] + ") { __upTick();" + whileM[2])
             continue
         }
-        const elifM = new RegExp("^\\}?\\s*else\\s+if\\s+(.+?)\\s*\\{(.*)$").exec(norm)
+        const elifM = /^\}?\s*else\s+if\s+(.+?)\s*\{(.*)$/.exec(norm)
         if elifM {
             const lead = norm.startsWith("}") ? "} " : ""
             out.push(lead + "else if (" + elifM[1] + ") {" + elifM[2])
             continue
         }
-        const ifM = new RegExp("^if\\s+(.+?)\\s*\\{(.*)$").exec(norm)
+        const ifM = /^if\s+(.+?)\s*\{(.*)$/.exec(norm)
         if ifM {
             out.push("if (" + ifM[1] + ") {" + ifM[2])
             continue
         }
 
-        const constTyped = new RegExp("^const\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*:\\s*[^=]+=\\s*(.+)$").exec(norm)
+        const constTyped = /^const\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*[^=]+=\s*(.+)$/.exec(norm)
         if constTyped {
             declaredVars.add(constTyped[1])
             out.push("const " + constTyped[1] + " = " + constTyped[2])
             continue
         }
-        const constPlain = new RegExp("^const\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(.+)$").exec(norm)
+        const constPlain = /^const\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/.exec(norm)
         if constPlain {
             declaredVars.add(constPlain[1])
             out.push("const " + constPlain[1] + " = " + constPlain[2])
             continue
         }
-        const varTyped = new RegExp("^([A-Za-z_][A-Za-z0-9_]*)\\s*:\\s*[^=]+=\\s*(.+)$").exec(norm)
+        const varTyped = /^([A-Za-z_][A-Za-z0-9_]*)\s*:\s*[^=]+=\s*(.+)$/.exec(norm)
         if varTyped {
             declaredVars.add(varTyped[1])
             out.push("let " + varTyped[1] + " = " + varTyped[2])
             continue
         }
-        const varPlain = new RegExp("^([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*([^=].*)$").exec(norm)
+        const varPlain = /^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^=].*)$/.exec(norm)
         if varPlain && !declaredVars.has(varPlain[1]) && varPlain[1] !== "this" {
             declaredVars.add(varPlain[1])
             out.push("let " + varPlain[1] + " = " + varPlain[2])
@@ -385,7 +385,7 @@ export func runUpInBrowser(source) {
     const format = function(tmpl) {
         const args = Array.from(arguments).slice(1)
         let idx = 0
-        return String(tmpl).replace(new RegExp("\\{\\}", "g"), () => {
+        return String(tmpl).replace(/\{\}/g, () => {
             if idx < args.length {
                 const v = args[idx]
                 idx += 1

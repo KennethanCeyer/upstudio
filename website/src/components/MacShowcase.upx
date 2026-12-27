@@ -1369,7 +1369,7 @@ export func MacShowcase({ theme }) {
                                 </div>
 
                                 <div className="ide-remote-sub tnum">
-                                    dev@10.24.0.18:/srv/upstudio  |  up 0.5.7
+                                    dev@10.24.0.18:/srv/upstudio  |  up 0.5.8
                                 </div>
 
                                 <div className="ide-remote-ports">

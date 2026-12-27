@@ -1,5 +1,6 @@
 # upstudio/src/core/viewer.up - Specialized file viewers: Code, Image, JSON, CSV, Plain Text, Binary
 
+import csv
 import file
 import path
 import json
@@ -374,10 +375,33 @@ func parseCsvRow(line: str, delimByte: int) -> List<str> {
 func parseCsvTable(raw: str, delimiter: str) -> CsvTable {
     d = delimiter
     if d == "" { d = "," }
-    db = d.byteAt(0)
-    lines = raw.split("\n")
     headers: List<str> = []
     rows: List<List<str>> = []
+    if d == "," || d == "\t" {
+        parsedDoc = d == "\t" ? csv.parseTsv(raw) : csv.parse(raw)
+        if parsedDoc.isValid() && parsedDoc.kind() == "array" {
+            for i in range(parsedDoc.len()) {
+                rowJson = parsedDoc.at(i)
+                if rowJson.kind() != "array" { continue }
+                cols: List<str> = []
+                hasContent = false
+                for c in range(rowJson.len()) {
+                    cell = rowJson.at(c).asStr()
+                    if cell.trim() != "" { hasContent = true }
+                    cols.push(cell)
+                }
+                if !hasContent && len(cols) <= 1 { continue }
+                if len(headers) == 0 {
+                    headers = cols
+                } else {
+                    rows.push(cols)
+                }
+            }
+            return CsvTable(headers, rows, d)
+        }
+    }
+    db = d.byteAt(0)
+    lines = raw.split("\n")
     for i in range(len(lines)) {
         ln = lines[i].trim()
         if ln == "" { continue }

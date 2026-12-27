@@ -95,14 +95,11 @@ func parseHexRange(s: str, start: int, count: int) -> int {
 }
 
 func hexDigitUpper(n: int) -> str {
-    v = clamp(n, 0, 15)
-    digits = "0123456789ABCDEF"
-    return digits.readN(v, 1).toStr()
+    return format("{:X}", clamp(n, 0, 15))
 }
 
 func formatByteHex(v: int) -> str {
-    c = clamp(v, 0, 255)
-    return hexDigitUpper(c / 16) + hexDigitUpper(c % 16)
+    return format("{:02X}", clamp(v, 0, 255))
 }
 
 func colorRed(rgb: int) -> int { return (rgb / 65536) & 255 }

@@ -80,24 +80,9 @@ func readProcSelfMinorFaults() -> int {
 }
 
 func readLiveProcessRssMb() -> float {
-    if file.exists("/proc/self/statm") {
-        txt = file.readAll("/proc/self/statm").trim()
-        parts = txt.split(" ")
-        if len(parts) >= 2 {
-            pages = parts[1].toInt()
-            if pages > 0 {
-                return float(pages * 4) / 1024.0
-            }
-        }
-    }
-    if platformCurrentOs() == "windows" {
-        return 18.4
-    }
-    # macOS / POSIX fallback via ps -o rss=
-    raw = process.run(["ps", "-o", "rss=", "-p", str(os.pid())]).stdout().trim()
-    kib = raw.toInt()
-    if kib > 0 {
-        return float(kib) / 1024.0
+    rss = os.rssBytes()
+    if rss > 0 {
+        return float(rss) / 1048576.0
     }
     return 18.4
 }
