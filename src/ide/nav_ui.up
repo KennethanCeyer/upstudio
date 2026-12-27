@@ -162,7 +162,7 @@ func handleNavPopupKey(app: UpStudioApp, keyName: str, ch: str) -> bool {
         return true
     }
     if ch != "" {
-        app.layout.navPopupQuery = app.layout.navPopupQuery + ch
+        app.layout.navPopupQuery += ch
         app.layout.navSelectedIdx = 0
         return true
     }

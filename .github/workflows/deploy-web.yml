@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 env:
-  UP_VERSION: "0.5.9"
+  UP_VERSION: "0.5.10"
 
 permissions:
   contents: read
@@ -30,7 +30,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
-      - name: Install standalone up v0.5.9 for 100% snippet verification
+      - name: Install standalone up v0.5.10 for 100% snippet verification
         shell: bash
         run: |
           set -euo pipefail

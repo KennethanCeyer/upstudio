@@ -1,8 +1,11 @@
 # upstudio/tests/debugger_parity_test.up - Visual Studio / JetBrains debugger parity tests (expression evaluator, conditional/hit/log/func/exception breakpoints, VariableNode tree, frame switching, watches, REPL, DataTips, udb/DAP & UI)
 
 import file
+import json
 import path
 import VariableNode, flattenVariableTree, diffVariableTrees, parseStructuredChildren, evalDebugExpr, evalHitCondition, formatLogpoint from toolchain.debug_eval
+import Breakpoint, breakpointsFilePath from toolchain.dap_breakpoints
+import dapFrame, dapFindFrom, dapUnframe, dapBuildSetBreakpointsFull, dapParseInitCaps, dapParseFramesBody, dapIsMemoryStatsArray, dapParseVariableNodes from toolchain.dap_transport
 import DebugController from toolchain.debugger
 import UpStudioApp from ide.studio_app
 import buildIdeScene, handleIdeClick, handleIdeRightClick, handleIdeKeyWithMods from ide.ide_scene
@@ -640,4 +643,78 @@ test "M5-Polish: DAP Content-Length request builders (next/stepIn/stepOut/contin
     assertEq(res.exitedCode, 0)
     assertTrue(res.terminated)
     file.remove(tmpFile)
+}
+
+test "cross-platform DAP transport framing, capability/frame/var parsers, and Breakpoint badge/spec coverage" {
+    assertEq(breakpointsFilePath("   "), "")
+    assertTrue(breakpointsFilePath("/ws").contains("breakpoints.json"))
+
+    bpLine = Breakpoint(1, "src/main.up", 12, "", "x > 5")
+    bpLine.hitCondition = ">= 3"
+    assertTrue(bpLine.isConditional())
+    assertFalse(bpLine.isLogpoint())
+    assertFalse(bpLine.isFunction())
+    assertFalse(bpLine.isException())
+    assertEq(bpLine.badgeKind(), "conditional")
+    assertTrue(bpLine.toSpec().contains("src/main.up:12") && bpLine.toSpec().contains("if x > 5") && bpLine.toSpec().contains("hit >= 3"))
+
+    bpLog = Breakpoint(2, "src/main.up", 18, "", "")
+    bpLog.logMessage = "val={x}"
+    assertEq(bpLog.badgeKind(), "logpoint")
+    assertTrue(bpLog.toSpec().contains("log \"val={x}\""))
+
+    bpFn = Breakpoint(3, "", 0, "handleReq", "")
+    assertTrue(bpFn.isFunction())
+    assertEq(bpFn.badgeKind(), "function")
+
+    bpExc = Breakpoint(4, "", 0, "", "")
+    bpExc.exceptionFilter = "uncaught"
+    assertTrue(bpExc.isException())
+    assertEq(bpExc.badgeKind(), "exception")
+    assertEq(bpExc.toSpec(), "exception:uncaught")
+
+    bpDis = Breakpoint(5, "src/main.up", 25, "", "")
+    bpDis.enabled = false
+    assertEq(bpDis.badgeKind(), "disabled")
+
+    bpPlain = Breakpoint(6, "src/main.up", 30, "", "")
+    assertEq(bpPlain.badgeKind(), "normal")
+
+    # dapFindFrom bounds & dapUnframe LF/CRLF/malformed streams
+    assertEq(dapFindFrom("abc", "b", -1), -1)
+    assertEq(dapFindFrom("abc", "b", 99), -1)
+    assertEq(dapFindFrom("abc", "z", 0), -1)
+    assertEq(dapFindFrom("abcabc", "b", 2), 4)
+    lfFrame = "Content-Length: 9\n\n{\"ok\": 1}" + dapFrame("{\"ok\":2}") + "Content-Length: 999\r\n\r\ntrunc"
+    msgs = dapUnframe(lfFrame)
+    assertEq(len(msgs), 2)
+    assertEq(msgs[0], "{\"ok\": 1}")
+    assertEq(msgs[1], "{\"ok\":2}")
+
+    # dapBuildSetBreakpointsFull skips disabled/line<=0 and includes condition/hit/log
+    fullReq = dapBuildSetBreakpointsFull(7, "src/main.up", [bpLine, bpLog, bpDis, bpFn])
+    assertTrue(fullReq.contains("\"condition\":\"x > 5\"") && fullReq.contains("\"hitCondition\":\">= 3\"") && fullReq.contains("\"logMessage\":\"val={x}\""))
+
+    # dapParseInitCaps non-object guard + full caps
+    emptyCaps = dapParseInitCaps(json.parse("[]"))
+    assertFalse(emptyCaps.supportsConfigDone)
+    fullCaps = dapParseInitCaps(json.parse("{\"supportsConfigurationDoneRequest\":true,\"supportsFunctionBreakpoints\":true,\"supportsConditionalBreakpoints\":true,\"supportsEvaluateForHovers\":true,\"supportsTerminateRequest\":true,\"supportsSetVariable\":true}"))
+    assertTrue(fullCaps.supportsConfigDone && fullCaps.supportsFuncBreakpoints && fullCaps.supportsCondBreakpoints && fullCaps.supportsEvaluateForHovers && fullCaps.supportsTerminate && fullCaps.supportsSetVariable)
+
+    # dapParseFramesBody, dapIsMemoryStatsArray, dapParseVariableNodes
+    assertEq(len(dapParseFramesBody(json.parse("{}"), "fallback.up")), 0)
+    frames = dapParseFramesBody(json.parse("{\"stackFrames\":[{\"name\":\"main\",\"line\":14,\"source\":{\"path\":\"src/app.up\"}},{\"name\":\"leaf\",\"line\":0}]}"), "fallback.up")
+    assertEq(len(frames), 2)
+    assertEq(frames[0].filePath, "src/app.up")
+    assertEq(frames[1].filePath, "fallback.up")
+    assertEq(frames[1].line, 1)
+
+    assertFalse(dapIsMemoryStatsArray(json.parse("[]")))
+    assertTrue(dapIsMemoryStatsArray(json.parse("[{\"name\":\"liveObjects\",\"value\":\"3\"},{\"name\":\"rssKiB\",\"value\":\"120\"}]")))
+    assertFalse(dapIsMemoryStatsArray(json.parse("[{\"name\":\"x\",\"value\":\"1\"}]")))
+
+    vnodes = dapParseVariableNodes(json.parse("[{\"name\":\"items\",\"value\":\"[1, 2]\",\"type\":\"List<int>\",\"memoryReference\":\"0x10\"}]"))
+    assertEq(len(vnodes), 1)
+    assertEq(vnodes[0].typeName, "List<int>")
+    assertEq(len(vnodes[0].children), 2)
 }

@@ -31,7 +31,7 @@ func parseFloatText(raw: str) -> float {
             if !inFrac {
                 whole = whole * 10.0 + d
             } else {
-                frac = frac + d * scale
+                frac += d * scale
                 scale = scale * 0.1
             }
         } else if b == 46 && !inFrac {

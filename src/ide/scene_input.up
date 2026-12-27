@@ -83,7 +83,7 @@ func handleTopModalKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, a
                 return 1
             }
             if ch != "" && !cmdMod && !ctrlMod {
-                app.layout.settingsEditDraft = app.layout.settingsEditDraft + ch
+                app.layout.settingsEditDraft += ch
                 return 1
             }
             return 0
@@ -104,7 +104,7 @@ func handleTopModalKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool, a
                 return 1
             }
             if ch != "" && !cmdMod && !ctrlMod {
-                app.layout.settingsSearchQuery = app.layout.settingsSearchQuery + ch
+                app.layout.settingsSearchQuery += ch
                 return 1
             }
         }
@@ -235,9 +235,9 @@ func handlePopupAndRefactorKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod:
         }
         if ch != "" && app.refactorMode != "migration" && app.refactorMode != "optimizeImports" {
             if app.refactorMode == "changeSignature" && app.changeSigEditingReturn {
-                app.changeSigReturnType = app.changeSigReturnType + ch
+                app.changeSigReturnType += ch
             } else {
-                app.refactorInputDraft = app.refactorInputDraft + ch
+                app.refactorInputDraft += ch
             }
             _ = app.refreshActiveRefactorPlan()
             return 1
@@ -298,7 +298,7 @@ func handleInlineDraftKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool
             return 1
         }
         if ch != "" && !cmdMod && !ctrlMod {
-            app.debugger.editVarDraft = app.debugger.editVarDraft + ch
+            app.debugger.editVarDraft += ch
             return 1
         }
         return 0
@@ -320,7 +320,7 @@ func handleInlineDraftKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool
             return 1
         }
         if ch != "" && !cmdMod && !ctrlMod {
-            app.debugger.watchDraft = app.debugger.watchDraft + ch
+            app.debugger.watchDraft += ch
             return 1
         }
         return 0
@@ -342,7 +342,7 @@ func handleInlineDraftKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: bool
             return 1
         }
         if ch != "" {
-            app.terminals.renameDraft = app.terminals.renameDraft + ch
+            app.terminals.renameDraft += ch
             return 1
         }
         return 0
@@ -594,7 +594,7 @@ func handlePaletteAndFindKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: b
             return 1
         }
         if ch != "" {
-            app.paletteQuery = app.paletteQuery + ch
+            app.paletteQuery += ch
             app.layout.paletteSelectedIdx = 0
             app.layout.paletteScroll = 0
             return 1
@@ -628,9 +628,9 @@ func handlePaletteAndFindKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: b
         }
         if ch != "" {
             if app.layout.findReplaceOpen && app.layout.findFocusedField == "replace" {
-                app.layout.findReplaceQuery = app.layout.findReplaceQuery + ch
+                app.layout.findReplaceQuery += ch
             } else {
-                app.layout.findQuery = app.layout.findQuery + ch
+                app.layout.findQuery += ch
             }
             return 1
         }
@@ -692,7 +692,7 @@ func handleWsSearchAndGitKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: b
             return 1
         }
         if ch != "" {
-            app.profiler.flameFilter = app.profiler.flameFilter + ch
+            app.profiler.flameFilter += ch
             return 1
         }
     }
@@ -709,7 +709,7 @@ func handleWsSearchAndGitKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: b
             return 1
         }
         if ch != "" && !cmdMod && !ctrlMod {
-            app.testExplorer.filterQuery = app.testExplorer.filterQuery + ch
+            app.testExplorer.filterQuery += ch
             return 1
         }
     }
@@ -730,7 +730,7 @@ func handleWsSearchAndGitKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod: b
             return 1
         }
         if ch != "" && !cmdMod && !ctrlMod {
-            app.layout.problemsSearchQuery = app.layout.problemsSearchQuery + ch
+            app.layout.problemsSearchQuery += ch
             app.layout.problemsActiveIdx = -1
             return 1
         }
@@ -778,7 +778,7 @@ func handleAgentDebugAndTermKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod
             return 1
         }
         if ch != "" {
-            app.debugger.consoleInput = app.debugger.consoleInput + ch
+            app.debugger.consoleInput += ch
             return 1
         }
     }
@@ -816,7 +816,7 @@ func handleAgentDebugAndTermKeys(app: UpStudioApp, keyName: str, ch: str, cmdMod
             return 1
         }
         if ch != "" && !cmdMod && !ctrlMod {
-            t.inputBuf = t.inputBuf + ch
+            t.inputBuf += ch
             t.scrollToBottom()
             return 1
         }

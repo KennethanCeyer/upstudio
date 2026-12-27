@@ -13,7 +13,7 @@
   <a href="https://github.com/KennethanCeyer/upstudio/actions/workflows/ci.yml"><img src="./docs/assets/badge_tests.svg" alt="Tests" /></a>
   <a href="./scripts/test_all.sh"><img src="./docs/assets/badge_coverage.svg" alt="Coverage" /></a>
   <a href="https://github.com/KennethanCeyer/upstudio/releases/latest"><img src="https://img.shields.io/github/v/release/KennethanCeyer/upstudio?style=flat&labelColor=222222&color=555555" alt="Latest Release" /></a>
-  <a href="https://github.com/KennethanCeyer/up/releases/tag/v0.5.8"><img src="https://img.shields.io/badge/toolchain-up%200.5.8-555555?style=flat&labelColor=222222" alt="up 0.5.8 Toolchain" /></a>
+  <a href="https://github.com/KennethanCeyer/up/releases/tag/v0.5.8"><img src="https://img.shields.io/badge/toolchain-up%200.5.8-555555?style=flat&labelColor=222222" alt="up 0.5.10 Toolchain" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-555555?style=flat&labelColor=222222" alt="License" /></a>
   <a href="https://upstudio.uplang.dev"><img src="https://img.shields.io/badge/docs-upstudio.uplang.dev-555555?style=flat&labelColor=222222" alt="Docs" /></a>
 </p>

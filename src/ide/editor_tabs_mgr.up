@@ -80,7 +80,7 @@ class UnsavedPromptState {
         lim = min(3, len(this.dirtyTitles))
         for i in range(lim) {
             if i > 0 { shown = shown + ", " }
-            shown = shown + this.dirtyTitles[i]
+            shown += this.dirtyTitles[i]
         }
         if len(this.dirtyTitles) > lim {
             shown = shown + " +" + str(len(this.dirtyTitles) - lim) + " more"

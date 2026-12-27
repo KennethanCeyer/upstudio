@@ -796,7 +796,7 @@ class DebugController {
         if evName == "output" {
             if obj.has("body") && obj.get("body").has("output") {
                 chunk = obj.get("body").get("output").asStr()
-                this.dapStdout = this.dapStdout + chunk
+                this.dapStdout += chunk
                 if chunk.trim() != "" { this.consoleEntries.push(ConsoleEntry("system", "stdout", chunk.trim())) }
             }
             return true

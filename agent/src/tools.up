@@ -307,7 +307,7 @@ class ToolRegistry {
         out = res.stdout()
         if res.stderr() != "" {
             if out != "" && !out.endsWith("\n") { out = out + "\n" }
-            out = out + res.stderr()
+            out += res.stderr()
         }
         return ToolResult(callId, "bash", true, out, "", false, max(0, time.nowMs() - t0))
     }
@@ -348,7 +348,7 @@ class ToolRegistry {
         out = res.stdout()
         if res.stderr() != "" {
             if out != "" && !out.endsWith("\n") { out = out + "\n" }
-            out = out + res.stderr()
+            out += res.stderr()
         }
         return ToolResult(callId, "lsp_check", true, out.trim(), "", false, max(0, time.nowMs() - t0))
     }
