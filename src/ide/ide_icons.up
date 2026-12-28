@@ -12,15 +12,29 @@ func remixClassName(name: str) -> str {
     return remixIconClass(name)
 }
 
+func ideResolveIconData(name: str) -> str {
+    data = remixIconPolys(name)
+    if data == "" { data = remixIconPolys("code") }
+    return data
+}
+
+func ideParseIconPoint(tok: str, x: float, y: float, scale: float, flipWinH: float) -> List<float> {
+    comma = tok.indexOf(",")
+    if comma <= 0 { return List<float>() }
+    ix = tok.readN(0, comma).toStr().toInt()
+    iy = tok.readN(comma + 1, len(tok) - comma - 1).toStr().toInt()
+    px = x + float(ix) * scale
+    py = y + float(iy) * scale
+    if flipWinH > 0.0 { py = flipWinH - py }
+    return [px, py]
+}
+
 func drawVectorIconMac(cg: Ptr, winH: float, name: str, x: float, y: float, sz: float, col: int) -> nil {
     drawVectorIconMacAlpha(cg, winH, name, x, y, sz, col, 1.0)
 }
 
 func drawVectorIconMacAlpha(cg: Ptr, winH: float, name: str, x: float, y: float, sz: float, col: int, alpha: float) -> nil {
-    data = remixIconPolys(name)
-    if data == "" {
-        data = remixIconPolys("code")
-    }
+    data = ideResolveIconData(name)
     if data == "" { return }
     scale = sz / 240.0
     macSetHexFill(cg, col, alpha)
@@ -33,23 +47,16 @@ func drawVectorIconMacAlpha(cg: Ptr, winH: float, name: str, x: float, y: float,
         pts = sp.split(" ")
         started = false
         for p in range(len(pts)) {
-            tok = pts[p]
-            comma = tok.indexOf(",")
-            if comma <= 0 { continue }
-            ix = tok.readN(0, comma).toStr().toInt()
-            iy = tok.readN(comma + 1, len(tok) - comma - 1).toStr().toInt()
-            px = x + float(ix) * scale
-            py = winH - (y + float(iy) * scale)
+            xy = ideParseIconPoint(pts[p], x, y, scale, winH)
+            if len(xy) < 2 { continue }
             if !started {
-                macCgMoveTo(cg, px, py)
+                macCgMoveTo(cg, xy[0], xy[1])
                 started = true
             } else {
-                macCgLineTo(cg, px, py)
+                macCgLineTo(cg, xy[0], xy[1])
             }
         }
-        if started {
-            macCgClosePath(cg)
-        }
+        if started { macCgClosePath(cg) }
     }
     macCgFillPath(cg)
 }
@@ -59,10 +66,7 @@ func drawVectorIconCairo(cr: Ptr, name: str, x: float, y: float, sz: float, col:
 }
 
 func drawVectorIconCairoAlpha(cr: Ptr, name: str, x: float, y: float, sz: float, col: int, alpha: float) -> nil {
-    data = remixIconPolys(name)
-    if data == "" {
-        data = remixIconPolys("code")
-    }
+    data = ideResolveIconData(name)
     if data == "" { return }
     scale = sz / 240.0
     lxCairoSetHex(cr, col, alpha)
@@ -75,23 +79,16 @@ func drawVectorIconCairoAlpha(cr: Ptr, name: str, x: float, y: float, sz: float,
         pts = sp.split(" ")
         started = false
         for p in range(len(pts)) {
-            tok = pts[p]
-            comma = tok.indexOf(",")
-            if comma <= 0 { continue }
-            ix = tok.readN(0, comma).toStr().toInt()
-            iy = tok.readN(comma + 1, len(tok) - comma - 1).toStr().toInt()
-            px = x + float(ix) * scale
-            py = y + float(iy) * scale
+            xy = ideParseIconPoint(pts[p], x, y, scale, 0.0)
+            if len(xy) < 2 { continue }
             if !started {
-                lxCairoMoveTo(cr, px, py)
+                lxCairoMoveTo(cr, xy[0], xy[1])
                 started = true
             } else {
-                lxCairoLineTo(cr, px, py)
+                lxCairoLineTo(cr, xy[0], xy[1])
             }
         }
-        if started {
-            lxCairoClosePath(cr)
-        }
+        if started { lxCairoClosePath(cr) }
     }
     lxCairoFill(cr)
 }

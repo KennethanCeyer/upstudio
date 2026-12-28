@@ -4,7 +4,7 @@ import file
 import json
 import os
 import path
-import parseFloatText, readProcSelfCpuTicks, readProcSelfMinorFaults, readLiveProcessRssMb, readMacHostCpuPct, TelemetrySample, TimelineEvent, HeapAllocEntry, HeapSnapshot, computeHeapDiff, parseMemHistogram, splitWsTokens, formatHeapRetentionSummary from toolchain.profiler_heap
+import parseFloatText, parseProcStatCpuTicks, parseProcStatMinorFaults, readProcSelfCpuTicks, readProcSelfMinorFaults, readLiveProcessRssMb, readMacHostCpuPct, TelemetrySample, TimelineEvent, HeapAllocEntry, HeapSnapshot, computeHeapDiff, parseMemHistogram, splitWsTokens, formatHeapRetentionSummary from toolchain.profiler_heap
 import FlameNode, ProfilerController, parseFlameTree, assignFlameLayout, baseSymbolName from toolchain.profiler
 import UpStudioApp from ide.studio_app
 import buildIdeScene, handleIdeClick, handleIdeKey from ide.ide_scene
@@ -28,6 +28,13 @@ test "real OS process telemetry, float parser, anomaly markers, and time-range w
     assertGe(ticks, -1)
     assertGe(readProcSelfMinorFaults(), 0)
     assertGt(readMacHostCpuPct(), 0.0)
+    sampleStat = "1234 (upstudio app) S 1 2 3 4 5 6 77 8 9 10 15 25 16 17"
+    assertEq(parseProcStatCpuTicks(sampleStat), 40)
+    assertEq(parseProcStatCpuTicks("invalid"), -1)
+    assertEq(parseProcStatCpuTicks("1234 (x) S 1 2"), -1)
+    assertEq(parseProcStatMinorFaults(sampleStat), 77)
+    assertEq(parseProcStatMinorFaults("invalid"), 0)
+    assertEq(parseProcStatMinorFaults("1234 (x) S 1 2"), 0)
 
     prof = ProfilerController(3, 1)
     prof.recordFrameLatency(6.4)

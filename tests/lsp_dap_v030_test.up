@@ -6,6 +6,7 @@ import path
 import json
 import LspClient, LspTextEdit, decodeSemanticTokens, applyLspTextEdits from toolchain.lsp_client
 import DebugController, dapFrameMessage, dapUnframeMessages, dapIndexOfFrom from toolchain.debugger
+import ideHasRemixIcon, remixClassName, ideResolveIconData, ideParseIconPoint from ide.ide_icons
 
 func mkV030Tmp(tag: str) -> str {
     d = path.join(file.tempDir(), "upstudio_v030_" + tag + "_" + str(os.pid()))
@@ -24,7 +25,7 @@ test "live up v0.3.0 LSP semantic tokens, inlay hints, rename, formatting, works
     summary = client.probeV030Capabilities(dir, fp, src, "calc", 9, 10, "computeTotal")
     assertTrue(summary.ok)
     assertEq(summary.serverName, "up-lsp")
-    assertEq(summary.serverVersion, "0.5.11")
+    assertEq(summary.serverVersion, "0.5.12")
     assertTrue(client.capabilities.hover)
     assertTrue(client.capabilities.inlayHint)
     assertTrue(client.capabilities.completion)
@@ -115,6 +116,19 @@ test "live up v0.3.0 LSP semantic tokens, inlay hints, rename, formatting, works
     assertEq(len(client.parseWorkspaceSymbolsResult(json.parse("{}"))), 0)
     assertEq(len(client.parseCodeActionsResult(json.parse("{}"))), 0)
     client.parseInitializeResult(json.parse("[]"))
+
+    # Cross-platform Remix icon polygon parsing helpers
+    assertTrue(ideHasRemixIcon("code"))
+    assertTrue(len(remixClassName("code")) > 0)
+    assertTrue(len(ideResolveIconData("code")) > 0)
+    assertTrue(len(ideResolveIconData("__missing_icon__")) > 0)
+    assertEq(len(ideParseIconPoint("bad", 0.0, 0.0, 0.1, 0.0)), 0)
+    pNorm = ideParseIconPoint("100,200", 10.0, 20.0, 0.1, 0.0)
+    assertEq(len(pNorm), 2)
+    assertEq(pNorm[0], 20.0)
+    assertEq(pNorm[1], 40.0)
+    pFlip = ideParseIconPoint("100,200", 10.0, 20.0, 0.1, 100.0)
+    assertEq(pFlip[1], 60.0)
 
     file.remove(fp)
 }
