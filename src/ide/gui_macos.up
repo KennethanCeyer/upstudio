@@ -3,6 +3,7 @@
 import c
 import os
 import time
+import math
 import writeRgbaPng from upkit.native.term_state
 import UpStudioApp from ide.studio_app
 import IdeScene, macMonoPointSize from ide.scene_types
@@ -208,7 +209,7 @@ class MacIdeCtx {
             } else if cmd.kind == "circle" {
                 macSetHexFill(cg, cmd.color, cmd.alpha)
                 macCgBeginPath(cg)
-                macCgAddArc(cg, cmd.x, winH - cmd.y, cmd.r, 0.0, 6.283185307179586, 0)
+                macCgAddArc(cg, cmd.x, winH - cmd.y, cmd.r, 0.0, math.tau(), 0)
                 macCgFillPath(cg)
             } else if cmd.kind == "upLogo" {
                 macSetHexFill(cg, cmd.color, 1.0)

@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  UP_VERSION: "0.5.10"
+  UP_VERSION: "0.5.11"
 
 jobs:
   test-and-build:
@@ -25,7 +25,7 @@ jobs:
           - label: Linux x86_64
             os: ubuntu-latest
           - label: macOS arm64
-            os: macos-15
+            os: macos-latest
           - label: Windows x86_64
             os: windows-latest
     runs-on: ${{ matrix.os }}
@@ -41,17 +41,17 @@ jobs:
           repository: KennethanCeyer/upkit
           path: upkit
 
-      - name: Install standalone up v0.5.10 (Unix)
+      - name: Install standalone up v0.5.11 (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL "https://raw.githubusercontent.com/KennethanCeyer/up/v${UP_VERSION}/install.sh" | UP_VERSION="${UP_VERSION}" sh
+          curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "https://raw.githubusercontent.com/KennethanCeyer/up/v${UP_VERSION}/install.sh" | UP_VERSION="${UP_VERSION}" sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/up" version --verbose
           "$HOME/.local/bin/up" env
 
-      - name: Install standalone up v0.5.10 (Windows)
+      - name: Install standalone up v0.5.11 (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -103,11 +103,11 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
-      - name: Install standalone up v0.5.10 for 100% snippet verification
+      - name: Install standalone up v0.5.11 for 100% snippet verification
         shell: bash
         run: |
           set -euo pipefail
-          curl -fsSL "https://raw.githubusercontent.com/KennethanCeyer/up/v${UP_VERSION}/install.sh" | UP_VERSION="${UP_VERSION}" sh
+          curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "https://raw.githubusercontent.com/KennethanCeyer/up/v${UP_VERSION}/install.sh" | UP_VERSION="${UP_VERSION}" sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/up" version
       - name: Build and verify website

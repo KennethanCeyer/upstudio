@@ -2,10 +2,12 @@
 
 import os
 import file
+import bytes
 import path
 import process
 import ExtensionManager, parseExtensionManifestFile from extensions.manager
 import ModuleBus, formatUpSource, isUnsafeTerminalCmd from extensions.modules
+import detectViewerKind, inspectImageFile from core.viewer
 import ProjectIndexer from core.indexer
 import shQuote, stderrNullRedir from core.git_client
 
@@ -137,4 +139,71 @@ test "cross-OS git-lens module and ProjectIndexer git status and diff marks" {
     assertTrue(len(marks) >= 1)
 
     _ = file.removeAll(repoDir)
+}
+
+test "viewer format detection and image header inspection across SVG/PNG/GIF/JPEG/WEBP" {
+    dir = mkExtTmp("viewer_hdr")
+    assertEq(detectViewerKind("photo.png"), "image")
+    assertEq(detectViewerKind("cfg.json"), "json")
+    assertEq(detectViewerKind("rows.csv"), "csv")
+    assertEq(detectViewerKind("readme.md"), "markdown")
+    assertEq(detectViewerKind("notes.txt"), "text")
+    assertEq(detectViewerKind("main.up"), "code")
+    assertEq(detectViewerKind("Makefile.unknownext"), "text")
+
+    assertFalse(inspectImageFile(path.join(dir, "missing.png")).valid)
+
+    svgWh = path.join(dir, "a.svg")
+    file.writeAll(svgWh, "<svg width=\"320\" height=\"180\"></svg>")
+    iSvg1 = inspectImageFile(svgWh)
+    assertTrue(iSvg1.valid)
+    assertEq(iSvg1.width, 320)
+    assertEq(iSvg1.height, 180)
+
+    svgVb = path.join(dir, "b.svg")
+    file.writeAll(svgVb, "<svg viewBox=\"0 0 640 480\"></svg>")
+    iSvg2 = inspectImageFile(svgVb)
+    assertTrue(iSvg2.valid)
+    assertEq(iSvg2.width, 640)
+    assertEq(iSvg2.height, 480)
+
+    pngP = path.join(dir, "c.png")
+    pngB = bytes.alloc(24)
+    pngB.set(0, 137); pngB.set(1, 80); pngB.set(2, 78); pngB.set(3, 71)
+    pngB.set(19, 16); pngB.set(23, 8)
+    file.writeBytes(pngP, pngB)
+    iPng = inspectImageFile(pngP)
+    assertTrue(iPng.valid)
+    assertEq(iPng.format, "PNG")
+    assertEq(iPng.width, 16)
+    assertEq(iPng.height, 8)
+
+    gifP = path.join(dir, "d.gif")
+    gifB = bytes.alloc(10)
+    gifB.set(0, 71); gifB.set(1, 73); gifB.set(2, 70)
+    gifB.set(6, 32); gifB.set(8, 24)
+    file.writeBytes(gifP, gifB)
+    iGif = inspectImageFile(gifP)
+    assertTrue(iGif.valid)
+    assertEq(iGif.format, "GIF")
+    assertEq(iGif.width, 32)
+    assertEq(iGif.height, 24)
+
+    jpgP = path.join(dir, "e.jpg")
+    jpgB = bytes.alloc(4)
+    jpgB.set(0, 255); jpgB.set(1, 216)
+    file.writeBytes(jpgP, jpgB)
+    assertEq(inspectImageFile(jpgP).format, "JPEG")
+
+    webpP = path.join(dir, "f.webp")
+    webpB = bytes.alloc(12)
+    webpB.set(0, 82); webpB.set(1, 73); webpB.set(8, 87); webpB.set(9, 69)
+    file.writeBytes(webpP, webpB)
+    assertEq(inspectImageFile(webpP).format, "WEBP")
+
+    unkP = path.join(dir, "g.bin")
+    file.writeAll(unkP, "not an image")
+    assertFalse(inspectImageFile(unkP).valid)
+
+    _ = file.removeAll(dir)
 }

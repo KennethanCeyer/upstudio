@@ -131,7 +131,7 @@ func paintSceneCairo(cr: Ptr, fonts: LinuxIdeFonts, sc: IdeScene, scale: float) 
         } else if cmd.kind == "circle" {
             lxCairoSetHex(cr, cmd.color, cmd.alpha)
             lxCairoNewPath(cr)
-            lxCairoArc(cr, cmd.x, cmd.y, cmd.r, 0.0, 6.283185307179586)
+            lxCairoArc(cr, cmd.x, cmd.y, cmd.r, 0.0, math.tau())
             lxCairoFill(cr)
         } else if cmd.kind == "upLogo" {
             lxCairoSetHex(cr, cmd.color, 1.0)

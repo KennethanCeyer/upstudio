@@ -1,5 +1,6 @@
 # upstudio/src/extensions/modules.up - Zero-copy Module Integration Bus + 6 Built-In Modules
 
+import os
 import time
 import process
 import inspectJsonText, queryJsonPath, parseCsvTable from core.viewer
@@ -221,8 +222,12 @@ class ModuleBus {
             if isUnsafeTerminalCmd(payload) {
                 return ModuleResponse(false, moduleId, command, "", "blocked by upterm safety guardrail: " + payload, max(1, time.nowUs() - t0))
             }
-            out = process.capture(payload + " 2>&1").trimEnd()
-            return ModuleResponse(true, moduleId, command, out, "", max(1, time.nowUs() - t0))
+            argvM = os.platform() == "windows" ? ["cmd", "/d", "/c", payload] : ["sh", "-c", payload]
+            resM = process.run(argvM, "", "", 15000)
+            combM = resM.stdout()
+            if resM.stderr() != "" { combM = combM + resM.stderr() }
+            out = combM.trimEnd()
+            return ModuleResponse(resM.code() == 0, moduleId, command, out, resM.code() == 0 ? "" : "exit code " + str(resM.code()), max(1, time.nowUs() - t0))
         }
 
         return ModuleResponse(false, moduleId, command, "", "unsupported command: " + command, max(1, time.nowUs() - t0))
