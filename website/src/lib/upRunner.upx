@@ -168,6 +168,7 @@ func normalizeExpr(line, classNames) {
         s = s.replace(/\bnil\b/g, "null")
         s = s.replace(/\?:/g, "??")
         s = s.replace(/\.sort\(\)/g, ".__upSort()")
+        s = s.replace(/\.clone\(\)/g, ".slice()")
         s = s.replace(/\.len\(\)/g, ".length")
         s = s.replace(/\.contains\(/g, ".includes(")
         s = s.replace(/\.toFloat\(([^)]*)\)/g, ".toFixed($1)")

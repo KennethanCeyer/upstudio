@@ -192,11 +192,11 @@ func astReplaceIdentCodeAware(line: str, oldName: str, newName: str) -> str {
         if b == 34 || b == 39 {
             inStr = true
             quoteCh = b
-            sb.append(line.readN(i, 1).toStr())
+            sb.appendByte(byte(b))
             i += 1
             continue
         }
-        if i + on <= n && line.readN(i, on).toStr() == oldName {
+        if i + on <= n && line.readN(i, on).eqStr(oldName) {
             leftOk = i == 0 || !isWordByte(line.byteAt(i - 1))
             rightOk = (i + on == n) || !isWordByte(line.byteAt(i + on))
             if leftOk && rightOk {
@@ -205,7 +205,7 @@ func astReplaceIdentCodeAware(line: str, oldName: str, newName: str) -> str {
                 continue
             }
         }
-        sb.append(line.readN(i, 1).toStr())
+        sb.appendByte(byte(b))
         i += 1
     }
     return sb.str()
@@ -230,9 +230,9 @@ func astReplaceLocalIdentCodeAware(line: str, oldName: str, newName: str) -> str
             break
         }
         if inStr {
-            sb.append(line.readN(i, 1).toStr())
+            sb.appendByte(byte(b))
             if b == 92 && i + 1 < n {
-                sb.append(line.readN(i + 1, 1).toStr())
+                sb.appendByte(byte(line.byteAt(i + 1)))
                 i += 2
                 continue
             }
@@ -243,11 +243,11 @@ func astReplaceLocalIdentCodeAware(line: str, oldName: str, newName: str) -> str
         if b == 34 || b == 39 {
             inStr = true
             quoteCh = b
-            sb.append(line.readN(i, 1).toStr())
+            sb.appendByte(byte(b))
             i += 1
             continue
         }
-        if i + on <= n && line.readN(i, on).toStr() == oldName {
+        if i + on <= n && line.readN(i, on).eqStr(oldName) {
             leftOk = i == 0 || (!isWordByte(line.byteAt(i - 1)) && line.byteAt(i - 1) != 46)
             rightOk = (i + on == n) || !isWordByte(line.byteAt(i + on))
             if leftOk && rightOk {
@@ -256,7 +256,7 @@ func astReplaceLocalIdentCodeAware(line: str, oldName: str, newName: str) -> str
                 continue
             }
         }
-        sb.append(line.readN(i, 1).toStr())
+        sb.appendByte(byte(b))
         i += 1
     }
     return sb.str()

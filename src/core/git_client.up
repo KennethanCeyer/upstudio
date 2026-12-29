@@ -121,17 +121,11 @@ func stderrNullRedir() -> str {
 
 func hasGitRepo(rootDir: str) -> bool {
     if rootDir == "" || !file.exists(rootDir) { return false }
-    cur = rootDir.replace("\\", "/")
-    while len(cur) > 1 && cur.endsWith("/") {
-        cur = cur.readN(0, len(cur) - 1).toStr()
-    }
+    cur = path.clean(rootDir)
     for _ in range(8) {
         if file.exists(path.join(cur, ".git")) { return true }
-        slash = cur.lastIndexOf("/")
-        if slash < 0 { break }
-        parent = cur.readN(0, slash).toStr()
-        if slash == 0 { parent = "/" }
-        if parent == "" || parent == "." || parent == cur || (len(parent) == 2 && parent.endsWith(":")) { break }
+        parent = path.dir(cur)
+        if parent == "" || parent == "." || parent == cur { break }
         cur = parent
     }
     return false
@@ -670,7 +664,15 @@ class GitClient {
             parts = ln.split("|")
             if len(parts) >= 5 {
                 subj = parts[4]
-                for p in range(5, len(parts)) { subj = subj + "|" + parts[p] }
+                if len(parts) > 5 {
+                    sb = StrBuf()
+                    sb.append(parts[4])
+                    for pi in range(5, len(parts)) {
+                        sb.append("|")
+                        sb.append(parts[pi])
+                    }
+                    subj = sb.str()
+                }
                 this.commits.push(GitCommitInfo(parts[0], parts[1], parts[2], parts[3], subj))
             }
         }

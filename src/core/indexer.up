@@ -105,11 +105,11 @@ func replaceWholeWord(line: str, oldName: str, newName: str) -> str {
     on = len(oldName)
     i = 0
     while i < n {
-        if i + on <= n && line.readN(i, on).toStr() == oldName && isWholeWordAt(line, i, on) {
+        if i + on <= n && line.readN(i, on).eqStr(oldName) && isWholeWordAt(line, i, on) {
             sb.append(newName)
             i += on
         } else {
-            sb.append(line.readN(i, 1).toStr())
+            sb.appendByte(byte(line.byteAt(i)))
             i += 1
         }
     }

@@ -12,7 +12,7 @@ export const GETTING_STARTED_CHAPTERS = [
                 callout: {
                     tone: "tip",
                     title: "Zero-setup native IDE",
-                    body: "If you already have `up` v0.5.11 installed, UpStudio automatically detects `up`, `up lsp`, `up lint`, and `up debug --dap` from your PATH or `upkg.toml` pin without installing extensions."
+                    body: "If you already have `up` v0.5.14 installed, UpStudio automatically detects `up`, `up lsp`, `up lint`, and `up debug --dap` from your PATH or `upkg.toml` pin without installing extensions."
                 },
                 paragraphs: [
                     "Developers migrating from VS Code or JetBrains IDEs will find familiar spatial ergonomics: a collapsible Left Activity Rail (Explorer, Search, Git, Debug, Tests, Outline, Remote SSH, Modules), a central multi-tab editor with optional vertical split and minimap, a Bottom Dock (Problems, Debug Console, Live Profiler, Multi-Tab Terminal), and a Right AI Coding Assistant dock.",
@@ -44,7 +44,7 @@ export const GETTING_STARTED_CHAPTERS = [
                 steps: [
                     {
                         title: "Install the standalone up toolchain and UpStudio",
-                        text: "Install `up` v0.5.11 first so `up lsp`, `up lint`, `up test`, and `up debug --dap` are available, then install UpStudio using the native installer or one-line shell script."
+                        text: "Install `up` v0.5.14 first so `up lsp`, `up lint`, `up test`, and `up debug --dap` are available, then install UpStudio using the native installer or one-line shell script."
                     },
                     {
                         title: "Create or open an up project",
@@ -75,7 +75,7 @@ export const GETTING_STARTED_CHAPTERS = [
                 ],
                 codeTitle: "Recommended workspace structure & upkg.toml",
                 codeLang: "toml",
-                code: "[package]\nname = \"my-service\"\nversion = \"0.1.0\"\nedition = \"2026\"\nentry = \"src/main.up\"\n\n[toolchain]\nup = \"0.5.8\"\n\n# Optional workspace-local IDE files:\n# .upstudio/settings.json     -> team tabSize, formatOnSave, buildProfile\n# .upstudio/launch.json       -> debugger targets & env vars\n# .upstudio/breakpoints.json  -> persisted breakpoints & watches\n# .upstudio/remotes.json      -> non-secret SSH host aliases"
+                code: "[package]\nname = \"my-service\"\nversion = \"0.1.0\"\nedition = \"2026\"\nentry = \"src/main.up\"\n\n[toolchain]\nup = \"0.5.14\"\n\n# Optional workspace-local IDE files:\n# .upstudio/settings.json     -> team tabSize, formatOnSave, buildProfile\n# .upstudio/launch.json       -> debugger targets & env vars\n# .upstudio/breakpoints.json  -> persisted breakpoints & watches\n# .upstudio/remotes.json      -> non-secret SSH host aliases"
             },
             {
                 id: "first-runnable-program",
@@ -112,7 +112,7 @@ export const GETTING_STARTED_CHAPTERS = [
         slug: "installation",
         group: "Getting Started",
         title: "Installation (macOS, Windows, Linux)",
-        subtitle: "Install native bundles (.dmg, .msi/.zip, .deb/.tar.gz), verify SHA-256 checksums, and link up v0.5.11.",
+        subtitle: "Install native bundles (.dmg, .msi/.zip, .deb/.tar.gz), verify SHA-256 checksums, and link up v0.5.14.",
         description: "UpStudio ships signed-ready native binaries for Apple Silicon macOS, Intel macOS, Windows x64, Linux x86_64, and Linux ARM64. Every release artifact is 1.1 to 3.0 MB with zero browser runtime downloads.",
         sections: [
             {
@@ -187,11 +187,11 @@ export const GETTING_STARTED_CHAPTERS = [
             },
             {
                 id: "toolchain-prerequisites",
-                heading: "Installing & Pinning the up v0.5.11 Toolchain",
+                heading: "Installing & Pinning the up v0.5.14 Toolchain",
                 paragraphs: [
                     "UpStudio can edit 21 languages standalone, but live `up` type checking, `up lsp`, `up lint`, `up test --coverage`, and `up debug --dap` require the `up` CLI on your PATH (or configured via `toolchain.upBin` in settings)."
                 ],
-                codeTitle: "Pinning up 0.5.11 and verifying toolchain health",
+                codeTitle: "Pinning up 0.5.14 and verifying toolchain health",
                 codeLang: "bash",
                 code: "# Install standalone up toolchain\ncurl -fsSL https://uplang.dev/install.sh | sh\n\n# Verify active version and project pin\nup version --verbose\nup pin\n\n# Build UpStudio from source (contributors)\ngit clone https://github.com/KennethanCeyer/upstudio.git\ncd upstudio && up build -O3 -o dist/upstudio src/main.up",
                 callout: {

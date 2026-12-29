@@ -42,9 +42,9 @@ class MacIdeCtx {
         this.ctColorKey = macResolveCtAttrKey("kCTForegroundColorAttributeName", "CTForegroundColor")
         this.cfKeyCbs = macResolveCfCallbacks("kCFTypeDictionaryKeyCallBacks")
         this.cfValCbs = macResolveCfCallbacks("kCFTypeDictionaryValueCallBacks")
-        this.fontMono = c.null()
-        this.fontMonoBold = c.null()
-        this.fontMonoSm = c.null()
+        this.fontMono = Ptr.null()
+        this.fontMonoBold = Ptr.null()
+        this.fontMonoSm = Ptr.null()
         this.monoPtSize = 0
         _ = this.syncMonoFontSize(13)
         this.fontUiTitle = this.loadFont("HelveticaNeue-Medium", 13.5)
@@ -56,12 +56,12 @@ class MacIdeCtx {
         this.bufH = 0
         this.scale = 1.0
         this.pixBuf = nil
-        this.cgCtx = c.null()
+        this.cgCtx = Ptr.null()
     }
 
     func loadFont(name: str, sz: float) -> Ptr {
         cf = macCfStr(name)
-        f = macCtFontCreate(cf, sz, c.null())
+        f = macCtFontCreate(cf, sz, Ptr.null())
         macCfRelease(cf)
         return f
     }
@@ -113,7 +113,7 @@ class MacIdeCtx {
         }
         if !this.cgCtx.isNull() {
             macCgContextRelease(this.cgCtx)
-            this.cgCtx = c.null()
+            this.cgCtx = Ptr.null()
         }
         this.pixBuf = nil
         mem = c.alloc(pw * ph * 4)
@@ -138,11 +138,11 @@ class MacIdeCtx {
         comps.writeF64(16, float(colHex & 255) / 255.0)
         comps.writeF64(24, 1.0)
         col = macCgColorCreate(this.colorSpace, comps.ptr())
-        dict = macCfDictCreateMutable(c.null(), 4, this.cfKeyCbs, this.cfValCbs)
+        dict = macCfDictCreateMutable(Ptr.null(), 4, this.cfKeyCbs, this.cfValCbs)
         if !dict.isNull() {
             macCfDictSetValue(dict, this.ctFontKey, font)
             if !col.isNull() { macCfDictSetValue(dict, this.ctColorKey, col) }
-            astr = macCfAttrStrCreate(c.null(), cfStr, dict)
+            astr = macCfAttrStrCreate(Ptr.null(), cfStr, dict)
             if !astr.isNull() {
                 line = macCtLineCreate(astr)
                 if !line.isNull() {
@@ -262,7 +262,7 @@ class MacIdeCtx {
     }
 
     func cleanup() -> nil {
-        if !this.cgCtx.isNull() { macCgContextRelease(this.cgCtx); this.cgCtx = c.null() }
+        if !this.cgCtx.isNull() { macCgContextRelease(this.cgCtx); this.cgCtx = Ptr.null() }
         this.pixBuf = nil
         if !this.fontMono.isNull() { macCfRelease(this.fontMono) }
         if !this.fontMonoBold.isNull() { macCfRelease(this.fontMonoBold) }
@@ -421,8 +421,9 @@ func handleMacStudioKey(app: UpStudioApp, ev: Ptr, allowRawChars: bool) -> bool 
     return false
 }
 
-func macHandleMouseOrFlags(nsApp: Ptr, ime: MacImeHost, app: UpStudioApp, lastScene: IdeScene, ev: Ptr, evType: int, ptBuf: Ptr, winW: int, winH: int, shiftBox: List<bool>) -> bool {
+func macHandleMouseOrFlags(nsApp: Ptr, ime: MacImeHost, app: UpStudioApp, lastScene: IdeScene, ev: Ptr, evType: int, ptBuf: Ptr, winW: int, winH: int, shiftDownIn: bool) -> (bool, bool) {
     dirty = false
+    shiftDown = shiftDownIn
     if evType == 1 || evType == 2 || evType == 3 || evType == 6 || evType == 25 {
         # NSEventTypeLeftMouseDown (1), LeftMouseUp (2), RightMouseDown (3), LeftMouseDragged (6), OtherMouseDown (25)
         if evType == 1 || evType == 3 {
@@ -470,19 +471,19 @@ func macHandleMouseOrFlags(nsApp: Ptr, ime: MacImeHost, app: UpStudioApp, lastSc
         fOther = (fMods & (1048576 | 524288 | 262144)) != 0
         if fOther {
             app.cancelShiftTap()
-            shiftBox[0] = fShift
-        } else if fShift && !shiftBox[0] {
-            shiftBox[0] = true
+            shiftDown = fShift
+        } else if fShift && !shiftDown {
+            shiftDown = true
             app.onShiftKeyDown()
-        } else if !fShift && shiftBox[0] {
-            shiftBox[0] = false
+        } else if !fShift && shiftDown {
+            shiftDown = false
             if app.onShiftKeyUp(time.nowMs()) {
                 macSyncStudioImeCaret(ime, app, winH)
                 dirty = true
             }
         }
     }
-    return dirty
+    return (dirty, shiftDown)
 }
 
 func macHandleKeyDownEvent(nsApp: Ptr, ime: MacImeHost, app: UpStudioApp, ev: Ptr, winH: int) -> bool {
@@ -520,25 +521,26 @@ func macHandleKeyDownEvent(nsApp: Ptr, ime: MacImeHost, app: UpStudioApp, ev: Pt
     return dirty
 }
 
-func macHandleScrollEvent(app: UpStudioApp, lastScene: IdeScene, ev: Ptr, ptBuf: Ptr, winH: int, accumBox: List<float>) -> bool {
+func macHandleScrollEvent(app: UpStudioApp, lastScene: IdeScene, ev: Ptr, ptBuf: Ptr, winH: int, accumIn: float) -> (bool, float) {
+    accum = accumIn
     dy = macInvokeGetF64(ev, "scrollingDeltaY", 0.0)
-    if dy == 0.0 { return false }
+    if dy == 0.0 { return (false, accum) }
     isPrecise = macMsgBool0(ev, macSel("hasPreciseScrollingDeltas")) != 0
     step = 0
     if isPrecise {
-        accumBox[0] = accumBox[0] + dy
-        if accumBox[0] >= 12.0 {
-            step = -clamp(int(accumBox[0] / 12.0), 1, 4)
-            accumBox[0] = 0.0
-        } else if accumBox[0] <= -12.0 {
-            step = clamp(int((0.0 - accumBox[0]) / 12.0), 1, 4)
-            accumBox[0] = 0.0
+        accum += dy
+        if accum >= 12.0 {
+            step = -clamp(int(accum / 12.0), 1, 4)
+            accum = 0.0
+        } else if accum <= -12.0 {
+            step = clamp(int((0.0 - accum) / 12.0), 1, 4)
+            accum = 0.0
         }
     } else {
         step = -2
         if dy < 0.0 { step = 2 }
     }
-    if step == 0 { return false }
+    if step == 0 { return (false, accum) }
     spx = app.hoverX
     spy = app.hoverY
     if macInvokeGetPoint(ev, "locationInWindow", ptBuf) {
@@ -547,7 +549,7 @@ func macHandleScrollEvent(app: UpStudioApp, lastScene: IdeScene, ev: Ptr, ptBuf:
         app.hoverX = spx
         app.hoverY = spy
     }
-    return dispatchIdeScroll(app, lastScene, spx, spy, step)
+    return (dispatchIdeScroll(app, lastScene, spx, spy, step), accum)
 }
 
 func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, autoCloseMs: int) -> int {
@@ -567,7 +569,7 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
     contentView = macMsgPtr0(nsWin, macSel("contentView"))
     macMsgVoidBool(contentView, macSel("setWantsLayer:"), 1)
     layer = macMsgPtr0(contentView, macSel("layer"))
-    macMsgVoid1(nsWin, macSel("makeKeyAndOrderFront:"), c.null())
+    macMsgVoid1(nsWin, macSel("makeKeyAndOrderFront:"), Ptr.null())
     macMsgVoidBool(nsApp, macSel("activateIgnoringOtherApps:"), 1)
 
     ime = MacImeHost()
@@ -585,8 +587,8 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
     rectBuf = c.alloc(32)
     ptBuf = c.alloc(16)
     modeStr = macNsStr("kCFRunLoopDefaultMode")
-    scrollAccumBox: List<float> = [0.0]
-    shiftBox: List<bool> = [false]
+    scrollAccum = 0.0
+    shiftDown = false
 
     while running {
         if app.unsavedPrompt.shouldQuitApp {
@@ -612,16 +614,20 @@ func runMacDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int, auto
 
         hadEv = false
         for _ in range(32) {
-            ev = macMsgPtrNextEvent(nsApp, macSel("nextEventMatchingMask:untilDate:inMode:dequeue:"), 0xFFFFFFFFFFFFFFFF, c.null(), modeStr, 1)
+            ev = macMsgPtrNextEvent(nsApp, macSel("nextEventMatchingMask:untilDate:inMode:dequeue:"), 0xFFFFFFFFFFFFFFFF, Ptr.null(), modeStr, 1)
             if ev.isNull() { break }
             hadEv = true
             evType = macMsgU64(ev, macSel("type"))
             if evType == 1 || evType == 2 || evType == 3 || evType == 6 || evType == 25 || evType == 5 || evType == 12 {
-                if macHandleMouseOrFlags(nsApp, ime, app, lastScene, ev, evType, ptBuf.ptr(), winW, winH, shiftBox) { dirty = true }
+                (mDirty, nextShift) = macHandleMouseOrFlags(nsApp, ime, app, lastScene, ev, evType, ptBuf.ptr(), winW, winH, shiftDown)
+                shiftDown = nextShift
+                if mDirty { dirty = true }
             } else if evType == 10 {
                 if macHandleKeyDownEvent(nsApp, ime, app, ev, winH) { dirty = true }
             } else if evType == 22 {
-                if macHandleScrollEvent(app, lastScene, ev, ptBuf.ptr(), winH, scrollAccumBox) { dirty = true }
+                (sDirty, nextAccum) = macHandleScrollEvent(app, lastScene, ev, ptBuf.ptr(), winH, scrollAccum)
+                scrollAccum = nextAccum
+                if sDirty { dirty = true }
             } else {
                 macMsgVoid1(nsApp, macSel("sendEvent:"), ev)
             }

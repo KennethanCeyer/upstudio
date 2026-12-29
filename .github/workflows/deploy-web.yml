@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 env:
-  UP_VERSION: "0.5.12"
+  UP_VERSION: "0.5.14"
 
 permissions:
   contents: read
@@ -30,13 +30,19 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "22"
-      - name: Install standalone up v0.5.12 for 100% snippet verification
+      - name: Install standalone up v0.5.14 and uptrans v0.3.14
         shell: bash
         run: |
           set -euo pipefail
           curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "https://raw.githubusercontent.com/KennethanCeyer/up/v${UP_VERSION}/install.sh" | UP_VERSION="${UP_VERSION}" sh
+          curl -fsSL --retry 3 --retry-delay 2 \
+            "https://github.com/KennethanCeyer/uptrans/releases/download/v0.3.14/uptrans-linux-x86_64" \
+            -o "$HOME/.local/bin/uptrans"
+          chmod +x "$HOME/.local/bin/uptrans"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          echo "UPTRANS_BIN=$HOME/.local/bin/uptrans" >> "$GITHUB_ENV"
           "$HOME/.local/bin/up" version
+          "$HOME/.local/bin/uptrans" version
       - name: Build and verify website bundle
         working-directory: website
         run: |

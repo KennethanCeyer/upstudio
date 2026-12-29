@@ -107,7 +107,7 @@ ${bodySvg(t)}
   <path d="M1 655 H1119 V668 A11 11 0 0 1 1108 679 H12 A11 11 0 0 1 1 668 Z" fill="${t.subtle}"/>
   <circle cx="18" cy="667" r="3" fill="${t.ink}" class="live"/>
   <text x="28" y="670.5" class="mono" font-size="10.5" fill="${t.sec}">main  up lsp 8.5ms  0 errors  0 warnings  coverage 97.9%</text>
-  <text x="1104" y="670.5" class="mono" font-size="10.5" fill="${t.sec}" text-anchor="end">macOS arm64  up 0.5.11  modules: 6  UTF-8</text>
+  <text x="1104" y="670.5" class="mono" font-size="10.5" fill="${t.sec}" text-anchor="end">macOS arm64  up 0.5.14  modules: 6  UTF-8</text>
 </svg>
 `;
 }

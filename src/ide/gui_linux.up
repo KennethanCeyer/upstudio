@@ -24,9 +24,9 @@ class LinuxIdeFonts {
     monoPtSize: int
 
     func init() {
-        this.mono = c.null()
-        this.monoBold = c.null()
-        this.monoSm = c.null()
+        this.mono = Ptr.null()
+        this.monoBold = Ptr.null()
+        this.monoSm = Ptr.null()
         this.monoPtSize = 0
         _ = this.syncMonoFontSize(13)
         this.uiTitle = lxPangoFontFromStr("Gilroy, Pretendard, Sans Bold 10.2")
@@ -202,14 +202,14 @@ class LxStudioGuiCtx {
         this.app = app
         this.fonts = LinuxIdeFonts()
         this.lastScene = IdeScene(1440, 900)
-        this.da = c.null()
-        this.imCtx = c.null()
+        this.da = Ptr.null()
+        this.imCtx = Ptr.null()
     }
 
     func cleanup() -> nil {
         if !this.imCtx.isNull() {
             lxGObjectUnref(this.imCtx)
-            this.imCtx = c.null()
+            this.imCtx = Ptr.null()
         }
         this.fonts.cleanup()
     }
@@ -265,7 +265,7 @@ func lxStudioOnImPreeditChanged(im: Ptr, ud: Ptr) -> nil {
     ctx = c.fromHandle<LxStudioGuiCtx>(ud)
     strOut = c.alloc(8)
     posOut = c.alloc(8)
-    lxGtkImGetPreedit(im, strOut.ptr(), c.null(), posOut.ptr())
+    lxGtkImGetPreedit(im, strOut.ptr(), Ptr.null(), posOut.ptr())
     sp = strOut.readPtr(0)
     pre = ""
     if !sp.isNull() {
@@ -492,7 +492,7 @@ func lxStudioOnKey(widget: Ptr, evPtr: Ptr, ud: Ptr) -> int32 {
 
 func runLinuxDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int) -> int {
     hasDisplay = os.env("DISPLAY") != "" || os.env("WAYLAND_DISPLAY") != ""
-    if !hasDisplay || lxGtkInitCheck(c.null(), c.null()) == 0 { return -1 }
+    if !hasDisplay || lxGtkInitCheck(Ptr.null(), Ptr.null()) == 0 { return -1 }
     win = lxGtkWindowNew(0)
     lxGtkWindowSetTitle(win, title)
     lxGtkWindowSetDefSize(win, initW, initH)
@@ -505,19 +505,19 @@ func runLinuxDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int) ->
     ctx.imCtx = lxGtkImNew()
     lxGtkImUsePreedit(ctx.imCtx, 1)
     ud = c.handleOf(ctx)
-    lxGSignalConnect(da, "draw", c.fnPtr(lxStudioOnDraw), ud, c.null(), 0)
-    lxGSignalConnect(da, "button-press-event", c.fnPtr(lxStudioOnButton), ud, c.null(), 0)
-    lxGSignalConnect(da, "button-release-event", c.fnPtr(lxStudioOnButtonRelease), ud, c.null(), 0)
-    lxGSignalConnect(da, "motion-notify-event", c.fnPtr(lxStudioOnMotion), ud, c.null(), 0)
-    lxGSignalConnect(da, "scroll-event", c.fnPtr(lxStudioOnScroll), ud, c.null(), 0)
-    lxGSignalConnect(win, "key-press-event", c.fnPtr(lxStudioOnKey), ud, c.null(), 0)
-    lxGSignalConnect(win, "key-release-event", c.fnPtr(lxStudioOnKeyRelease), ud, c.null(), 0)
-    lxGSignalConnect(win, "focus-in-event", c.fnPtr(lxStudioOnFocusIn), ud, c.null(), 0)
-    lxGSignalConnect(win, "focus-out-event", c.fnPtr(lxStudioOnFocusOut), ud, c.null(), 0)
-    lxGSignalConnect(ctx.imCtx, "commit", c.fnPtr(lxStudioOnImCommit), ud, c.null(), 0)
-    lxGSignalConnect(ctx.imCtx, "preedit-start", c.fnPtr(lxStudioOnImPreeditStart), ud, c.null(), 0)
-    lxGSignalConnect(ctx.imCtx, "preedit-changed", c.fnPtr(lxStudioOnImPreeditChanged), ud, c.null(), 0)
-    lxGSignalConnect(ctx.imCtx, "preedit-end", c.fnPtr(lxStudioOnImPreeditEnd), ud, c.null(), 0)
+    lxGSignalConnect(da, "draw", c.fnPtr(lxStudioOnDraw), ud, Ptr.null(), 0)
+    lxGSignalConnect(da, "button-press-event", c.fnPtr(lxStudioOnButton), ud, Ptr.null(), 0)
+    lxGSignalConnect(da, "button-release-event", c.fnPtr(lxStudioOnButtonRelease), ud, Ptr.null(), 0)
+    lxGSignalConnect(da, "motion-notify-event", c.fnPtr(lxStudioOnMotion), ud, Ptr.null(), 0)
+    lxGSignalConnect(da, "scroll-event", c.fnPtr(lxStudioOnScroll), ud, Ptr.null(), 0)
+    lxGSignalConnect(win, "key-press-event", c.fnPtr(lxStudioOnKey), ud, Ptr.null(), 0)
+    lxGSignalConnect(win, "key-release-event", c.fnPtr(lxStudioOnKeyRelease), ud, Ptr.null(), 0)
+    lxGSignalConnect(win, "focus-in-event", c.fnPtr(lxStudioOnFocusIn), ud, Ptr.null(), 0)
+    lxGSignalConnect(win, "focus-out-event", c.fnPtr(lxStudioOnFocusOut), ud, Ptr.null(), 0)
+    lxGSignalConnect(ctx.imCtx, "commit", c.fnPtr(lxStudioOnImCommit), ud, Ptr.null(), 0)
+    lxGSignalConnect(ctx.imCtx, "preedit-start", c.fnPtr(lxStudioOnImPreeditStart), ud, Ptr.null(), 0)
+    lxGSignalConnect(ctx.imCtx, "preedit-changed", c.fnPtr(lxStudioOnImPreeditChanged), ud, Ptr.null(), 0)
+    lxGSignalConnect(ctx.imCtx, "preedit-end", c.fnPtr(lxStudioOnImPreeditEnd), ud, Ptr.null(), 0)
     lxGtkShowAll(win)
     lxGtkGrabFocus(da)
     lxGtkImSetWin(ctx.imCtx, lxGtkGetWindow(da))
@@ -536,7 +536,7 @@ func runLinuxDesktopIde(app: UpStudioApp, title: str, initW: int, initH: int) ->
 func runLinuxBenchFrame(sc: IdeScene) -> str {
     mode = "cairo-headless"
     hasDisplay = os.env("DISPLAY") != "" || os.env("WAYLAND_DISPLAY") != ""
-    if hasDisplay && lxGtkInitCheck(c.null(), c.null()) != 0 {
+    if hasDisplay && lxGtkInitCheck(Ptr.null(), Ptr.null()) != 0 {
         win = lxGtkWindowNew(0)
         lxGtkWindowSetTitle(win, "UpStudio Bench")
         lxGtkWindowSetDefSize(win, 1280, 800)

@@ -41,7 +41,7 @@ func hydrateDocChapters(chapters) {
                 codeLang: sec.codeLang || "up",
                 code: sec.code,
                 codeOutput: verifiedOut,
-                verifiedLabel: "verified with up 0.5.11",
+                verifiedLabel: "verified with up 0.5.14",
                 runnable: sec.runnable !== false,
                 note: sec.note,
                 table: sec.table

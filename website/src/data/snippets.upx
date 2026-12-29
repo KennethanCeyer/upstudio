@@ -35,16 +35,8 @@ export const BENCH_MEDIAN_SNIPPET = {
     lang: "up",
     code: `# Median-of-5 benchmark calculation (mirrors benchmarks/run_benchmarks.up)
 func median5(samples: List<float>) -> float {
-    vals = [samples[0], samples[1], samples[2], samples[3], samples[4]]
-    for i in range(1, len(vals)) {
-        key = vals[i]
-        j = i - 1
-        while j >= 0 && vals[j] > key {
-            vals[j + 1] = vals[j]
-            j = j - 1
-        }
-        vals[j + 1] = key
-    }
+    vals = samples.clone()
+    vals.sort()
     return vals[2]
 }
 

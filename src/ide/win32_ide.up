@@ -36,24 +36,7 @@ func winIdeLogoPointsY() -> List<float> { return uiUpLogoPointsY() }
 
 func winIdeDecodeUtf16(p: Ptr, wcharCount: int) -> str {
     if p.isNull() || wcharCount <= 0 { return "" }
-    sb = StrBuf()
-    i = 0
-    while i < wcharCount {
-        u = int(p.readU16(i * 2))
-        if u == 0 { break }
-        if u >= 0xD800 && u <= 0xDBFF && i + 1 < wcharCount {
-            lo = int(p.readU16((i + 1) * 2))
-            if lo >= 0xDC00 && lo <= 0xDFFF {
-                cp = 0x10000 + ((u - 0xD800) << 10) + (lo - 0xDC00)
-                sb.append(encodeUtf8Cp(cp))
-                i += 2
-                continue
-            }
-        }
-        sb.append(encodeUtf8Cp(u))
-        i += 1
-    }
-    return sb.toStr()
+    return p.readUtf16N(wcharCount)
 }
 
 func winIdeClipboardGet(hwnd: Ptr) -> str {
@@ -108,9 +91,9 @@ class WinIdeFonts {
     monoSize: int
 
     func init() {
-        this.fontMono = c.null()
-        this.fontMonoBold = c.null()
-        this.fontMonoSm = c.null()
+        this.fontMono = Ptr.null()
+        this.fontMonoBold = Ptr.null()
+        this.fontMonoSm = Ptr.null()
         this.monoSize = 0
         # Strict Windows Segoe UI typographic hierarchy (Title 14 > Bold/Body 13 > Sm 12 > Caption 11)
         this.fontUiTitle = this.makeFont("Segoe UI", 14, 600)
@@ -184,10 +167,10 @@ class WinStudioGuiCtx {
         this.app = app
         this.fonts = WinIdeFonts()
         this.lastScene = IdeScene(1440, 900)
-        this.hwnd = c.null()
-        this.memDc = c.null()
-        this.memBmp = c.null()
-        this.oldBmp = c.null()
+        this.hwnd = Ptr.null()
+        this.memDc = Ptr.null()
+        this.memBmp = Ptr.null()
+        this.oldBmp = Ptr.null()
         this.bufW = 0
         this.bufH = 0
         this.gdipStarted = false
@@ -197,7 +180,7 @@ class WinStudioGuiCtx {
             inp = WinGdiplusStartupInput()
             inp.gdiplusVersion = 1
             tokBox = c.alloc(8)
-            if wGdipStartup(tokBox.ptr(), inp.cPtr(), c.null()) == 0 {
+            if wGdipStartup(tokBox.ptr(), inp.cPtr(), Ptr.null()) == 0 {
                 this.gdipStarted = true
             }
         }
@@ -209,12 +192,12 @@ class WinStudioGuiCtx {
         }
         this.releaseBackbuffer()
         this.memDc = wCreateCompatibleDC(hdc)
-        if this.memDc.isNull() { return c.null() }
+        if this.memDc.isNull() { return Ptr.null() }
         this.memBmp = wCreateCompatibleBitmap(hdc, w, h)
         if this.memBmp.isNull() {
             wDeleteDC(this.memDc)
-            this.memDc = c.null()
-            return c.null()
+            this.memDc = Ptr.null()
+            return Ptr.null()
         }
         this.oldBmp = wSelectObject(this.memDc, this.memBmp)
         this.bufW = w
@@ -226,14 +209,14 @@ class WinStudioGuiCtx {
         if !this.memDc.isNull() {
             if !this.oldBmp.isNull() {
                 wSelectObject(this.memDc, this.oldBmp)
-                this.oldBmp = c.null()
+                this.oldBmp = Ptr.null()
             }
             if !this.memBmp.isNull() {
                 wDeleteObject(this.memBmp)
-                this.memBmp = c.null()
+                this.memBmp = Ptr.null()
             }
             wDeleteDC(this.memDc)
-            this.memDc = c.null()
+            this.memDc = Ptr.null()
         }
         this.bufW = 0
         this.bufH = 0
@@ -318,7 +301,7 @@ func winDrawVectorIcon(hdc: Ptr, name: str, x: float, y: float, sz: float, col: 
             px = int(x + float(ix) * scale + 0.5)
             py = int(y + float(iy) * scale + 0.5)
             if !started {
-                wMoveToEx(hdc, px, py, c.null())
+                wMoveToEx(hdc, px, py, Ptr.null())
                 started = true
             } else {
                 wLineTo(hdc, px, py)
@@ -395,7 +378,7 @@ func paintSceneWin32(hdc: Ptr, fonts: WinIdeFonts, sc: IdeScene, gdipStarted: bo
             lw = max(1, int(cmd.r + 0.5))
             pen = wCreatePen(0, lw, rgbToCref(cmd.color))
             oldP = wSelectObject(hdc, pen)
-            wMoveToEx(hdc, int(cmd.x + 0.5), int(cmd.y + 0.5), c.null())
+            wMoveToEx(hdc, int(cmd.x + 0.5), int(cmd.y + 0.5), Ptr.null())
             wLineTo(hdc, int(cmd.w + 0.5), int(cmd.h + 0.5))
             wSelectObject(hdc, oldP)
             wDeleteObject(pen)
@@ -411,7 +394,7 @@ func paintSceneWin32(hdc: Ptr, fonts: WinIdeFonts, sc: IdeScene, gdipStarted: bo
             for p in range(len(xs)) {
                 px = int(cmd.x + (xs[p] / 160.0) * cmd.w + 0.5)
                 py = int(cmd.y + (ys[p] / 112.0) * cmd.h + 0.5)
-                if p == 0 { wMoveToEx(hdc, px, py, c.null()) }
+                if p == 0 { wMoveToEx(hdc, px, py, Ptr.null()) }
                 else { wLineTo(hdc, px, py) }
             }
             wIdeCloseFigure(hdc)
@@ -436,7 +419,7 @@ func paintSceneWin32(hdc: Ptr, fonts: WinIdeFonts, sc: IdeScene, gdipStarted: bo
                         if cm <= 0 { continue }
                         px = int(float(tk.readN(0, cm).toStr().toInt()) * 0.1 + 0.5)
                         py = int(float(tk.readN(cm + 1, len(tk) - cm - 1).toStr().toInt()) * 0.1 + 0.5)
-                        if !started { wMoveToEx(hdc, px, py, c.null()); started = true }
+                        if !started { wMoveToEx(hdc, px, py, Ptr.null()); started = true }
                         else { wLineTo(hdc, px, py) }
                     }
                     if started {
@@ -457,7 +440,7 @@ func paintSceneWin32(hdc: Ptr, fonts: WinIdeFonts, sc: IdeScene, gdipStarted: bo
                         if cm <= 0 { continue }
                         px = int(float(tk.readN(0, cm).toStr().toInt()) * 0.1 + 0.5)
                         py = int(float(tk.readN(cm + 1, len(tk) - cm - 1).toStr().toInt()) * 0.1 + 0.5)
-                        if !started { wMoveToEx(hdc, px, py, c.null()); started = true }
+                        if !started { wMoveToEx(hdc, px, py, Ptr.null()); started = true }
                         else { wLineTo(hdc, px, py) }
                     }
                     wSelectObject(hdc, oldP)
@@ -503,7 +486,7 @@ func winIdeExtractHiWordSigned(lp: int64) -> int {
     return v
 }
 
-var gUpstudioWinCtx: Ptr = c.null()
+var gUpstudioWinCtx: Ptr = Ptr.null()
 
 @c.callback
 func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
@@ -522,7 +505,7 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
         # WM_CLOSE: prompt Save / Don't Save / Cancel if dirty tabs exist
         res = ctx.app.requestCloseWithUnsavedCheck("quitApp", -1)
         if res == "unsavedPrompt=open" {
-            wInvalidateRect(hwnd, c.null(), 0)
+            wInvalidateRect(hwnd, Ptr.null(), 0)
             return 0
         }
         wDestroyWindow(hwnd)
@@ -532,7 +515,7 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
         return 1
     }
     if m == 0x0005 {
-        wInvalidateRect(hwnd, c.null(), 0)
+        wInvalidateRect(hwnd, Ptr.null(), 0)
         return 0
     }
     if m == 0x02E0 {
@@ -543,9 +526,9 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
             sy = int(sugPtr.readI32(4))
             sw = max(640, int(sugPtr.readI32(8)) - sx)
             sh = max(420, int(sugPtr.readI32(12)) - sy)
-            _ = wSetWindowPos(hwnd, c.null(), sx, sy, sw, sh, 20)
+            _ = wSetWindowPos(hwnd, Ptr.null(), sx, sy, sw, sh, 20)
         }
-        wInvalidateRect(hwnd, c.null(), 0)
+        wInvalidateRect(hwnd, Ptr.null(), 0)
         return 0
     }
     if m == 0x0113 {
@@ -559,7 +542,7 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
             return 0
         }
         if ctx.app.pollAgentJob() {
-            wInvalidateRect(hwnd, c.null(), 0)
+            wInvalidateRect(hwnd, Ptr.null(), 0)
         }
         return 0
     }
@@ -601,14 +584,14 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
                 _ = wSetCapture(hwnd)
             }
             winIdeSyncImePos(ctx)
-            wInvalidateRect(hwnd, c.null(), 0)
+            wInvalidateRect(hwnd, Ptr.null(), 0)
         }
         return 0
     }
     if m == 0x0202 {
         if endSplitterDrag(ctx.app) {
             _ = wReleaseCapture()
-            wInvalidateRect(hwnd, c.null(), 0)
+            wInvalidateRect(hwnd, Ptr.null(), 0)
         }
         return 0
     }
@@ -617,11 +600,11 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
         py = winIdeExtractHiWordSigned(lp)
         if ctx.app.layout.draggingSplitter == "" {
             if updateIdeHover(ctx.app, ctx.lastScene, px, py) {
-                wInvalidateRect(hwnd, c.null(), 0)
+                wInvalidateRect(hwnd, Ptr.null(), 0)
             }
         } else {
             if updateSplitterDrag(ctx.app, px, py, ctx.lastScene.winW, ctx.lastScene.winH) {
-                wInvalidateRect(hwnd, c.null(), 0)
+                wInvalidateRect(hwnd, Ptr.null(), 0)
             }
         }
         return 0
@@ -631,14 +614,14 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
         step = 2
         if delta > 0 { step = -2 }
         if dispatchIdeScroll(ctx.app, ctx.lastScene, ctx.app.hoverX, ctx.app.hoverY, step) {
-            wInvalidateRect(hwnd, c.null(), 0)
+            wInvalidateRect(hwnd, Ptr.null(), 0)
         }
         return 0
     }
     if m == 0x010D {
         ctx.app.imeComposing = true
         winIdeSyncImePos(ctx)
-        wInvalidateRect(hwnd, c.null(), 0)
+        wInvalidateRect(hwnd, Ptr.null(), 0)
         return wDefWindowProcW(hwnd, msg, wp, lp)
     }
     if m == 0x010F {
@@ -646,7 +629,7 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
         if !himc.isNull() {
             handledIme = false
             if (int(lp) & 0x0800) != 0 {
-                sz = int(wImmGetCompStrW(himc, 0x0800, c.null(), 0))
+                sz = int(wImmGetCompStrW(himc, 0x0800, Ptr.null(), 0))
                 if sz > 0 {
                     buf = c.alloc(sz + 2)
                     _ = wImmGetCompStrW(himc, 0x0800, buf.ptr(), sz)
@@ -659,7 +642,7 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
                 handledIme = true
             }
             if (int(lp) & 0x0008) != 0 {
-                sz = int(wImmGetCompStrW(himc, 0x0008, c.null(), 0))
+                sz = int(wImmGetCompStrW(himc, 0x0008, Ptr.null(), 0))
                 if sz > 0 {
                     buf = c.alloc(sz + 2)
                     _ = wImmGetCompStrW(himc, 0x0008, buf.ptr(), sz)
@@ -673,7 +656,7 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
             wImmReleaseContext(hwnd, himc)
             if handledIme {
                 winIdeSyncImePos(ctx)
-                wInvalidateRect(hwnd, c.null(), 0)
+                wInvalidateRect(hwnd, Ptr.null(), 0)
                 return 0
             }
         }
@@ -681,7 +664,7 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
     }
     if m == 0x010E {
         ctx.app.clearImeState()
-        wInvalidateRect(hwnd, c.null(), 0)
+        wInvalidateRect(hwnd, Ptr.null(), 0)
         return wDefWindowProcW(hwnd, msg, wp, lp)
     }
     if m == 0x0101 {
@@ -690,7 +673,7 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
         if vkUp == 0x10 {
             if ctx.app.onShiftKeyUp(time.nowMs()) {
                 winIdeSyncImePos(ctx)
-                wInvalidateRect(hwnd, c.null(), 0)
+                wInvalidateRect(hwnd, Ptr.null(), 0)
                 return 0
             }
         }
@@ -722,7 +705,7 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
                     winIdeClipboardSet(hwnd, ctx.app.lastClipboardText)
                 }
                 winIdeSyncImePos(ctx)
-                wInvalidateRect(hwnd, c.null(), 0)
+                wInvalidateRect(hwnd, Ptr.null(), 0)
                 return 0
             }
         }
@@ -737,7 +720,7 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
             ch = encodeUtf8Cp(cp)
             if handleIdeKeyFull(ctx.app, ch, ch, false, false, false, shiftMod) {
                 winIdeSyncImePos(ctx)
-                wInvalidateRect(hwnd, c.null(), 0)
+                wInvalidateRect(hwnd, Ptr.null(), 0)
                 return 0
             }
         }
@@ -749,7 +732,7 @@ func winStudioWndProc(hwnd: Ptr, msg: uint32, wp: uint64, lp: int64) -> int64 {
 func runWin32DesktopIde(app: UpStudioApp, title: str, winW: int, winH: int, autoCloseMs: int) -> int {
     _ = wSetProcessDpiAware(-4)
     winDetachConsoleIfGui()
-    hInst = wGetModuleHandleW(c.null())
+    hInst = wGetModuleHandleW(Ptr.null())
     clsName = c.utf16("UpStudioNativeWndClass")
     titleW = c.utf16(title)
 
@@ -761,14 +744,14 @@ func runWin32DesktopIde(app: UpStudioApp, title: str, winW: int, winH: int, auto
     wc.style = 3
     wc.lpfnWndProc = c.fnPtr(winStudioWndProc)
     wc.hInstance = hInst
-    wc.hCursor = wLoadCursorW(c.null(), c.ptr(32512))
-    wc.hbrBackground = c.null()
+    wc.hCursor = wLoadCursorW(Ptr.null(), c.ptr(32512))
+    wc.hbrBackground = Ptr.null()
     wc.lpszClassName = clsName.ptr()
     _ = wRegisterClassExW(wc.cPtr())
 
-    hwnd = wCreateWindowExW(0, clsName.ptr(), titleW.ptr(), 0x00CF0000, -2147483648, -2147483648, winW, winH, c.null(), c.null(), hInst, c.null())
+    hwnd = wCreateWindowExW(0, clsName.ptr(), titleW.ptr(), 0x00CF0000, -2147483648, -2147483648, winW, winH, Ptr.null(), Ptr.null(), hInst, Ptr.null())
     if hwnd.isNull() {
-        gUpstudioWinCtx = c.null()
+        gUpstudioWinCtx = Ptr.null()
         ctx.cleanup()
         return -1
     }
@@ -778,20 +761,20 @@ func runWin32DesktopIde(app: UpStudioApp, title: str, winW: int, winH: int, auto
 
     wShowWindow(hwnd, 5)
     wUpdateWindow(hwnd)
-    _ = wSetTimer(hwnd, 1, 120, c.null())
+    _ = wSetTimer(hwnd, 1, 120, Ptr.null())
     if autoCloseMs > 0 {
-        _ = wSetTimer(hwnd, 2, autoCloseMs, c.null())
+        _ = wSetTimer(hwnd, 2, autoCloseMs, Ptr.null())
     }
 
     msg = WinMsg()
-    while wGetMessageW(msg.cPtr(), c.null(), 0, 0) > 0 {
+    while wGetMessageW(msg.cPtr(), Ptr.null(), 0, 0) > 0 {
         wTranslateMessage(msg.cPtr())
         wDispatchMessageW(msg.cPtr())
     }
 
     _ = wKillTimer(hwnd, 1)
     if autoCloseMs > 0 { _ = wKillTimer(hwnd, 2) }
-    gUpstudioWinCtx = c.null()
+    gUpstudioWinCtx = Ptr.null()
     ctx.cleanup()
     return 0
 }

@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { checkHtmlEntities } from "./check-html-entities.mjs";
+import { fileURLToPath } from "node:url";
 
-const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const distDir = path.join(rootDir, "dist");
 const UP_EMBLEM_PREFIX = "M80.00 110.20 C75.77 108.92";
 

@@ -502,25 +502,25 @@ class LineRope {
         return this.sliceLines(1, this.lineCount())
     }
 
-    func appendTextRec(idx: int, sb: StrBuf, needSep: List<bool>) -> nil {
-        if idx < 0 { return }
+    func appendTextRec(idx: int, sb: StrBuf, needSep: bool) -> bool {
+        if idx < 0 { return needSep }
         nd = this.nodes[idx]
         if nd.isLeaf {
+            sep = needSep
             for i in range(len(nd.lines)) {
-                if needSep[0] { sb.append("\n") }
+                if sep { sb.append("\n") }
                 sb.append(nd.lines[i])
-                needSep[0] = true
+                sep = true
             }
-            return
+            return sep
         }
-        this.appendTextRec(nd.leftIdx, sb, needSep)
-        this.appendTextRec(nd.rightIdx, sb, needSep)
+        afterLeft = this.appendTextRec(nd.leftIdx, sb, needSep)
+        return this.appendTextRec(nd.rightIdx, sb, afterLeft)
     }
 
     func text() -> str {
         sb = StrBuf()
-        needSep: List<bool> = [false]
-        this.appendTextRec(this.rootIdx, sb, needSep)
+        _ = this.appendTextRec(this.rootIdx, sb, false)
         return sb.str()
     }
 

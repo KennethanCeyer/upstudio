@@ -781,13 +781,12 @@ class ProfilerController {
             # Bottom-Up: sort nodes by selfUs descending at depth 0, with callers underneath when expanded
             idxs: List<int> = []
             for i in range(len(this.flameTree)) { idxs.push(i) }
-            for i in range(len(idxs)) {
-                for j in range(i + 1, len(idxs)) {
-                    if this.flameTree[idxs[j]].selfUs > this.flameTree[idxs[i]].selfUs {
-                        t = idxs[i]; idxs[i] = idxs[j]; idxs[j] = t
-                    }
-                }
-            }
+            ftRef = this.flameTree
+            idxs.sort((a: int, b: int) => {
+                if ftRef[b].selfUs > ftRef[a].selfUs { return 1 }
+                if ftRef[b].selfUs < ftRef[a].selfUs { return -1 }
+                return a - b
+            })
             for i in range(len(idxs)) {
                 nd = this.flameTree[idxs[i]]
                 if !this.matchesFlameFilter(nd) { continue }

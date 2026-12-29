@@ -63,8 +63,7 @@ func formatUpSource(source: str) -> str {
         if tr.startsWith("}") && indent > 0 {
             indent -= 1
         }
-        pad = ""
-        for _ in range(indent) { pad = pad + "    " }
+        pad = "    ".repeat(indent)
         sb.append(pad + tr + "\n")
         if tr.endsWith("{") && !tr.startsWith("#") {
             indent += 1

@@ -223,9 +223,7 @@ class StudioSettings {
 
     func tabString() -> str {
         if !this.insertSpaces { return "\t" }
-        sb = StrBuf()
-        for _ in range(this.tabSize) { sb.append(" ") }
-        return sb.str()
+        return " ".repeat(this.tabSize)
     }
 
     func shortcutFor(actionId: str) -> str {

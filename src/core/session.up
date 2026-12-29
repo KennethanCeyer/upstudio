@@ -62,10 +62,6 @@ class WorkspaceSessionState {
     }
 }
 
-func sesUnesc(s: str) -> str {
-    return s.replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\")
-}
-
 func sesBoolStr(v: bool) -> str {
     if v { return "true" }
     return "false"
@@ -112,122 +108,70 @@ func serializeSessionJson(st: WorkspaceSessionState) -> str {
     return rows.join("\n") + "\n"
 }
 
-func extractJsonStrVal(line: str, key: str) -> str {
-    needle = "\"" + key + "\":"
-    pos = line.indexOf(needle)
-    if pos < 0 { return "" }
-    rest = line.readN(pos + len(needle), len(line) - pos - len(needle)).toStr().trim()
-    if !rest.startsWith("\"") { return "" }
-    i = 1
-    while i < len(rest) {
-        if rest.byteAt(i) == 92 && i + 1 < len(rest) {
-            i += 2
-            continue
-        }
-        if rest.byteAt(i) == 34 {
-            return sesUnesc(rest.readN(1, i - 1).toStr())
-        }
-        i += 1
-    }
-    return ""
-}
-
-func extractJsonIntVal(line: str, key: str, fallback: int) -> int {
-    needle = "\"" + key + "\":"
-    pos = line.indexOf(needle)
-    if pos < 0 { return fallback }
-    rest = line.readN(pos + len(needle), len(line) - pos - len(needle)).toStr().trim()
-    end = 0
-    while end < len(rest) && ((rest.byteAt(end) >= 48 && rest.byteAt(end) <= 57) || (end == 0 && rest.byteAt(end) == 45)) {
-        end += 1
-    }
-    if end == 0 { return fallback }
-    return rest.readN(0, end).toStr().toInt()
-}
-
-func extractJsonBoolVal(line: str, key: str, fallback: bool) -> bool {
-    needle = "\"" + key + "\":"
-    pos = line.indexOf(needle)
-    if pos < 0 { return fallback }
-    rest = line.readN(pos + len(needle), len(line) - pos - len(needle)).toStr().trim()
-    if rest.startsWith("true") { return true }
-    if rest.startsWith("false") { return false }
-    return fallback
-}
-
-func parseJsonStrList(line: str) -> List<str> {
+func sesReadStrList(v: Json) -> List<str> {
     out: List<str> = []
-    lb = line.indexOf("[")
-    rb = line.lastIndexOf("]")
-    if lb < 0 || rb <= lb { return out }
-    inner = line.readN(lb + 1, rb - lb - 1).toStr().trim()
-    if inner == "" { return out }
-    i = 0
-    n = len(inner)
-    while i < n {
-        if inner.byteAt(i) == 34 {
-            j = i + 1
-            while j < n {
-                if inner.byteAt(j) == 92 && j + 1 < n { j += 2; continue }
-                if inner.byteAt(j) == 34 { break }
-                j += 1
-            }
-            if j < n {
-                out.push(sesUnesc(inner.readN(i + 1, j - i - 1).toStr()))
-                i = j + 1
-                continue
-            }
-        }
-        i += 1
+    if !v.isArray() { return out }
+    for i in range(v.len()) {
+        item = v.at(i)
+        if item.isStr() { out.push(item.asStr()) }
     }
     return out
 }
 
 func parseSessionJson(raw: str) -> WorkspaceSessionState {
     st = WorkspaceSessionState()
-    lines = raw.split("\n")
-    inBps = false
-    for i in range(len(lines)) {
-        ln = lines[i].trim()
-        if ln == "" { continue }
-        if ln.startsWith("\"breakpoints\":") {
-            inBps = true
-            continue
-        }
-        if inBps {
-            if ln.startsWith("]") {
-                inBps = false
-                continue
+    root = json.parse(raw)
+    if !root.isObject() { return st }
+    if root.has("activeTabPath") { st.activeTabPath = root.get("activeTabPath").asStr() }
+    if root.has("splitMode") {
+        sm = root.get("splitMode").asStr()
+        if sm != "" { st.splitMode = sm }
+    }
+    if root.has("leftDockOpen") && root.get("leftDockOpen").isBool() { st.leftDockOpen = root.get("leftDockOpen").asBool() }
+    if root.has("leftDockPanel") {
+        p = root.get("leftDockPanel").asStr()
+        if p != "" { st.leftDockPanel = p }
+    }
+    if root.has("leftDockWidth") && (root.get("leftDockWidth").isInt() || root.get("leftDockWidth").isFloat()) {
+        st.leftDockWidth = clamp(root.get("leftDockWidth").asInt(), 160, 420)
+    }
+    if root.has("rightDockOpen") && root.get("rightDockOpen").isBool() { st.rightDockOpen = root.get("rightDockOpen").asBool() }
+    if root.has("rightDockPanel") {
+        p = root.get("rightDockPanel").asStr()
+        if p != "" { st.rightDockPanel = p }
+    }
+    if root.has("rightDockWidth") && (root.get("rightDockWidth").isInt() || root.get("rightDockWidth").isFloat()) {
+        st.rightDockWidth = clamp(root.get("rightDockWidth").asInt(), 220, 520)
+    }
+    if root.has("bottomDockOpen") && root.get("bottomDockOpen").isBool() { st.bottomDockOpen = root.get("bottomDockOpen").asBool() }
+    if root.has("bottomDockPanel") {
+        p = root.get("bottomDockPanel").asStr()
+        if p != "" { st.bottomDockPanel = p }
+    }
+    if root.has("bottomDockHeight") && (root.get("bottomDockHeight").isInt() || root.get("bottomDockHeight").isFloat()) {
+        st.bottomDockHeight = clamp(root.get("bottomDockHeight").asInt(), 120, 420)
+    }
+    if root.has("openTabPaths") { st.openTabPaths = sesReadStrList(root.get("openTabPaths")) }
+    if root.has("pinnedTabPaths") { st.pinnedTabPaths = sesReadStrList(root.get("pinnedTabPaths")) }
+    if root.has("recentFiles") { st.recentFiles = sesReadStrList(root.get("recentFiles")) }
+    if root.has("breakpoints") {
+        bps = root.get("breakpoints")
+        if bps.isArray() {
+            for i in range(bps.len()) {
+                item = bps.at(i)
+                if !item.isObject() { continue }
+                k = item.has("kind") ? item.get("kind").asStr() : ""
+                if k == "" { continue }
+                fp = item.has("filePath") ? item.get("filePath").asStr() : ""
+                lNum = item.has("line") && (item.get("line").isInt() || item.get("line").isFloat()) ? item.get("line").asInt() : 0
+                fnm = item.has("funcName") ? item.get("funcName").asStr() : ""
+                cond = item.has("condition") ? item.get("condition").asStr() : ""
+                hc = item.has("hitCondition") ? item.get("hitCondition").asStr() : ""
+                lm = item.has("logMessage") ? item.get("logMessage").asStr() : ""
+                en = item.has("enabled") && item.get("enabled").isBool() ? item.get("enabled").asBool() : true
+                st.breakpoints.push(SavedBreakpoint(k, fp, lNum, fnm, cond, hc, lm, en))
             }
-            if ln.startsWith("{") {
-                k = extractJsonStrVal(ln, "kind")
-                fp = extractJsonStrVal(ln, "filePath")
-                lNum = extractJsonIntVal(ln, "line", 0)
-                fnm = extractJsonStrVal(ln, "funcName")
-                cond = extractJsonStrVal(ln, "condition")
-                hc = extractJsonStrVal(ln, "hitCondition")
-                lm = extractJsonStrVal(ln, "logMessage")
-                en = extractJsonBoolVal(ln, "enabled", true)
-                if k != "" {
-                    st.breakpoints.push(SavedBreakpoint(k, fp, lNum, fnm, cond, hc, lm, en))
-                }
-            }
-            continue
         }
-        if ln.startsWith("\"activeTabPath\":") { st.activeTabPath = extractJsonStrVal(ln, "activeTabPath") }
-        else if ln.startsWith("\"splitMode\":") { st.splitMode = extractJsonStrVal(ln, "splitMode") }
-        else if ln.startsWith("\"leftDockOpen\":") { st.leftDockOpen = extractJsonBoolVal(ln, "leftDockOpen", true) }
-        else if ln.startsWith("\"leftDockPanel\":") { st.leftDockPanel = extractJsonStrVal(ln, "leftDockPanel") }
-        else if ln.startsWith("\"leftDockWidth\":") { st.leftDockWidth = clamp(extractJsonIntVal(ln, "leftDockWidth", 240), 160, 420) }
-        else if ln.startsWith("\"rightDockOpen\":") { st.rightDockOpen = extractJsonBoolVal(ln, "rightDockOpen", true) }
-        else if ln.startsWith("\"rightDockPanel\":") { st.rightDockPanel = extractJsonStrVal(ln, "rightDockPanel") }
-        else if ln.startsWith("\"rightDockWidth\":") { st.rightDockWidth = clamp(extractJsonIntVal(ln, "rightDockWidth", 340), 220, 520) }
-        else if ln.startsWith("\"bottomDockOpen\":") { st.bottomDockOpen = extractJsonBoolVal(ln, "bottomDockOpen", true) }
-        else if ln.startsWith("\"bottomDockPanel\":") { st.bottomDockPanel = extractJsonStrVal(ln, "bottomDockPanel") }
-        else if ln.startsWith("\"bottomDockHeight\":") { st.bottomDockHeight = clamp(extractJsonIntVal(ln, "bottomDockHeight", 224), 120, 420) }
-        else if ln.startsWith("\"openTabPaths\":") { st.openTabPaths = parseJsonStrList(ln) }
-        else if ln.startsWith("\"pinnedTabPaths\":") { st.pinnedTabPaths = parseJsonStrList(ln) }
-        else if ln.startsWith("\"recentFiles\":") { st.recentFiles = parseJsonStrList(ln) }
     }
     return st
 }

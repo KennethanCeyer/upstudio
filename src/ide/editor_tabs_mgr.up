@@ -76,16 +76,19 @@ class UnsavedPromptState {
         if len(this.dirtyTitles) == 1 {
             return this.dirtyRelPaths[0] + " — Your changes will be lost if you don't save them."
         }
-        shown = ""
+        sb = StrBuf()
+        sb.append("Modified: ")
         lim = min(3, len(this.dirtyTitles))
         for i in range(lim) {
-            if i > 0 { shown = shown + ", " }
-            shown += this.dirtyTitles[i]
+            if i > 0 { sb.append(", ") }
+            sb.append(this.dirtyTitles[i])
         }
         if len(this.dirtyTitles) > lim {
-            shown = shown + " +" + str(len(this.dirtyTitles) - lim) + " more"
+            sb.append(" +")
+            sb.appendInt(len(this.dirtyTitles) - lim)
+            sb.append(" more")
         }
-        return "Modified: " + shown
+        return sb.str()
     }
 }
 

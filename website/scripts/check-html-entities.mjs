@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const RAW_ENTITY_RE = /&(amp|lt|gt|quot|apos|nbsp|mdash|ndash|hellip|copy|reg|trade|#[0-9]+|#x[0-9a-fA-F]+);/g;
 const DOUBLE_ESCAPED_RE = /&amp;(amp|lt|gt|quot|apos|nbsp|mdash|ndash|hellip|copy|reg|trade|#[0-9]+|#x[0-9a-fA-F]+);/g;
@@ -116,7 +116,7 @@ export function checkHtmlEntities(websiteRootDir) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const { issues, htmlCount, jsCount, srcCount } = checkHtmlEntities(rootDir);
   if (issues.length > 0) {
     for (const iss of issues) console.error("[entities] FAIL:", iss);

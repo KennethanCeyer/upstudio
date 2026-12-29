@@ -266,19 +266,19 @@ func rewriteCallsInLine(line: str, funcName: str, oldParamNames: List<str>, newS
             break
         }
         if inStr {
-            sb.append(line.readN(i, 1).toStr())
-            if b == 92 && i + 1 < n { sb.append(line.readN(i + 1, 1).toStr()); i += 2; continue }
+            sb.appendByte(byte(b))
+            if b == 92 && i + 1 < n { sb.appendByte(byte(line.byteAt(i + 1))); i += 2; continue }
             if b == quoteCh { inStr = false }
             i += 1
             continue
         }
         if b == 34 || b == 39 {
             inStr = true; quoteCh = b
-            sb.append(line.readN(i, 1).toStr())
+            sb.appendByte(byte(b))
             i += 1
             continue
         }
-        if i + fnLen < n && line.readN(i, fnLen).toStr() == funcName && line.byteAt(i + fnLen) == 40 {
+        if i + fnLen < n && line.readN(i, fnLen).eqStr(funcName) && line.byteAt(i + fnLen) == 40 {
             leftOk = i == 0 || !isWordByte(line.byteAt(i - 1))
             if leftOk {
                 closePos = findMatchingParen(line, i + fnLen)
