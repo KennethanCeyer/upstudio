@@ -52,9 +52,9 @@ func collectFilesWalk(rootDir: str, curDir: str, depth: int, out: List<str>) -> 
             pfx = rootDir + "/"
             pfxWin = rootDir + "\\"
             if rel.startsWith(pfx) {
-                rel = rel.readN(len(pfx), len(rel) - len(pfx)).toStr()
+                rel = rel.stripPrefix(pfx)
             } else if rel.startsWith(pfxWin) {
-                rel = rel.readN(len(pfxWin), len(rel) - len(pfxWin)).toStr()
+                rel = rel.stripPrefix(pfxWin)
             }
             out.push(rel.replace("\\", "/"))
         }

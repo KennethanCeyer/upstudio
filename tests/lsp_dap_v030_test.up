@@ -5,6 +5,8 @@ import file
 import path
 import json
 import LspClient, LspTextEdit, decodeSemanticTokens, applyLspTextEdits from toolchain.lsp_client
+import fileUriToLocalPath, uriToRelPath, parseSingleLocation from toolchain.lsp_extensions
+import normalizeCovPath from toolchain.test_explorer
 import DebugController, dapFrameMessage, dapUnframeMessages, dapIndexOfFrom from toolchain.debugger
 import ideHasRemixIcon, remixClassName, ideResolveIconData, ideParseIconPoint from ide.ide_icons
 
@@ -25,7 +27,7 @@ test "live up v0.3.0 LSP semantic tokens, inlay hints, rename, formatting, works
     summary = client.probeV030Capabilities(dir, fp, src, "calc", 9, 10, "computeTotal")
     assertTrue(summary.ok)
     assertEq(summary.serverName, "up-lsp")
-    assertEq(summary.serverVersion, "0.5.14")
+    assertEq(summary.serverVersion, "0.5.16")
     assertTrue(client.capabilities.hover)
     assertTrue(client.capabilities.inlayHint)
     assertTrue(client.capabilities.completion)
@@ -90,7 +92,7 @@ test "live up v0.3.0 LSP semantic tokens, inlay hints, rename, formatting, works
 
     # 7. Code actions request builder, response parser & local quick-fix fallback
     assertGe(summary.codeActionCount, 1)
-    caReq = client.buildCodeActionReq("file://" + fp, 0, 12)
+    caReq = client.buildCodeActionReq(client.toFileUri(fp), 0, 12)
     assertTrue(caReq.contains("textDocument/codeAction"))
     caJson = json.parse("[{\"title\":\"Rename to camelCase\",\"kind\":\"quickfix\",\"edit\":{\"changes\":{\"file:///a.up\":[{\"range\":{\"start\":{\"line\":3,\"character\":0},\"end\":{\"line\":3,\"character\":10}},\"newText\":\"func okName\"}]}}}]")
     parsedActs = client.parseCodeActionsResult(caJson)
@@ -203,4 +205,49 @@ test "zero-byte leak check on LSP 3.17 and DAP v0.3.0 codecs and edits" {
         out = dapUnframeMessages(pkt)
         assertEq(len(out), 1)
     }
+}
+
+test "cross-platform RFC 8089 Windows and POSIX file URIs, coverage paths, and Remix icon helpers" {
+    client = LspClient("")
+    assertEq(client.toFileUri("/work/src/main.up"), "file:///work/src/main.up")
+    assertEq(client.toFileUri("C:\\Users\\dev\\proj\\src\\main.up"), "file:///C:/Users/dev/proj/src/main.up")
+    assertEq(client.toFileUri("file:///already/done.up"), "file:///already/done.up")
+
+    assertEq(fileUriToLocalPath("file:///work/src/main.up"), "/work/src/main.up")
+    assertEq(fileUriToLocalPath("file:///C:/Users/dev/proj/src/main.up"), "C:/Users/dev/proj/src/main.up")
+    assertEq(fileUriToLocalPath("file:///d:/repo/a.up"), "d:/repo/a.up")
+    assertEq(uriToRelPath("file:///C:/Users/dev/proj/src/main.up", "C:\\Users\\dev\\proj"), "src/main.up")
+    assertEq(uriToRelPath("file:///work/src/main.up", "/work/"), "src/main.up")
+    assertEq(uriToRelPath("file:///other/file.up", "/work"), "/other/file.up")
+
+    dir = mkV030Tmp("uri")
+    fp = path.join(dir, "sample.up")
+    file.writeAll(fp, "line1\n  targetLine()\nline3\n")
+    locJson = json.parse("{\"uri\":\"" + client.toFileUri(fp) + "\",\"range\":{\"start\":{\"line\":1,\"character\":2},\"end\":{\"line\":1,\"character\":12}}}")
+    loc = parseSingleLocation(locJson, dir)
+    assertEq(loc.relPath, "sample.up")
+    assertEq(loc.line, 2)
+    assertEq(loc.col, 3)
+    assertEq(loc.endCol, 13)
+    assertEq(loc.preview, "targetLine()")
+    emptyLoc = parseSingleLocation(json.parse("{}"), dir)
+    assertEq(emptyLoc.uri, "")
+    file.remove(fp)
+
+    assertEq(normalizeCovPath("/repo/src/a.up", "/repo/"), "src/a.up")
+    assertEq(normalizeCovPath("C:\\repo\\src\\a.up", "C:\\repo\\"), "src/a.up")
+    assertEq(normalizeCovPath("./src/b.up", "/other"), "src/b.up")
+    assertEq(normalizeCovPath("plain.up", ""), "plain.up")
+
+    assertTrue(ideHasRemixIcon("code"))
+    assertFalse(ideHasRemixIcon("__no_such_icon_name__"))
+    assertTrue(remixClassName("code") != "")
+    assertTrue(ideResolveIconData("__no_such_icon_name__") != "")
+    pt = ideParseIconPoint("120,60", 10.0, 20.0, 0.1, 0.0)
+    assertEq(len(pt), 2)
+    assertEq(pt[0], 22.0)
+    assertEq(pt[1], 26.0)
+    ptFlip = ideParseIconPoint("120,60", 10.0, 20.0, 0.1, 100.0)
+    assertEq(ptFlip[1], 74.0)
+    assertEq(len(ideParseIconPoint("badtoken", 0.0, 0.0, 1.0, 0.0)), 0)
 }

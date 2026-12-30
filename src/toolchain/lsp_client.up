@@ -42,10 +42,10 @@ func normalizeDiagPath(filePath: str, workspaceRoot: str) -> str {
     root = workspaceRoot.replace("\\", "/")
     if root != "" && !root.endsWith("/") { root = root + "/" }
     if root != "" && p.startsWith(root) {
-        return p.readN(len(root), len(p) - len(root)).toStr()
+        return p.stripPrefix(root)
     }
     if p.startsWith("./") {
-        return p.readN(2, len(p) - 2).toStr()
+        return p.stripPrefix("./")
     }
     return p
 }
@@ -894,13 +894,20 @@ class LspClient {
         return acts
     }
 
+    func toFileUri(localPath: str) -> str {
+        norm = localPath.replace("\\", "/")
+        if norm.startsWith("file://") { return norm }
+        if norm.startsWith("/") { return "file://" + norm }
+        return "file:///" + norm
+    }
+
     func probeV030Capabilities(rootDir: str, filePath: str, content: str, symbolQuery: str, line: int, col: int, renameNewName: str) -> LspProbeSummary {
         summary = LspProbeSummary()
-        uri = "file://" + filePath
+        uri = this.toFileUri(filePath)
         lineCount = max(1, len(content.split("\n")))
 
         initId = this.nextReqId
-        sInit = this.buildInitializeReq("file://" + rootDir) + this.buildInitializedNotif() + this.buildDidOpenReq(uri, content)
+        sInit = this.buildInitializeReq(this.toFileUri(rootDir)) + this.buildInitializedNotif() + this.buildDidOpenReq(uri, content)
         semId = this.nextReqId
         sSem = this.buildSemanticTokensReq(uri)
         inlayId = this.nextReqId
@@ -978,9 +985,9 @@ class LspClient {
     }
 
     func probeLiveServerAt(rootDir: str, filePath: str, content: str, line: int, col: int) -> List<str> {
-        uri = "file://" + filePath
+        uri = this.toFileUri(filePath)
         initId = this.nextReqId
-        stream = this.buildInitializeReq("file://" + rootDir) + this.buildInitializedNotif() + this.buildDidOpenReq(uri, content) + this.buildHoverReq(uri, line, col) + this.buildShutdownAndExit()
+        stream = this.buildInitializeReq(this.toFileUri(rootDir)) + this.buildInitializedNotif() + this.buildDidOpenReq(uri, content) + this.buildHoverReq(uri, line, col) + this.buildShutdownAndExit()
         msgs = this.sendRpcBatch(stream)
         if len(msgs) > 0 {
             this.initialized = true

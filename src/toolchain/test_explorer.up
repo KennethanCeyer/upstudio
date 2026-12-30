@@ -67,9 +67,19 @@ class FileCoverageInfo {
 }
 
 func normalizeCovPath(rawPath: str, workspaceDir: str) -> str {
-    p = rawPath.trim()
-    if workspaceDir != "" && p.startsWith(workspaceDir + "/") {
-        return p.readN(len(workspaceDir) + 1, len(p) - len(workspaceDir) - 1).toStr()
+    p = rawPath.trim().replace("\\", "/")
+    wd = workspaceDir.trim().replace("\\", "/")
+    while len(wd) > 1 && wd.endsWith("/") {
+        wd = wd.readN(0, len(wd) - 1).toStr()
+    }
+    if wd != "" {
+        pref = wd + "/"
+        if p.startsWith(pref) {
+            return p.readN(len(pref), len(p) - len(pref)).toStr()
+        }
+        if os.platform() == "windows" && p.toLower().startsWith(pref.toLower()) {
+            return p.readN(len(pref), len(p) - len(pref)).toStr()
+        }
     }
     if p.startsWith("./") {
         return p.readN(2, len(p) - 2).toStr()
@@ -137,16 +147,20 @@ func parseLineCoverageReport(report: str, workspaceDir: str) -> Map<str, FileCov
             continue
         }
 
-        # Format 3: Compact `file.up:12:covered` or `file.up:15:uncovered`
+        # Format 3: Compact `file.up:12:covered` or `file.up:15:uncovered` (Windows drive-letter safe)
         if tr.endsWith(":covered") || tr.endsWith(":uncovered") {
-            parts = tr.split(":")
-            if len(parts) >= 3 {
-                fp = normalizeCovPath(parts[0], workspaceDir)
-                lnNum = parts[1].toInt()
-                isCov = parts[2] == "covered"
-                if fp != "" && lnNum > 0 {
-                    if !covMap.has(fp) { covMap.set(fp, FileCoverageInfo(fp)) }
-                    covMap.get(fp).markLine(lnNum, isCov)
+            c2 = tr.lastIndexOf(":")
+            if c2 > 0 {
+                beforeState = tr.readN(0, c2).toStr()
+                c1 = beforeState.lastIndexOf(":")
+                if c1 > 0 {
+                    fp = normalizeCovPath(beforeState.readN(0, c1).toStr(), workspaceDir)
+                    lnNum = beforeState.readN(c1 + 1, len(beforeState) - c1 - 1).toStr().toInt()
+                    isCov = tr.readN(c2 + 1, len(tr) - c2 - 1).toStr() == "covered"
+                    if fp != "" && lnNum > 0 {
+                        if !covMap.has(fp) { covMap.set(fp, FileCoverageInfo(fp)) }
+                        covMap.get(fp).markLine(lnNum, isCov)
+                    }
                 }
             }
         }

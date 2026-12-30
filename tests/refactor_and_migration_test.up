@@ -573,7 +573,7 @@ test "M7 Polish: Workspace Inline Function, Change Signature Return Type & Metho
     assertFalse(file.readAll(path.join(dir, "src/caller2.up")).contains("import scaleBonus"))
 
     # 3. Tamper detection before rollback! Modify src/caller.up externally after applying checkpoint
-    file.writeAll(path.join(dir, "src/caller.up"), file.readAll(path.join(dir, "src/caller.up")) + "# external edit\n")
+    file.append(path.join(dir, "src/caller.up"), "# external edit\n")
     ver = mgr.verifyCheckpointIntegrity(ws, rmRes.checkpointId)
     assertFalse(ver.clean)
     assertEq(len(ver.tamperedFiles), 1)
@@ -708,7 +708,7 @@ test "M7 Polish UI: Scrollable Diff, Per-Edit Checkboxes, Interactive Change Sig
     cpId = app.migrations.lastCheckpointId
     assertTrue(cpId != "")
 
-    file.writeAll(path.join(dir, "src/main.up"), file.readAll(path.join(dir, "src/main.up")) + "# tampered\n")
+    file.append(path.join(dir, "src/main.up"), "# tampered\n")
     assertTrue(app.runAction("refactor.migrate").startsWith("refactor.preview=migration:"))
     assertTrue(app.runAction("refactor.migTab:history").startsWith("refactor.migTab=history:"))
     scHist = buildIdeScene(app, 1440, 900)

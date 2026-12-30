@@ -9,7 +9,7 @@ import ExtensionManager, parseExtensionManifestFile from extensions.manager
 import ModuleBus, formatUpSource, isUnsafeTerminalCmd from extensions.modules
 import detectViewerKind, inspectImageFile from core.viewer
 import ProjectIndexer from core.indexer
-import shQuote, stderrNullRedir from core.git_client
+import stderrNullRedir from core.git_client
 
 func mkExtTmp(tag: str) -> str {
     d = path.join(file.tempDir(), "upstudio_ext_test_" + tag + "_" + str(os.pid()))
@@ -117,7 +117,11 @@ test "cross-OS git-lens module and ProjectIndexer git status and diff marks" {
     _ = file.removeAll(repoDir)
     file.mkdirAll(repoDir)
     file.writeAll(path.join(repoDir, "app.up"), "func main() {\n    print(1)\n}\n")
-    _ = process.capture("git -C " + shQuote(repoDir) + " init -b main && git -C " + shQuote(repoDir) + " config user.email \"dev@up.test\" && git -C " + shQuote(repoDir) + " config user.name \"UpDev\" && git -C " + shQuote(repoDir) + " add -A && git -C " + shQuote(repoDir) + " commit -m \"seed\"")
+    _ = process.run(["git", "-C", repoDir, "init", "-b", "main"])
+    _ = process.run(["git", "-C", repoDir, "config", "user.email", "dev@up.test"])
+    _ = process.run(["git", "-C", repoDir, "config", "user.name", "UpDev"])
+    _ = process.run(["git", "-C", repoDir, "add", "-A"])
+    _ = process.run(["git", "-C", repoDir, "commit", "-m", "seed"])
     file.writeAll(path.join(repoDir, "app.up"), "func main() {\n    print(1)\n    print(2)\n}\n")
 
     assertTrue(stderrNullRedir().startsWith("2>"))

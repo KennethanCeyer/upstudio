@@ -3,7 +3,7 @@ name = "upstudio"
 version = "0.2.0"
 
 [toolchain]
-up = "0.5.14"
+up = "0.5.16"
 
 [dependencies]
 upkit = "../upkit"

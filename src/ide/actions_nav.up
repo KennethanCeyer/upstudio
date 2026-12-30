@@ -221,7 +221,7 @@ func handleNavAndLspPeek(app: UpStudioApp, actionId: str) -> str {
             refs = app.indexer.findReferences(app.workspace, sym, 64)
             for i in range(len(refs)) {
                 r = refs[i]
-                locs.push(LspLocation("file://" + path.join(app.workspace.rootDir, r.relPath), r.relPath, r.line, r.col, r.col + len(sym), r.preview))
+                locs.push(LspLocation(app.lsp.toFileUri(path.join(app.workspace.rootDir, r.relPath)), r.relPath, r.line, r.col, r.col + len(sym), r.preview))
             }
         }
         cnt = app.lsp.openPeekLocations(kind, sym, locs)

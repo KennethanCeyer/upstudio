@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 env:
-  UP_VERSION: "0.5.14"
+  UP_VERSION: "0.5.16"
 
 permissions:
   contents: read
@@ -26,17 +26,17 @@ jobs:
   build-web:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
-      - name: Install standalone up v0.5.14 and uptrans v0.3.14
+          node-version: "24"
+      - name: Install standalone up v0.5.16 and uptrans v0.3.16
         shell: bash
         run: |
           set -euo pipefail
           curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "https://raw.githubusercontent.com/KennethanCeyer/up/v${UP_VERSION}/install.sh" | UP_VERSION="${UP_VERSION}" sh
           curl -fsSL --retry 3 --retry-delay 2 \
-            "https://github.com/KennethanCeyer/uptrans/releases/download/v0.3.14/uptrans-linux-x86_64" \
+            "https://github.com/KennethanCeyer/uptrans/releases/download/v0.3.16/uptrans-linux-x86_64" \
             -o "$HOME/.local/bin/uptrans"
           chmod +x "$HOME/.local/bin/uptrans"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -52,7 +52,7 @@ jobs:
       - name: Run 100% per-snippet verification (README, docs, website + browser parity)
         run: node scripts/verify-doc-snippets.mjs
       - name: Upload website artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: upstudio-website-dist
           path: website/dist

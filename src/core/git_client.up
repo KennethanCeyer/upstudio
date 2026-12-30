@@ -107,13 +107,6 @@ class DiffRow {
     }
 }
 
-func shQuote(s: str) -> str {
-    if os.platform() == "windows" {
-        return "\"" + s.replace("\"", "\\\"") + "\""
-    }
-    return process.shellQuote(s)
-}
-
 func stderrNullRedir() -> str {
     if os.platform() == "windows" { return "2>nul" }
     return "2>/dev/null"

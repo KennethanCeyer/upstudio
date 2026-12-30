@@ -431,12 +431,12 @@ func simplifyRedundantCondition(line: str) -> str {
 
 func convertVarStyle(line: str) -> str {
     ind = leadingSpaces(line)
-    rest = line.readN(len(ind), len(line) - len(ind)).toStr()
+    rest = line.stripPrefix(ind)
     if rest.startsWith("var ") {
-        return ind + rest.readN(4, len(rest) - 4).toStr()
+        return ind + rest.stripPrefix("var ")
     }
     if rest.startsWith("let ") {
-        return ind + rest.readN(4, len(rest) - 4).toStr()
+        return ind + rest.stripPrefix("let ")
     }
     return line
 }

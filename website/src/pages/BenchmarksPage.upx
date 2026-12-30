@@ -38,7 +38,7 @@ export func BenchmarksPage() {
                 lang="up"
                 code={BENCH_MEDIAN_SNIPPET.code}
                 output={lookupVerifiedOutput(BENCH_MEDIAN_SNIPPET.code)}
-                verifiedLabel="verified with up 0.5.14"
+                verifiedLabel="verified with up 0.5.16"
                 runnable={true}
                 onExecute={runUpSnippet}
             />

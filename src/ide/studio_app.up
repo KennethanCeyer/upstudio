@@ -227,7 +227,7 @@ class UpStudioApp {
         rel = filePath
         rootPfx = this.workspace.rootDir + "/"
         if rel.startsWith(rootPfx) {
-            rel = rel.readN(len(rootPfx), len(rel) - len(rootPfx)).toStr()
+            rel = rel.stripPrefix(rootPfx)
         }
         if this.buffers.has(rel) {
             for i in range(len(this.layout.tabs)) {

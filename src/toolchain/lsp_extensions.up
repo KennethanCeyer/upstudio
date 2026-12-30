@@ -154,16 +154,27 @@ class LspRenameBackup {
     }
 }
 
-func uriToRelPath(uri: str, rootDir: str) -> str {
+func fileUriToLocalPath(uri: str) -> str {
     p = uri
     if p.startsWith("file://") {
-        p = p.readN(7, len(p) - 7).toStr()
+        p = p.stripPrefix("file://")
+        # RFC 8089 Windows drive URI: file:///C:/path -> C:/path
+        if len(p) >= 3 && p.byteAt(0) == 47 && p.byteAt(2) == 58 {
+            dch = p.byteAt(1)
+            if (dch >= 65 && dch <= 90) || (dch >= 97 && dch <= 122) {
+                p = p.stripPrefix("/")
+            }
+        }
     }
-    p = p.replace("\\", "/")
+    return p.replace("\\", "/")
+}
+
+func uriToRelPath(uri: str, rootDir: str) -> str {
+    p = fileUriToLocalPath(uri)
     root = rootDir.replace("\\", "/")
     if root != "" && !root.endsWith("/") { root = root + "/" }
     if root != "" && p.startsWith(root) {
-        return p.readN(len(root), len(p) - len(root)).toStr()
+        return p.stripPrefix(root)
     }
     return p
 }
@@ -203,8 +214,7 @@ func parseSingleLocation(it: Json, rootDir: str) -> LspLocation {
         }
     }
     preview = ""
-    fullPath = u
-    if fullPath.startsWith("file://") { fullPath = fullPath.readN(7, len(fullPath) - 7).toStr() }
+    fullPath = fileUriToLocalPath(u)
     if fullPath != "" && file.exists(fullPath) {
         raw = file.tryReadAll(fullPath)
         if raw != "" {

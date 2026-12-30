@@ -750,12 +750,12 @@ class TextBuffer {
         if pfx == "" { pfx = "#" }
         ln = this.lineAt(oneBased)
         ind = leadingSpaces(ln)
-        rest = ln.readN(len(ind), len(ln) - len(ind)).toStr()
+        rest = ln.stripPrefix(ind)
         if rest.startsWith(pfx + " ") {
-            return this.replaceLine(oneBased, ind + rest.readN(len(pfx) + 1, len(rest) - len(pfx) - 1).toStr())
+            return this.replaceLine(oneBased, ind + rest.stripPrefix(pfx + " "))
         }
         if rest.startsWith(pfx) {
-            return this.replaceLine(oneBased, ind + rest.readN(len(pfx), len(rest) - len(pfx)).toStr())
+            return this.replaceLine(oneBased, ind + rest.stripPrefix(pfx))
         }
         return this.replaceLine(oneBased, ind + pfx + " " + rest)
     }

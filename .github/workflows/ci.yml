@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  UP_VERSION: "0.5.14"
+  UP_VERSION: "0.5.16"
 
 jobs:
   test-and-build:
@@ -31,17 +31,17 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout upstudio
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           path: upstudio
 
       - name: Checkout sibling upkit
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: KennethanCeyer/upkit
           path: upkit
 
-      - name: Install standalone up v0.5.14 (Unix)
+      - name: Install standalone up v0.5.16 (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -51,7 +51,7 @@ jobs:
           "$HOME/.local/bin/up" version --verbose
           "$HOME/.local/bin/up" env
 
-      - name: Install standalone up v0.5.14 (Windows)
+      - name: Install standalone up v0.5.16 (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         env:
@@ -99,23 +99,23 @@ jobs:
     name: Website SSR Build & Verification
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/setup-node@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
-      - name: Install standalone up v0.5.14 for 100% snippet verification
+          node-version: "24"
+      - name: Install standalone up v0.5.16 for 100% snippet verification
         shell: bash
         run: |
           set -euo pipefail
           curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "https://raw.githubusercontent.com/KennethanCeyer/up/v${UP_VERSION}/install.sh" | UP_VERSION="${UP_VERSION}" sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/up" version
-      - name: Install uptrans (v0.3.14 or latest)
+      - name: Install uptrans (v0.3.16 or latest)
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p "$HOME/.local/bin"
-          if ! curl -fsSL --retry 5 --retry-delay 2 "https://github.com/KennethanCeyer/uptrans/releases/download/v0.3.14/uptrans-linux-x86_64" -o "$HOME/.local/bin/uptrans"; then
+          if ! curl -fsSL --retry 5 --retry-delay 2 "https://github.com/KennethanCeyer/uptrans/releases/download/v0.3.16/uptrans-linux-x86_64" -o "$HOME/.local/bin/uptrans"; then
             curl -fsSL --retry 5 --retry-delay 2 "https://github.com/KennethanCeyer/uptrans/releases/latest/download/uptrans-linux-x86_64" -o "$HOME/.local/bin/uptrans"
           fi
           chmod +x "$HOME/.local/bin/uptrans"
